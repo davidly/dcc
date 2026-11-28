@@ -1091,9 +1091,12 @@ int ast_stmt_supported(const struct AstNode *n)
     case AST_RETURN:
         return ast_return_stmt_supported(n);
     case AST_BREAK:
-    case AST_CONTINUE:
-        /* A bare jump to the innermost loop/switch exit/continue label. */
+        /* A bare jump to the innermost loop/switch exit label. */
         return nflow > 0;
+    case AST_CONTINUE:
+        /* A switch has no continue label: `continue` needs a loop, and the
+         * loops are the flows that are not switches. */
+        return nflow > ast_switch_gate_depth;
     case AST_GOTO:
         /* Unconditional jump to a named user label. */
         return n->sval != NULL;

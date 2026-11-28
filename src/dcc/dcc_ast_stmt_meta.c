@@ -446,10 +446,32 @@ void ast_record_debug_location(const char *file, int line)
     fprintf(g_emit_sink.stream, "\" %d\n", line);
 }
 
+/* Whether n holds a `continue` that no loop inside n encloses. */
+static int ast_has_stray_continue(const struct AstNode *n)
+{
+    int i;
+
+    if (n == NULL || n->kind == AST_WHILE || n->kind == AST_DOWHILE ||
+        n->kind == AST_FOR)
+        return 0;
+    if (n->kind == AST_CONTINUE)
+        return 1;
+    if (ast_has_stray_continue(n->a) || ast_has_stray_continue(n->b) ||
+        ast_has_stray_continue(n->c) || ast_has_stray_continue(n->d))
+        return 1;
+    for (i = 0; i < n->list_len; ++i)
+        if (ast_has_stray_continue(n->list[i]))
+            return 1;
+    return 0;
+}
+
 static const char *ast_unsupported_statement_message(const struct AstNode *n)
 {
     if (n == NULL)
         return "malformed statement";
+    /* `switch (x) continue;` is rejected for its continue, not its switch. */
+    if (ast_has_stray_continue(n))
+        return "continue statement outside loop";
 
     switch (n->kind) {
     case AST_BREAK:

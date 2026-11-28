@@ -1,0 +1,4 @@
+<source>:3: error DCC-E0702: continue statement outside loop near 'switch'
+        switch (x)
+        ^
+dcc: 1 error(s)
