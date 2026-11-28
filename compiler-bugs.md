@@ -10,6 +10,26 @@ runner has no parked reproducers. The detailed fix history is in
 The full suite (654 apps) passes in both stack modes on Linux and Windows,
 with no performance regressions in the default configuration.
 
+## Self-referential macro reached through another macro's argument
+
+**Open, preprocessor.** A macro is not expanded again inside its own
+replacement (C99 6.10.3.4p2), and dcc now honors that for a direct call:
+with `#define f(x) (f(x)+1)`, `f(2)` and `f(f(3))` expand as gcc does
+(`tests/tmacrec.c`). The rule is still lost when the inner call reaches the
+source through a different macro's argument. dcc pre-expands arguments as
+text, so the "already expanded" mark on the inner `f` does not survive the
+outer macro's splice into the source, and the rescan expands it once more:
+
+```c
+#define g(x) f(x) * 2
+g(g(1))             /* gcc: (f((f(1)+1)*2)+1)*2 = 442; dcc: 482 */
+MAX(f(1), MAX(2,3)) /* gcc: 11; dcc: 12 */
+```
+
+Expansion now terminates in every case (it used to recurse without bound,
+which the syntax fuzzers reported as hangs). A full fix needs per-token
+painting through argument pre-expansion.
+
 ## Seed 282623
 
 **Fixed locally.** The integer production campaign over seeds 260001–300000

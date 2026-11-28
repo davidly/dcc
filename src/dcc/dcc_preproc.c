@@ -688,9 +688,16 @@ static void lex_error_at(long pos, const char *msg)
 /* Whether the '#' at src[pos] begins a directive: only whitespace and block
  * comments may precede it on its line. A '#' later in a line (`int x #if`)
  * is an ordinary token and a syntax error, not a directive. */
+static int pos_in_macro_expansion(long pos);
+
 static int pp_hash_starts_line(long pos)
 {
     long i = pos - 1;
+
+    /* A macro's replacement is never a directive, even when it begins a
+     * line: `#define w #if` then `w` is a stray '#' (C99 6.10.3.4p3). */
+    if (pos_in_macro_expansion(pos))
+        return 0;
 
     while (i >= 0) {
         char c = src[i];
@@ -1081,6 +1088,18 @@ static int macro_disabled_here(const char *name, long at)
     return 0;
 }
 
+/* Whether pos lies in text a macro expansion spliced into the source. */
+static int pos_in_macro_expansion(long pos)
+{
+    int i;
+
+    for (i = ndisabled_macro_ranges - 1; i >= 0; --i)
+        if (pos >= disabled_macro_ranges[i].start &&
+            pos < disabled_macro_ranges[i].end)
+            return 1;
+    return 0;
+}
+
 static void add_disabled_macro_range(long start, long end, const char *name)
 {
     struct DisabledMacroRange *range;
@@ -1183,6 +1202,22 @@ void replace_source_range(long start, long end, const char *text)
     src_len = start + n + rest;
     g_src_generation++;
     g_lex.posi = start;
+}
+
+/* A function-like invocation that starts inside an earlier expansion but
+ * reads its arguments from past that expansion's end has finished rescanning
+ * it: `CAT(A,B)(x)` with `#define AB(x) CAT(x,y)` must expand the CAT that
+ * AB produces. End each such range where the invocation starts, so it does
+ * not stretch over the new replacement. */
+static void end_disabled_ranges_before_call(long start, long end)
+{
+    int i;
+
+    for (i = 0; i < ndisabled_macro_ranges; i++)
+        if (disabled_macro_ranges[i].start <= start &&
+            disabled_macro_ranges[i].end > start &&
+            disabled_macro_ranges[i].end < end)
+            disabled_macro_ranges[i].end = start;
 }
 
 static void replace_source_range_disabled(long start, long end, const char *text, const char *macro_name)
@@ -1714,6 +1749,22 @@ static int append_macro_number_token(const char **pp, char *out, int *oip,
     return 1;
 }
 
+/* The macros whose replacement macro_expand_argument_text is rescanning. A
+ * macro is not expanded again inside its own replacement (C99 6.10.3.4p2):
+ * `#define f(x) (f(x)+1)` makes f(f(3)) into (f((f(3)+1))+1). */
+static int arg_rescan_macros[16];
+static int narg_rescan_macros;
+
+static int macro_rescanning(int di)
+{
+    int i;
+
+    for (i = 0; i < narg_rescan_macros; ++i)
+        if (arg_rescan_macros[i] == di)
+            return 1;
+    return 0;
+}
+
 void macro_expand_argument_text(const char *in, char *out, int outsz, int depth)
 {
     int oi;
@@ -1772,6 +1823,12 @@ void macro_expand_argument_text(const char *in, char *out, int outsz, int depth)
             }
 
             di = find_define(ident);
+            /* Expansion nesting past the stack leaves the name as is. */
+            if (di >= 0 &&
+                (macro_rescanning(di) ||
+                 narg_rescan_macros >= (int)(sizeof(arg_rescan_macros) /
+                                             sizeof(arg_rescan_macros[0]))))
+                di = -1;
             if (di >= 0) {
                 if (defs[di].is_func) {
                     const char *after_ident;
@@ -1799,7 +1856,9 @@ void macro_expand_argument_text(const char *in, char *out, int outsz, int depth)
                             continue;
                         }
                         expand_function_macro(di, args, tmp, sizeof(tmp));
+                        arg_rescan_macros[narg_rescan_macros++] = di;
                         macro_expand_argument_text(tmp, tmp2, sizeof(tmp2), depth + 1);
+                        --narg_rescan_macros;
                         for (ii = 0; tmp2[ii] && oi < outsz - 1; ++ii)
                             out[oi++] = tmp2[ii];
                         p = after_ident;
@@ -1807,7 +1866,9 @@ void macro_expand_argument_text(const char *in, char *out, int outsz, int depth)
                     }
                 } else {
                     char tmp[MAX_MACRO_TEXT];
+                    arg_rescan_macros[narg_rescan_macros++] = di;
                     macro_expand_argument_text(defs[di].value, tmp, sizeof(tmp), depth + 1);
+                    --narg_rescan_macros;
                     for (ii = 0; tmp[ii] && oi < outsz - 1; ++ii)
                         out[oi++] = tmp[ii];
                     continue;
@@ -2413,7 +2474,13 @@ void next_token(void)
                         return;
                     }
                     expand_function_macro(di, args, expbuf, sizeof(expbuf));
-                    replace_source_range(g_lex.tok_start_pos, g_lex.posi, expbuf);
+                    /* The arguments are already expanded, so the rescan of
+                     * the result must not expand this macro again: a body
+                     * naming its own macro, `#define f(x) (f(x)+1)`, would
+                     * otherwise expand forever (C99 6.10.3.4p2). */
+                    end_disabled_ranges_before_call(g_lex.tok_start_pos, g_lex.posi);
+                    replace_source_range_disabled(g_lex.tok_start_pos, g_lex.posi,
+                                                  expbuf, defs[di].name);
                     next_token();
                     return;
                 }
