@@ -30,13 +30,13 @@ jobs:
 
     steps:
       - name: Checkout dcc
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           submodules: recursive
           fetch-depth: 0
 
       - name: Checkout ntvcm emulator
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           repository: davidly/ntvcm
           path: ntvcm
@@ -56,7 +56,7 @@ jobs:
         working-directory: ntvcm
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: '3.12'
 
