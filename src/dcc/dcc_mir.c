@@ -16704,8 +16704,15 @@ static int mir_low_bit_demand(int value, int *budget)
         if (use->opcode == MIR_UNARY &&
             (use->immediate == 0 || use->immediate == '-' ||
              use->immediate == '~')) {
+            const struct MirInsn *source = mir_definition(value);
             needed = mir_low_bit_demand(use->dst, budget);
-            if (needed > type_size(use->type) * 8)
+            /* A byte cast that keeps the signedness emits no code: its H is
+             * the source's H, so a word consumer of the result needs the
+             * source extended. */
+            if (needed > type_size(use->type) * 8 &&
+                !(use->immediate == 0 && type_size(use->type) == 1 &&
+                  source != NULL && type_size(source->type) == 1 &&
+                  (source->type & TYPE_UNSIGNED) == (use->type & TYPE_UNSIGNED)))
                 needed = type_size(use->type) * 8;
         } else if (use->opcode == MIR_BINARY &&
                    (use->immediate == '+' || use->immediate == '-' ||
