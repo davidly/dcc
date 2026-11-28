@@ -1,0 +1,4 @@
+<source>:2: error DCC-E0201: use of undeclared identifier 'y' near 'y'
+    int x = y;
+            ^
+dcc: 1 error(s)

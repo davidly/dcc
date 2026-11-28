@@ -1,0 +1,16 @@
+<source>:4: error DCC-E0902: constant initializer expected near 'y'
+    int x = y + 1;
+            ^
+<source>:4: error DCC-E1102: expected ';' near '+'
+    int x = y + 1;
+              ^
+<source>:4: error DCC-E1101: external declaration expected near '+'
+    int x = y + 1;
+              ^
+<source>:4: error DCC-E1101: external declaration expected near '1'
+    int x = y + 1;
+                ^
+<source>:4: error DCC-E1101: external declaration expected near ';'
+    int x = y + 1;
+                 ^
+dcc: 5 error(s)

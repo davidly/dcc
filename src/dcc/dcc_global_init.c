@@ -556,6 +556,34 @@ int parse_global_init_atom(long *val, char *label, int labelsz)
             struct Sym *ls;
             const char *lname;
             ls = find_sym(g_lex.tok.text);
+            /* A bare name is an address constant only when it decays to an
+             * address: an array or a function. A scalar's value is not a
+             * constant, and emitting its label stored its address instead
+             * (`int x = y;` became `dw _y`, `y + 1` became `dw _y+2`). An
+             * unknown name followed by '(' is a failed macro call, `F(1;`,
+             * already reported where the call failed. */
+            if (ls == NULL || (ls->storage != SC_FUNC && !ls->is_array)) {
+                LexState after = lex_save();
+                int call;
+
+                next_token();
+                call = g_lex.tok.kind == '(';
+                lex_restore(&after);
+                if (ls != NULL) {
+                    error_here("constant initializer expected");
+                    next_token();
+                    return 0;
+                }
+                if (!call) {
+                    char msg[128];
+
+                    snprintf(msg, sizeof(msg), "use of undeclared identifier '%.63s'",
+                             g_lex.tok.text);
+                    error_here(msg);
+                    next_token();
+                    return 0;
+                }
+            }
             /* A global initializer that names a function (e.g. a function-
              * pointer table) is a real reference: this bypasses the normal
              * runtime expression codegen entirely, so it must mark the

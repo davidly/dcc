@@ -774,7 +774,11 @@ long parse_struct_init_const_value(void)
     char label[64];
     int k;
 
+    /* The bit-field's own complaint below is the one to report, not the
+     * atom parser's more general one about the same value. */
+    ++asm_suppress_depth;
     k = parse_global_init_atom(&v, label, sizeof(label));
+    --asm_suppress_depth;
     if (k != 1) {
         g_bitfield_const_trial_failed = 1;
         error_here("bitfield initializer must be constant integer");
