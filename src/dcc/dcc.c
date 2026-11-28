@@ -1634,6 +1634,9 @@ char *filter_active_preprocessor_source(long *lenp)
                     append_mem(&out, &out_len, &out_cap, expanded, (long)strlen(expanded));
                     append_mem(&out, &out_len, &out_cap, "\n", 1);
                 }
+            } else {
+                /* A skipped #line still occupies its line. */
+                append_mem(&out, &out_len, &out_cap, "\n", 1);
             }
             goto next_filter_line;
         }

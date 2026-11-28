@@ -269,6 +269,9 @@ def run_dcc(dcc, path, timeout):
     return r.returncode, r.stdout.decode('latin-1')
 
 
+LINE_DIRECTIVE = re.compile(r'^[ \t]*#[ \t]*(?:line\b|[0-9])', re.M)
+
+
 def clang_error(path):
     """clang's first error for path, or None if clang accepts it."""
     r = subprocess.run(CLANG + [str(path)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
@@ -303,8 +306,13 @@ def classify(rc, out, path, text, accepts=None):
         return 'crash', 'signal %d' % (-rc if rc < 0 else rc - 128)
     lines = text.count('\n') + 1
     diagnostics = DIAGNOSTIC.findall(out)
+    # `#line N` and GNU's `# N` renumber the lines after them, so a mutation
+    # that leaves one (`#define MAXR 16` losing its name becomes `#  16`)
+    # makes lines the file does not physically have; gcc and clang report
+    # those numbers too.
+    renumbered = LINE_DIRECTIVE.search(text) is not None
     for file, line, _, message in diagnostics:
-        if Path(file).name == path.name and not 0 < int(line) <= lines:
+        if Path(file).name == path.name and not renumbered and not 0 < int(line) <= lines:
             return 'badline', 'line %s: %s' % ('<= 0' if int(line) <= 0 else 'past end',
                                               re.sub(r" near '.*", '', message).strip())
     if rc == 0:

@@ -297,6 +297,7 @@ static void build_srcline_table(void)
     p = 0;
     for (;;) {
         int j;
+        long number;
 
         line_start = p;
         while (p < src_len && src[p] != '\n')
@@ -307,13 +308,27 @@ static void build_srcline_table(void)
         while (j < line_end && (src[j] == ' ' || src[j] == '\t'))
             j++;
 
-        if (j + 5 <= line_end && src[j] == '#' &&
-            src[j + 1] == 'l' && src[j + 2] == 'i' &&
-            src[j + 3] == 'n' && src[j + 4] == 'e' &&
-            (j + 5 == line_end || src[j + 5] == ' ' || src[j + 5] == '\t')) {
+        /* `#line N`, or GNU's `# N`: the source filter reports errors on
+         * the unfiltered text, so both forms must number the lines after
+         * them (directive seed 3012893). number is where N's text begins. */
+        number = -1;
+        if (j < line_end && src[j] == '#') {
+            long h = j + 1;
+
+            while (h < line_end && (src[h] == ' ' || src[h] == '\t'))
+                h++;
+            if (h < line_end && src[h] >= '0' && src[h] <= '9')
+                number = h;
+            else if (j + 5 <= line_end &&
+                     src[j + 1] == 'l' && src[j + 2] == 'i' &&
+                     src[j + 3] == 'n' && src[j + 4] == 'e' &&
+                     (j + 5 == line_end || src[j + 5] == ' ' || src[j + 5] == '\t'))
+                number = j + 5;
+        }
+        if (number >= 0) {
             int n, qi;
 
-            j += 5;
+            j = (int)number;
             while (j < line_end && (src[j] == ' ' || src[j] == '\t'))
                 j++;
             /* A malformed #line (diagnosed by the source filter) leaves the

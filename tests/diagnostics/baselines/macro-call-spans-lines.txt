@@ -1,0 +1,4 @@
+<source>:9: error DCC-E1003: malformed statement near 'return'
+        return r + s
+        ^
+dcc: 1 error(s)

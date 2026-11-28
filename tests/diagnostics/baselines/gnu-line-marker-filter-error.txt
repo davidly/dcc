@@ -1,0 +1,4 @@
+<source>:100: error DCC-E0310: unknown preprocessor directive '#bogus'
+    #bogus
+    ^
+dcc: 1 error(s)

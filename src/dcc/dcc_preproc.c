@@ -702,9 +702,11 @@ static int pp_hash_starts_line(long pos)
     while (i >= 0) {
         char c = src[i];
 
-        if (c == '\n')
+        /* A newline an expansion carries over from its call's arguments
+         * does not start a line: the text after the call is still mid-line. */
+        if (c == '\n' && !pos_in_macro_expansion(i))
             return 1;
-        if (c == ' ' || c == '\t' || c == '\r' || c == '\f' || c == '\v') {
+        if (c == '\n' || c == ' ' || c == '\t' || c == '\r' || c == '\f' || c == '\v') {
             --i;
             continue;
         }
@@ -1218,6 +1220,29 @@ static void end_disabled_ranges_before_call(long start, long end)
             disabled_macro_ranges[i].end > start &&
             disabled_macro_ranges[i].end < end)
             disabled_macro_ranges[i].end = start;
+}
+
+/* text with its own newlines made spaces, followed by one newline for each
+ * newline in src[start, end), in a buffer the caller frees. The replacement
+ * of a call must span exactly the lines the call did: one whose arguments
+ * cross lines would otherwise put every later line early, and a multi-line
+ * argument the body uses twice would put them late. */
+static char *with_call_newlines(const char *text, long start, long end)
+{
+    long newlines = 0;
+    long i;
+    size_t n = strlen(text);
+    char *out;
+
+    for (i = start; i < end && i < src_len; ++i)
+        if (src[i] == '\n')
+            ++newlines;
+    out = (char *)xmalloc(n + (size_t)newlines + 1);
+    for (i = 0; i < (long)n; ++i)
+        out[i] = text[i] == '\n' ? ' ' : text[i];
+    memset(out + n, '\n', (size_t)newlines);
+    out[n + (size_t)newlines] = 0;
+    return out;
 }
 
 static void replace_source_range_disabled(long start, long end, const char *text, const char *macro_name)
@@ -2461,7 +2486,13 @@ void next_token(void)
                         defs[di].is_variadic ? defs[di].nargs - 1 : -1)) {
                     if (macro_call_arg_overflow) {
                         pp_report_rewritten_call("macro argument too long in function-like macro invocation");
-                        replace_source_range(g_lex.tok_start_pos, g_lex.posi, "0");
+                        {
+                            char *text = with_call_newlines("0", g_lex.tok_start_pos, g_lex.posi);
+
+                            replace_source_range_disabled(g_lex.tok_start_pos, g_lex.posi,
+                                                          text, defs[di].name);
+                            free(text);
+                        }
                         next_token();
                         return;
                     }
@@ -2469,7 +2500,13 @@ void next_token(void)
                         pp_report_rewritten_call(nargs > defs[di].nargs ?
                                    "too many arguments provided to function-like macro invocation" :
                                    "too few arguments provided to function-like macro invocation");
-                        replace_source_range(g_lex.tok_start_pos, g_lex.posi, "0");
+                        {
+                            char *text = with_call_newlines("0", g_lex.tok_start_pos, g_lex.posi);
+
+                            replace_source_range_disabled(g_lex.tok_start_pos, g_lex.posi,
+                                                          text, defs[di].name);
+                            free(text);
+                        }
                         next_token();
                         return;
                     }
@@ -2479,8 +2516,13 @@ void next_token(void)
                      * naming its own macro, `#define f(x) (f(x)+1)`, would
                      * otherwise expand forever (C99 6.10.3.4p2). */
                     end_disabled_ranges_before_call(g_lex.tok_start_pos, g_lex.posi);
-                    replace_source_range_disabled(g_lex.tok_start_pos, g_lex.posi,
-                                                  expbuf, defs[di].name);
+                    {
+                        char *text = with_call_newlines(expbuf, g_lex.tok_start_pos, g_lex.posi);
+
+                        replace_source_range_disabled(g_lex.tok_start_pos, g_lex.posi,
+                                                      text, defs[di].name);
+                        free(text);
+                    }
                     next_token();
                     return;
                 }
