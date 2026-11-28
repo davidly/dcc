@@ -294,7 +294,7 @@ lock these messages and carets against exact baselines.
 | Struct/union/enum/type semantics | `DCC-E0501`-`DCC-E0541` | field designators, `offsetof`, bit-fields, duplicate enum constants, missing type names, conflicting type specifiers, multiple storage classes, incomplete struct types |
 | Array and pointer constraints | `DCC-E0601`-`DCC-E0605` | unsupported variable inner dimensions, invalid bounds/object sizes, scalar subscripting |
 | Statement control flow | `DCC-E0701`-`DCC-E0706` | `break`/`continue` outside valid contexts, stray `case`/`default`, duplicate or undefined labels |
-| Functions and declarations | `DCC-E0801`-`DCC-E0808` | parameter declaration errors, redefinitions, too few or too many function-call arguments, a bare `return;` in a non-void function, calling an object that is not a function |
+| Functions and declarations | `DCC-E0801`-`DCC-E0809` | parameter declaration errors, redefinitions, too few or too many function-call arguments, a bare `return;` in a non-void function, calling an object that is not a function, assigning to or incrementing a function |
 | Initializers and assignment compatibility | `DCC-E0901`-`DCC-E0921` | invalid initializers, integer-to-pointer assignment, taking the address of a register-qualified object |
 | Unsupported or malformed constructs | `DCC-E1001`-`DCC-E1006` | unsupported AST forms, malformed syntax, oversized string literals, unsupported `sizeof` expressions, statements or expressions nested too deeply |
 | General syntax and top-level parsing | `DCC-E1101`-`DCC-E1108` | expected tokens such as `;`, `)`, `]`, `=`, `:`, or an external declaration |

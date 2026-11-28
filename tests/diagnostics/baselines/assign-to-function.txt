@@ -1,0 +1,4 @@
+<source>:5: error DCC-E0809: a function is not assignable near ';'
+        ++*g;
+            ^
+dcc: 1 error(s)

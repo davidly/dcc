@@ -145,6 +145,7 @@ const char *dcc_diag_code_for_message(const char *msg)
     if (dcc_msg_has(msg, "too many arguments to function call")) return "DCC-E0806";
     if (dcc_msg_has(msg, "non-void function must return a value")) return "DCC-E0807";
     if (dcc_msg_has(msg, "called object is not a function")) return "DCC-E0808";
+    if (dcc_msg_has(msg, "a function is not assignable")) return "DCC-E0809";
     if (dcc_msg_has(msg, "identifier expected after & in initializer")) return "DCC-E0901";
     if (dcc_msg_has(msg, "constant initializer expected")) return "DCC-E0902";
     if (dcc_msg_has(msg, "string initializer too long")) return "DCC-E0903";

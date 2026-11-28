@@ -792,6 +792,21 @@ static int ast_expr_too_deep(const struct AstNode *n)
     return 1;
 }
 
+/* Whether n designates a function, `f` or `*f`: a function is not an
+ * object, so it cannot be assigned, incremented or decremented. dcc either
+ * accepted `++*f` and `(*f)++` or reached MIR with `*f *= 2` and stopped
+ * with "MIR emission is required" (syntax-crash-fuzz seed 3069018). */
+static int ast_reject_function_target(const struct AstNode *n)
+{
+    while (n != NULL && n->kind == AST_UNARY && n->op == '*')
+        n = n->a;
+    if (n == NULL || n->kind != AST_IDENT || n->sym == NULL ||
+        n->sym->storage != SC_FUNC)
+        return 0;
+    error_here("a function is not assignable");
+    return 1;
+}
+
 static struct AstNode *p_postfix_tail(struct AstArena *ar, struct AstNode *n)
 {
     for (;;) {
@@ -889,7 +904,11 @@ static struct AstNode *p_postfix_tail(struct AstArena *ar, struct AstNode *n)
             ast_note_height(m);
             n = m;
         } else if (g_lex.tok.kind == TOK_INC || g_lex.tok.kind == TOK_DEC) {
-            struct AstNode *m = ast_new(ar, AST_POSTFIX);
+            struct AstNode *m;
+
+            if (ast_reject_function_target(n))
+                return NULL;
+            m = ast_new(ar, AST_POSTFIX);
             m->op = g_lex.tok.kind;
             m->a = n;
             next_token();
@@ -943,6 +962,8 @@ static struct AstNode *p_unary_operand(struct AstArena *ar)
         next_token();
         operand = p_unary(ar);
         if (operand == NULL)
+            return NULL;
+        if ((k == TOK_INC || k == TOK_DEC) && ast_reject_function_target(operand))
             return NULL;
         unary = ast_unary(ar, k, operand, 0);
         unary->type = ast_expr_type_for_sizeof(unary);
@@ -1158,6 +1179,8 @@ static struct AstNode *p_assign(struct AstArena *ar)
         rhs = p_assign(ar);              /* right-associative */
         --depth;
         if (rhs == NULL)
+            return NULL;
+        if (ast_reject_function_target(lhs))
             return NULL;
         if (op == '=' && type_ptr_depth(ast_expr_type_for_sizeof(lhs)) > 0 &&
             !ast_expr_is_pointer_assignment_rhs(rhs))
