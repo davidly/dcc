@@ -32057,24 +32057,28 @@ static int mir_emit_word_load_or_branch(
     const struct MirWordLoadOrBranch *plan)
 {
     const struct MirInsn *branch = &mir.insns[plan->terminal_branch];
+    int target = mir_find_label(branch->label);
     char first[160], second[160];
 
-    if (!mir_prepare_constant_absolute_operand(
+    if (target < 0 ||
+        !mir_prepare_constant_absolute_operand(
             out, plan->first_member, first, sizeof(first)) ||
         !mir_prepare_constant_absolute_operand(
             out, plan->second_member, second, sizeof(second)))
         return 0;
     if (plan->byte_truth)
         mir_stream_printf(out,
-                "\tld hl,%s\n\tld a,(%s)\n"
-                "\tor (hl)\n\tjp z, L%d\n",
-                second, first, labels[branch->label]);
+                "\tld hl,%s\n\tld a,(%s)\n\tor (hl)\n",
+                second, first);
     else
         mir_stream_printf(out,
                 "\tld hl,(%s)\n\tld de,(%s)\n"
-                "\tld a,h\n\tor l\n\tor d\n\tor e\n\tjp z, L%d\n",
-                first, second, labels[branch->label]);
-    return 1;
+                "\tld a,h\n\tor l\n\tor d\n\tor e\n",
+                first, second);
+    /* The fold stands in for the terminal branch, so it owns that branch's
+     * PHI copies: an empty false arm leaves its merge copy to this edge. */
+    return mir_emit_conditional_branch_with_phi_copies(
+        out, labels, "nz", plan->terminal_branch, target, branch->label);
 }
 
 static int mir_emit_spilled_phi_copy_group(
