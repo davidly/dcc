@@ -1,0 +1,21 @@
+; pass_byte_loop_var_to_reg_c keeps the outer counter (ix-12) in C. The
+; inner loop must not then hoist the (ix-21) pointer into BC: its priming
+; would overwrite the counter, and the outer loop would never end
+; (clang-oracle-fuzz seed 4000205 under dccpeep).
+; static function walk
+_walk:
+	push ix
+	ld ix,0
+	add ix,sp
+	ld c,l ; peep: byte_loop_var_c
+Louter:
+	jr nc,Lnext ; peep: jp_to_jr
+Linner:
+	ld (ix-30),l
+	ld (ix-29),h
+	ld l,(ix-21)
+	ld h,(ix-20)
+	jp Linner
+Lnext:
+	ld l,c ; peep: byte_loop_var_c
+	jp Louter

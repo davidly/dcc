@@ -11848,6 +11848,27 @@ static int pass_hoist_index_ptr_to_bc(void)
             }
             if (external_entry)
                 continue;
+
+            /* The body scan below proves the loop itself leaves BC alone,
+             * and an ordinary BC write outside it is harmless: the priming
+             * runs again on every entry. What it cannot see is another
+             * pass's reservation that keeps a value in BC ACROSS this loop
+             * - pass_byte_loop_var_to_reg_c holding an enclosing loop's
+             * counter in C, say - which the priming would overwrite. Those
+             * reservations are peep-tagged, and the claim guard above only
+             * knows dcc's own priming, so decline when any tagged line
+             * outside the loop mentions BC (clang-oracle-fuzz seed 4000205,
+             * where the outer counter became the pointer's low byte and the
+             * loop never ended). */
+            for (k = func_start; k < func_end && !external_entry; ++k) {
+                if (k > i && k <= loop_end)
+                    continue;
+                if (strstr(lines[k], "; peep:") != NULL &&
+                    (line_touches_bc(lines[k]) || line_clobbers_bc(lines[k])))
+                    external_entry = 1;
+            }
+            if (external_entry)
+                continue;
         }
 
         /* Pick a candidate offset P from the first "ld l,(ix+P)" / "ld
