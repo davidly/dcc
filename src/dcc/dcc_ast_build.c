@@ -838,13 +838,14 @@ static struct AstNode *p_postfix_tail(struct AstArena *ar, struct AstNode *n)
         } else if (g_lex.tok.kind == '(') {
             struct AstNode *call;
 
-            /* `1.0f(1)` or `x(1)` for a plain int x calls no function. */
+            /* `1.0f(1)` or `x(1)` for a plain int or struct x calls no
+             * function; a struct value reached MIR and stopped with "MIR
+             * emission is required" (syntax-crash-fuzz seed 3065224). */
             if (n->kind == AST_INT_LIT || n->kind == AST_FLOAT_LIT ||
                 n->kind == AST_STR_LIT ||
                 (n->kind == AST_IDENT && n->sym != NULL &&
                  n->sym->storage != SC_FUNC && !n->sym->is_array &&
-                 type_ptr_depth(n->sym->type) == 0 &&
-                 !(n->sym->type & TYPE_STRUCT))) {
+                 type_ptr_depth(n->sym->type) == 0)) {
                 error_here("called object is not a function");
                 return NULL;
             }
