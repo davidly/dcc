@@ -15792,6 +15792,11 @@ void mir_regional_after_instruction(int instruction)
     insn = &mir.insns[instruction];
     if (insn->dst < 0 || insn->dst >= mir.next_value)
         return;
+    /* A parameter whose home is its own frame slot loads nothing, so its
+     * register holds no value: marking it valid would spill that stale
+     * register over the argument at the region's end. */
+    if (insn->opcode == MIR_PARAM && !mir_homed_param_is_loaded(insn))
+        return;
     segment = mir_regional_segment_for(
         insn->dst, instruction);
     if (segment != NULL && segment->color >= 0)

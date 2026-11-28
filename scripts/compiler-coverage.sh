@@ -133,7 +133,7 @@ python3 scripts/runall.py --mode full --throttle-limit "$jobs"
 python3 scripts/runall.py --mode full --no-stack-check --throttle-limit "$jobs"
 python3 scripts/runall.py --mode full --extended --throttle-limit "$jobs"
 # Exercise the apps affected by the regional regressions against baselines.
-regional_apps=tgcdphi,tfracphi,tiyreg,tdmfuse,tlimbsh,tvolopt,tnestfor,tflddecl,tinlinfb,tszswap,too,targs,tdblnot,tsvbmod,tvlaparm,tisnan,tcalb11,tctxflt
+regional_apps=tregparm,tgcdphi,tfracphi,tiyreg,tdmfuse,tlimbsh,tvolopt,tnestfor,tflddecl,tinlinfb,tszswap,too,targs,tdblnot,tsvbmod,tvlaparm,tisnan,tcalb11,tctxflt
 DCC_MIR_PREFER_REGIONAL=1 python3 scripts/runall.py \
     --apps "$regional_apps" --mode full --no-stack-check --no-perf-check \
     --throttle-limit "$jobs"

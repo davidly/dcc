@@ -788,6 +788,7 @@ const struct MirRegionalSegment *mir_regional_segment_for(
 void mir_regional_begin_emission(void);
 int mir_regional_before_instruction(MirStream *out, int instruction);
 void mir_regional_after_instruction(int instruction);
+int mir_homed_param_is_loaded(const struct MirInsn *insn);
 void mir_resolve_deferred_metadata(void);
 int mir_hoist_readonly_parameter_expression(void);
 int mir_hoist_loop_address(void);

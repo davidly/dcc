@@ -1779,7 +1779,7 @@ static int mir_emit_homed_wide_named_load(MirStream *out,
 /* Whether MIR_PARAM loads its value into the home. A lazy or rematerialized
  * parameter, or one whose home is its own frame slot, is read where it is
  * used and loads nothing. */
-static int mir_homed_param_is_loaded(const struct MirInsn *insn)
+int mir_homed_param_is_loaded(const struct MirInsn *insn)
 {
     int home_offset;
 
