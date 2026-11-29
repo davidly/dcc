@@ -16604,29 +16604,41 @@ void mir_emit_virtual_load(MirStream *out, int value)
         const struct MirInsn *definition = mir_definition(value);
         int value_type = definition->type;
         int value_size = type_size(value_type);
+        int load_bytes = value_size > 2 ? 2 : value_size;
         int object_offset;
         int object_storage;
         int object_iy_offset;
+        int selfstore_store_index;
+        /* A wide value is read here for its low word only (a `long` array
+         * index, say), so a 4-byte home loads two bytes like a 2-byte one;
+         * loading just L left H holding whatever was there, which turned
+         * `b[o] = 1` with a long parameter o into a store at a wild address.
+         * A self-store wide increment's result (`b[++o]` with o never
+         * otherwise read) lives in its variable's home, as in
+         * mir_emit_virtual_load_wide. */
         if (!mir_direct_named_home_location(
-                definition, &object_storage, &object_offset))
+                definition, &object_storage, &object_offset) &&
+            !mir_binary_is_selfstore_wide_increment(
+                (int)(definition - mir.insns),
+                &selfstore_store_index, &object_offset))
             fatal("missing direct MIR named-home offset");
         object_iy_offset = object_offset + mir_effective_local_bytes() +
                            mir.aggregate_temp_bytes;
         if (mir_virtual_iy_base && object_iy_offset >= -128 &&
-            object_iy_offset + value_size - 1 <= 127) {
+            object_iy_offset + load_bytes - 1 <= 127) {
             mir_stream_printf(out, "\tld l,(iy%+d)\n", object_iy_offset);
-            if (value_size == 2)
+            if (load_bytes == 2)
                 mir_stream_printf(out, "\tld h,(iy%+d)\n", object_iy_offset + 1);
         } else if (object_offset >= -128 &&
-                   object_offset + value_size - 1 <= 127) {
+                   object_offset + load_bytes - 1 <= 127) {
             mir_stream_printf(out, "\tld l,(ix%+d)\n", object_offset);
-            if (value_size == 2)
+            if (load_bytes == 2)
                 mir_stream_printf(out, "\tld h,(ix%+d)\n", object_offset + 1);
         } else {
             mir_stream_puts("\tpush ix\n\tpop hl\n", out);
             mir_stream_printf(out, "\tld de,%d\n\tadd hl,de\n\tld a,(hl)\n",
                     object_offset);
-            if (value_size == 2)
+            if (load_bytes == 2)
                 mir_stream_puts("\tinc hl\n\tld h,(hl)\n\tld l,a\n", out);
             else
                 mir_stream_puts("\tld l,a\n", out);
