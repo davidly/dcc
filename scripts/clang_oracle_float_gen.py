@@ -743,7 +743,11 @@ class Gen:
         arrs = self.sequenced(c, c.farrs, write)
         if arrs and self.on('farr'):
             opts.append(('arr', 2))
-        if c.fptrs and self.on('fptr') and (not write or not c.pure):
+        # `*p` reads or writes p's target, so it is sequenced as the target:
+        # `h(x0, (*p0)++)` with p0 = &x0 is unsequenced, and clang's
+        # -Wunsequenced cannot see through the pointer to reject it.
+        ptrs = [p for p in c.fptrs if p.tgt in self.sequenced(c, [p.tgt], write)]
+        if ptrs and self.on('fptr') and (not write or not c.pure):
             opts.append(('ptr', 2))
         svars = self.sequenced(c, c.svars, write)
         if svars and self.on('fstruct'):
@@ -757,7 +761,9 @@ class Gen:
             d = self.touch(c, r.choice(arrs), write)
             return self.mk('idx', [self.index(c, d.dims[0])], a=d)
         if kind == 'ptr':
-            return self.mk('deref', [self.mk('var', a=r.choice(c.fptrs))])
+            p = r.choice(ptrs)
+            self.touch(c, p.tgt, write)
+            return self.mk('deref', [self.mk('var', a=p)])
         d = self.touch(c, r.choice(svars), write)
         ffields = [f for f in d.t.fields if f.t is F32]
         f = r.choice(ffields)
@@ -1155,6 +1161,7 @@ class Gen:
                     tgt.addr_taken = True
                 d = Decl('p%d' % i, PtrType(F32), 'local', init=init)
                 d.tgt_local = tgt.storage != 'global'
+                d.tgt = tgt
                 c.fptrs.append(d)
             elif x < 0.75 and self.on('farr'):
                 d = Decl('la%d' % i, F32, 'local', dims=(4,), init=self.init_value(F32, (4,)))

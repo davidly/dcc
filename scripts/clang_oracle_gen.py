@@ -187,7 +187,7 @@ def common(a, b):
 class Decl:
     """A variable. storage: global, param, local (function top), block."""
     __slots__ = ('name', 't', 'dims', 'storage', 'init', 'cname', 'addr_taken',
-                 'valid', 'tgt_local', 'rng', 'static')
+                 'valid', 'tgt_local', 'tgt', 'rng', 'static')
 
     def __init__(self, name, t, storage, dims=(), init=None, cname=None):
         self.name, self.t, self.storage, self.dims, self.init = name, t, storage, dims, init
@@ -195,6 +195,7 @@ class Decl:
         self.addr_taken = False
         self.valid = 1          # pointers: elements valid from the pointee
         self.tgt_local = False  # pointers: pointee is local to the function
+        self.tgt = None         # pointers: the pointee's declaration, if known
         self.rng = None         # loop counters: largest value seen in the body
         self.static = False
 
