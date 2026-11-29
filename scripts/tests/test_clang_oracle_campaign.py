@@ -36,7 +36,9 @@ class CampaignSteeringTests(unittest.TestCase):
             integer.mk_const(88, integer.I32), integer.I32))
 
     def test_float_seeds_are_detected_before_and_absent_after_steering(self):
-        for seed, feature in ((77632, 'fconstdivzero'), (82776, 'fconstdivzero'),
+        # Pointer-access sequencing changed historical seed 77632; 82776
+        # still supplies a positive division-by-zero steering control.
+        for seed, feature in ((82776, 'fconstdivzero'),
                               (94893, 'fupdatepair')):
             with self.subTest(seed=seed):
                 original = floating.generate(seed)
@@ -44,6 +46,18 @@ class CampaignSteeringTests(unittest.TestCase):
                 self.assertIn(feature, floating.known_shapes(original))
                 steered = floating.generate(seed, off=frozenset({feature}))
                 self.assertFalse(floating.known_shapes(steered))
+
+    def test_historical_division_seed_still_accepts_steering(self):
+        program = floating.generate(77632, off=frozenset({'fconstdivzero'}))
+        self.assertFalse(floating.known_shapes(program))
+
+    def test_literal_zero_divisors_are_detected_in_constant_float_expressions(self):
+        for zero in (0.0, -0.0):
+            with self.subTest(zero=zero):
+                numerator = floating.E('un', [floating.E('const', a=0.001, t=floating.F32)], '-')
+                denominator = floating.E('const', a=zero, t=floating.F32)
+                expression = floating.E('bin', [numerator, denominator], '/')
+                self.assertTrue(floating.float_const_div_zero(expression))
 
     def test_fixed_campaign_shapes_are_enabled_with_off_known(self):
         for generator, features in (

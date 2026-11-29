@@ -8,8 +8,8 @@ import sys
 import tempfile
 import time
 import unittest
-from unittest.mock import patch
-from scripts.process_supervision import Process
+from unittest.mock import patch,Mock,call
+from scripts.process_supervision import Process, wait_windows_job
 
 ROOT=Path(__file__).resolve().parents[2]
 
@@ -42,7 +42,8 @@ class SupervisionTests(unittest.TestCase):
         self.root=Path(temp.name).resolve()
 
     def start(self,code,**kwargs):
-        child=Process([sys.executable,'-c',code],self.root,**kwargs)
+        cwd=kwargs.pop('cwd',self.root)
+        child=Process([sys.executable,'-c',code],cwd,**kwargs)
         self.addCleanup(child.stop)
         return child
 
@@ -126,22 +127,40 @@ class SupervisionTests(unittest.TestCase):
         self.assertFalse(result['TimedOut']);self.assertEqual(result['Output'].strip(),'43')
 
     def test_cancel_during_nested_startup_leaves_no_owned_processes(self):
+        work=self.root/'owned cwd'
+        work.mkdir()
         child_code='import os,pathlib,time;pathlib.Path(sys.argv[1]).write_text(str(os.getpid()));time.sleep(30)'
         # Each nested launcher is still starting while the first target reports.
         code=('import sys,os,time;sys.path.insert(0,'+repr(str(ROOT/'scripts'))+');'
               'from process_supervision import Process;children=[]\n'
               'for i in range(12):\n'
               ' children.append(Process([sys.executable,"-c","import sys;"+'+repr(child_code)+','+
-              repr(str(self.root/'startup-'))+'+str(i)],'+repr(str(self.root))+',parent_scope=os.environ["DCC_PROCESS_SCOPE"]))\n'
+              repr(str(self.root/'startup-'))+'+str(i)],'+repr(str(work))+',parent_scope=os.environ["DCC_PROCESS_SCOPE"]))\n'
               ' time.sleep(.005)\n'
               'time.sleep(30)\n')
-        leader=self.start(code)
+        leader=self.start(code,cwd=work)
         self.wait(lambda:any(p.stat().st_size for p in self.root.glob('startup-*')))
         leader.stop()
+        # Releasing every descendant's cwd must precede scope cleanup, not
+        # just happen eventually while the PID checks below are polling.
+        (work/'scratch').rmdir()
+        work.rmdir()
         pids=[int(p.read_text()) for p in self.root.glob('startup-*') if p.read_text().strip()]
         self.assertTrue(pids)
         for pid in pids:self.gone(pid)
         self.assertFalse(list(self.root.rglob('process-id')))
+
+    @unittest.skipUnless(os.name=='nt','Windows job membership enumeration')
+    def test_job_cleanup_handles_more_than_one_pid_buffer(self):
+        code=('import subprocess,sys,json,time;children=['
+              'subprocess.Popen([sys.executable,"-c","import time;time.sleep(30)"]) '
+              'for _ in range(18)];print(json.dumps([p.pid for p in children]),flush=True);time.sleep(30)')
+        leader=self.start(code)
+        self.wait(lambda:'\n' in leader.stdout.text())
+        pids=json.loads(leader.stdout.text())
+        self.assertEqual(len(pids),18)
+        leader.stop()
+        for pid in pids:self.gone(pid)
 
     def test_nested_independent_session_is_cleaned_after_worker_exit(self):
         marker=self.root/'grandchild'
@@ -157,5 +176,39 @@ class SupervisionTests(unittest.TestCase):
         self.gone(int(marker.read_text()))
         self.assertFalse(list(self.root.rglob('process-id')))
 
+class WindowsJobWaitTests(unittest.TestCase):
+    def test_waits_until_all_job_members_have_exited(self):
+        job=object()
+        with patch('scripts.process_supervision.windows_job_active',side_effect=[3,1,0]) as active, \
+             patch('scripts.process_supervision.time.monotonic',return_value=0), \
+             patch('scripts.process_supervision.time.sleep') as sleep:
+            wait_windows_job(job)
+        self.assertEqual(active.call_count,3)
+        self.assertEqual(sleep.call_count,2)
+        active.assert_called_with(job)
+
+    def test_retained_handles_are_waited_even_when_accounting_is_empty(self):
+        kernel=Mock()
+        kernel.WaitForSingleObject.return_value=0
+        with patch('scripts.process_supervision.windows_job_active',return_value=0), \
+             patch('scripts.process_supervision.time.monotonic',return_value=0):
+            wait_windows_job((kernel,11),processes=[12,13])
+        self.assertEqual(kernel.WaitForSingleObject.call_args_list,[call(12,1000),call(13,1000)])
+
+    def test_native_process_wait_is_bounded(self):
+        kernel=Mock()
+        kernel.WaitForSingleObject.return_value=258
+        with patch('scripts.process_supervision.windows_job_active',return_value=0) as active:
+            with self.assertRaisesRegex(TimeoutError,'Windows job processes'):
+                wait_windows_job((kernel,11),processes=[12])
+        active.assert_not_called()
+
+    def test_job_wait_is_bounded(self):
+        with patch('scripts.process_supervision.windows_job_active',return_value=1), \
+             patch('scripts.process_supervision.time.monotonic',side_effect=[0,1]), \
+             patch('scripts.process_supervision.time.sleep') as sleep:
+            with self.assertRaisesRegex(TimeoutError,'Windows job processes'):
+                wait_windows_job(object(),timeout=.5)
+        sleep.assert_not_called()
 
 if __name__=='__main__':unittest.main()

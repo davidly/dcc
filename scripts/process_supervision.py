@@ -52,6 +52,78 @@ def windows_job(name, create=False):
         raise
 
 
+def windows_job_process_handles(job):
+    """Retain process handles before termination removes them from the job."""
+    import ctypes
+    from ctypes import wintypes as w
+    k,handle=job
+    k.QueryInformationJobObject.argtypes=(w.HANDLE,ctypes.c_int,ctypes.c_void_p,w.DWORD,ctypes.c_void_p)
+    k.QueryInformationJobObject.restype=w.BOOL
+    k.OpenProcess.argtypes=(w.DWORD,w.BOOL,w.DWORD);k.OpenProcess.restype=w.HANDLE
+    k.WaitForSingleObject.argtypes=(w.HANDLE,w.DWORD);k.WaitForSingleObject.restype=w.DWORD
+    capacity=16
+    while True:
+        class Members(ctypes.Structure):
+            _fields_=[('assigned',w.DWORD),('count',w.DWORD),('pids',ctypes.c_size_t*capacity)]
+        info=Members()
+        success=k.QueryInformationJobObject(handle,3,ctypes.byref(info),ctypes.sizeof(info),None)
+        if success and info.count>=info.assigned:
+            break
+        error=0 if success else ctypes.get_last_error()
+        if not success and error!=234: # ERROR_MORE_DATA: a child joined during enumeration.
+            raise ctypes.WinError(error)
+        capacity=max(capacity*2,info.assigned)
+    processes=[]
+    try:
+        for pid in info.pids[:info.count]:
+            process=k.OpenProcess(0x100000,False,pid) # SYNCHRONIZE
+            if process:
+                processes.append(process)
+            elif ctypes.get_last_error()!=87: # Already exited: ERROR_INVALID_PARAMETER.
+                raise ctypes.WinError(ctypes.get_last_error())
+        return processes
+    except BaseException:
+        for process in processes:k.CloseHandle(process)
+        raise
+
+def windows_job_active(job):
+    """Count live job members, including descendants in nested jobs."""
+    import ctypes
+    from ctypes import wintypes as w
+
+    class Accounting(ctypes.Structure):
+        _fields_=[('user_time',ctypes.c_longlong),('kernel_time',ctypes.c_longlong),
+                  ('period_user_time',ctypes.c_longlong),('period_kernel_time',ctypes.c_longlong),
+                  ('page_faults',w.DWORD),('total_processes',w.DWORD),
+                  ('active_processes',w.DWORD),('terminated_processes',w.DWORD)]
+
+    k,handle=job
+    k.QueryInformationJobObject.argtypes=(w.HANDLE,ctypes.c_int,ctypes.c_void_p,w.DWORD,ctypes.c_void_p)
+    k.QueryInformationJobObject.restype=w.BOOL
+    info=Accounting()
+    if not k.QueryInformationJobObject(handle,1,ctypes.byref(info),ctypes.sizeof(info),None):
+        raise ctypes.WinError(ctypes.get_last_error())
+    return info.active_processes
+
+
+def wait_windows_job(job,timeout=1,processes=()):
+    """Termination requests are asynchronous; wait before removing scopes."""
+    deadline=time.monotonic()+timeout
+    k,_=job if processes else (None,None)
+    for process in processes:
+        remaining=max(0,deadline-time.monotonic())
+        status=k.WaitForSingleObject(process,int(remaining*1000))
+        if status==258:
+            raise TimeoutError('Windows job processes did not exit during cleanup')
+        if status==0xffffffff:
+            import ctypes
+            raise ctypes.WinError(ctypes.get_last_error())
+    while windows_job_active(job):
+        remaining=deadline-time.monotonic()
+        if remaining<=0:
+            raise TimeoutError('Windows job processes did not exit during cleanup')
+        time.sleep(min(.01,remaining))
+
 class Capture:
     def __init__(self,stream):
         self.stream=stream
@@ -152,9 +224,15 @@ class Process:
             if self._owned_stopped:return
             if self.job:
                 k,handle=self.job
-                if not k.TerminateJobObject(handle,1):
-                    import ctypes
-                    raise ctypes.WinError(ctypes.get_last_error())
+                processes=windows_job_process_handles(self.job)
+                try:
+                    if not k.TerminateJobObject(handle,1):
+                        import ctypes
+                        raise ctypes.WinError(ctypes.get_last_error())
+                    processes.extend(windows_job_process_handles(self.job))
+                    wait_windows_job(self.job,processes=processes)
+                finally:
+                    for process in processes:k.CloseHandle(process)
             else:
                 def terminate(pid):
                     # A registered bootstrap may not have moved into its own
