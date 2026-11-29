@@ -3005,7 +3005,13 @@ void scan_local_decl_after_type(int base)
              * recovery case, where s is an unrelated pre-existing symbol and
              * bytes/nlocals do not describe it. */
             g_frame.nlocals--;
-            g_frame.local_size -= bytes;
+            /* A block-scope extern (add_block_extern_alias) reserved no
+             * frame space; taking its size back left `int f(void) { extern
+             * int a; }` with a -2 byte frame, which every code generator
+             * refused ("MIR emission is required", syntax-crash-fuzz seed
+             * 3149545). */
+            if (!g_decl.is_extern)
+                g_frame.local_size -= bytes;
         }
         }
 

@@ -1769,7 +1769,13 @@ void parse_local_decl_after_type(int base)
              * so both passes must agree here (g_vla_pending is already cleared
              * above in this pass, hence the s->is_vla test instead). */
             g_frame.nlocals--;
-            g_frame.local_size -= bytes;
+            /* A block-scope extern (add_block_extern_alias) reserved no
+             * frame space; taking its size back left `int f(void) { extern
+             * int a; }` with a -2 byte frame, which every code generator
+             * refused ("MIR emission is required", syntax-crash-fuzz seed
+             * 3149545). */
+            if (!g_decl.is_extern)
+                g_frame.local_size -= bytes;
         }
 
         if (!accept(',')) break;
