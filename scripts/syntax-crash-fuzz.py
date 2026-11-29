@@ -15,6 +15,10 @@ reject or accept the result cleanly. A run is reported when dcc
   accepted  with --accepts: compiles an input clang rejects, from a program
             clang accepts
 
+A mutation can also make a function too big for dcc's analysis (64 unary
+minuses spliced into a macro that expands 190 times). dcc's deliberate
+"too large to compile" fatal for that is counted as `limit`, not a failure.
+
 With --directives every mutation lands on a preprocessor directive line,
 in programs that have directives other than #include, to exercise #define,
 #if and the other directives' handling of mistakes.
@@ -124,6 +128,8 @@ ODD = (
 
 DIAGNOSTIC = re.compile(r'^(.*?):(-?\d+): (error|warning) DCC-[EW]\d+: (.*)$', re.M)
 FATAL = re.compile(r'^dcc: fatal: (.*)$', re.M)
+# dcc's documented size limit (dcc_mir_select.c), not a bug in error handling.
+SIZE_LIMIT = re.compile(r"^function '.*' is too large to compile: ")
 ASAN = re.compile(r'ERROR: AddressSanitizer: ([\w-]+)')
 FRAME = re.compile(r'#\d+ 0x[0-9a-f]+ in (\w+) [^\n]*src/dcc/')
 UBSAN = re.compile(r'(src/dcc/[\w.]+):\d+:\d+: runtime error: ([^\n]*)')
@@ -328,6 +334,8 @@ def classify(rc, out, path, text, accepts=None):
         return None, None
     m = FATAL.search(out)
     if m:
+        if SIZE_LIMIT.match(m.group(1)):
+            return 'limit', None
         return 'fatal', re.sub(r'\d+', 'N', m.group(1))
     tail = out.strip().splitlines()[-1] if out.strip() else '<no output>'
     return 'silent', re.sub(r'\d+', 'N', tail)[:120]
@@ -340,7 +348,7 @@ def check(seed, dcc, work, timeout, accepts):
     rc, out = run_dcc(dcc, path, timeout)
     kind, signature = classify(rc, out, path, text, name if accepts else None)
     messages = [re.sub(r" near '.*", '', m).strip() for _, _, _, m in DIAGNOSTIC.findall(out)]
-    if kind is None:
+    if kind in (None, 'limit'):
         path.unlink()
     else:
         path.with_suffix('.out').write_text(out, encoding='latin-1')
@@ -377,7 +385,7 @@ def fuzz(args):
             seed, name, kind, signature, seen = job.result()
             counts[kind or 'ok'] += 1
             messages.update(seen)
-            if kind is not None:
+            if kind not in (None, 'limit'):
                 key = (kind, signature)
                 if key not in signatures:
                     report('seed %d (%s): %s: %s' % (seed, name, kind, signature))
@@ -409,7 +417,7 @@ def reduce(args):
         return classify(rc, out, path, candidate, name if args.accepts else None)
 
     target = result(text)
-    if target[0] is None:
+    if target[0] in (None, 'limit'):
         print('seed %d is clean' % args.reduce)
         return 1
     print('reducing seed %d (%s): %s: %s' % (args.reduce, name, target[0], target[1]), flush=True)
