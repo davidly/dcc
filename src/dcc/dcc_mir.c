@@ -2062,7 +2062,9 @@ static int mir_deferred_conversion_type(int value, int target_type)
     if (source == NULL || source->type != 0 ||
         type_is_struct_object(target_type))
         return 0;
+    /* An untyped prefix update is typed from the lvalue during repair. */
     return source->opcode == MIR_LOAD || source->opcode == MIR_LOAD_INDIRECT ||
+           (source->opcode == MIR_BINARY && source->deferred_incdec_type) ||
            (source->opcode == MIR_UNARY && (source->memory_flags & 512) != 0)
         ? target_type : 0;
 }
@@ -2780,12 +2782,13 @@ static int mir_compound_rhs_deferred(const struct AstNode *rhs)
         return 0;
     if (rhs->deferred_types)
         return 1;
-    /* So does a value read through one (`g %= *p`) or derived from one by
-     * a unary operator (`g %= ~k`). */
-    while (rhs->kind == AST_INDEX ||
+    /* Reads, assignments and updates inherit the type of the underlying
+     * object, including through an enclosing unary operator. */
+    while (rhs->kind == AST_INDEX || rhs->kind == AST_ASSIGN ||
+           rhs->kind == AST_POSTFIX ||
            (rhs->kind == AST_UNARY &&
             (rhs->op == '*' || rhs->op == '-' || rhs->op == '~' ||
-             rhs->op == '+')))
+             rhs->op == '+' || rhs->op == TOK_INC || rhs->op == TOK_DEC)))
         rhs = rhs->a;
     /* Under the unary, an operation on one (`g %= ~(1 % k)`) carries its
      * own mark. */
