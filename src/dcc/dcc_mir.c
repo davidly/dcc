@@ -14896,6 +14896,30 @@ static void mir_allocate_regional_colors(
     (void)candidate;
 }
 
+/* Whether the branch at instruction reads value through a comparison or
+ * `!` fused into it. The homed emitter emits a fused operand's read at the
+ * branch, not at its own instruction, so when the branch is a region's
+ * boundary the read follows the region's spills: `(int16_t)l2 < g1` read
+ * g1's widened value from a slot the end-of-region spill of l2 had just
+ * overwritten (clang-oracle-fuzz seed 5004071, regional configs only). */
+static int mir_regional_fused_branch_reads(int instruction, int value)
+{
+    int fused = mir_compare_definition_for_branch(instruction);
+    const struct MirInsn *branch = &mir.insns[instruction];
+
+    if (fused < 0 && branch->opcode == MIR_BRANCH_FALSE) {
+        const struct MirInsn *definition = mir_definition(branch->src1);
+
+        if (definition != NULL &&
+            mir_direct_branch_for_unary_not(
+                (int)(definition - mir.insns)) == instruction)
+            fused = (int)(definition - mir.insns);
+    }
+    return fused >= 0 &&
+           (mir.insns[fused].src1 == value ||
+            mir.insns[fused].src2 == value);
+}
+
 static void mir_regional_mark_value_occupancy(
     unsigned char *occupancy, int value,
     const unsigned char *candidate)
@@ -14908,7 +14932,8 @@ static void mir_regional_mark_value_occupancy(
         if (MIR_LIVE_TEST(mir.live_in, instruction, value) ||
             MIR_LIVE_TEST(mir.live_out, instruction, value) ||
             mir.insns[instruction].dst == value ||
-            mir_regional_instruction_use_count(instruction, value) != 0)
+            mir_regional_instruction_use_count(instruction, value) != 0 ||
+            mir_regional_fused_branch_reads(instruction, value))
             row[instruction] = 1;
     if (candidate[value]) {
         int segment_index =
