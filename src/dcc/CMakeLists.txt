@@ -30,6 +30,23 @@ option(DCC_ENABLE_COVERAGE "Build dcc with Clang source coverage instrumentation
 set(DCC_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/../.." CACHE PATH
     "Directory in which to place the dcc executable")
 
+option(DCC_STAGE_WINDOWS_ASAN "Stage the selected Clang's Windows ASan DLL" OFF)
+if(WIN32 AND DCC_STAGE_WINDOWS_ASAN)
+    execute_process(COMMAND "${CMAKE_C_COMPILER}" --print-resource-dir
+        OUTPUT_VARIABLE asan_resource_dir OUTPUT_STRIP_TRAILING_WHITESPACE
+        RESULT_VARIABLE asan_resource_result)
+    if(NOT asan_resource_result STREQUAL "0" OR asan_resource_dir STREQUAL "")
+        message(FATAL_ERROR "Could not locate the selected Clang's ASan runtime")
+    endif()
+    # Some Clang versions use a static sanitizer runtime. Copy the dynamic
+    # runtime beside the executables when the selected toolchain provides it.
+    file(GLOB asan_dlls "${asan_resource_dir}/lib/*/clang_rt.asan_dynamic-*.dll")
+    foreach(asan_dll IN LISTS asan_dlls)
+        file(COPY "${asan_dll}" DESTINATION "${CMAKE_CURRENT_BINARY_DIR}")
+        file(COPY "${asan_dll}" DESTINATION "${DCC_RUNTIME_OUTPUT_DIRECTORY}")
+    endforeach()
+endif()
+
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 set(CMAKE_C_EXTENSIONS OFF)
