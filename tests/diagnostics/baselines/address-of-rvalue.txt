@@ -1,0 +1,4 @@
+<source>:6: error DCC-E0922: cannot take address of an rvalue near ';'
+        int x = (char)& &k;
+                          ^
+dcc: 1 error(s)

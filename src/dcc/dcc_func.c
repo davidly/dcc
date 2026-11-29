@@ -3735,6 +3735,19 @@ void parse_function_or_global(int base_type)
                 if (s->is_fastcall)
                     error_here("__fastcall function bodies are not yet supported; "
                                "declare it extern and define it as a hand-written #asm block");
+                /* A definition needs its struct or union result complete;
+                 * `struct Item f(void) { }` stopped with "MIR emission is
+                 * required" (syntax-crash-fuzz seed 3123050). */
+                if (type_is_incomplete_struct(type)) {
+                    char msg[160];
+                    const struct StructDef *def =
+                        &struct_defs[type_struct_id(type) - 1];
+
+                    snprintf(msg, sizeof(msg),
+                             "incomplete result type '%s %s' in function definition",
+                             def->is_union ? "union" : "struct", def->name);
+                    error_here(msg);
+                }
                 /* Set once here, covering both frame-sizing scan passes below
                  * and the real codegen pass later in this same block, so a
                  * hoist decision keyed on "am I compiling function X" (see

@@ -1038,6 +1038,17 @@ int parse_base_type(void)
             t = TYPE_INT;
         }
     } else if (t == 0) {
+        /* void and _Bool take no modifier, float no short, signed or
+         * unsigned, and char no short or long; short and long, and signed
+         * and unsigned, exclude each other. dcc accepted `unsigned void *p`
+         * and `void short *p`, and `*p = 5` then stopped with "MIR emission
+         * is required" (syntax-crash-fuzz seed 3200406). */
+        if (((saw_void || saw_bool) &&
+             (saw_short || saw_long || saw_signed || saw_unsigned)) ||
+            (saw_float && (saw_short || saw_signed || saw_unsigned)) ||
+            (saw_char && (saw_short || saw_long)) ||
+            (saw_short && saw_long) || (saw_signed && saw_unsigned))
+            error_here("conflicting type specifiers");
         if (saw_bool) t = TYPE_BOOL;
         else if (saw_float) t = TYPE_FLOAT;
         else if (saw_void) t = TYPE_VOID;

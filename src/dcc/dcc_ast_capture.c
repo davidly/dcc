@@ -43,6 +43,17 @@ void ast_capture_initializer_expr(void)
                       ast_pointer_assign_rhs_supported(n) ||
                       (n->kind == AST_CALL && ast_value_is_pointer_word(n) &&
                        ast_call_named_args_supported(n)))) {
+        /* An accepted initializer reaches code generation, so its member
+         * names are checked as an accepted statement's are: `(int)s.a`
+         * passed the gate and stopped with "MIR emission is required"
+         * (syntax-crash-fuzz seed 3162635). */
+        if (errors == errors_before) {
+            ast_validate_stmt_symbols(n);
+            if (errors != errors_before) {
+                ast_arena_reset(&g_ast_init_arena);
+                return;
+            }
+        }
         mir_capture_initializer(n);
         ast_process_expr_metadata(n);
         ast_arena_reset(&g_ast_init_arena);

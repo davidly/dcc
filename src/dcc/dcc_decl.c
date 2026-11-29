@@ -1404,7 +1404,17 @@ static void capture_vla_alloc(struct Sym *s)
     g_lex.tok = g_vla_dim_tok;
 
     mir_set_vla_target(s);
-    ast_capture_initializer_expr();
+    {
+        int errors_before = errors;
+
+        ast_capture_initializer_expr();
+        /* parse_array_declarator_dims skipped to the ']' unparsed, so
+         * check here that the bound is one expression: `int a[3 x];` was
+         * accepted, and `int a[3 g(), 9];` stopped with "MIR emission is
+         * required" (syntax-crash-fuzz seed 3201477). */
+        if (errors == errors_before && g_lex.tok.kind != ']')
+            error_here("expected ']'");
+    }
 
     g_lex.posi = r_posi;
     g_lex.tok_start_pos = r_tok_start;

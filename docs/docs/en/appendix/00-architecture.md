@@ -295,7 +295,7 @@ lock these messages and carets against exact baselines.
 | Array and pointer constraints | `DCC-E0601`-`DCC-E0605` | unsupported variable inner dimensions, invalid bounds/object sizes, scalar subscripting |
 | Statement control flow | `DCC-E0701`-`DCC-E0706` | `break`/`continue` outside valid contexts, stray `case`/`default`, duplicate or undefined labels |
 | Functions and declarations | `DCC-E0801`-`DCC-E0809` | parameter declaration errors, redefinitions, too few or too many function-call arguments, a bare `return;` in a non-void function, calling an object that is not a function, assigning to or incrementing a function |
-| Initializers and assignment compatibility | `DCC-E0901`-`DCC-E0921` | invalid initializers, integer-to-pointer assignment, taking the address of a register-qualified object |
+| Initializers and assignment compatibility | `DCC-E0901`-`DCC-E0922` | invalid initializers, integer-to-pointer assignment, taking the address of a register-qualified object or of an rvalue |
 | Unsupported or malformed constructs | `DCC-E1001`-`DCC-E1006` | unsupported AST forms, malformed syntax, oversized string literals, unsupported `sizeof` expressions, statements or expressions nested too deeply |
 | General syntax and top-level parsing | `DCC-E1101`-`DCC-E1108` | expected tokens such as `;`, `)`, `]`, `=`, `:`, or an external declaration |
 | CP/M/Z80 target-model limits | `DCC-E1201`-`DCC-E1203` | unsupported `double`, `long long`, and 64-bit integer typedef names |

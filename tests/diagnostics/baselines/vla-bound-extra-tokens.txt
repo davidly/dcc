@@ -1,0 +1,4 @@
+<source>:7: error DCC-E1106: expected ']' near 'g'
+        int a[3 g(), 9];
+                ^
+dcc: 1 error(s)

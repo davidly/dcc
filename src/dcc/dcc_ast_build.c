@@ -807,6 +807,30 @@ static int ast_reject_function_target(const struct AstNode *n)
     return 1;
 }
 
+/* Whether `&` is applied to an operand that cannot be an lvalue: a constant,
+ * a call, or the result of an operator other than `*`, `[]`, `.` or `->`.
+ * dcc reported `& &k` only as an unsupported expression, and under a cast
+ * (`(char)& &k`, `(char)&(k + 1)`) reached MIR and stopped with "MIR
+ * emission is required" (syntax-crash-fuzz seed 3161034). */
+static int ast_reject_address_of_rvalue(const struct AstNode *n)
+{
+    switch (n->kind) {
+    case AST_INT_LIT: case AST_FLOAT_LIT: case AST_CALL: case AST_POSTFIX:
+    case AST_BINARY: case AST_LOGAND: case AST_LOGOR: case AST_ASSIGN:
+    case AST_COND: case AST_CAST: case AST_COMMA: case AST_SIZEOF_EXPR:
+    case AST_SIZEOF_TYPE:
+        break;
+    case AST_UNARY:
+        if (n->op == '*')
+            return 0;
+        break;
+    default:
+        return 0;
+    }
+    error_here("cannot take address of an rvalue");
+    return 1;
+}
+
 static struct AstNode *p_postfix_tail(struct AstArena *ar, struct AstNode *n)
 {
     for (;;) {
@@ -964,6 +988,8 @@ static struct AstNode *p_unary_operand(struct AstArena *ar)
         if (operand == NULL)
             return NULL;
         if ((k == TOK_INC || k == TOK_DEC) && ast_reject_function_target(operand))
+            return NULL;
+        if (k == '&' && ast_reject_address_of_rvalue(operand))
             return NULL;
         unary = ast_unary(ar, k, operand, 0);
         unary->type = ast_expr_type_for_sizeof(unary);

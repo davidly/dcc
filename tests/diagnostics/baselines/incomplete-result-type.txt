@@ -1,0 +1,4 @@
+<source>:4: error DCC-E0541: incomplete result type 'struct Item' in function definition near '{'
+    {
+    ^
+dcc: 1 error(s)

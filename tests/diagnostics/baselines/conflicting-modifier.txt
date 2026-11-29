@@ -1,0 +1,4 @@
+<source>:7: error DCC-E0532: conflicting type specifiers near '*'
+        unsigned void short *p = &x;
+                            ^
+dcc: 1 error(s)
