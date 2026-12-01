@@ -85,6 +85,8 @@ int cf_common_arith_type(int a, int b)
     return TYPE_INT;
 }
 
+/* Store the target-width value, with narrow signed results extended so
+ * subsequent widening casts and initializers can use the stored bits. */
 void cf_cast_to_type(struct ConstVal *v, int type)
 {
     unsigned long u;
@@ -631,8 +633,8 @@ int cf_parse_band(struct ConstVal *out)
         common = cf_common_arith_type(out->type, rhs.type);
         cf_convert_to_type(out, common);
         cf_convert_to_type(&rhs, common);
-        out->u = cf_no_eval ? 0 : (out->u & rhs.u) & cf_mask_for_type(common);
-        out->type = common;
+        out->u = cf_no_eval ? 0 : out->u & rhs.u;
+        cf_cast_to_type(out, common);
     }
     return 1;
 }
@@ -648,8 +650,8 @@ int cf_parse_bxor(struct ConstVal *out)
         common = cf_common_arith_type(out->type, rhs.type);
         cf_convert_to_type(out, common);
         cf_convert_to_type(&rhs, common);
-        out->u = cf_no_eval ? 0 : (out->u ^ rhs.u) & cf_mask_for_type(common);
-        out->type = common;
+        out->u = cf_no_eval ? 0 : out->u ^ rhs.u;
+        cf_cast_to_type(out, common);
     }
     return 1;
 }
@@ -665,8 +667,8 @@ int cf_parse_bor(struct ConstVal *out)
         common = cf_common_arith_type(out->type, rhs.type);
         cf_convert_to_type(out, common);
         cf_convert_to_type(&rhs, common);
-        out->u = cf_no_eval ? 0 : (out->u | rhs.u) & cf_mask_for_type(common);
-        out->type = common;
+        out->u = cf_no_eval ? 0 : out->u | rhs.u;
+        cf_cast_to_type(out, common);
     }
     return 1;
 }
