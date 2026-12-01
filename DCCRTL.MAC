@@ -144,9 +144,11 @@ __hlimit:       dw      0
 ;
 ; Write `packed` as BOTH the header at `addr` and the matching footer
 ; FTRSIZE bytes after `size` bytes of user data (i.e. at addr+HDRSIZE+
-; size). Every block state change in the allocator goes through this, so
-; there is one place that can get the header/footer pairing wrong instead
-; of several. Has its own PUBLIC (below) rather than sharing __mlh's or
+; size). __frcoal and realloc's in-place shrink/absorb paths stamp blocks
+; through this helper. __mlh and realloc's heap-top growth write the same
+; header/footer pair inline, because the call, its argument shuffling and
+; the saved temporaries it forced dominated those hot paths.
+; Has its own PUBLIC (below) rather than sharing __mlh's or
 ; __frcoal's block, so that neither malloc-only nor free-only programs are
 ; forced to pull in the other's block just to reach this helper.
 ;
@@ -10411,6 +10413,16 @@ les_done:
 ; size.  See __wr_hf for the boundary-tag invariants.
 ;
 ; __hstart is the fixed heap base; __brk / __hlimit are set by start:.
+;
+; Invariants the fast paths rely on:
+;   - Blocks tile [__hstart, __brk) exactly; no block extent passes __brk.
+;   - Free blocks are never adjacent and never the top block: every free
+;     path coalesces both neighbours, and a free top block is trimmed.
+;   - A nonzero __hfirst is a block boundary strictly below __brk with only
+;     used blocks beneath it.
+;   - While __hfirst is nonzero, no free block is larger than __hmax.
+; tests/tmallrnd.c pins block placement; keep its output unchanged when
+; optimizing these routines.
 ; ============================================================
 
         public  _meminfo
@@ -10507,8 +10519,17 @@ _calloc:
         push    de              ; restore caller-cleanup arguments
         push    hl
         push    bc
+        ; Keep this test here, not in __ckmul: _fread and _fwrite share
+        ; that helper and would pay for it on every call.
+        ld      a,h
+        or      d
+        jr      nz,ca_checked
+        call    __mulu          ; both operands < 256: cannot overflow
+        jr      ca_alloc
+ca_checked:
         call    __ckmul         ; HL = nmemb*size; carry set on overflow
         jr      c,ca_ovf        ; overflow -> behave like allocation failure
+ca_alloc:
         call    __mlh           ; HL = ptr or 0; __ml_need = rounded size
         push    hl              ; save ptr for return
         ld      a,h
@@ -10535,29 +10556,23 @@ ca_ovf:
 
         public  __real
 __real:
-        push    ix
-        ld      ix,0
-        add     ix,sp
-
-        ; realloc(NULL, size) is malloc(size).
-        ld      l,(ix+4)
-        ld      h,(ix+5)
+        ; IX-free: both arguments fit in registers; caller cleans the stack.
+        pop     bc              ; return address
+        pop     hl              ; ptr
+        pop     de              ; size
+        push    de
+        push    hl
+        push    bc
         ld      a,h
         or      l
         jr      nz,rl_have_ptr
-        ld      l,(ix+6)
-        ld      h,(ix+7)
-        call    __mlh
-        pop     ix
-        ret
+        ex      de,hl
+        jp      __mlh           ; realloc(NULL, size) is malloc(size)
 
 rl_have_ptr:
         ld      (__rl_old),hl
-        ld      l,(ix+6)
-        ld      h,(ix+7)
-        ; Round up to even (0 stays 0, so the realloc(ptr,0) check below
-        ; still sees the caller's true zero), matching __mlh's own header
-        ; format - see __wr_hf's header comment.
+        ex      de,hl           ; HL = size, DE = ptr
+        ; Round up to even (0 stays 0 for the realloc(ptr,0) check below).
         bit     0,l
         jr      z,rl_sz_even
         inc     hl
@@ -10571,22 +10586,18 @@ rl_sz_even:
         ld      a,h
         or      l
         jr      nz,rl_alloc
-        ld      hl,(__rl_old)
+        ex      de,hl
         call    __frcoal        ; free + coalesce, like _free
         ld      hl,0
-        pop     ix
         ret
 
 rl_alloc:
-        ; Read old block's true user size from its 2-byte packed header at
-        ; ptr-HDRSIZE.  It is a used block, so the flag bit is clear and the
-        ; raw stored value already equals the true size.
-        ld      hl,(__rl_old)
-        ld      de,0-HDRSIZE
-        add     hl,de
-        ld      e,(hl)
-        inc     hl
+        ; DE = ptr.  The block is used, so its header is its true size.
+        ex      de,hl
+        dec     hl
         ld      d,(hl)
+        dec     hl
+        ld      e,(hl)
         ld      (__rl_cnt),de           ; __rl_cnt = old user size
 
         ; ---- In-place fast paths (avoid allocate + copy + free) ----
@@ -10647,11 +10658,9 @@ rl_shrink_split:
         add     hl,de                   ; HL = tail user pointer
         call    __frcoal
         ld      hl,(__rl_old)
-        pop     ix
         ret
 rl_keep_whole:
         ld      hl,(__rl_old)
-        pop     ix
         ret
 
 rl_try_grow:
@@ -10716,28 +10725,27 @@ rl_try_grow_top:
         ld      de,(__rl_size)
         add     hl,de
         jr      c,rl_do_alloc           ; address wrap -> cannot grow here
-        ld      de,FTRSIZE
-        add     hl,de                   ; HL = new block end = ptr+new_size+FTRSIZE
-        jp      c,rl_do_alloc           ; address wrap -> cannot grow here
-        push    hl
-        ld      de,(__hlimit)
-        sbc     hl,de                   ; new_end - hlimit; carry already 0
-                                         ; (fell through "jp c,rl_do_alloc" above)
-        pop     hl                      ; HL = new_end
-        jr      c,rl_grow_ok            ; new_end < hlimit
-        jr      z,rl_grow_ok            ; new_end == hlimit
-        jr      rl_do_alloc ; peep: jp_to_jr
-rl_grow_ok:
+        ld      bc,FTRSIZE
+        add     hl,bc                   ; HL = new block end
+        jr      c,rl_do_alloc           ; address wrap -> cannot grow here
+        ld      bc,(__hlimit)
+        ld      a,c
+        sub     l
+        ld      a,b
+        sbc     a,h                     ; carry iff __hlimit < new end
+        jr      c,rl_do_alloc
         ld      (__brk),hl              ; extend heap to the new end
+        dec     hl
+        ld      (hl),d
+        dec     hl
+        ld      (hl),e                  ; footer = new size (used)
         ld      hl,(__rl_old)
-        ld      de,0-HDRSIZE
-        add     hl,de                   ; HL = header
-        ld      de,(__rl_size)
-        ld      b,d
-        ld      c,e                     ; BC = new size
-        call    __wr_hf                 ; header+footer, used, size=new
-        ld      hl,(__rl_old)
-        pop     ix
+        dec     hl
+        ld      (hl),d
+        dec     hl
+        ld      (hl),e                  ; header = new size (used)
+        inc     hl
+        inc     hl
         ret
 
 rl_do_alloc:
@@ -10748,7 +10756,6 @@ rl_do_alloc:
         ld      a,h
         or      l
         jr      nz,rl_copy
-        pop     ix
         ret
 
 rl_copy:
@@ -10772,12 +10779,10 @@ rl_free_old:
         ld      hl,(__rl_old)
         call    __frcoal        ; free + coalesce old block, like _free
         ld      hl,(__rl_new)
-        pop     ix
         ret
 
 rl_size_oom:
         ld      hl,0                    ; failure leaves the old block intact
-        pop     ix
         ret
 
 __rl_old:       dw      0
@@ -10797,9 +10802,11 @@ _free:
 
         public  __frcoal
 ; Internal: HL = user pointer (may be NULL).  Marks the block free and merges
-; it with an immediately-preceding free block and any following free blocks.
+; it with an immediately-preceding and an immediately-following free block.
 ; Shared by _free and realloc so every free path keeps the heap coalesced;
 ; malloc's first-fit walk does not itself merge adjacent free blocks.
+; Because free blocks are never adjacent, one look in each direction is
+; complete, and the working header/size stay in registers throughout.
 ;
 ; The preceding block's identity is found in O(1) via its footer - the 2
 ; bytes immediately before this block's own header - instead of a linear
@@ -10811,104 +10818,87 @@ __frcoal:
         or      l
         ret     z               ; NULL: do nothing
         dec     hl
-        dec     hl              ; HDRSIZE = 2: HL = header address
-        ld      (__fr_hdr),hl
-
-        ; The block is currently used, so its packed value is its true size.
-        ; Treat it as free while finding the final coalesced extent, but defer
-        ; writing metadata until that extent is known.
-        ld      e,(hl)
-        inc     hl
         ld      d,(hl)
-        ld      (__fr_csz),de
+        dec     hl
+        ld      e,(hl)          ; HL = header, DE = true size (block is used)
 
-        ; O(1) predecessor check: unless this is the very first heap block,
-        ; read the 2 bytes just before our own header - the preceding
-        ; block's footer - to see if it is free.
-        ld      hl,(__fr_hdr)
-        ld      de,__hstart
-        or      a
-        sbc     hl,de
-        jp      z,fr_coal       ; this IS the first block: no predecessor
-
-        ld      hl,(__fr_hdr)
-        ld      de,FTRSIZE
-        or      a
-        sbc     hl,de           ; HL = preceding block's footer address
-        ld      e,(hl)
+        ; O(1) predecessor check via the preceding footer, unless this is
+        ; the first heap block.
+        ld      bc,__hstart
+        ld      a,l
+        cp      c
+        jr      nz,fr_pred
+        ld      a,h
+        cp      b
+        jr      z,fr_next       ; first heap block: no predecessor
+fr_pred:
+        dec     hl
+        ld      b,(hl)
+        dec     hl
+        ld      c,(hl)          ; BC = preceding footer; HL = hdr-FTRSIZE
+        bit     0,c
+        jr      nz,fr_prev      ; preceding block is free
         inc     hl
-        ld      d,(hl)          ; DE = preceding block's packed footer value
-        bit     0,e
-        jr      z,fr_coal       ; preceding block is used: nothing to merge
-
-        ; Preceding block is free: its header sits (HDRSIZE+FTRSIZE+size)
-        ; bytes before our own header.
-        ld      a,e
-        and     0feh
-        ld      e,a             ; DE = true preceding size
-        push    de              ; preserve preceding size
-        ld      hl,(__fr_hdr)
-        ld      bc,0-(HDRSIZE+FTRSIZE)
-        add     hl,bc
-        or      a
-        sbc     hl,de           ; HL = preceding block's header address
-        ld      (__fr_hdr),hl   ; it becomes the coalescing anchor
-        pop     de              ; DE = preceding size
-        ld      hl,(__fr_csz)
-        ld      bc,HDRSIZE+FTRSIZE
-        add     hl,bc
-        add     hl,de           ; include predecessor + inter-block metadata
-        ld      (__fr_csz),hl
-
-fr_coal:
-        ; Merge any immediately following free blocks.  Never read a next
-        ; header unless next < __brk; next == __brk means this is the tail.
-        ld      hl,(__fr_hdr)
-        ld      de,(__fr_csz)
-        ld      bc,HDRSIZE+FTRSIZE
-        add     hl,bc
-        add     hl,de           ; HL = next block header
+        inc     hl              ; HL = header again
+fr_next:
+        ; HL = anchor header, DE = coalesced true size so far.
         push    hl
-        ld      de,(__brk)
+        add     hl,de
+        ld      bc,HDRSIZE+FTRSIZE
+        add     hl,bc           ; HL = next block boundary
+        ld      bc,(__brk)
         or      a
-        sbc     hl,de           ; carry iff next < __brk
-        pop     hl              ; HL = next block header
+        sbc     hl,bc
         jr      z,fr_trim       ; coalesced block reaches the heap top
         jr      nc,fr_write     ; defensive: do not read beyond __brk
-
-        ld      e,(hl)
-        inc     hl
-        ld      d,(hl)          ; DE = next block's packed value
-        bit     0,e
+        add     hl,bc           ; HL = next header (< __brk)
+        ld      c,(hl)
+        bit     0,c
         jr      z,fr_write      ; next block is used
-
-        ld      a,e
-        and     0feh
-        ld      e,a             ; DE = true next size
-
-        ; Accumulate the following block without writing an intermediate
-        ; header/footer; the loop writes only the final merged extent.
-        ld      hl,(__fr_csz)
-        ld      bc,HDRSIZE+FTRSIZE
+        inc     hl
+        ld      b,(hl)          ; BC = next size|1
+        ex      de,hl
         add     hl,bc
-        add     hl,de           ; HL = merged size (true, even)
-        ld      (__fr_csz),hl
-        jr      fr_coal
-
+        inc     hl
+        inc     hl
+        inc     hl              ; + next size + HDRSIZE + FTRSIZE
+        ex      de,hl
+        ; Free blocks are never adjacent and never at the heap top, so the
+        ; block after a merged successor is always used: no second look.
 fr_write:
-        ld      hl,(__fr_hdr)
-        call    __hlower                ; include merged predecessors too
-        ld      bc,(__fr_csz)           ; BC = final true size
+        ld      b,d
+        ld      c,e             ; BC = final true size
+        pop     hl              ; anchor header
+        call    __hlower        ; preserves HL, BC
+        ld      de,(__hmax)
+        ld      a,e
+        sub     c
+        ld      a,d
+        sbc     a,b
+        jr      nc,fr_bound_ok
+        ld      (__hmax),bc     ; largest-hole upper bound
+fr_bound_ok:
         ld      d,b
         ld      e,c
-        set     0,e                     ; DE = packed(free) = size|1
+        inc     e               ; DE = packed(free) = size|1
         jp      __wr_hf
 
+fr_prev:
+        ; BC = preceding size|1, HL = hdr-FTRSIZE, DE = size.
+        or      a
+        sbc     hl,bc
+        dec     hl              ; HL = preceding block's header
+        ex      de,hl
+        add     hl,bc
+        inc     hl
+        inc     hl
+        inc     hl              ; size + preceding size + HDRSIZE + FTRSIZE
+        ex      de,hl
+        jr      fr_next
+
 fr_trim:
-        ; Nothing needs writing above the new break.  This is the common LIFO
-        ; free path and also trims through an immediately preceding free block.
-        ld      hl,(__fr_hdr)
-        ld      (__brk),hl              ; drop the heap high-water mark
+        pop     hl              ; anchor header becomes the new heap top
+        ld      (__brk),hl
         ld      de,(__hfirst)
         ld      a,d
         or      e
@@ -10921,18 +10911,23 @@ fr_no_holes:
         ld      (__hfirst),hl
         ret
 
-__fr_hdr:       dw      0
-__fr_csz:       dw      0
-
         public  __hfirst
 ; Zero means no free blocks. Otherwise a conservative first-free hint:
-; a block boundary <= the first free block (or <= __brk if none remain).
+; a block boundary <= the first free block and strictly below __brk.
 ; Everything below a nonzero hint is used.
-; It may point at a used block, but never inside a block or above __brk.
+; It may point at a used block, but never inside a block or at/above __brk,
+; so __mlh reads the header at the hint without a bounds check.
 ; Keeping small, skipped holes below later fits preserves first-fit order.
 ; Initialize in the image so programs without allocation pay no startup
 ; cost; the separate PUBLIC also lets dccrtlstrip discard this state.
 __hfirst:       dw      0
+; Upper bound on the size of every free block; meaningful while __hfirst
+; is nonzero.  Raised when __frcoal creates or grows a hole, lowered to
+; need-2 when a first-fit walk reaches __brk without a fit.  Requests above
+; the bound extend the heap directly; the walk they skip could not have
+; succeeded, so block placement is unchanged.  Private label inside
+; __hfirst's block so both __mlh and __frcoal retain it.
+__hmax:         dw      0
 
         public  __hlower
 ; HL = surviving boundary. Lower the hint if needed after free/coalescing
@@ -10973,232 +10968,184 @@ mh_rnd_ok:
         jr      nz,mh_sz_ok
         ld      l,2             ; size 0 -> 2
 mh_sz_ok:
-        ld      (__ml_need),hl
+        ld      (__ml_need),hl  ; calloc reads the rounded size back
+        ex      de,hl           ; DE = need
+        ld      hl,(__hfirst)
+        ld      a,h
+        or      l
+        jp      z,mh_extend     ; no holes: constant-time extension
+        ld      hl,(__hmax)
+        sbc     hl,de           ; carry clear from OR; carry iff bound < need
+        jp      c,mh_extend     ; no hole can satisfy this request
+        ld      hl,(__hfirst)
+        ld      b,d
+        ld      c,e             ; BC = need for the whole walk
 
-        ; Skip the known allocated prefix. On sequential malloc-only calls
-        ; __hfirst == 0, so extending takes constant time per call.
-        ; Keep the hot traversal pointer in BC; materialize __ml_p only
-        ; when a fitting block is found (the split/write helpers then need
-        ; BC for their own args).
-        ld      bc,(__hfirst)
-        ld      a,b
-        or      c
-        jp      z,mh_extend
-
-mh_prefix:
-        ; Retire used boundaries left by a whole-block reuse or realloc
-        ; absorption. Do this only up to the FIRST free block: the ordinary
-        ; fit search below must keep earlier holes that are too small.
-        ld      hl,(__brk)
-        or      a
-        sbc     hl,bc
-        jr      z,mh_prefix_end
-        jr      c,mh_prefix_end
-        ld      h,b
-        ld      l,c
+        ; A nonzero hint is a block boundary strictly below __brk, so its
+        ; header can be read without a bounds check.
         ld      e,(hl)
         inc     hl
         ld      d,(hl)
         bit     0,e
-        jr      nz,mh_prefix_free
+        jr      nz,mh_free      ; hint already names the first free block
+mh_prefix:
+        ; Retire used boundaries up to the FIRST free block only.
         inc     hl
         inc     hl
-        inc     hl              ; header + size + footer = next boundary
-        add     hl,de
-        ld      b,h
-        ld      c,l
-        jr      mh_prefix
-mh_prefix_end:
-        ld      bc,0
-        ld      (__hfirst),bc
-        jp      mh_extend
-mh_prefix_free:
-        ld      (__hfirst),bc
-        jr      mh_free
-
-mh_walk:
-        ; Valid block extents never pass __brk. Compare high bytes first:
-        ; most hops can avoid the low-byte check and 16-bit subtraction.
-        ld      hl,(__brk)
-        ld      a,h
-        cp      b
-        jr      nz,mh_header
-        ld      a,l
-        cp      c
-        jp      z,mh_extend
-mh_header:
-        ; Read the 2-byte packed header at BC: DE = size|flag.
-        ld      h,b
-        ld      l,c
+        inc     hl
+        add     hl,de           ; next boundary
+        ld      a,(__brk)
+        cp      l
+        jr      nz,mh_prefix_hdr
+        ld      a,(__brk+1)
+        cp      h
+        jr      z,mh_prefix_end
+mh_prefix_hdr:
         ld      e,(hl)
         inc     hl
         ld      d,(hl)
+        bit     0,e
+        jr      z,mh_prefix
+        dec     hl
+        ld      (__hfirst),hl   ; first free block
+        inc     hl
+        jr      mh_free
+mh_prefix_end:
+        ld      hl,0
+        ld      (__hfirst),hl
+        jr      mh_extend_bc
 
+mh_used:
+        ; HL = header+1, DE = true size.
+        inc     hl
+        inc     hl
+        inc     hl
+        add     hl,de
+mh_walk:
+        ; Block extents never pass __brk, so only equality ends the walk.
+        ; Low bytes differ on almost every hop.
+        ld      a,(__brk)
+        cp      l
+        jr      z,mh_walk_lo
+mh_header:
+        ld      e,(hl)
+        inc     hl
+        ld      d,(hl)
         bit     0,e
         jr      z,mh_used
-
 mh_free:
-        ; --- Free block --- DE currently holds size|1; mask to true size.
+        ; HL = header+1, DE = size|1, BC = need.  Both sizes are even, so
+        ; (size|1) < need exactly when size < need.
         ld      a,e
-        and     0feh
-        ld      e,a
+        sub     c
+        ld      a,d
+        sbc     a,b
+        jr      nc,mh_fit
+        inc     hl
+        inc     hl
+        add     hl,de           ; header+1 + 2 + (size|1) = next boundary
+        jp      mh_walk
+mh_walk_lo:
+        ld      a,(__brk+1)
+        cp      h
+        jr      nz,mh_header
+mh_extend_bc:
+        ld      d,b
+        ld      e,c
+        dec     bc
+        dec     bc
+        ld      (__hmax),bc     ; every hole is smaller than need
+mh_extend:
+        ; DE = need.  Require old_brk + HDRSIZE + need + FTRSIZE <= __hlimit
+        ; without ever forming hlimit+1.
+        ld      hl,(__brk)
+        push    hl              ; old brk = new header
+        add     hl,de
+        jr      c,mh_oom_pop
+        ld      bc,HDRSIZE+FTRSIZE
+        add     hl,bc           ; HL = new brk
+        jr      c,mh_oom_pop
+        ld      bc,(__hlimit)
+        ld      a,c
+        sub     l
+        ld      a,b
+        sbc     a,h             ; carry iff __hlimit < new brk
+        jr      c,mh_oom_pop
+        ld      (__brk),hl
+        dec     hl
+        ld      (hl),d
+        dec     hl
+        ld      (hl),e          ; footer = need (used)
+        pop     hl
+        ld      (hl),e
+        inc     hl
+        ld      (hl),d          ; header = need (used)
+        inc     hl              ; user pointer
+        ret
 
-        ; Compare user_size (DE) >= need (HL = __ml_need)
-        ld      hl,(__ml_need)
-        ex      de,hl           ; HL = user_size, DE = need
-        or      a
-        sbc     hl,de           ; HL = user_size - need; carry if too small
-        jr      c,mh_skip_free
-
-        ; The fitting paths repurpose BC as __wr_hf's size argument.
-        ld      (__ml_p),bc
-
-        ; Block fits. HL = remainder (even), DE = need. Split only if the
-        ; remainder can hold a useful (>=2 byte) free block of its own,
-        ; i.e. remainder >= HDRSIZE+FTRSIZE+2.
+mh_fit:
+        dec     hl              ; HL = header
+        push    hl
+        ex      de,hl           ; HL = size|1, DE = header
+        dec     hl              ; HL = true size; carry still clear
+        sbc     hl,bc           ; HL = remainder (even, >= 0)
         ld      a,h
         or      a
-        jr      nz,mh_split     ; high byte != 0 -> remainder >= 256 -> always split
+        jr      nz,mh_split
         ld      a,l
         cp      HDRSIZE+FTRSIZE+2
         jr      nc,mh_split
-
-        ; No split: use whole block. Restore user_size = need + remainder,
-        ; then write it back as used - flag bit clear, so the packed value
-        ; is just the size unchanged.
-        ex      de,hl           ; HL = need, DE = remainder
-        add     hl,de           ; HL = user_size (true, even)
-        ld      b,h
-        ld      c,l             ; BC = user_size
-        ld      d,h
-        ld      e,l             ; DE = packed(used) = user_size unchanged
-        ld      hl,(__ml_p)
-        call    __wr_hf
-        ; Leave a consumed hint at this used header. The next allocation
-        ; retires the used prefix once, without charging every reuse here.
-        ld      hl,(__ml_p)
+        ; Whole block: only the free flag changes, in header and footer.
+        add     hl,bc           ; HL = true size
+        ex      de,hl           ; HL = header, DE = size
+        dec     (hl)            ; odd low byte: clears the free flag
         inc     hl
-        inc     hl              ; HDRSIZE = 2: return user pointer
+        inc     hl
+        add     hl,de           ; footer
+        dec     (hl)
+        pop     hl
+        inc     hl
+        inc     hl              ; user pointer
         ret
 
 mh_split:
-        ; HL = remainder, DE = need. Write the used header+footer for the
-        ; 'need'-sized part first (__wr_hf leaves DE/BC untouched).
-        push    hl              ; save remainder
-        ld      b,d
-        ld      c,e             ; BC = need (size arg; DE already packed(used))
-        ld      hl,(__ml_p)
-        call    __wr_hf
-        pop     hl              ; HL = remainder (DE is still need)
-
-        ; New free block header = __ml_p + HDRSIZE + need + FTRSIZE (right
-        ; after the used part's own footer, which spans need's own end -
-        ; not immediately after its data, or the free header would alias
-        ; that footer).
-        push    hl              ; save remainder
-        ld      hl,(__ml_p)
-        ld      bc,HDRSIZE+FTRSIZE
+        ; HL = remainder, DE = header, BC = need.
+        push    hl
+        ex      de,hl           ; HL = header
+        ld      (hl),c
+        inc     hl
+        ld      (hl),b
+        inc     hl
         add     hl,bc
-        add     hl,de
-        ld      (__ml_fp),hl    ; new free block's header address
-        pop     hl              ; HL = remainder
-
-        ; New free block's user_size = remainder - (HDRSIZE+FTRSIZE); its
-        ; own footer lands exactly at the original block's unmoved footer
-        ; (the arithmetic is verified in __wr_hf's header comment context).
-        ld      de,HDRSIZE+FTRSIZE
-        or      a
-        sbc     hl,de           ; HL = new free user_size (true, even)
-        ld      b,h
-        ld      c,l             ; BC = new free user_size
-        ld      d,b
-        ld      e,c
-        set     0,e
-        ld      hl,(__ml_fp)
-        call    __wr_hf
-
-        ; Return __ml_p + HDRSIZE
-        ld      hl,(__ml_p)
+        ld      (hl),c
         inc     hl
-        inc     hl              ; HDRSIZE = 2: return user pointer
-        ret
-
-mh_skip_free:
-        ; Free but too small: advance by HDRSIZE + FTRSIZE + user_size
-        add     hl,de           ; reconstruct user_size from remainder + need
-        ex      de,hl
-        ld      h,b
-        ld      l,c
+        ld      (hl),b          ; used part: header and footer = need
+        inc     hl              ; HL = new free header
+        pop     bc
+        dec     bc
+        dec     bc
+        dec     bc              ; BC = (remainder-HDRSIZE-FTRSIZE)|1
+        ld      (hl),c
         inc     hl
+        ld      (hl),b
         inc     hl
-        inc     hl
-        inc     hl              ; HDRSIZE+FTRSIZE
-        add     hl,de
-        ld      b,h
-        ld      c,l
-        jp      mh_walk
-
-mh_used:
-        ; Used block. DE = packed header value; flag bit is clear so DE is
-        ; already the true user_size.
-        ; Header read already left HL at p+1.
-        inc     hl
-        inc     hl
-        inc     hl              ; HDRSIZE+FTRSIZE
-        add     hl,de
-        ld      b,h
-        ld      c,l
-        jp      mh_walk
-
-mh_extend:
-        ; No free block found. Extend heap upward.
-        ; Check: brk + HDRSIZE + FTRSIZE + need <= heap_limit
-        ld      hl,(__brk)
-        ld      (__ml_p),hl     ; save old brk (reuse __ml_p)
-        ld      de,(__ml_need)
-        add     hl,de
-        jp      c,mh_oom        ; 16-bit wrap means the block cannot fit
-        ld      de,HDRSIZE+FTRSIZE
-        add     hl,de           ; HL = brk + need + HDRSIZE + FTRSIZE
-        jp      c,mh_oom        ; header/footer addition wrapped past 0ffffh
-        ; Require new_brk <= __hlimit.  HL is the exclusive end of
-        ; the allocation (old brk + header + user size + footer).
-        ; This comparison deliberately avoids computing hlimit+1, which
-        ; itself can wrap when the CP/M stack starts near FFFFh.
-        push    hl              ; preserve validated new_brk for commit below
-        ld      de,(__hlimit)
-        sbc     hl,de           ; carry if end < limit, z if end == limit; carry
-                                 ; already 0 (fell through "jp c,mh_oom" above)
-        jr      c,mh_extend_ok
-        jr      z,mh_extend_ok
+        add     hl,bc           ; one past the original footer's low byte
+        ld      (hl),b
+        dec     hl
+        ld      (hl),c          ; footer lands on the original footer
         pop     hl
-        jr      mh_oom
-
-mh_extend_ok:
-
-        ; Write used header+footer at old brk (packed(used) == need, since
-        ; need is already even and the flag bit is 0 for used).
-        ld      de,(__ml_need)
-        ld      b,d
-        ld      c,e
-        ld      hl,(__ml_p)
-        call    __wr_hf
-        pop     hl              ; validated new_brk
-        ld      (__brk),hl
-        ; Return old_brk + HDRSIZE
-        ld      hl,(__ml_p)
         inc     hl
-        inc     hl              ; HDRSIZE = 2: return user pointer
+        inc     hl              ; user pointer
         ret
 
+mh_oom_pop:
+        pop     hl
 mh_oom:
         ld      hl,0
         ret
 
 ; Allocator temporaries
 __ml_need:      dw      0
-__ml_p:         dw      0
-__ml_fp:        dw      0
 
         public  __lmd
 __lmd:

@@ -200,7 +200,10 @@ BSS may therefore extend through `BFFEh`. Native `l80c` enforces the same
 image, heap and stack limits as the resident bank-1 loader.
 
 The linker records the heap base after the linked image/BSS, and the loader
-bounds the heap below the reserved stack. Library `main`, process
+bounds the heap below the reserved stack. The allocator's free-block hints
+are initialized data inside the image, so a loader must set `__brk` and
+`__hlimit` only on a freshly copied image, as the resident loader does;
+resetting the break under a running library would leave stale hints. Library `main`, process
 exit/chaining, and re-entry into the bank-switch gateway are not supported.
 
 The `.LIB` file (library format version 1) is a header, the export table,

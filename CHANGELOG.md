@@ -1,5 +1,39 @@
 # Changelog
 
+## Heap allocator fast paths (2026-12-01)
+
+`malloc`, `free`, `realloc`, and `calloc` are faster and the allocator is 138
+bytes smaller (913 to 775), with block placement unchanged. Cycle counts are
+per call inside the runtime, measured with `ntvcm -p`:
+
+| Path | Before | Now |
+| --- | ---: | ---: |
+| `malloc`, heap extension | 448 | 298 |
+| `free`, top block | 432 | 281 |
+| `realloc`, growth benchmark average | 765 | 625 |
+| `calloc(4, 8)` including size arithmetic | 1,470 | 1,117 |
+
+`__mlh` and `__frcoal` keep their working values in registers and write
+headers and footers inline; the first-fit walk costs about 95 cycles per used
+block instead of about 134. `realloc` no longer builds an IX frame and grows
+a heap-top block in registers. `calloc` skips the overflow check when both
+operands are below 256; the test lives in `_calloc` because `fread` and
+`fwrite` share `__ckmul`.
+
+A new upper bound on the largest free block lets requests that no hole can
+satisfy extend the heap without walking it. A benchmark making 500 larger
+allocations above 200 small holes drops from 39,745,644 to 1,019,876 cycles;
+one making 200 allocations above a single small hole and 800 live blocks
+drops from 21,807,204 to 606,145. Mixed-size churn that does find a hole still walks the heap.
+
+`tm` runs 19% faster and `tmallseq` 11% faster; 23 checked baselines improve
+and none regress. `tmallrnd` hashes the address of every block returned by
+9,000 random `malloc`, `calloc`, `realloc`, and `free` calls and checks the
+out-of-memory boundary, and its expected output was recorded from the
+previous allocator. The same workload was run on the Z80 ROM-less SBC
+emulator in a bank-1 library and its bank-0 host at once, interleaved across
+bank switches and across a library reload, with identical results.
+
 ## Mixed-width arithmetic and loop code generation (2026-11-26)
 
 All seven slower cases from the latest zsdcc comparison now run faster with

@@ -75,6 +75,7 @@
     {"name": "tworphi", "host": true, "host-skip-reason": "Requires truncating long branch results to DCC's 16-bit unsigned int."},
     {"name": "tgmtime", "host": true, "host-skip-reason": "Checks DCC time-library contracts: null input rejection, negative-time rejection, shared results and UTC localtime; host gmtime(NULL) may crash."},
     {"name": "tmallseq", "host": true, "host-skip-reason": "Checks DCC first-fit allocator layout, four-byte headers, exact hole reuse and in-place coalescing; host malloc has different policies."},
+    {"name": "tmallrnd", "host": true, "host-skip-reason": "Hashes every block address returned by DCC's first-fit allocator and checks the out-of-memory boundary with the DCC meminfo() extension; host malloc places blocks differently."},
     {"name": "tconstdz", "requires-non-msvc-host-compiler": true, "host-skip-reason": "MSVC rejects constant division or remainder by zero even in branches that never execute; GCC and Clang retain this host cross-check."},
     {"name": "tdznot", "requires-non-msvc-host-compiler": true, "host-skip-reason": "MSVC rejects constant division or remainder by zero in unreachable expressions."},
     {"name": "tdeadblk", "requires-non-msvc-host-compiler": true, "host-skip-reason": "MSVC does not implement variable-length arrays used to check unreachable VLA-bound side effects."},

@@ -167,6 +167,21 @@ implemented all eleven repair batches:
   1,191 exact bytes: calendar/time +98, conversion/errno +125, and strftime
   +968. Isolated and combined RTLMIN probes are exactly additive, confirming
   that strftime does not acquire calendar-core ownership.
+- A later allocator pass (2026-12-01) extended **SH-F4** to the whole heap
+  core. `__mlh` and `__frcoal` hold their working values in registers and
+  write boundary tags inline, `__real` is IX-free with register heap-top
+  growth, and `_calloc` skips `__ckmul` when both operands are below 256. A
+  largest-free-block bound (`__hmax`) lets requests no hole can satisfy skip
+  the first-fit walk. The allocator shrank from 913 to 775 exact bytes and
+  block placement is unchanged; `tests/tmallrnd.c` pins it. One variant
+  remains rejected: placing the small-operand test inside `__ckmul` added 5
+  bytes and 18 cycles to every `fread`/`fwrite` call with a count of 256 or
+  more, regressing eleven checked baselines in file-I/O tests that never
+  allocate. Two fast paths rely on invariants now documented at the heap
+  allocator header: free blocks are never adjacent or at the heap top, and a
+  nonzero `__hfirst` is strictly below `__brk`. The second holds for bank-1
+  libraries because the loader always replaces the whole image, hint
+  included, before it sets `__brk`.
 
 **Overall repair status: 11/11 batches complete.** The remaining limitations
 are deliberate target or measured-size decisions, not unintegrated audit work:

@@ -1,0 +1,14 @@
+seed 1 hash 3358dca2 bad 0
+  drained to base
+seed 4242 hash b924371a bad 0
+  drained to base
+seed 60001 hash 5ebe8cc8 bad 0
+  drained to base
+fill exact
+last exact
+full null
+holes null
+reuse first
+huge null null null
+end base
+tmallrnd: done
