@@ -988,6 +988,26 @@ int promotion_checks(void) {
     }
     return 0;
 }
+static float shadow_result;
+static float shadow_call(void) { return 0.5f; }
+int shadow_home_checks(void) {
+    float value = 1000.0f;
+    int n = 2;
+    while (n > 0) {
+        value = 5.0f;
+        {
+            float value = 65535.0f;
+            {
+                float value = shadow_call();
+                shadow_result = value;
+            }
+            for (int i = 0; i < 1; ++i)
+                shadow_result = ++value;
+        }
+        n = n - 1;
+    }
+    return shadow_result != 65536.0f;
+}
 unsigned int bucket(long position, int identity) {
     return ((unsigned int)(position >> 7) + identity * 3) & 15;
 }
@@ -1202,6 +1222,8 @@ int main(void) {
         return 4;
     if (promotion_checks())
         return 13;
+    if (shadow_home_checks())
+        return 14;
     if (addresses())
         return 6;
     if (writer_checks())

@@ -5513,7 +5513,8 @@ int mir_is_active(void)
 
 /* Support probes can intern a scalar before preceding sibling scopes have
  * reserved their frame bytes. Keep harmless historical homes, but never let
- * such a stale home overlap an object still in lexical scope at real replay. */
+ * such a stale home overlap either the symbol location or the MIR home of
+ * an object still in lexical scope at real replay. */
 static void mir_repair_overlapping_probe_home(const struct Sym *symbol)
 {
     int object;
@@ -5533,6 +5534,9 @@ static void mir_repair_overlapping_probe_home(const struct Sym *symbol)
     for (local = 0; local < g_frame.nlocals; ++local) {
         const struct Sym *other = &locals[local];
         const char *suffix = strchr(other->name, '#');
+        int other_object;
+        int other_offset;
+        int other_size;
 
         if (other == symbol || other->storage != SC_LOCAL ||
             other->is_const_value || other->size <= 0)
@@ -5547,8 +5551,16 @@ static void mir_repair_overlapping_probe_home(const struct Sym *symbol)
             if (rename == g_func_pass.forren_n)
                 continue;
         }
-        if (offset < other->offset + other->size &&
-            other->offset < offset + size) {
+        other_object = mir_find_object(other->name);
+        other_offset = other_object >= 0
+            ? mir.objects[other_object].offset : other->offset;
+        other_size = other_object >= 0
+            ? type_size(mir.objects[other_object].type) : other->size;
+        /* Address-based accesses still use the symbol's frame location. */
+        if ((offset < other->offset + other->size &&
+             other->offset < offset + size) ||
+            (offset < other_offset + other_size &&
+             other_offset < offset + size)) {
             mir.objects[object].offset = symbol->offset;
             return;
         }
