@@ -2179,8 +2179,7 @@ static int mir_lower_aggregate_call_address_impl(const struct AstNode *call,
         int argument_type = ast_expr_type_for_sizeof(call->list[i]);
         const struct Sym *argument_symbol =
             call->list[i]->kind == AST_IDENT
-                ? (call->list[i]->sym != NULL ? call->list[i]->sym
-                                              : find_sym(call->list[i]->sval))
+                ? mir_ident_symbol(call->list[i])
                 : NULL;
         struct Sym nested_temporary;
         if (function_symbol != NULL && function_symbol->has_proto &&
@@ -4662,9 +4661,7 @@ static int mir_lower_expr_impl(const struct AstNode *node)
                 ast_expr_type_for_sizeof(node->list[argument_index]);
             const struct Sym *argument_symbol =
                 node->list[argument_index]->kind == AST_IDENT
-                    ? (node->list[argument_index]->sym != NULL
-                        ? node->list[argument_index]->sym
-                        : find_sym(node->list[argument_index]->sval))
+                    ? mir_ident_symbol(node->list[argument_index])
                     : NULL;
             struct Sym nested_temporary;
             if (call_prototype != NULL && call_prototype->has_proto &&
