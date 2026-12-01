@@ -117,8 +117,9 @@ static void *big[70];
 int main(void)
 {
     meminfo_t mi;
-    unsigned int i, n, first, last;
-    void *p;
+    unsigned int i, n, first, last, room, brk0, past, exact;
+    void *p, *a, *b, *c, *g;
+    unsigned char *t, *u;
 
     p = malloc(1U);
     base = (unsigned int)p;
@@ -159,6 +160,49 @@ int main(void)
     for (i = first ^ 1U; i < n; i += 2U) free(big[i]);
     printf("huge %s %s %s\n", malloc(65535U) ? "WRONG" : "null",
            malloc(65534U) ? "WRONG" : "null", calloc(256U, 256U) ? "WRONG" : "null");
+
+    /* A failed first-fit walk proves every hole is smaller than the request.
+       A later request for the largest size that could still exist must find
+       the hole rather than extend the heap. */
+    a = malloc(30U);
+    g = malloc(16U);
+    free(a);
+    b = malloc(32U);                    /* the 30-byte hole is too small */
+    c = malloc(30U);
+    printf("bound %s\n", (c == a && b && b != a) ? "exact" : "WRONG");
+    free(b);
+    free(c);
+    free(g);
+
+    /* Zero-sized requests yield distinct minimal blocks on every entry. */
+    a = calloc(0U, 8U);
+    b = calloc(300U, 0U);
+    c = malloc(0U);
+    g = realloc(0, 0U);
+    printf("zero %s\n", (a && b && c && g && a != b && b != c && c != g) ? "blocks" : "WRONG");
+    free(a);
+    free(b);
+    free(c);
+    free(g);
+
+    /* realloc grows the heap-top block in place up to the limit and no
+       further; a request just past it (no address wrap) fails and leaves the
+       block and the break untouched. */
+    t = (unsigned char *)malloc(16U);
+    memset(t, 0x5a, 16U);
+    meminfo(&mi);
+    room = mi.heap_growth & 0xfffeU;
+    brk0 = mi.heap_break;
+    u = (unsigned char *)realloc(t, 16U + room + 2U);
+    meminfo(&mi);
+    past = u == 0 && mi.heap_break == brk0 && t[0] == 0x5a && t[15] == 0x5a;
+    u = (unsigned char *)realloc(t, 16U + room);
+    meminfo(&mi);
+    exact = u == t && mi.heap_growth <= 1U && u[0] == 0x5a && u[15] == 0x5a &&
+            malloc(1U) == 0;
+    printf("grow %s %s\n", past ? "refused" : "WRONG", exact ? "in-place" : "WRONG");
+    free(u ? u : t);
+
     p = malloc(1U);
     printf("end %s\n", (unsigned int)p == base ? "base" : "WRONG");
     puts("tmallrnd: done");

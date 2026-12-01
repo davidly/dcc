@@ -10,5 +10,8 @@ full null
 holes null
 reuse first
 huge null null null
+bound exact
+zero blocks
+grow refused in-place
 end base
 tmallrnd: done
