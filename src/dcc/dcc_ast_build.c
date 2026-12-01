@@ -2377,6 +2377,7 @@ static struct AstNode *ast_build_stmt_at_depth(struct AstArena *ar)
      * owns lexer restoration and diagnostics for an unsuccessful build. */
     case '*': case '(': case '&': case '-': case '+': case '!': case '~':
     case TOK_INC: case TOK_DEC: case TOK_SIZEOF:
+    case TOK_NUM: case TOK_CHARLIT: case TOK_FLOATLIT: case TOK_STR: case TOK_WSTR:
                        n = ast_build_expr_stmt(ar); break;
     default:           return NULL;
     }

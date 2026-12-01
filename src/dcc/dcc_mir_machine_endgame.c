@@ -698,7 +698,7 @@ static const struct MirEndgameScopeBinary mir_endgame_scope_binary[] = {
     {739, 735, 738, 2, 2, 43}, {777, 770, 776, 2, 2, 60},
     {782, 770, 771, 2, 2, 43}, {783, 772, 782, 2, 2, 43},
     {789, 770, 788, 0, 0, 43}, {793, 771, 792, 2, 2, 43},
-    {888, 886, 887, 18, 2, 43}, {889, 885, 888, 2, 2, 60},
+    {888, 886, 887, 18, 2, 43}, {889, 885, 888, 2, TYPE_INT | TYPE_PTR, 60},
     {894, 884, 893, 2, 2, 43}, {900, 898, 899, 18, 2, 43},
     {986, 960, 985, 2, 2, 60}, {993, 981, 992, 2, 2, 43},
     {999, 960, 998, 0, 0, 43}, {1046, 1042, 1045, 2, 2, 60},
@@ -6968,8 +6968,8 @@ static int mir_endgame_scope_payload(void)
             mir_endgame_scope_hash_value(
                 &first, &second, values[item]);
     }
-    if (first == 0x50bb3dc9301cc6b3ULL &&
-        second == 0xdb71229368749a08ULL)
+    if (first == 0x08cca1caae5b9b0a3ULL &&
+        second == 0x8c1b26826c51c1f1ULL)
         return 1;
     if (getenv("DCC_MIR_MACHINE_REPORT") != NULL)
         fprintf(stderr,

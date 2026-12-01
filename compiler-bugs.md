@@ -51,6 +51,10 @@ void f(void)
 | BUG-099, seeds 2010 and 2087 | Use the inner declaration's type in nested compounds | [tblkhide.c](tests/tblkhide.c) |
 | Integer seed 282623 | Give generated peephole labels unique names | [test_dccpeep_reload_labels.py](scripts/tests/test_dccpeep_reload_labels.py) |
 | Float seed 418814 | Preserve float division through type repair | [tfincdiv.c](tests/tfincdiv.c) |
+| Integer seeds 5843 and 8128 | Parse expression statements that start with a literal | [tlitstmt.c](tests/tlitstmt.c) |
+| Float seed 1102 | Bind a for-init scope to the declaration captured for that loop | [tforscop.c](tests/tforscop.c) |
+| Integer seeds 411, 1182, 4166, 5013, and 7315 | Preserve lexical bindings and pointer types through deferred declaration replay | [tstatshd.c](tests/tstatshd.c) |
+| Integer seed 4035 | Compare deferred block pointers as unsigned addresses across `0x8000` | [tptrbnd.c](tests/tptrbnd.c) |
 
 For BUG-096 through BUG-099, all reported seeds passed seven compiler
 configurations. The wider campaigns found zero mismatches across 602 seeds,

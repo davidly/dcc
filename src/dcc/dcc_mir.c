@@ -1183,6 +1183,43 @@ static int mir_find_object(const char *name)
     return -1;
 }
 
+/* A probe object can be reused by disjoint declarations, but not by
+ * declarations with overlapping lexical lifetimes. */
+static int mir_find_replayed_object(const char *name)
+{
+    int object = mir_find_object(name);
+    int declaration = -1;
+    int binding;
+    int i;
+
+    if (object < 0 || mir.objects[object].bound_name[0] == 0 ||
+        strcmp(mir.objects[object].bound_name, name) == 0)
+        return object;
+    for (binding = 0; binding < mir.block_binding_count; ++binding)
+        if (strcmp(mir.block_binding_names[binding], name) == 0)
+            return object;
+    for (i = 0; i < mir.alias_count; ++i)
+        if (strcmp(mir.alias_internal_names[i], name) == 0) {
+            declaration = mir.alias_declaration_indices[i];
+            break;
+        }
+    if (declaration < 0 || mir.declaration_scope_ends[declaration] < 0)
+        return object;
+    for (i = 0; i < mir.alias_count; ++i) {
+        int other = mir.alias_declaration_indices[i];
+
+        if (other < 0 || mir.declaration_scope_ends[other] < 0 ||
+            mir.declaration_placeholders[other] >= mir.declaration_scope_ends[declaration] ||
+            mir.declaration_placeholders[declaration] >= mir.declaration_scope_ends[other])
+            continue;
+        for (binding = 0; binding < mir.block_binding_count; ++binding)
+            if (mir.block_binding_objects[binding] == object &&
+                strcmp(mir.block_binding_names[binding], mir.alias_internal_names[i]) == 0)
+                return -1;
+    }
+    return object;
+}
+
 static int mir_get_object(const struct Sym *sym, const char *name)
 {
     struct MirObject *object;
@@ -1295,11 +1332,19 @@ static int mir_try_lower_inline_call_stmt(const struct AstNode *call);
 
 static const char *mir_ident_name(const struct AstNode *node)
 {
+    const char *name;
+
     if (node == NULL || node->sval == NULL)
         return node != NULL && node->sym != NULL ? node->sym->name : "?";
     if (node->sym != NULL && strchr(node->sym->name, '#') != NULL)
         return node->sym->name;
-    return resolve_local_rename(node->sval);
+    name = resolve_local_rename(node->sval);
+    /* A pending inner declaration must be rebound by its source spelling,
+     * not the internal name of the outer static or for-init it hides. */
+    if (node->hidden_sym != NULL && name != node->sval &&
+        find_sym(name) == node->hidden_sym)
+        return node->sval;
+    return name;
 }
 
 static struct Sym *mir_ident_symbol(const struct AstNode *node)
@@ -4991,6 +5036,7 @@ static void mir_lower_stmt(const struct AstNode *node)
     int compare_value;
     int counter_proof;
     int constant_trips;
+    int init_declaration;
     int truth_budget;
     struct MirSwitchContext *switch_context;
     int i;
@@ -5213,14 +5259,18 @@ static void mir_lower_stmt(const struct AstNode *node)
                 }
         return;
     case AST_FOR:
+        init_declaration = -1;
         constant_trips = mir_for_constant_trips(node);
         top_label = mir_new_label();
         end_label = mir_new_label();
         continue_label = mir_new_label();
         if (node->a != NULL) {
-            if (node->a->kind == AST_DECL)
+            if (node->a->kind == AST_DECL) {
+                int first_declaration = mir.declaration_count;
                 mir_lower_stmt(node->a);
-            else
+                if (mir.declaration_count > first_declaration)
+                    init_declaration = first_declaration;
+            } else
                 mir_lower_discarded_expr(node->a);
         }
         mir.break_labels[mir.flow_depth] = end_label;
@@ -5258,13 +5308,10 @@ static void mir_lower_stmt(const struct AstNode *node)
         if (!constant_trips) mir_emit_jump(top_label);
         mir_emit_label(end_label);
         --mir.flow_depth;
-        if (node->a != NULL && node->a->kind == AST_DECL)
-            for (i = 0; i < mir.declaration_count; ++i)
-                if (mir.declaration_nodes[i] == node->a &&
-                    mir.declaration_scope_labels[i] < 0) {
-                    mir.declaration_scope_labels[i] = end_label;
-                    break;
-                }
+        /* Declaration node addresses can be reused after a statement's
+         * AST arena is reset. Bind the scope to the entry just captured. */
+        if (init_declaration >= 0)
+            mir.declaration_scope_labels[init_declaration] = end_label;
         return;
     case AST_BREAK:
         if (mir.flow_depth > 0) {
@@ -10307,7 +10354,8 @@ void mir_resolve_deferred_metadata(void)
     mir_use_cache_scope_active = 0;
 
     for (i = mir.alias_count - 1; i >= 0; --i) {
-        int internal_object = mir_find_object(mir.alias_internal_names[i]);
+        const char *internal_name = mir.alias_internal_names[i];
+        int internal_object = mir_find_replayed_object(internal_name);
         int declaration = mir.alias_declaration_indices[i];
         int first = 0;
         int last = mir.count;
@@ -10384,10 +10432,13 @@ void mir_resolve_deferred_metadata(void)
             /* A block local whose name a support probe declared with
              * another block's type (mir_find_object) still has the right
              * object. */
-            if (strstr(insn->name, "#b") == NULL || insn->object < 0 ||
-                insn->object >= mir.object_count)
+            if (strstr(insn->name, "#b") == NULL)
                 continue;
-            named_type = mir.objects[insn->object].type;
+            if (insn->object >= 0 && insn->object < mir.object_count)
+                named_type = mir.objects[insn->object].type;
+            else if (!mir_declared_location(insn->name, &named_type, NULL, NULL) ||
+                     type_ptr_depth(named_type) == 0)
+                continue;
         } else
             named_type = mir_named_type(insn->name);
         if (named_type == 0)
@@ -10660,7 +10711,7 @@ scoped_type_repair_done:
             fatal("cannot insert deferred function-pointer load");
         load->dst = callee_value;
         load->type = callee_type;
-        load->object = mir_find_object(callee_name);
+        load->object = mir_find_replayed_object(callee_name);
         mir_copy_name(load->name, callee_name);
         call = &mir.insns[i + 1];
         call->src1 = callee_value;
@@ -10730,9 +10781,18 @@ scoped_type_repair_done:
             mir.insns[i].src1 = narrowed;
             continue;
         }
-        /* Indirect updates can still carry an assumed integer type here.
-         * Preserve a parsed float comparison until lvalue repair below. */
-        if (comparison && left != NULL && right != NULL &&
+        /* Deferred block pointers initially look like signed ints. Repair
+         * their comparison before emission so addresses above 0x7fff sort
+         * after lower addresses. Preserve parsed float comparisons until
+         * lvalue repair below. */
+        if (comparison && insn->immediate != TOK_EQ && insn->immediate != TOK_NE &&
+            left != NULL && right != NULL &&
+            insn->deferred_operand_types &&
+            type_ptr_depth(insn->secondary_offset) == 0 &&
+            (type_ptr_depth(left->type) > 0 || type_ptr_depth(right->type) > 0))
+            insn->secondary_offset = type_ptr_depth(left->type) > 0
+                ? left->type : right->type;
+        else if (comparison && left != NULL && right != NULL &&
             !type_is_float(insn->secondary_offset) &&
             type_ptr_depth(left->type) == 0 &&
             type_ptr_depth(right->type) == 0 &&
@@ -10967,11 +11027,11 @@ scoped_type_repair_done:
     for (i = 0; i < mir.count; ++i) {
         struct MirInsn *insn = &mir.insns[i];
         int object;
-           if ((insn->opcode != MIR_LOAD && insn->opcode != MIR_STORE &&
+        if ((insn->opcode != MIR_LOAD && insn->opcode != MIR_STORE &&
                insn->opcode != MIR_ADDRESS) ||
             insn->object >= 0 || insn->name[0] == 0)
             continue;
-        object = mir_find_object(insn->name);
+        object = mir_find_replayed_object(insn->name);
         if (object >= 0) {
             insn->object = object;
             if (insn->type == 0)
