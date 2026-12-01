@@ -1,0 +1,7 @@
+switch skipped 10
+switch entered 9
+switch skipped again 9
+else skipped 12
+else entered 13
+loop skipped 10
+loop repeated 12

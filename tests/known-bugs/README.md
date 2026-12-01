@@ -1,9 +1,7 @@
 # Known-bug reproducers
 
-There are currently no open known-bug reproducers in this directory. The
-reproducers have been fixed and promoted to the regular test suite. Current
-status is summarized in [compiler-bugs.md](../../compiler-bugs.md); the fix
-history is in [fix-plan.md](../../fix-plan.md).
+See [compiler-bugs.md](../../compiler-bugs.md) for open compiler bugs and
+links to promoted regression tests.
 
 ## Adding a reproducer
 

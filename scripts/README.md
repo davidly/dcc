@@ -207,23 +207,35 @@ integers, arrays, structs, unions, bit-fields and pointers, with
 mixed-width arguments, bounded recursion, calls through function pointers,
 compound assignment and `++`/`--` on every kind of lvalue, assignments used
 as values, comma expressions, pointer differences, and calls to a variadic
-`vmix(fmt, ...)` that reads its arguments back with `va_arg`. The generator and renderers are in `clang_oracle_gen.py`.
+`vmix(fmt, ...)` that reads its arguments back with `va_arg`. Programs also
+reach past the Z80's 8-bit ranges and the structured forms: arrays, structs
+and frames larger than a displacement or a byte index, loops that step by
+more than one, pointers to pointers and `*(p + i)`, tables of function
+pointers indexed by an expression, `switch` over sparse 16- and 32-bit
+values, loops made with a backward `goto`, impure calls inside `?:`, `&&`,
+`||`, `,` and other calls' arguments, nested-block locals that hide a global,
+function, parameter or outer local of the same name, and nested-block locals
+declared without an initialiser. The generator and renderers are in
+`clang_oracle_gen.py`.
 
 `--gen float` switches to `clang_oracle_float_gen.py`, which builds on the
 same model to exercise dcc's only floating type: `float` globals, locals,
 parameters, arrays and struct members; arithmetic, negation, comparison,
 truth tests, `?:`, `++`/`--`, compound assignment, conversions to and from
-every integer width, and mixed integer/float arithmetic. Every operation is
+every integer width, mixed integer/float arithmetic and comparison,
+`switch`, `do`, `break` and `continue`, calls through function pointers,
+bounded recursion, a union that overlays a float with integers, and
+nested-block locals that hide outer names. Every operation is
 clamped so no value overflows, and floats are printed and checksummed as
 their IEEE bits with `-0` folded to `0`, so a difference is a difference in
 the arithmetic rather than in formatting. Its failures and reductions go
 under `build/clang-oracle-fuzz-float/`.
 
 Integer and float campaigns also run standalone frontend probes for their
-first eight seeds, or all seeds in a shorter campaign. Each seed checks macro
+first ten seeds, or all seeds in a shorter campaign. Each seed checks macro
 precedence, unsigned arithmetic in conditional directives, and integer literal
-types. It also exercises one of eight additional families. Eight consecutive
-seeds cover all eight families when they are enabled.
+types. It also exercises one of ten additional families. Ten consecutive
+seeds cover all ten families when they are enabled.
 
 | Feature for `--off` | Probes |
 | --- | --- |
@@ -236,6 +248,8 @@ seeds cover all eight families when they are enabled.
 | `initializers` | Sparse array and member designators, compound literals, and anonymous unions |
 | `constant-expr` | Integer expression trees in enums, array bounds, case labels, `_Static_assert`, and conversion to `_Bool` |
 | `vla-scope` | Runtime array bounds, `sizeof`, and leaving VLA scopes via control flow |
+| `constant-fold` | Random constant expressions over every operator, casts, `sizeof` and unevaluated operands, folded by `#if` and by enums, static initialisers, array bounds, bit-field widths and case labels |
+| `macro-expansion` | Random object-like and function-like macros that use each other, expanded in `#if` and in C before and after one of them is redefined |
 
 The frontend results have their own tally and failure files in the campaign's
 `frontend/` subdirectory. A frontend failure makes the campaign exit nonzero.
@@ -256,8 +270,8 @@ through a checking helper, and the driver repairs the operations that trip,
 or drops the program. A program is used only when
 
 - the checked build, under ASan and UBSan, reports nothing;
-- clang finds no unsequenced modification, no missing `return` and no syntax
-  that is only valid from C23; and
+- clang finds no unsequenced modification, no missing `return`, no local read
+  before it is assigned and no syntax that is only valid from C23; and
 - `-O0`, `-O2`, the sanitized build and the checked build all print the same.
 
 So a difference from dcc is a dcc defect, not a porting difference.
@@ -275,7 +289,11 @@ python3 scripts/clang-oracle-fuzz.py --gen frontend --reduce 1 --config nopeep
 ```
 
 - `--configs production` builds with and without `dccpeep` and with and
-  without the stack check. `default` adds `DCC_MIR_NO_EXACT=1`. `all` adds one
+  without the stack check. `modes` adds the shipped modes that generate other
+  code: `debug` (`dcc-debug=true`) and `nonarrow`, `nonarrow-peep`
+  (`dcc-no-narrow=true`). Debug code is larger, so more of its builds meet the
+  64K limit; `--tests 4` keeps them inside it. `default` adds
+  `DCC_MIR_NO_EXACT=1` to production. `all` adds the modes and one
   config per MIR candidate, forced with `DCC_MIR_SELECT_CANDIDATE` (or
   `DCC_MIR_PREFER_REGIONAL=1` for the regional one); a failure only there is
   latent, not shipped behaviour.
@@ -283,7 +301,9 @@ python3 scripts/clang-oracle-fuzz.py --gen frontend --reduce 1 --config nopeep
   `compiler-bugs.md`, so a run reports new failures instead of the same ones
   again. `KNOWN_BUGS` in `clang_oracle_gen.py` (and in
   `clang_oracle_float_gen.py` for `--gen float`) maps each such form to its
-  entry; delete a line when its bug is fixed. The float generator also
+  entry; delete a line when its bug is fixed. `MODE_BUGS` does the same for
+  a bug of one mode, and its forms are left out only when that configuration
+  is tested. The float generator also
   rewrites a few logged shapes after generation (`Gen.steer`) when they are
   easier to see in the finished tree, for example by swapping the operands
   of a `+` whose right side is a product. `--off` also takes individual

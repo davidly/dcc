@@ -319,15 +319,14 @@ the first fuzzing pass (#274); 16 more surfaced as fixes removed the
 generator's steering around known defects. ~60 reproducers were promoted to
 permanent tests in `tests/` with host-proven baselines and checked
 performance rows. Two proof-suite gate failures (#277, #280) were also fixed.
-The bug record is [compiler-bugs.md](compiler-bugs.md); the root-cause
-plan and per-cluster validation notes are [fix-plan.md](fix-plan.md).
+See [compiler-bugs.md](compiler-bugs.md) for current compiler follow-ups.
 
 ### Infrastructure
 
 - **#274** `scripts/clang-oracle-fuzz.py`: integer and float program
   generators, host-clang oracle, reduction and `--off known` steering;
   `scripts/run-known-bugs.py`; `tests/known-bugs/` reproducers.
-- **#275** `clang-oracle-testing` skill and the root-cause `fix-plan.md`.
+- **#275** `clang-oracle-testing` skill and the campaign's fix plan.
 - **#221**, **#222** forced-regional MIR regression coverage; stale campaign
   assembly hashes repaired.
 - Generators later gained `sizeof` emission, nested-block declarations,

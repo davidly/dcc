@@ -115,6 +115,7 @@ struct AstNode *ast_new(struct AstArena *ar, int kind)
     n->uval = 0;
     n->str_index = -1;
     n->bound_global = 0;
+    n->hidden_sym = NULL;
     n->sym = NULL;
     n->sval = NULL;
     n->a = NULL;

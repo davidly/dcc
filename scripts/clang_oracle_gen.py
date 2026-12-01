@@ -218,6 +218,7 @@ class E:
     cast    operand                 -                (t stored)
     cond    test, then, else        -
     call    arguments               Func
+    tcall   index, arguments        Table            through a table of function pointers
     vcall   arguments               -                vmix(fmt, ...), uint32_t
     comma   discarded, value        -
     pdiff   two addr/aend pointers  -                into one array, int16_t
@@ -271,13 +272,29 @@ class Func:
         self.via_ptr = False
 
 
+class Table:
+    """A static array of pointers to functions that share one signature."""
+    __slots__ = ('name', 'funcs')
+
+    def __init__(self, name, funcs):
+        self.name, self.funcs = name, funcs
+
+    @property
+    def ret(self):
+        return self.funcs[0].ret
+
+    @property
+    def params(self):
+        return self.funcs[0].params
+
+
 class Program:
-    __slots__ = ('seed', 'structs', 'globals', 'funcs', 'nid', 'off', 'floats')
+    __slots__ = ('seed', 'structs', 'globals', 'funcs', 'tables', 'nid', 'off', 'floats')
 
     def __init__(self, seed, off=frozenset()):
         self.seed = seed
         self.off = frozenset(off)   # generator features left out; the renderer honours some
-        self.structs, self.globals, self.funcs = [], [], []
+        self.structs, self.globals, self.funcs, self.tables = [], [], [], []
         self.nid = 1
         self.floats = False         # uses F32: emit the float harness and checks
 
@@ -315,7 +332,7 @@ def ty(e):
     if op == 'cond':
         ta = ty(e.k[1])
         return common(ta, ty(e.k[2])) if is_int(ta) else ta
-    if op == 'call':
+    if op in ('call', 'tcall'):
         return e.a.ret
     if op == 'vcall':
         return U32
@@ -663,6 +680,115 @@ def wide_increment_add(operator, operands):
     return False
 
 
+def wide_index(e, n):
+    """e, as an index into n elements, is rendered as a 32-bit expression
+    rather than as a constant: the long subscript of a function-pointer
+    table, or the long offset of `*(p + e)`."""
+    return is_int(ty(e)) and promote(ty(e)).bits == 32 \
+        and not (e.op == 'const' and 0 <= e.a < n)
+
+
+def offset_form(e):
+    """The renderer spells this pointer element `*(p + i)`, not `p[i]`."""
+    return e.op == 'pidx' and e.id % 3 == 0
+
+
+def has_effect(e):
+    """e assigns to or steps an object somewhere in it."""
+    return e.op in ('asg', 'incdec') or any(has_effect(k) for k in e.k)
+
+
+def names_under(block):
+    """Every name declared or referred to in block and the blocks inside it."""
+    names = set()
+    slots = []
+    stack = [block]
+    while stack:
+        b = stack.pop()
+        names.update(d.name for d in b.decls)
+        for st in b.stmts:
+            if st.op == 'for' and st.a is not None:
+                names.add(st.a.name)
+            stack.extend(sub for sub in st.b if sub is not None)
+    block_slots(block, slots)
+    nodes = [slot_get(slot) for slot in slots]
+    while nodes:
+        e = nodes.pop()
+        if e.op == 'addr':
+            names.add(e.a[0].name)
+        elif e.op == 'call':
+            names.update((e.a.name, e.a.name + '_p'))
+        elif e.op in ('var', 'idx', 'pidx', 'aend', 'addrof', 'tcall') \
+                or (e.op == 'sizeof' and isinstance(e.a, Decl)):
+            names.add(e.a.name)
+        nodes.extend(e.k)
+    return names
+
+
+def nested_blocks(fn):
+    """The blocks inside fn's body, outermost first."""
+    out = []
+    stack = [fn.body]
+    while stack:
+        b = stack.pop()
+        if b is not fn.body:
+            out.append(b)
+        for st in reversed(b.stmts):
+            stack.extend(sub for sub in reversed(st.b) if sub is not None)
+    return out
+
+
+def scalar_type(d):
+    """The type of a scalar declaration; None for an array, struct or pointer."""
+    return d.t if not d.dims and is_scalar(d.t) else None
+
+
+def outer_names(prog, fn):
+    """{name: scalar type or None} of what a nested block of fn can hide:
+    the globals, functions and tables, and fn's own parameters and
+    function-scope locals."""
+    names = {g.name: scalar_type(g) for g in prog.globals}
+    names.update((t.name, None) for t in prog.tables)
+    for f in prog.funcs:
+        names[f.name] = None
+        if f.via_ptr:
+            names[f.name + '_p'] = None
+    names.update((d.name, scalar_type(d)) for d in fn.params + fn.body.decls)
+    return names
+
+
+def shadow(prog, rng, types=True):
+    """Give some nested-block locals the name of something declared outside
+    the block: a global, a function, a table, or a parameter or local of the
+    enclosing function. Uses refer to declarations, not to names, so a
+    rename is sound whenever the block neither declares nor mentions that
+    name. types: the hidden declaration may differ in type from the local,
+    a float, an array or a wider integer behind a byte (the BUG-099 shape)."""
+    for fn in prog.funcs:
+        scope = outer_names(prog, fn)
+        for block in nested_blocks(fn):
+            if not block.decls or rng.random() >= 0.35:
+                continue
+            d = rng.choice(block.decls)
+            taken = names_under(block)
+            free = [name for name, hidden in scope.items() if name not in taken
+                    and (types or hidden is scalar_type(d) is not None)]
+            if free:
+                d.name = rng.choice(free)
+
+
+def hides_other_type(prog):
+    """A nested-block local hides a declaration of another type: BUG-099,
+    where the local's uses are compiled or sized as the hidden declaration."""
+    for fn in prog.funcs:
+        scope = outer_names(prog, fn)
+        for block in nested_blocks(fn):
+            for d in block.decls:
+                if d.name in scope and not scope[d.name] is scalar_type(d) is not None:
+                    return True
+    return False
+
+
 def known_shapes(prog):
     """The features in prog.off whose bug shape the program contains anyway.
 
@@ -780,12 +906,19 @@ def known_shapes(prog):
             if e.a.via_ptr and any(is_int(p.t) and ty(a) is not p.t
                                    for a, p in zip(e.k, e.a.params)):
                 found.add('ptrcallconv')
+        elif op == 'tcall':
+            if any(ty(a) is not p.t for a, p in zip(e.k[1:], e.a.params)):
+                found.add('ptrcallconv')
+            if wide_index(e.k[0], len(e.a.funcs)):
+                found.add('tabwideindex')
         for k in e.k:
             expr(k, False)
 
     def decl(d):
         if wide_block_copy(d):
             found.add('blockwidecopy')
+        if d.storage == 'block' and isinstance(d.init, E) and has_effect(d.init):
+            found.add('blockinitsfx')
         if isinstance(d.init, E):
             if initializer_reinterprets(d.init, d.t):
                 found.add('initinterpret')
@@ -838,6 +971,8 @@ def known_shapes(prog):
         arms(f.body, False)
         if f.ret is not None and is_int(f.ret):
             returns(f, f.body)
+    if hides_other_type(prog):
+        found.add('shadowtype')
     return found & prog.off
 
 
@@ -1128,7 +1263,12 @@ class Renderer:
         return '(*%s)' % self.ex(e.k[0])
 
     def ex_pidx(self, e):
-        return '%s[%s]' % (e.a.name, self.index(e.k[0], e.a.valid))
+        index = self.index(e.k[0], e.a.valid)
+        # with `ptrwideoffset` off a 32-bit offset keeps the subscript form
+        if 'ptrforms' not in self.off and offset_form(e) and not (
+                'ptrwideoffset' in self.off and wide_index(e.k[0], e.a.valid)):
+            return '(*(%s + (%s)))' % (e.a.name, index)
+        return '%s[%s]' % (e.a.name, index)
 
     def ex_addr(self, e):
         d, need = e.a
@@ -1220,6 +1360,13 @@ class Renderer:
         f = e.a
         name = '(*%s_p)' % f.name if f.via_ptr and e.id % 2 else f.name
         return '%s(%s)' % (name, ', '.join(self.ex(k) for k in e.k))
+
+    def ex_tcall(self, e):
+        table = e.a
+        slot = '%s[%s]' % (table.name, self.index(e.k[0], len(table.funcs)))
+        if e.id % 2:
+            slot = '(*%s)' % slot
+        return '%s(%s)' % (slot, ', '.join(self.ex(k) for k in e.k[1:]))
 
     def ex_vcall(self, e):
         """vmix reads each argument with va_arg by the type it has after the
@@ -1316,7 +1463,10 @@ class Renderer:
 
     def decl(self, d):
         if isinstance(d.t, PtrType):
-            s = '%s *%s' % (d.t.to.cname, d.name)
+            stars, to = '*', d.t.to
+            while isinstance(to, PtrType):
+                stars, to = stars + '*', to.to
+            s = '%s %s%s' % (to.cname, stars, d.name)
         else:
             s = '%s %s%s' % (d.cname, d.name, ''.join('[%d]' % n for n in d.dims))
         if d.static:
@@ -1405,9 +1555,17 @@ class Renderer:
         return '%s%s %s(%s)' % ('static ' if f.static else '', ret, f.name, params)
 
     def state(self, prog, out):
+        def longest(t, dims):
+            n = max(dims, default=0)
+            if isinstance(t, StructType):
+                n = max([n] + [longest(f.t, f.dims) for f in t.fields])
+            return n
+
+        span = max([longest(g.t, g.dims) for g in prog.globals
+                    if not isinstance(g.t, PtrType)], default=0)
         out.append('static uint32_t state(void)')
         out.append('{')
-        out.append('    uint8_t i, j;')
+        out.append('    %s i, j;' % ('uint16_t' if span > 255 else 'uint8_t'))
         out.append('    ck = 0;')
 
         def leaf(text, t, dims, ind, var):
@@ -1415,8 +1573,11 @@ class Renderer:
                 out.append('%sfor (%s = 0; %s < %d; %s++)' % (ind, var, var, dims[0], var))
                 leaf('%s[%s]' % (text, var), t, dims[1:], ind + '    ', 'j')
             elif isinstance(t, StructType):
+                # A float program's union overlays one float; its integer
+                # members would expose the sign of a zero, which mixf folds.
+                fields = t.fields[:1] if t.union and prog.floats else t.fields
                 out.append(ind + '{')
-                for f in t.fields:
+                for f in fields:
                     leaf('%s.%s' % (text, f.name), f.t, f.dims, ind + '    ', 'j')
                 out.append(ind + '}')
             elif t is F32:
@@ -1460,13 +1621,18 @@ class Renderer:
         self.state(prog, out)
         out.append('')
         for f in prog.funcs:
-            if f.kind == 'rec' or f.via_ptr:
+            if f.kind in ('rec', 'tab') or f.via_ptr:
                 out.append(self.signature(f) + ';')
         for f in prog.funcs:
             if f.via_ptr:
                 ret = 'void' if f.ret is None else f.ret.cname
                 params = ', '.join(p.cname for p in f.params) or 'void'
                 out.append('static %s (*%s_p)(%s) = %s;' % (ret, f.name, params, f.name))
+        for table in prog.tables:
+            out.append('static %s (*%s[%d])(%s) = { %s };' % (
+                table.ret.cname, table.name, len(table.funcs),
+                ', '.join(p.cname for p in table.params) or 'void',
+                ', '.join(f.name for f in table.funcs)))
         for f in prog.funcs:
             out.append('')
             out.append(self.signature(f))
@@ -1543,6 +1709,7 @@ class Ctx:
         self.pure = pure
         self.ints, self.arrs, self.sarrs, self.svars = [], [], [], []
         self.ptrs, self.sptrs, self.walk = [], [], []
+        self.pptrs = []         # pointers to pointers; function scope only
         self.counters = []
         self.prot = set()
         self.used, self.banned = set(), set()
@@ -1584,6 +1751,12 @@ FEATURES = frozenset((
     'goto', 'c99for', 'blockdecl', 'static', 'varbound',
     'logic', 'un', 'cast', 'cond', 'shift', 'div', 'pcall', 'sfx', 'fnptr', 'rec',
     'cassign', 'incdec', 'i8', 'i32', 'sizeof', 'union', 'comma', 'pdiff', 'varargs',
+    # objects past the Z80's 8-bit displacements and index range, loops that
+    # step by more than one, impure calls inside expressions, further pointer
+    # forms, tables of function pointers, wide switches and backward gotos
+    'bigobj', 'stride', 'xcall', 'ptrforms', 'fntab', 'wideswitch', 'backgoto',
+    # nested-block locals that hide an outer name, or have no initialiser
+    'shadow', 'noinit',
     # forms that hit a logged dcc defect; see KNOWN_BUGS
     'widecassign', 'bytevarshl', 'castsfx', 'widepostinc', 'structbytecasg', 'negnotconst',
     'bfdivasg', 'bfdivrhs', 'bfcondcall', 'wideidxincdec', 'logicinit', 'logicbyteinit', 'blockwidediv', 'ptrcallconv',
@@ -1592,13 +1765,18 @@ FEATURES = frozenset((
     'constjump', 'blockret', 'selfoperand', 'nestedifelse', 'bytesarcount', 'bytearm',
     'armfordecl', 'blockwidecopy', 'constdivzero', 'peepsum',
     'loopcallarg', 'loopcopy', 'wordarm', 'peepbyteself', 'blockwordinit', 'blockcassign',
-    'initinterpret', 'bfunsignedshift'))
+    'initinterpret', 'bfunsignedshift', 'tabwideindex', 'ptrwideoffset', 'blockinitsfx',
+    'shadowtype'))
 
 # Features switched off by `--off known`, with the entry in compiler-bugs.md
 # that each one would otherwise keep rediscovering. Remove a feature from this
 # table when its bug is fixed.
-KNOWN_BUGS = {
-}
+KNOWN_BUGS = {}
+
+# The same for a defect only one compiler mode has: `--off known` leaves the
+# feature out when that configuration is among those tested, so the other
+# configurations keep the form otherwise.
+MODE_BUGS = {}
 
 
 class Gen:
@@ -1608,6 +1786,7 @@ class Gen:
         self.n_tests, self.size, self.depth = tests, size, depth
         self.off = frozenset(off)
         self.pure_fns, self.impure_fns, self.struct_fns = [], [], []
+        self.tables = []
 
     def on(self, feature):
         return feature not in self.off
@@ -1727,10 +1906,24 @@ class Gen:
                 else:
                     fields.append(Field('m%d' % i, self.int_type()))
             self.prog.structs.append(StructType('U0', fields, union=True))
+        if self.on('bigobj') and self.on('struct') and self.on('arrfield'):
+            # The leading array puts every later member past a signed 8-bit
+            # displacement from the start of the object.
+            fields = [Field('m0', U8 if self.on('i8') else U16, dims=(r.choice((130, 200)),))]
+            for i in range(1, r.randint(3, 5)):
+                if r.random() < 0.3:
+                    fields.append(Field('m%d' % i, self.int_type(), dims=(r.choice((4, 24)),)))
+                else:
+                    fields.append(Field('m%d' % i, self.int_type()))
+            self.prog.structs.append(StructType('S2', fields))
 
     def init_value(self, t, dims):
         if dims:
-            return [self.init_value(t, dims[1:]) for _ in range(dims[0])]
+            n = dims[0]
+            if n > 16:
+                # a large array is partly initialised; the rest is zero
+                n = self.rng.randint(1, 6)
+            return [self.init_value(t, dims[1:]) for _ in range(n)]
         if isinstance(t, StructType):
             # a union's initialiser sets its first member
             return [self.field_value(f) for f in (t.fields[:1] if t.union else t.fields)]
@@ -1764,6 +1957,25 @@ class Gen:
             d = Decl('a%d' % i, t, 'global', dims=dims, init=self.init_value(t, dims))
             d.static = r.random() < 0.6
             g.append(d)
+        if self.on('bigobj'):
+            # more elements than an 8-bit index or displacement reaches
+            for i in range(r.randint(1, 2)):
+                t = self.int_type()
+                dims = (r.choice((40, 100, 130, 260, 300)),)
+                d = Decl('ab%d' % i, t, 'global', dims=dims, init=self.init_value(t, dims))
+                d.static = r.random() < 0.6
+                g.append(d)
+        if self.on('ptr') and self.on('ptrforms'):
+            # a pointer whose static initialiser is an element's address
+            arrs = [d for d in g if len(d.dims) == 1]
+            for i in range(r.randint(0, 2) if arrs else 0):
+                arr = r.choice(arrs)
+                valid = r.choice((1, 2, 4))
+                at = r.randint(0, arr.dims[0] - valid)
+                d = Decl('gp%d' % i, PtrType(arr.t), 'global',
+                         init=self.mk('addr', [self.small(at, at)], a=(arr, valid)))
+                d.valid, d.static = valid, True
+                g.append(d)
         if not self.on('struct'):
             return
         s0, s1 = self.prog.structs[:2]
@@ -1771,11 +1983,15 @@ class Gen:
             d = Decl('s%d' % i, t, 'global', dims=dims, init=self.init_value(t, dims))
             d.static = True
             g.append(d)
-        for i, dims in enumerate(((), (2,))):
-            if len(self.prog.structs) > 2:
-                t = self.prog.structs[2]
-                d = Decl('u%d' % i, t, 'global', dims=dims, init=self.init_value(t, dims))
-                d.static = r.random() < 0.6
+        for t in self.prog.structs[2:]:
+            if t.union:
+                for i, dims in enumerate(((), (2,))):
+                    d = Decl('u%d' % i, t, 'global', dims=dims, init=self.init_value(t, dims))
+                    d.static = r.random() < 0.6
+                    g.append(d)
+            else:
+                d = Decl('sb0', t, 'global', init=self.init_value(t, ()))
+                d.static = True
                 g.append(d)
 
     def ctx(self, fn, pure):
@@ -1851,9 +2067,11 @@ class Gen:
         ints = [d for d in c.ints if d not in c.banned and (not write or c.can_write(d))]
         arrs = [d for d in c.arrs if not write or c.can_write(d)]
         ptrs = [d for d in c.ptrs + c.walk if not write or c.can_write(d)]
+        pptrs = [d for d in c.pptrs if not write or c.can_write(d)]
         has_struct = any(not write or c.can_write(d) for d in c.svars + c.sarrs + c.sptrs)
         kind = self.pick([('var', 6 if ints else 0), ('idx', 3 if arrs else 0),
-                          ('fld', 3 if has_struct else 0), ('ptr', 2 if ptrs else 0)])
+                          ('fld', 3 if has_struct else 0),
+                          ('ptr', 2 if ptrs or pptrs else 0)])
         if kind == 'var' and ints:
             if not write:
                 locals_ = [d for d in ints if d.storage != 'global']
@@ -1869,6 +2087,8 @@ class Gen:
             base = self.struct_lvalue(c, depth, write)
             if base is not None:
                 return self.field_of(c, depth, base, ty(base))
+        if kind == 'ptr' and pptrs and (not ptrs or r.random() < 0.3):
+            return self.deref2(r.choice(pptrs))
         if kind == 'ptr' and ptrs:
             d = r.choice(ptrs)
             if d in c.walk or r.random() < 0.4:
@@ -1879,6 +2099,10 @@ class Gen:
             c.used.add(d)
             return self.mk('var', a=d)
         return None
+
+    def deref2(self, d):
+        """`**d` for a pointer to a pointer."""
+        return self.mk('deref', [self.mk('deref', [self.mk('var', a=d)])])
 
     def gen_leaf(self, c, depth):
         x = self.rng.random()
@@ -1920,6 +2144,7 @@ class Gen:
                           ('call', w('pcall', 9) if self.pure_fns else 0),
                           ('sfx', w('sfx', 5) if not c.nosfx else 0),
                           ('comma', w('comma', 4)), ('vcall', w('varargs', 3)),
+                          ('tcall', w('fntab', 4) if self.tables else 0),
                           ('pdiff', w('pdiff', 3) if self.flat_arrays(c) else 0)])
         sub = lambda: self.gen_expr(c, depth - 1)
         if kind == 'arith':
@@ -1965,6 +2190,15 @@ class Gen:
             if f.via_ptr and not self.on('ptrcallconv'):
                 args = [self.mk('cast', [a], t=p.t) for a, p in zip(args, f.params)]
             return self.mk('call', args, a=f)
+        if kind == 'tcall':
+            table = r.choice(self.tables)
+            index = self.gen_index(c, depth - 1, len(table.funcs))
+            args = [sub() for _ in table.params]
+            if not self.on('ptrcallconv'):
+                args = [self.mk('cast', [a], t=p.t) for a, p in zip(args, table.params)]
+            if not self.on('tabwideindex') and wide_index(index, len(table.funcs)):
+                index = self.mk('cast', [index], t=U16)
+            return self.mk('tcall', [index] + args, a=table)
         if kind == 'comma':
             # The left operand is for its side effect, or is simply dropped.
             left = (self.gen_sfx(c, depth - 1) if not c.nosfx else None) or sub()
@@ -2033,18 +2267,27 @@ class Gen:
         c.arm += 1
         if not self.on('blockdecl'):
             decls = 0
-        for _ in range(decls):
-            self.block_decl(c, b, depth)
+        for left in range(decls, 0, -1):
+            # only the last local of a block may go without an initialiser:
+            # no later initialiser can then read it before its assignment
+            self.block_decl(c, b, depth, unset=left == 1 and self.on('noinit')
+                            and self.rng.random() < 0.3)
         for _ in range(n):
             self.gen_stmt(c, depth, b)
         c.arm -= 1
         c.release(mark)
         return b
 
-    def block_decl(self, c, b, depth):
+    def block_decl(self, c, b, depth, unset=False):
         t = self.int_type()
         c.fresh()
         init, later = self.initialiser(c, t, self.gen_expr(c, min(depth, 2)), 'block')
+        if later is None and not self.on('blockinitsfx') and has_effect(init):
+            # the side effect moves to an assignment after the declarations
+            init, later = mk_const(0, t if t.bits >= 16 else I16), init
+        if unset and later is None:
+            # declared bare; the block's first statement gives it its value
+            init, later = None, init
         d = Decl(c.name('b'), t, 'block', init=init, cname=self.spelled(t))
         b.decls.append(d)
         self.assign_after(b, d, later)
@@ -2061,10 +2304,12 @@ class Gen:
             ('while', w('while', 3) if nest else 0), ('do', w('do', 3) if nest else 0),
             ('switch', w('switch', 5) if nest else 0), ('block', w('block', 5) if nest else 0),
             ('call', w('call', 7) if self.impure_fns and not c.pure else 0),
+            ('xcall', w('xcall', 5) if self.value_fns() and not c.pure else 0),
+            ('bgoto', w('backgoto', 2) if nest else 0),
             ('scopy', w('scopy', 4)), ('walk', w('walk', 3) if nest and self.on('ptr') else 0),
             ('brk', w('brk', 4) if c.loop else 0), ('ret', w('ret', 2)),
             ('goto', w('goto', 2) if nest else 0),
-            ('ptr', 2 if c.ptrs or c.sptrs else 0)])
+            ('ptr', 2 if c.ptrs or c.sptrs or c.pptrs else 0)])
         getattr(self, 'st_' + kind)(c, depth, b)
 
     def stored(self, rhs, t, storage, init=False):
@@ -2262,7 +2507,15 @@ class Gen:
         t = self.int_type()
         lo = r.randint(0, 3)
         n = r.randint(1, 5)
-        hi = lo + n
+        stride = 1
+        if self.on('stride'):
+            x = r.random()
+            if x < 0.3:
+                stride, n = r.randint(2, 7), r.randint(2, 12)
+            elif x < 0.45 and not c.loop:
+                # an outermost loop may run long enough to cross a large object
+                n = r.randint(10, 40)
+        hi = lo + n * stride
         # with `armfordecl` off a `for` declares its counter only when it is
         # directly in the function body, not inside any other statement
         c99 = self.on('c99for') and r.random() < 0.35 \
@@ -2274,24 +2527,31 @@ class Gen:
             d = self.new_local(c, 'i', t, self.small(0, 0))
         c.prot.add(d)
         var = lambda: self.mk('var', a=d)
+        by = lambda: self.small(stride, stride)
         if not down:
             bound, slack = self.loop_bound(c, b, hi)
             start = self.small(lo, lo)
             x = r.random()
             if x < 0.6:
                 test = self.mk('bin', [var(), bound], '<')
-            elif x < 0.8:
+            elif x < 0.8 and (stride == 1 or bound.op == 'const'):
+                # a stride only lands on a bound it divides
                 test = self.mk('bin', [var(), bound], '!=')
             elif bound.op == 'const':
                 bound.a -= 1
                 test = self.mk('bin', [var(), bound], '<=')
             else:
                 test = self.mk('bin', [var(), bound], '<')
-            step = r.choice([
-                self.mk('incdec', [var()], a=('++', False)),
-                self.mk('incdec', [var()], a=('++', True)),
-                self.mk('asg', [var(), self.small(1, 1)], '+='),
-                self.mk('asg', [var(), self.mk('bin', [var(), self.small(1, 1)], '+')], '=')])
+            if stride == 1:
+                steps = [self.mk('incdec', [var()], a=('++', False)),
+                         self.mk('incdec', [var()], a=('++', True)),
+                         self.mk('asg', [var(), by()], '+='),
+                         self.mk('asg', [var(), self.mk('bin', [var(), by()], '+')], '=')]
+            else:
+                steps = [self.mk('asg', [var(), self.mk('bin', [var(), by()], '+')], '=')]
+                if self.on('peepsum') or t.bits != 16:
+                    steps.append(self.mk('asg', [var(), by()], '+='))
+            step = r.choice(steps)
             top = hi - 1 + slack
         else:
             start = self.small(hi, hi)
@@ -2302,10 +2562,14 @@ class Gen:
             else:
                 test = self.mk('bin', [var(), self.small(lo, lo)], '>=')
                 top = hi
-            step = r.choice([
-                self.mk('incdec', [var()], a=('--', False)),
-                self.mk('incdec', [var()], a=('--', True)),
-                self.mk('asg', [var(), self.small(1, 1)], '-=')])
+            if stride == 1:
+                steps = [self.mk('incdec', [var()], a=('--', False)),
+                         self.mk('incdec', [var()], a=('--', True)),
+                         self.mk('asg', [var(), by()], '-=')]
+            else:
+                steps = [self.mk('asg', [var(), by()], '-='),
+                         self.mk('asg', [var(), self.mk('bin', [var(), by()], '-')], '=')]
+            step = r.choice(steps)
         if c99:
             d.init = start
             init = None
@@ -2360,7 +2624,9 @@ class Gen:
         r = self.rng
         x = r.random()
         base = self.gen_expr(c, min(depth, 2))
-        if x < 0.5:
+        if self.on('wideswitch') and r.random() < 0.3:
+            ctrl, values = self.wide_control(base)
+        elif x < 0.5:
             mask = r.choice((3, 7, 15))
             ctrl = self.mk('bin', [base, self.small(mask, mask)], '&')
             values = list(range(mask + 1))
@@ -2389,6 +2655,37 @@ class Gen:
             cases.insert(at, (None, r.random() < 0.75))
             blocks.insert(at, self.gen_block(c, depth - 1, r.randint(1, 2)))
         b.stmts.append(S('switch', [ctrl], blocks, a=cases))
+
+    def wide_control(self, base):
+        """(control, case values) for a switch over values a byte cannot
+        hold: `first + (base & mask) * gap` in a 16- or 32-bit type, so the
+        cases are dense from an offset or spread far apart."""
+        r = self.rng
+        t = self.pick([(I16, 3), (U16, 3), (I32, 3 if self.on('i32') else 0),
+                       (U32, 2 if self.on('i32') else 0)])
+        mask = r.choice((3, 7))
+        gaps = [1, 1, 2, 3, 10, 100, 255, 256, 257, 1000, 4096]
+        if t.bits == 32:
+            gaps += [10000, 65535, 65536, 100000, 0x1000000]
+        gap = r.choice(gaps)
+        # an unsigned 32-bit case stays below 2^31, where its decimal
+        # spelling has the same type for both compilers
+        top = min(t.hi, (1 << 31) - 1) - mask * gap
+        low = t.lo + 1 if t.signed else 0   # the most negative value is not one literal
+        for _ in range(8):
+            first = t.wrap(r.choice(POOL))
+            if low <= first <= top:
+                break
+        else:
+            first = r.randint(low, top)
+        wide = I32 if t.signed else U32
+        scaled = self.mk('bin', [
+            self.mk('cast', [self.mk('bin', [base, self.small(mask, mask)], '&')], t=wide),
+            self.mk('const', a=gap, t=wide)], '*')
+        ctrl = self.mk('bin', [scaled, self.mk('const', a=first, t=wide)], '+')
+        if t is not wide:
+            ctrl = self.mk('cast', [ctrl], t=t)
+        return ctrl, [first + i * gap for i in range(mask + 1)]
 
     def st_block(self, c, depth, b):
         r = self.rng
@@ -2475,18 +2772,30 @@ class Gen:
             return self.st_assign(c, depth, b)
         arr = r.choice(arrs)
         blk = Block()
-        q = Decl(c.name('q'), PtrType(arr.t), 'block',
-                 init=self.mk('addr', [self.small(0, 0)], a=(arr, arr.dims[0])))
-        q.tgt_local = arr.storage != 'global'
-        end = Decl(c.name('e'), PtrType(arr.t), 'block', init=self.mk('aend', a=arr))
-        blk.decls += [q, end]
-        c.prot.update((q, end))
-        test = self.mk('bin', [self.mk('var', a=q), self.mk('var', a=end)], '!=')
+        first = self.mk('addr', [self.small(0, 0)], a=(arr, arr.dims[0]))
         targets = [d for d in c.ints if c.can_write(d) and d.storage != 'global'
                    and not d.addr_taken]
-        if targets and r.random() < 0.5:
+        # a body runs once per element, so a large array is only summed
+        # unless this is the outermost loop
+        summed = bool(targets) and (r.random() < 0.5 or (arr.dims[0] > 16 and c.loop))
+        if not summed and arr.dims[0] > 16 and c.loop:
+            return self.st_assign(c, depth, b)
+        forms = self.on('ptrforms')
+        back = forms and summed and r.random() < 0.4
+        q = Decl(c.name('q'), PtrType(arr.t), 'block',
+                 init=self.mk('aend', a=arr) if back else first)
+        q.tgt_local = arr.storage != 'global'
+        end = Decl(c.name('e'), PtrType(arr.t), 'block',
+                   init=first if back else self.mk('aend', a=arr))
+        blk.decls += [q, end]
+        c.prot.update((q, end))
+        rel = ('>' if back else '<') if forms and r.random() < 0.3 else '!='
+        test = self.mk('bin', [self.mk('var', a=q), self.mk('var', a=end)], rel)
+        if summed:
             acc = r.choice(targets)
-            bump = self.mk('incdec', [self.mk('var', a=q)], a=('++', False))
+            # backwards the pointer steps before the read: `*--q`
+            bump = self.mk('incdec', [self.mk('var', a=q)],
+                           a=('--', True) if back else ('++', False))
             op = r.choice(('+=', '^=', '|=', '-='))
             body = Block()
             body.stmts.append(S('expr', [self.mk('asg', [
@@ -2508,7 +2817,10 @@ class Gen:
         r = self.rng
         ptrs = [d for d in c.ptrs if c.can_write(d)]
         sptrs = [d for d in c.sptrs if c.can_write(d)]
-        if ptrs and (not sptrs or r.random() < 0.6):
+        pptrs = [d for d in c.pptrs if c.can_write(d)]
+        if pptrs and r.random() < 0.3:
+            lv = self.deref2(r.choice(pptrs))
+        elif ptrs and (not sptrs or r.random() < 0.6):
             d = r.choice(ptrs)
             if r.random() < 0.5:
                 lv = self.mk('deref', [self.mk('var', a=d)])
@@ -2602,6 +2914,133 @@ class Gen:
         else:
             b.stmts.append(S('expr', [call]))
 
+    def value_fns(self):
+        """Impure helpers that return an integer."""
+        return [f for f in self.impure_fns if f.ret is not None and is_int(f.ret)]
+
+    def impure_call(self, c, depth):
+        fns = self.value_fns()
+        for _ in range(4):
+            f = self.rng.choice(fns)
+            args = self.call_args(c, f, depth)
+            if args is not None:
+                return self.mk('call', args, a=f)
+        return None
+
+    def nested_call(self, c, depth):
+        """`outer(…, inner(…), …)` with an impure inner call. The order in
+        which arguments are evaluated is unspecified, so the other arguments
+        are constants, constant addresses, or locals that no callee can
+        reach and the inner call's own arguments do not modify."""
+        r = self.rng
+        outers = [f for f in self.pure_fns + self.value_fns()
+                  if f.ret is not None and is_int(f.ret)
+                  and any(is_int(p.t) for p in f.params)
+                  and all(is_int(p.t) or isinstance(p.t, PtrType) for p in f.params)]
+        if not outers:
+            return None
+        outer = r.choice(outers)
+        at = r.choice([i for i, p in enumerate(outer.params) if is_int(p.t)])
+        locals_ = [d for d in c.ints if d.storage != 'global' and not d.static
+                   and not d.addr_taken and d not in c.banned]
+        args = []
+        for i, param in enumerate(outer.params):
+            if i == at:
+                args.append(None)
+            elif isinstance(param.t, PtrType):
+                arg = self.ptr_arg(c, param, constant=True)
+                if arg is None:
+                    return None
+                args.append(arg)
+            elif locals_ and r.random() < 0.6:
+                d = r.choice(locals_)
+                c.used.add(d)
+                args.append(self.mk('var', a=d))
+            else:
+                args.append(self.const())
+        inner = self.impure_call(c, depth)
+        if inner is None:
+            return None
+        args[at] = inner
+        if outer.via_ptr and not self.on('ptrcallconv'):
+            args = [self.mk('cast', [a], t=param.t) for a, param in zip(args, outer.params)]
+        return self.mk('call', args, a=outer)
+
+    def cond_arm(self, e):
+        if not self.on('bfcondcall') and is_bitfield(e) and not e.a.t.signed and 0 < e.a.bf < 16:
+            return self.mk('cast', [e], t=I16)
+        return e
+
+    def st_xcall(self, c, depth, b):
+        """An impure call inside a larger expression, at a place where the
+        language fixes when it runs: an arm of `?:`, the right of `&&`, `||`
+        or `,`, or an argument of another call. Elsewhere its order against
+        the reads of the globals it may store to would be unspecified."""
+        r = self.rng
+        form = r.choice(('cond', 'cond', 'and', 'or', 'comma', 'nest', 'nest'))
+        logic = False
+        if form == 'nest':
+            value = self.nested_call(c, depth)
+        else:
+            value = None
+            first = self.impure_call(c, depth)
+            if first is not None and form == 'cond':
+                test = self.gen_cond(c, 1)
+                other = self.impure_call(c, depth) if r.random() < 0.6 else None
+                arms = [first, self.cond_arm(other or self.gen_expr(c, 1))]
+                r.shuffle(arms)
+                value = self.mk('cond', [test] + arms)
+            elif first is not None and form == 'comma':
+                value = self.mk('comma', [first, self.impure_call(c, depth)
+                                          or self.gen_expr(c, 1)])
+            elif first is not None:
+                left = self.impure_call(c, depth) if r.random() < 0.4 else None
+                right = self.mk('bin', [first, self.const()], r.choice(CMP))
+                value = self.mk('bin', [left or self.gen_cond(c, 1), right],
+                                '&&' if form == 'and' else '||')
+                logic = True
+        if value is None:
+            return self.st_assign(c, depth, b)
+        simple = [d for d in c.ints if c.can_write(d) and d not in c.used]
+        # a stored `&&` may be steered into `&`, which fixes no order
+        storable = not logic or (self.on('logicinit') and self.on('logicbyteinit'))
+        x = r.random()
+        if x < 0.6 and simple and storable:
+            dst = r.choice(simple)
+            b.stmts.append(S('expr', [self.mk('asg', [
+                self.mk('var', a=dst), self.stored(value, dst.t, dst.storage)], '=')]))
+        elif x < 0.9 or not storable:
+            cond = value if logic else self.mk('bin', [value, self.const()], r.choice(CMP))
+            c.in_if += 1
+            then = self.gen_block(c, depth - 1, r.randint(1, 2))
+            c.in_if -= 1
+            b.stmts.append(S('if', [cond], [then]))
+        else:
+            b.stmts.append(S('expr', [value]))
+
+    def st_bgoto(self, c, depth, b):
+        """A loop made of a label and a conditional jump back to it."""
+        r = self.rng
+        n = r.randint(2, 6)
+        d = self.new_local(c, 'j', self.counter_type(), self.small(0, 0))
+        c.prot.add(d)
+        var = lambda: self.mk('var', a=d)
+        b.stmts.append(S('expr', [self.mk('asg', [var(), self.small(0, 0)], '=')]))
+        c.labels += 1
+        label = 'B%d' % c.labels if self.on('duplabel') else '%s_B%d' % (c.fn.name, c.labels)
+        b.stmts.append(S('label', a=label))
+        mark = c.mark()
+        d.rng = n - 1
+        c.ints.append(d)
+        c.counters.append(d)
+        for _ in range(r.randint(1, 3)):
+            self.gen_stmt(c, depth - 1, b)
+        c.release(mark)
+        c.fresh()
+        again = self.mk('bin', [self.mk('incdec', [var()], a=('++', True)),
+                                self.small(n, n)], '<')
+        b.stmts.append(S('goto', [again], a=label))
+
     # ---- functions
 
     def locals_for(self, c, fn, n):
@@ -2621,6 +3060,9 @@ class Gen:
         if r.random() < 0.5 and self.on('localarr'):
             t = self.int_type()
             n = r.choice((2, 4, 8))
+            if self.on('bigobj') and r.random() < 0.25:
+                # a frame the index register's displacement cannot span
+                n = r.choice((40, 70, 100))
             d = Decl(c.name('v'), t, 'local', dims=(n,), init=self.init_value(t, (n,)))
             fn.body.decls.append(d)
             c.arrs.append(d)
@@ -2632,6 +3074,7 @@ class Gen:
                 c.prot.add(p)
                 fn.body.decls.append(p)
                 c.ptrs.append(p)
+                self.pointer_to(c, fn, p)
         if r.random() < 0.35 and self.on('struct'):
             st = r.choice(self.prog.structs)
             d = Decl(c.name('t'), st, 'local', init=self.init_value(st, ()))
@@ -2649,6 +3092,19 @@ class Gen:
             c.prot.add(p)
             fn.body.decls.append(p)
             c.ptrs.append(p)
+            self.pointer_to(c, fn, p)
+
+    def pointer_to(self, c, fn, p):
+        """Sometimes declare a pointer to the local pointer p, which then
+        has its address taken and is reached through two dereferences."""
+        if not self.on('ptrforms') or self.rng.random() >= 0.4:
+            return
+        pp = Decl(c.name('pp'), PtrType(p.t), 'local', init=self.mk('addrof', a=p))
+        pp.tgt_local = p.tgt_local
+        p.addr_taken = True
+        c.prot.add(pp)
+        fn.body.decls.append(pp)
+        c.pptrs.append(pp)
 
     def params_for(self, c, fn, n, pointers):
         r = self.rng
@@ -2676,17 +3132,21 @@ class Gen:
                 c.svars.append(d)
             else:
                 t = self.int_type()
-                d = Decl('x%d' % i, t, 'param', cname=self.spelled(t))
-                if t.bits == 32 and not self.on('widehelperparam'):
-                    # with this off a 32-bit parameter is only read through a
-                    # local copy (BUG-020 needs the parameter itself)
-                    copy_ = Decl('y%d' % i, t, 'local', init=self.mk('var', a=d),
-                                 cname=self.spelled(t))
-                    fn.body.decls.append(copy_)
-                    c.ints.append(copy_)
-                else:
-                    c.ints.append(d)
+                d = self.int_param(c, fn, i, t, self.spelled(t))
             fn.params.append(d)
+
+    def int_param(self, c, fn, i, t, cname):
+        d = Decl('x%d' % i, t, 'param', cname=cname)
+        if t.bits == 32 and not self.on('widehelperparam'):
+            # with this off a 32-bit parameter is only read through a
+            # local copy (BUG-020 needs the parameter itself)
+            copy_ = Decl('y%d' % i, t, 'local', init=self.mk('var', a=d),
+                         cname=self.spelled(t))
+            fn.body.decls.append(copy_)
+            c.ints.append(copy_)
+        else:
+            c.ints.append(d)
+        return d
 
     def finish(self, c, fn):
         if fn.ret is not None and is_int(fn.ret):
@@ -2704,6 +3164,26 @@ class Gen:
         self.finish(c, fn)
         fn.via_ptr = self.on('fnptr') and r.random() < 0.25
         return fn
+
+    def gen_table(self, n):
+        """Pure helpers with one signature, called through a static table of
+        pointers to them indexed by an expression. The signature is spelled
+        with one name per type so every member has the table's type."""
+        r = self.rng
+        ret = self.int_type()
+        types = [self.int_type() for _ in range(r.randint(1, 3))]
+        funcs = []
+        for i in range(r.choice((2, 4))):
+            fn = Func('t%d_%d' % (n, i), ret, [], 'tab')
+            c = self.ctx(fn, True)
+            for j, t in enumerate(types):
+                fn.params.append(self.int_param(c, fn, j, t, t.cname))
+            self.locals_for(c, fn, r.randint(0, 1))
+            for _ in range(r.randint(0, 2)):
+                self.gen_stmt(c, 1, fn.body)
+            self.finish(c, fn)
+            funcs.append(fn)
+        return Table('tab%d' % n, funcs)
 
     def gen_rec(self, n):
         """Bounded recursion: depth is at most 7 whatever the argument."""
@@ -2791,6 +3271,12 @@ class Gen:
                 else self.gen_rec(n)
             funcs.append(fn)
             self.pure_fns.append(fn)
+        for n in range(r.choice((0, 1, 1, 2)) if self.on('fntab') else 0):
+            table = self.gen_table(n)
+            funcs += table.funcs
+            self.pure_fns += table.funcs
+            self.prog.tables.append(table)
+            self.tables.append(table)
         for n in range(r.randint(1, 3)):
             fn = self.gen_impure(n)
             funcs.append(fn)
@@ -2799,6 +3285,8 @@ class Gen:
                 self.impure_fns.append(fn)
         for n in range(self.n_tests):
             funcs.append(self.gen_test(n))
+        if self.on('shadow'):
+            shadow(self.prog, r, types=self.on('shadowtype'))
         return self.prog
 
 

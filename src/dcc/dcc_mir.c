@@ -1313,6 +1313,8 @@ static struct Sym *mir_ident_symbol(const struct AstNode *node)
         return node->sym;
     name = mir_ident_name(node);
     symbol = find_sym(name);
+    if (node->hidden_sym != NULL && symbol == node->hidden_sym)
+        return NULL;
     if (symbol != NULL)
         return symbol;
     if (node->sym != NULL && strcmp(node->sym->name, name) == 0)
@@ -4004,6 +4006,7 @@ static int mir_lower_expr_impl(const struct AstNode *node)
             int stride = mir_pointer_arithmetic_stride(node->a);
             const struct MirInsn *pointer_definition =
                 mir_mutable_definition(left);
+            const struct MirInsn *offset_definition = mir_definition(right);
             if (stride <= 1 && pointer_definition != NULL &&
                 type_ptr_depth(pointer_definition->type) > 0) {
                 int typed_stride = type_index_elem_size(
@@ -4011,6 +4014,11 @@ static int mir_lower_expr_impl(const struct AstNode *node)
                 if (typed_stride > stride)
                     stride = typed_stride;
             }
+            /* Address arithmetic uses the low word of a long offset.
+             * Narrow before scaling so type repair keeps the product a word. */
+            if (stride > 1 && offset_definition != NULL &&
+                type_is_long(offset_definition->type))
+                right = mir_lower_conversion(right, TYPE_INT);
             if (stride > 1) {
                 int scale = mir_new_value();
                 int scaled = mir_new_value();
@@ -4025,6 +4033,7 @@ static int mir_lower_expr_impl(const struct AstNode *node)
                 insn->type = TYPE_INT;
                 insn->secondary_offset = TYPE_INT;
                 insn->immediate = '*';
+                insn->pointer_offset_scale = 1;
                 right = scaled;
             }
         } else if (node->op == '+' && node->b != NULL &&
@@ -4032,6 +4041,7 @@ static int mir_lower_expr_impl(const struct AstNode *node)
             int stride = mir_pointer_arithmetic_stride(node->b);
             const struct MirInsn *pointer_definition =
                 mir_mutable_definition(right);
+            const struct MirInsn *offset_definition = mir_definition(left);
             if (stride <= 1 && pointer_definition != NULL &&
                 type_ptr_depth(pointer_definition->type) > 0) {
                 int typed_stride = type_index_elem_size(
@@ -4039,6 +4049,9 @@ static int mir_lower_expr_impl(const struct AstNode *node)
                 if (typed_stride > stride)
                     stride = typed_stride;
             }
+            if (stride > 1 && offset_definition != NULL &&
+                type_is_long(offset_definition->type))
+                left = mir_lower_conversion(left, TYPE_INT);
             if (stride > 1) {
                 int scale = mir_new_value();
                 int scaled = mir_new_value();
@@ -4053,6 +4066,7 @@ static int mir_lower_expr_impl(const struct AstNode *node)
                 insn->type = TYPE_INT;
                 insn->secondary_offset = TYPE_INT;
                 insn->immediate = '*';
+                insn->pointer_offset_scale = 1;
                 left = right;
                 right = scaled;
             }
@@ -5685,24 +5699,37 @@ void mir_neutralize_probe_since(int checkpoint)
     mir_invalidate_use_cache();
 }
 
-void mir_neutralize_since(int checkpoint)
+void mir_neutralize_decl_probe_since(int checkpoint)
 {
-    int instruction;
-    int has_call = 0;
+    int i;
 
-    if (!mir.active || checkpoint < 0 || checkpoint > mir.count)
+    if (!mir.active || checkpoint < 0 || checkpoint >= mir.count)
         return;
-    for (instruction = checkpoint; instruction < mir.count; ++instruction)
-        if (mir.insns[instruction].opcode == MIR_CALL ||
-            mir.insns[instruction].opcode == MIR_CALL_AGGREGATE) {
-            has_call = 1;
-            break;
+    if (!opt_debug) {
+        for (i = checkpoint; i < mir.count; ++i) {
+            const struct MirInsn *insn = &mir.insns[i];
+
+            if (insn->opcode == MIR_CALL || insn->opcode == MIR_CALL_AGGREGATE)
+                break;
+            /* Replay can identify a scalar probe by its promoted object even
+             * if the block number changed. Without one, remove a probe whose
+             * initializer writes memory, such as `volatile long t = s++`. */
+            if (insn->opcode == MIR_STORE && (insn->memory_flags & 128) != 0 &&
+                insn->object < 0 && insn->label >= checkpoint) {
+                int effect;
+
+                for (effect = insn->label; effect < i; ++effect)
+                    if (mir.insns[effect].opcode == MIR_STORE ||
+                        mir.insns[effect].opcode == MIR_STORE_INDIRECT)
+                        break;
+                if (effect < i)
+                    break;
+            }
         }
-    if (!has_call)
-        return;
-    for (instruction = checkpoint; instruction < mir.count; ++instruction)
-        mir.insns[instruction].opcode = MIR_NOP;
-    mir_invalidate_use_cache();
+        if (i == mir.count)
+            return;
+    }
+    mir_neutralize_probe_since(checkpoint);
 }
 
 void mir_set_initializer_target(struct Sym *symbol)
@@ -10689,6 +10716,20 @@ scoped_type_repair_done:
                      insn->immediate == TOK_LE || insn->immediate == TOK_GE;
         left = mir_mutable_definition(insn->src1);
         right = mir_mutable_definition(insn->src2);
+        /* A block-local offset can acquire its long type during replay.
+         * Preserve the address-width multiply before any binary widening. */
+        if (insn->pointer_offset_scale && left != NULL && type_is_long(left->type)) {
+            int source = insn->src1;
+            int narrowed = mir_new_value();
+            struct MirInsn *conversion = mir_insert_instruction_before(i++, MIR_UNARY);
+
+            conversion->src1 = source;
+            conversion->dst = narrowed;
+            conversion->type = TYPE_INT;
+            conversion->immediate = 0;
+            mir.insns[i].src1 = narrowed;
+            continue;
+        }
         /* Indirect updates can still carry an assumed integer type here.
          * Preserve a parsed float comparison until lvalue repair below. */
         if (comparison && left != NULL && right != NULL &&

@@ -16,10 +16,18 @@ finally:
     sys.path.pop(0)
 
 
+# Constructs added after the seeds below were found; with them off a seed
+# still names the program it named then.
+INTEGER_ADDED = frozenset({'bigobj', 'stride', 'xcall', 'ptrforms', 'fntab',
+                           'wideswitch', 'backgoto', 'shadow', 'noinit'})
+FLOAT_ADDED = frozenset({'fswitch', 'fdo', 'fbrk', 'fviaptr', 'frec', 'fmixcmp', 'fpun',
+                         'shadow'})
+
+
 class CampaignSteeringTests(unittest.TestCase):
     def test_original_integer_seeds_keep_optional_steering(self):
         # The original seeds predate the new optional generator constructs.
-        original_off = frozenset({'union', 'comma', 'pdiff', 'varargs'})
+        original_off = INTEGER_ADDED | {'union', 'comma', 'pdiff', 'varargs'}
         for seed in (70940, 86893, 91438, 108843):
             with self.subTest(seed=seed):
                 program = integer.generate(seed, off=original_off | {
@@ -41,10 +49,10 @@ class CampaignSteeringTests(unittest.TestCase):
         for seed, feature in ((82776, 'fconstdivzero'),
                               (94893, 'fupdatepair')):
             with self.subTest(seed=seed):
-                original = floating.generate(seed)
+                original = floating.generate(seed, off=FLOAT_ADDED)
                 original.off = frozenset({feature})
                 self.assertIn(feature, floating.known_shapes(original))
-                steered = floating.generate(seed, off=frozenset({feature}))
+                steered = floating.generate(seed, off=FLOAT_ADDED | {feature})
                 self.assertFalse(floating.known_shapes(steered))
 
     def test_historical_division_seed_still_accepts_steering(self):
@@ -61,12 +69,16 @@ class CampaignSteeringTests(unittest.TestCase):
 
     def test_fixed_campaign_shapes_are_enabled_with_off_known(self):
         for generator, features in (
-                (integer, ('initinterpret', 'bfunsignedshift')),
-                (floating, ('finitinterpret', 'fconstdivzero', 'fupdatepair'))):
+                (integer, ('initinterpret', 'bfunsignedshift', 'tabwideindex',
+                           'ptrwideoffset', 'blockinitsfx', 'shadowtype')),
+                (floating, ('finitinterpret', 'fconstdivzero', 'fupdatepair',
+                            'blockinitsfx', 'shadowtype'))):
             for feature in features:
                 with self.subTest(generator=generator.__name__, feature=feature):
                     self.assertIn(feature, generator.FEATURES)
                     self.assertNotIn(feature, generator.KNOWN_BUGS)
+                    for mode_bugs in generator.MODE_BUGS.values():
+                        self.assertNotIn(feature, mode_bugs)
 
     def test_nonzero_and_variable_float_denominators_remain_eligible(self):
         numerator = floating.E('const', a=0.001, t=floating.F32)
@@ -95,7 +107,9 @@ class FrontendProbeTests(unittest.TestCase):
         self.assertEqual(probe_args.gen, 'frontend')
         self.assertEqual(probe_args.work, args.work / 'frontend')
         self.assertEqual(probe_args.off, args.frontend_off)
-        self.assertEqual(probe_seeds, list(range(120001, 120009)))
+        # one seed for each family the frontend generator rotates through
+        self.assertEqual(probe_seeds, list(range(
+            120001, 120001 + len(frontend.BROAD_GENERATORS))))
         fuzz.assert_called_with(args, list(range(120001, 120013)))
 
     def test_each_preprocessor_family_covers_both_branches_on_each_route(self):
@@ -131,6 +145,45 @@ class FrontendProbeTests(unittest.TestCase):
                 self.assertEqual(full.probes[-len(isolated.probes):], isolated.probes)
                 self.assertEqual(len({p.name for p in full.probes}), len(full.probes))
 
+    def test_folded_expressions_follow_c_and_stay_inside_a_16_bit_int(self):
+        # C truncates a quotient toward zero; Python floors it.
+        self.assertEqual(frontend.fold_binary('/', -7, 2), -3)
+        self.assertEqual(frontend.fold_binary('%', -7, 2), -1)
+        self.assertEqual(frontend.fold_binary('%', 7, -2), 1)
+        for operator, left, right in (('/', 1, 0), ('%', 1, 0), ('<<', -1, 1), ('>>', 4, 15)):
+            with self.assertRaises(frontend.Unfoldable):
+                frontend.fold_binary(operator, left, right)
+        only = frontend.FEATURES - {'constant-fold'}
+        for seed in range(1, 400):
+            directive, constant = frontend.generate(seed, off=only).probes
+            shared = constant.expected[0]
+            # `case shared + 1` must not overflow dcc's int
+            self.assertLess(shared, 32767)
+            self.assertEqual(constant.expected[4:7], (1, 2, 0))
+            self.assertIn(f' == {shared}', '\n'.join(directive.prelude))
+            self.assertNotIn('sizeof', '\n'.join(directive.prelude))
+
+    def test_macro_probes_reach_the_redefinition_within_the_argument_limit(self):
+        only = frontend.FEATURES - {'macro-expansion'}
+        changed = 0
+        for seed in range(1, 400):
+            probe, = frontend.generate(seed, off=only).probes
+            text = '\n'.join(probe.prelude)
+            self.assertEqual(text.count('#undef'), 1)
+            self.assertEqual(probe.expected[0::2], (1, 1))
+            changed += probe.expected[1] != probe.expected[3]
+        self.assertGreater(changed, 200)
+        # a parameter used twice doubles the expansion at every level
+        twice = ('operator', '+', ('parameter', 0), ('parameter', 0))
+        macros = {'D': (1, twice)}
+        use = ('number', 1)
+        sizes = []
+        for _ in range(6):
+            use = ('use', 'D', (use,), True)
+            sizes.append(frontend.expand_size(use, macros))
+        self.assertTrue(all(b > 2 * a for a, b in zip(sizes, sizes[1:])))
+        self.assertEqual(frontend.expand_value(use, macros, ()), 64)
+
     def test_export_keeps_nested_include_files_and_rejects_conflicts(self):
         driver = Path(__file__).resolve().parents[1] / 'clang-oracle-fuzz.py'
         with mock.patch.object(sys, 'path', sys.path.copy()):
@@ -147,3 +200,53 @@ class FrontendProbeTests(unittest.TestCase):
             with self.assertRaises(FileExistsError):
                 write_program(program, source, export=True)
             self.assertEqual(header.read_text(), 'existing file')
+
+
+class DriverExtensionTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        driver = Path(__file__).resolve().parents[1] / 'clang-oracle-fuzz.py'
+        with mock.patch.object(sys, 'path', sys.path.copy()):
+            cls.driver = runpy.run_path(str(driver))
+
+    def test_modes_add_debug_and_no_narrow_builds_to_production(self):
+        select = self.driver['select_configs']
+        production = [c.name for c in select('production')]
+        modes = select('modes')
+        self.assertEqual([c.name for c in modes],
+                         production + ['debug', 'nonarrow', 'nonarrow-peep'])
+        options = {c.name: (c.options, c.peep) for c in modes}
+        self.assertEqual(options['debug'], (('dcc-debug=true',), False))
+        self.assertEqual(options['nonarrow'], (('dcc-no-narrow=true',), False))
+        self.assertEqual(options['nonarrow-peep'], (('dcc-no-narrow=true',), True))
+        self.assertTrue(all(not options[name][0] for name in production))
+        self.assertLessEqual(set(integer.MODE_BUGS), {c.name for c in select('all')})
+        self.assertEqual(set(integer.MODE_BUGS), set(floating.MODE_BUGS))
+
+    def test_reducer_keeps_what_tables_and_pointer_initialisers_name(self):
+        program = integer.Program(0)
+        array = integer.Decl('a', integer.I16, 'global', dims=(4,), init=[1])
+        spare = integer.Decl('b', integer.I16, 'global', dims=(4,), init=[1])
+        pointer = integer.Decl('gp', integer.PtrType(integer.I16), 'global', init=integer.E(
+            'addr', [integer.mk_const(1, integer.I16)], a=(array, 2)))
+        pointer.valid = 2
+        program.globals += [array, spare, pointer]
+        members = [integer.Func('t0_%d' % i, integer.I16, [], 'tab') for i in range(2)]
+        unused = integer.Func('h0', integer.I16, [], 'pure')
+        table = integer.Table('tab0', members)
+        idle = integer.Table('tab1', [integer.Func('t1_0', integer.I16, [], 'tab')])
+        test = integer.Func('f0', integer.I16, [], 'test')
+        call = integer.E('tcall', [integer.mk_const(0, integer.I16)], a=table)
+        read = integer.E('pidx', [integer.mk_const(0, integer.I16)], a=pointer)
+        test.body.stmts.append(integer.S('ret', [integer.E('bin', [call, read], '+')]))
+        program.funcs += members + idle.funcs + [unused, test]
+        program.tables += [table, idle]
+        self.assertEqual(self.driver['referenced'](program), {pointer, array})
+        prune, = self.driver['Reducer'].without_unused(program)
+        self.assertIsNone(prune(program))
+        self.assertEqual(program.globals, [array, pointer])
+        self.assertEqual(program.funcs, members + [test])
+        self.assertEqual(program.tables, [table])
+        self.assertIn('static int16_t (*tab0[2])(void) = { t0_0, t0_1 };',
+                      integer.render(program))
+        self.assertFalse(self.driver['Reducer'].fewer_params(program))

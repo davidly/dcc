@@ -5,10 +5,11 @@ compiler.
 Each seed generates one C program (scripts/clang_oracle_gen.py): helper and
 test functions over fixed-width integers, arrays, structs, unions, bit-fields
 and pointers, with loops, switches, nested-block locals, gotos, calls,
-recursion, calls through function pointers, comma expressions, pointer
-differences and variadic calls. The same source is compiled by the host
+recursion, calls through function pointers and tables of them, comma
+expressions, pointer differences and variadic calls, including objects larger
+than an 8-bit displacement or index. The same source is compiled by the host
 compiler and by dcc, and the two outputs are compared. Integer and float
-campaigns also run preprocessing and parser probes on up to eight
+campaigns also run preprocessing and parser probes on up to ten
 of their seeds.
 
 A program is used only when a host build with the checking layer, ASan and
@@ -17,6 +18,7 @@ UBSan reports nothing that is undefined or that would differ with dcc's
 So a mismatch is a dcc defect, not a porting difference.
 
   clang-oracle-fuzz.py --seeds 1-200                 fuzz, production configs
+  clang-oracle-fuzz.py --seeds 1-200 --configs modes also debug and no-narrow builds
   clang-oracle-fuzz.py --seeds 1-200 --configs all   also force every MIR candidate
   clang-oracle-fuzz.py --gen frontend --seeds 1-20 fuzz preprocessing and parsing
   clang-oracle-fuzz.py --reduce 17 --config nopeep   shrink seed 17's failure
@@ -68,9 +70,16 @@ DIAGNOSTIC_ENV = ('DCC_MIR_NO_EXACT', 'DCC_MIR_SELECT_CANDIDATE', 'DCC_MIR_PREFE
 
 
 class Config:
-    def __init__(self, name, env, peep, stack_check, production):
+    def __init__(self, name, env, peep, stack_check, production, options=()):
         self.name, self.env, self.peep, self.stack_check = name, env, peep, stack_check
         self.production = production
+        self.options = tuple(options)   # further dccmake settings
+
+
+# Shipped compiler modes that select other code generation than the
+# production configurations: full debug metadata disables dccpeep and uses
+# conservative code, and -fno-narrow turns the byte-narrowing passes off.
+MODES = ('debug', 'nonarrow', 'nonarrow-peep')
 
 
 def all_configs():
@@ -79,6 +88,9 @@ def all_configs():
         tag = 'peep' if peep else 'nopeep'
         out.append(Config(tag, {}, peep, True, True))
         out.append(Config(tag + '-nosc', {}, peep, False, True))
+    out.append(Config('debug', {}, False, True, False, ['dcc-debug=true']))
+    out.append(Config('nonarrow', {}, False, True, False, ['dcc-no-narrow=true']))
+    out.append(Config('nonarrow-peep', {}, True, True, False, ['dcc-no-narrow=true']))
     for peep in (False, True):
         tag = 'peep' if peep else 'nopeep'
         out.append(Config('noexact-' + tag, {'DCC_MIR_NO_EXACT': '1'}, peep, True, False))
@@ -98,6 +110,8 @@ CONFIGS = {c.name: c for c in all_configs()}
 def select_configs(text):
     if text == 'production':
         return [c for c in CONFIGS.values() if c.production]
+    if text == 'modes':
+        return [c for c in CONFIGS.values() if c.production or c.name in MODES]
     if text == 'default':
         return [c for c in CONFIGS.values() if c.production or c.name.startswith('noexact-')]
     if text == 'all':
@@ -182,11 +196,13 @@ def host_oracle(prog, work, repair=True, strict=True, timeout=10, rounds=40):
     src = work / 't.c'
     write_program(prog, src, title=', seed %s' % prog.seed)
     # clang proves at compile time what no run can: an object modified twice,
-    # or modified and read, with no sequence point between; and a value
-    # returning function that can fall off its end. It also accepts newer C
-    # than dcc claims to, which must not be mistaken for a dcc rejection
+    # or modified and read, with no sequence point between; a value returning
+    # function that can fall off its end; and a local read before anything
+    # is stored in it. It also accepts newer C than dcc claims to, which must
+    # not be mistaken for a dcc rejection
     lint = subprocess.run(['clang', '-std=gnu99', '-fsigned-char', '-fsyntax-only',
                            '-Wno-everything', '-Werror=unsequenced', '-Werror=return-type',
+                           '-Werror=uninitialized', '-Werror=sometimes-uninitialized',
                            '-Werror=c23-extensions',
                            str(src)], capture_output=True, text=True)
     if lint.returncode != 0:
@@ -226,7 +242,7 @@ def dcc_run(source, build, cfg, args):
            'dcc-build-dir=%s' % build, 'dcc-peep=%s' % ('true' if cfg.peep else 'false'),
            'dcc-stack-check=%s' % ('true' if cfg.stack_check else 'false'),
            'dcc-stack-bytes=%d' % args.stack, 'dcc-floatio=true', 'dcc-flongio=true',
-           'ntvcm-tool=%s' % args.emulator]
+           *cfg.options, 'ntvcm-tool=%s' % args.emulator]
     try:
         r = subprocess.run(cmd, cwd=REPO, env=env, stdin=subprocess.DEVNULL,
                            capture_output=True, text=True, timeout=args.build_timeout)
@@ -455,7 +471,9 @@ def run_campaign(args, seeds):
         probes = copy.copy(args)
         probes.gen, probes.off = 'frontend', args.frontend_off
         probes.work = args.work / 'frontend'
-        frontend_status = fuzz(probes, seeds[:8], prefix='frontend ')
+        # one seed for each probe family the generator rotates through
+        frontend_status = fuzz(probes, seeds[:len(frontend.BROAD_GENERATORS)],
+                               prefix='frontend ')
     return max(frontend_status, fuzz(args, seeds))
 
 
@@ -485,6 +503,10 @@ def referenced(prog):
                     used.add(a.a)
                 elif a.op == 'addr':
                     used.add(a.a[0])
+    for g in prog.globals:
+        # a pointer's static initialiser names the array it points into
+        if g in used and isinstance(g.init, gen.E) and g.init.op == 'addr':
+            used.add(g.init.a[0])
     return used
 
 
@@ -745,14 +767,18 @@ class Reducer:
             keep = [g for g in p.globals if g in used]
             n += len(p.globals) - len(keep)
             p.globals = keep
-            called = set()
+            called, tables = set(), set()
             for slot in gen.expr_slots(p):
                 e = gen.slot_get(slot)
                 if e.op == 'call':
                     called.add(e.a)
+                elif e.op == 'tcall':
+                    tables.add(e.a)
+                    called.update(e.a.funcs)
             keep = [f for f in p.funcs if f.kind == 'test' or f in called]
-            n += len(p.funcs) - len(keep)
+            n += len(p.funcs) - len(keep) + len(p.tables) - len(tables)
             p.funcs = keep
+            p.tables = [t for t in p.tables if t in tables]
             return None if n else False
         return [mutate]
 
@@ -761,8 +787,8 @@ class Reducer:
         out = []
         used = referenced(prog)
         for f in prog.funcs:
-            if f.kind == 'rec':
-                continue
+            if f.kind in ('rec', 'tab'):
+                continue    # the signature is fixed by its other uses
             for pi, param in enumerate(f.params):
                 if param in used:
                     continue
@@ -902,7 +928,8 @@ def main():
                              'probes (frontend)')
     parser.add_argument('--seeds', default='1-100', help='seeds to run, e.g. 1-100,250')
     parser.add_argument('--configs', default='default',
-                        help='production, default (production + no exact schedules), all, '
+                        help='production, modes (production + debug and no-narrow builds), '
+                             'default (production + no exact schedules), all, '
                              'or a comma-separated list of config names')
     parser.add_argument('--tests', type=int, default=6, help='test functions per program')
     parser.add_argument('--size', type=int, default=10, help='statements per test function')
@@ -939,6 +966,9 @@ def main():
         args.off -= {'known'}
         if args.gen != 'frontend':
             args.off |= frozenset(gen.KNOWN_BUGS)
+            if not args.list_configs:
+                for cfg in select_configs(args.reduce and args.config or args.configs):
+                    args.off |= frozenset(gen.MODE_BUGS.get(cfg.name, ()))
     unknown = args.off - features
     if unknown:
         parser.error('unknown feature: %s' % ', '.join(sorted(unknown)))
@@ -949,7 +979,8 @@ def main():
         parser.error('all frontend features are disabled')
     if args.list_configs:
         for c in CONFIGS.values():
-            print('%-48s %s' % (c.name, ' '.join('%s=%s' % kv for kv in c.env.items())))
+            print('%-48s %s' % (c.name, ' '.join(
+                ['%s=%s' % kv for kv in c.env.items()] + list(c.options))))
         return 0
     if shutil.which('clang') is None:
         parser.error('host Clang compiler not found on PATH. Install clang with '

@@ -70,7 +70,7 @@ static int ast_expr_is_array_decay(const struct AstNode *n)
     if (n == NULL)
         return 0;
     if (n->kind == AST_IDENT) {
-        s = find_sym(n->sval);
+        s = ast_ident_symbol(n);
         return s != NULL && s->is_array;
     }
     if (n->kind == AST_MEMBER) {
@@ -85,7 +85,7 @@ static int ast_expr_is_function_designator(const struct AstNode *n)
     struct Sym *s;
     if (n == NULL || n->kind != AST_IDENT)
         return 0;
-    s = find_sym(n->sval);
+    s = ast_ident_symbol(n);
     return s != NULL && s->storage == SC_FUNC;
 }
 
@@ -102,7 +102,7 @@ struct FieldDef *ast_member_field_for_sizeof(const struct AstNode *n)
     else
         base_type = ast_expr_type_for_sizeof(n->a);
     if (base_type == 0 && n->a->kind == AST_IDENT) {
-        s = find_sym(n->a->sval);
+        s = ast_ident_symbol(n->a);
         if (s != NULL)
             base_type = (n->op == TOK_ARROW) ? type_decay_ptr(s->type) : s->type;
     }
@@ -113,7 +113,17 @@ struct FieldDef *ast_member_field_for_sizeof(const struct AstNode *n)
 static int ast_index_root_and_count(const struct AstNode *n,
                                     const struct AstNode **root);
 static int ast_block_enum_value(const char *name, long *value);
+static int ast_block_decl_hides(const char *name);
 static int ast_expr_is_array_row(const struct AstNode *n);
+
+struct Sym *ast_ident_symbol(const struct AstNode *n)
+{
+    struct Sym *symbol = find_sym(n->sval);
+
+    /* A support probe or declaration replay can make the inner binding
+     * visible after the identifier was parsed. */
+    return symbol == n->hidden_sym ? NULL : symbol;
+}
 
 int ast_call_result_type(const struct AstNode *n)
 {
@@ -183,14 +193,14 @@ int ast_expr_type_for_sizeof(const struct AstNode *n)
          * already out of scope (find_local truncates on block exit), so a
          * name-based find_sym here would wrongly report "not found" for a
          * still-live nested-block local and silently fall back to TYPE_INT. */
-        s = n->sym != NULL ? n->sym : find_sym(n->sval);
+        s = n->sym != NULL ? n->sym : ast_ident_symbol(n);
         if (s == NULL)
             return TYPE_INT;
         return s->type;
     case AST_INDEX:
         index_count = ast_index_root_and_count(n, &root);
         if (root != NULL && root->kind == AST_IDENT) {
-            s = find_sym(root->sval);
+            s = ast_ident_symbol(root);
             if (s != NULL &&
                 ((s->is_array && s->dim_count == index_count) ||
                  (!s->is_array && type_ptr_depth(s->type) > 0 &&
@@ -204,7 +214,7 @@ int ast_expr_type_for_sizeof(const struct AstNode *n)
         }
         lt = ast_expr_type_for_sizeof(n->a);
         if (n->a != NULL && n->a->kind == AST_IDENT) {
-            s = find_sym(n->a->sval);
+            s = ast_ident_symbol(n->a);
             if (s != NULL && s->is_array)
                 return s->type;
         }
@@ -345,7 +355,7 @@ void ast_normalize_vla_row_dereferences(struct AstArena *ar, struct AstNode *n)
     count = ast_index_root_and_count(n->a, &root);
     if (count == 0 || root == NULL || root->kind != AST_IDENT)
         return;
-    symbol = find_sym(root->sval);
+    symbol = ast_ident_symbol(root);
     if (symbol == NULL || !symbol->is_vla || count >= symbol->dim_count)
         return;
 
@@ -368,7 +378,7 @@ static int ast_expr_is_array_row(const struct AstNode *n)
         return 0;
     index_count = ast_index_root_and_count(n, &root);
     if (root != NULL && root->kind == AST_IDENT) {
-        struct Sym *s = find_sym(root->sval);
+        struct Sym *s = ast_ident_symbol(root);
         if (s == NULL)
             return 0;
         if (s->is_array)
@@ -412,7 +422,7 @@ static int ast_expr_base_ident_unresolved(const struct AstNode *n)
             n = n->a;
             break;
         case AST_IDENT:
-            return find_sym(n->sval) == NULL && find_enum_const(n->sval) < 0;
+            return ast_ident_symbol(n) == NULL && find_enum_const(n->sval) < 0;
         default:
             return 0;
         }
@@ -482,7 +492,7 @@ int ast_sizeof_expr_value(const struct AstNode *n)
         return 0;
     switch (n->kind) {
     case AST_IDENT:
-        s = find_sym(n->sval);
+        s = ast_ident_symbol(n);
         if (s != NULL && s->is_array) {
             total = sym_array_total_elems(s);
             if (total <= 0)
@@ -495,7 +505,7 @@ int ast_sizeof_expr_value(const struct AstNode *n)
     case AST_INDEX:
         index_count = ast_index_root_and_count(n, &root);
         if (root != NULL && root->kind == AST_IDENT) {
-            s = find_sym(root->sval);
+            s = ast_ident_symbol(root);
             if (s != NULL && s->is_array) {
                 total = sym_array_elems_from_level(s, index_count);
                 if (total <= 0)
@@ -572,7 +582,7 @@ struct Sym *ast_sizeof_whole_vla_sym(const struct AstNode *n)
 
     if (n == NULL || n->kind != AST_IDENT)
         return NULL;
-    s = find_sym(n->sval);
+    s = ast_ident_symbol(n);
     if (s == NULL || !s->is_vla)
         return NULL;
     return s;
@@ -760,8 +770,12 @@ static struct AstNode *p_primary(struct AstArena *ar)
         n = ast_new(ar, AST_IDENT);
         n->sval = cur_text(ar);
         /* Freeze the declaration selected while its lexical rename is still
-         * active. */
+         * active, unless a pending declaration in this block hides it. */
         n->sym = find_sym(g_lex.tok.text);
+        if (n->sym != NULL && ast_block_decl_hides(n->sval)) {
+            n->hidden_sym = n->sym;
+            n->sym = NULL;
+        }
         next_token();
         return n;
     case '(':
@@ -844,7 +858,7 @@ static struct AstNode *p_postfix_tail(struct AstArena *ar, struct AstNode *n)
              * scalar pointer load. */
             if (n != NULL && n->kind == AST_UNARY && n->op == '*' &&
                 n->a != NULL && n->a->kind == AST_IDENT) {
-                struct Sym *pointer_sym = find_sym(n->a->sval);
+                struct Sym *pointer_sym = ast_ident_symbol(n->a);
                 if (pointer_sym != NULL && !pointer_sym->is_array &&
                     type_ptr_depth(pointer_sym->type) > 0 &&
                     pointer_sym->dim_count > 0) {
@@ -856,7 +870,7 @@ static struct AstNode *p_postfix_tail(struct AstArena *ar, struct AstNode *n)
                 }
             }
             if (n != NULL && n->kind == AST_IDENT) {
-                struct Sym *base_sym = find_sym(n->sval);
+                struct Sym *base_sym = ast_ident_symbol(n);
                 if (base_sym != NULL && !base_sym->is_array && type_ptr_depth(base_type) == 0)
                     error_here("subscripted value is not an array or pointer");
             } else if (n != NULL && n->kind == AST_MEMBER && base_type != 0 &&
@@ -1683,6 +1697,11 @@ static struct AstNode *ast_build_switch_stmt(struct AstArena *ar)
 #define DECL_SPAN_MAX_NAMES 12
 #define DECL_SPAN_NAME_LEN 32
 
+struct DeclBinding {
+    const char *name;
+    struct DeclBinding *next;
+};
+
 struct DeclSpan {
     long posi;
     long tok_start_pos;
@@ -1698,6 +1717,8 @@ struct DeclSpan {
     int touched_count;
     int declared_count;
     int names_overflow;
+    /* Declarators alone, without the conservative matches used in proofs. */
+    struct DeclBinding *bindings;
     /* `[register] int NAME = <decimal literal>;` exactly: counter_name is
      * NAME and counter_init its value; otherwise counter_name[0] == 0. */
     char counter_name[DECL_SPAN_NAME_LEN];
@@ -1759,6 +1780,14 @@ static struct AstNode *ast_build_decl_span(struct AstArena *ar)
     int counter_step;
     int simple_step;
     int simple_type;
+    int is_typedef;
+    int in_initializer = 0;
+    int parenthesized_declarator = 0;
+    int recorded_declarator = 0;
+    int previous_was_tag = 0;
+    int previous_was_open_paren = 0;
+    int identifier_candidate = 0;
+    char identifier[sizeof(g_lex.tok.text)];
     char prev_id[DECL_SPAN_NAME_LEN];
 
     sp = (struct DeclSpan *)ast_arena_alloc(ar, sizeof(struct DeclSpan));
@@ -1771,6 +1800,7 @@ static struct AstNode *ast_build_decl_span(struct AstArena *ar)
     sp->touched_count = 0;
     sp->declared_count = 0;
     sp->names_overflow = 0;
+    sp->bindings = NULL;
     sp->counter_name[0] = 0;
     sp->counter_init = 0;
     sp->simple_type = 0;
@@ -1780,12 +1810,46 @@ static struct AstNode *ast_build_decl_span(struct AstArena *ar)
     counter_step = 0;
     simple_step = 0;
     simple_type = 0;
+    is_typedef = g_lex.tok.kind == TOK_TYPEDEF || g_lex.tok.kind == TOK_STATIC_ASSERT;
 
     depth = 0;
     for (;;) {
         int kind = g_lex.tok.kind;
         if (kind == TOK_EOF)
             return NULL;
+        /* An object declarator names one binding before its initializer or
+         * dimensions. A parenthesized pointer declarator puts that name
+         * immediately inside `(*...)`. Tags and initializer uses are separate. */
+        if (!is_typedef && !in_initializer && !recorded_declarator &&
+            identifier_candidate &&
+            ((depth == 0 && (kind == '=' || kind == ';' || kind == ',' || kind == '[')) ||
+             (depth == 1 && parenthesized_declarator && (kind == ')' || kind == '[')))) {
+            struct DeclBinding *binding = ast_arena_alloc(ar, sizeof(*binding));
+
+            binding->name = ast_arena_strdup(ar, identifier);
+            binding->next = sp->bindings;
+            sp->bindings = binding;
+            recorded_declarator = 1;
+        }
+        if (depth == 0 && kind == '=')
+            in_initializer = 1;
+        if (depth == 0 && kind == ',') {
+            in_initializer = 0;
+            recorded_declarator = 0;
+        }
+        if (depth == 0 && kind == '(') {
+            previous_was_open_paren = !in_initializer && !recorded_declarator;
+            parenthesized_declarator = 0;
+        } else if (depth == 1 && previous_was_open_paren) {
+            parenthesized_declarator = kind == '*';
+            previous_was_open_paren = 0;
+        }
+        identifier_candidate = !is_typedef && !in_initializer && !recorded_declarator &&
+            kind == TOK_ID && !previous_was_tag &&
+            (depth == 0 || (depth == 1 && parenthesized_declarator));
+        if (identifier_candidate)
+            strcpy(identifier, g_lex.tok.text);
+        previous_was_tag = kind == TOK_STRUCT || kind == TOK_UNION || kind == TOK_ENUM;
         /* Name facts: an identifier is touched when it is written or has its
          * address taken anywhere in the span, and declared when it sits in
          * declarator position (followed by = ; , [ ) near depth zero). */
@@ -2169,6 +2233,21 @@ static int ast_block_enum_value(const char *name, long *value)
             return 0;
     *value = enum_const_values[index];
     return 1;
+}
+
+static int ast_block_decl_hides(const char *name)
+{
+    int i;
+
+    for (i = ast_block_decl_count - 1; i >= 0; --i) {
+        const struct DeclSpan *span = ast_block_decls[i]->aux;
+        const struct DeclBinding *binding;
+
+        for (binding = span->bindings; binding != NULL; binding = binding->next)
+            if (strcmp(binding->name, name) == 0)
+                return 1;
+    }
+    return 0;
 }
 
 /* Build a brace-delimited block `{ stmt* }`.  Local declarations (and

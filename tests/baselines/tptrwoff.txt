@@ -1,0 +1,12 @@
+word unsigned 30
+word signed 30
+word constant 30
+word reversed 30
+word subtract 30
+word block offset 30
+word array 30
+long unsigned 31
+word store -1 130
+word subscript 30
+word short 30
+byte unsigned 32

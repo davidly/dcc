@@ -42,9 +42,9 @@ python3 scripts/clang-oracle-fuzz.py --gen frontend \
   2>&1 | tee build/fuzz-frontend.log
 ```
 
-`--configs production` tests combinations of peephole optimization and stack checking. Add `--off known` to skip generated forms associated with logged bugs.
+`--configs production` tests combinations of peephole optimization and stack checking. `--configs modes` adds full debug builds (`dcc-debug=true`) and builds without the byte-narrowing passes (`dcc-no-narrow=true`), which generate different code from the same source. Debug code is larger, so use `--tests 4` to keep those builds inside 64K. Add `--off known` to skip generated forms associated with logged bugs.
 
-Integer and float campaigns also run frontend probes on up to eight seeds. The probes have a separate tally and contribute to the campaign exit status. Eight consecutive seeds cover macro and literal checks, token rescanning, conditional directives, nested headers, lexical tokens, declarators, initializers, constant expressions, and VLA scopes. Use `--gen frontend` to probe the full range or to generate or reduce a frontend failure. Keep generated headers with the source when replaying an include case.
+Integer and float campaigns also run frontend probes on up to ten seeds. The probes have a separate tally and contribute to the campaign exit status. Ten consecutive seeds cover macro and literal checks, token rescanning, conditional directives, nested headers, lexical tokens, declarators, initializers, constant expressions, VLA scopes, random constant expressions, and random macro definitions. Use `--gen frontend` to probe the full range or to generate or reduce a frontend failure. Keep generated headers with the source when replaying an include case.
 
 The final tally reports failures, passes, and `INVALID` inputs rejected by the host checks. Two consecutive clean batches after the last generator change are a reasonable stopping point.
 
@@ -66,9 +66,16 @@ The host compiler is the oracle. This method adapts the approach used by Csmith 
    unions, bit-fields and pointers, with loops, `switch`, nested-block
    locals, `goto`, calls with mixed-width arguments, bounded recursion,
    calls through function pointers, comma expressions, pointer differences
-   and calls to a variadic function. The float generator adds `float` objects of
-   every storage class, arithmetic, comparison, `?:`, `++`/`--`, compound
-   assignment and conversions to and from every integer width. The program
+   and calls to a variadic function. Objects and frames outgrow the Z80's
+   8-bit displacements and indexes, loops step by more than one or jump back
+   with `goto`, `switch` covers sparse 16- and 32-bit values, pointers point
+   to pointers, tables of function pointers are indexed by expressions,
+   impure calls sit inside `?:`, `&&`, `||`, `,` and argument lists, and
+   nested-block locals hide outer names or start without an initialiser. The
+   float generator adds `float` objects of every storage class, arithmetic,
+   comparison with floats and integers, `?:`, `++`/`--`, compound assignment,
+   conversions to and from every integer width, `switch`, `do`, `break`,
+   `continue`, recursion, indirect calls and a union over a float. The program
    never spells `int` or `long`; the renderer inserts the casts and masks that
    make every expression mean the same with a 16-bit and a 32-bit `int`.
 2. **Prove it is defined C.** What a cast cannot fix — signed overflow at 16
@@ -77,12 +84,14 @@ The host compiler is the oracle. This method adapts the approach used by Csmith 
    through a checking helper and is built with ASan and UBSan; operations
    that trip are repaired and the program is checked again. It is used only
    when the checked build reports nothing, clang finds no unsequenced
-   modification or C23-only syntax, and the `-O0`, `-O2`, sanitized and
-   checked builds all print the same. Otherwise it is discarded as `INVALID`.
+   modification, uninitialised read or C23-only syntax, and the `-O0`, `-O2`,
+   sanitized and checked builds all print the same. Otherwise it is discarded
+   as `INVALID`.
 3. **Build on both sides.** clang's output is the expected result. dcc builds
    the same source through `dcc → dccpeep → m80c → l80c` and runs it under
    `ntvcm`, in each production configuration: with and without `dccpeep`,
-   with and without the stack check. `--configs all` adds one configuration
+   with and without the stack check. `--configs modes` adds debug and
+   no-narrow builds. `--configs all` also adds one configuration
    per MIR candidate emitter, forced with `DCC_MIR_SELECT_CANDIDATE`, so the
    emitters the cost policy does not pick today are exercised as well.
 4. **Compare.** Same output in every configuration: the program passes and
@@ -124,7 +133,7 @@ The Clang oracle and its companion scripts live in `scripts/`.
 | `clang-oracle-fuzz.py` | The driver: generation, host proof, dcc build and run in each configuration, comparison, reduction |
 | `clang_oracle_gen.py` | The integer program model, generator, renderers and undefined-behaviour repair; `KNOWN_BUGS` maps generator features to logged bugs |
 | `clang_oracle_float_gen.py` | The float generator, built on the same model; selected with `--gen float` |
-| `clang_oracle_frontend_gen.py` | Preprocessor and parser probes, run automatically on the first eight seeds of integer and float campaigns |
+| `clang_oracle_frontend_gen.py` | Preprocessor and parser probes, run automatically on the first ten seeds of integer and float campaigns |
 | `run-known-bugs.py` | Checks every parked reproducer: proves its baseline on the host, then reports `fails` or `FIXED` for dcc with and without `dccpeep` |
 | `bug-issue-body.py` | Writes a GitHub issue body for an entry in `compiler-bugs.md` from the reproducer, its baseline and dcc's current behaviour; `--create` opens the issue |
 
@@ -165,8 +174,10 @@ The result is `build/clang-oracle-fuzz/4750-reduce-nopeep/reduced.c` with `reduc
 
 5. Steer the generator round the shape: add a feature to `FEATURES` and
    `KNOWN_BUGS` in the generator, a detector in `known_shapes()`, and the
-   rewrite that avoids it. Confirm that no program over a few thousand seeds
-   still contains a known shape with `--off known`, then rerun the campaign.
+   rewrite that avoids it. A bug of one compiler mode goes in `MODE_BUGS`
+   under that configuration instead, so the other configurations keep the
+   form. Confirm that no program over a few thousand seeds still contains a
+   known shape with `--off known`, then rerun the campaign.
 
 ### When a bug is fixed
 
@@ -174,12 +185,9 @@ The result is `build/clang-oracle-fuzz/4750-reduce-nopeep/reduced.c` with `reduc
 regular test — move it to `tests/<name>.c` with its baseline, add its row to
 `tests/perf_baselines.csv`, close the entry in `compiler-bugs.md`, and remove
 the bug's feature from `KNOWN_BUGS` so the fuzzer generates that form again.
-`tests/known-bugs/README.md` has the exact steps. `fix-plan.md` in the
-repository root groups the open bugs by probable root cause so that related
-ones are fixed together, and the project skill
-`.github/skills/dcc-fuzz-testing/references/clang-oracle.md` has the
-procedure for running a clang oracle campaign, triaging a failure and
-verifying a fix.
+`tests/known-bugs/README.md` has the promotion steps. The project skill
+`.github/skills/dcc-fuzz-testing/references/clang-oracle.md` covers running
+a campaign, triaging a failure and verifying a fix.
 
 ### What this does and does not find
 
@@ -194,6 +202,12 @@ generated programs use, or behaviour that depends on CP/M. It cannot judge
 performance. And it only explores the language surface the generators know
 about, so extending a generator — a new statement form, a new lvalue kind, a
 new conversion — is how the search is widened.
+
+A long clean campaign shows that the generators have run out of new shapes,
+not that the compiler has no defects. Compiler coverage is the measure:
+compile generated programs with a `DCC_ENABLE_COVERAGE` build of dcc and
+watch the covered branches. When more seeds stop adding branches, add
+constructs or configurations rather than seeds.
 
 ## Typed expressions (`typed-expr-fuzz.py`)
 

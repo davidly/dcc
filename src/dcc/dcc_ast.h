@@ -114,6 +114,7 @@ struct AstNode {
     unsigned long uval;     /* float bits or other unsigned payload        */
     int str_index;          /* string-literal / label-name table index     */
     int bound_global;       /* synthesized inline IDENT keeps callee binding */
+    struct Sym *hidden_sym; /* IDENT: outer symbol hidden by a deferred declaration */
     struct Sym *sym;        /* resolved symbol for IDENT/DECL/CALL/GOTO     */
     char *sval;             /* identifier / string / member-name text       */
 
@@ -257,6 +258,7 @@ int ast_expr_yields_bool01(const struct AstNode *n);
  * node's result type is needed before/without running its codegen (e.g.
  * deciding whether a multiply subexpression is float-valued for fusion). */
 int ast_expr_type_for_sizeof(const struct AstNode *n);
+struct Sym *ast_ident_symbol(const struct AstNode *n);
 int ast_call_result_type(const struct AstNode *n);
 struct Sym *ast_indirect_call_proto_sym(const struct AstNode *n);
 

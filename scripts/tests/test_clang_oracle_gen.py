@@ -263,3 +263,208 @@ class SizeofTests(unittest.TestCase):
         generator = gen.Gen(0, off={"sizeof"})
         for _ in range(100):
             self.assertNotEqual(generator.gen_leaf(self.context(), 1).op, "sizeof")
+
+
+ADDED = frozenset({'bigobj', 'stride', 'xcall', 'ptrforms', 'fntab', 'wideswitch', 'backgoto',
+                   'shadow', 'noinit'})
+
+
+def parented_from(root):
+    """(expression, parent or None) for root and everything under it."""
+    stack = [(root, None)]
+    while stack:
+        node, parent = stack.pop()
+        yield node, parent
+        stack.extend((kid, node) for kid in node.k)
+
+
+def parented(program):
+    roots = []
+    for function in program.funcs:
+        gen.block_slots(function.body, roots)
+    for slot in roots:
+        yield from parented_from(gen.slot_get(slot))
+
+
+def sequenced_parent(parent):
+    return parent is not None and (
+        parent.op in ('cond', 'comma', 'call')
+        or (parent.op == 'bin' and parent.a in gen.LOGIC))
+
+
+def traits(program):
+    """Which of the added constructs the program contains."""
+    found = set()
+    declared = list(program.globals)
+    for block in gen.all_blocks(program):
+        declared += block.decls
+        labels = set()
+        for statement in block.stmts:
+            if statement.op == 'label':
+                labels.add(statement.a)
+            elif statement.op == 'goto' and statement.a in labels:
+                found.add('backgoto')
+            elif statement.op == 'switch' and any(
+                    not -128 <= value <= 255
+                    for values, _ in statement.a if values for value in values):
+                found.add('wideswitch')
+            elif statement.op == 'for' and statement.e[2] is not None \
+                    and statement.e[2].op == 'asg':
+                amount = statement.e[2].k[1]
+                amount = amount.k[1] if amount.op == 'bin' else amount
+                if amount.op == 'const' and amount.a > 1:
+                    found.add('stride')
+    for decl in declared:
+        if decl.dims and max(decl.dims) >= 40:
+            found.add('bigobj')
+        if isinstance(decl.t, gen.PtrType) and isinstance(decl.t.to, gen.PtrType):
+            found.add('ptrforms')
+    if program.tables:
+        found.add('fntab')
+    for function in program.funcs:
+        outer = gen.outer_names(program, function)
+        for block in gen.nested_blocks(function):
+            if any(decl.name in outer for decl in block.decls):
+                found.add('shadow')
+            if any(decl.init is None for decl in block.decls):
+                found.add('noinit')
+    for node, parent in parented(program):
+        if node.op == 'call' and node.a.kind == 'impure' and sequenced_parent(parent):
+            found.add('xcall')
+    return found
+
+
+class AddedConstructTests(unittest.TestCase):
+    def test_each_added_construct_is_generated_and_follows_its_feature(self):
+        with_all, without = set(), set()
+        for seed in range(1, 41):
+            with_all |= traits(gen.generate(seed))
+            without |= traits(gen.generate(seed, off=ADDED))
+        self.assertEqual(with_all, set(ADDED))
+        self.assertEqual(without, set())
+
+    def test_fixed_shapes_are_detected_and_can_be_steered_explicitly(self):
+        features = frozenset({'tabwideindex', 'blockinitsfx', 'shadowtype'})
+        self.assertLessEqual(features, gen.FEATURES)
+        seen = set()
+        for seed in range(1, 61):
+            plain = gen.generate(seed)
+            plain.off = features
+            seen |= gen.known_shapes(plain)
+            self.assertFalse(gen.known_shapes(gen.generate(seed, off=features)))
+        # `ptrwideoffset` is a spelling the renderer withholds, so no tree has it
+        self.assertEqual(seen, features)
+
+    def test_every_use_still_reaches_its_own_declaration_after_hiding(self):
+        hidden = 0
+        for seed in range(1, 61):
+            program = gen.generate(seed)
+            top = {decl.name: decl for decl in program.globals}
+            top.update((function.name, function) for function in program.funcs)
+            top.update((table.name, table) for table in program.tables)
+
+            def visible(scopes, name):
+                return next(scope[name] for scope in reversed(scopes) if name in scope)
+
+            def check(block, scopes):
+                nonlocal hidden
+                scopes = scopes + [{decl.name: decl for decl in block.decls}]
+                self.assertEqual(len(scopes[-1]), len(block.decls))
+                hidden += sum(any(decl.name in scope for scope in scopes[:-1])
+                              for decl in block.decls)
+                slots = []
+                for decl in block.decls:
+                    if isinstance(decl.init, gen.E):
+                        slots.append((decl, 'init'))
+                for statement in block.stmts:
+                    inner = scopes
+                    if statement.op == 'for' and statement.a is not None:
+                        inner = scopes + [{statement.a.name: statement.a}]
+                        slots.append((statement.a, 'init'))
+                    roots = [e for e in statement.e if e is not None]
+                    for root in roots + [gen.slot_get(slot) for slot in slots]:
+                        for node, _ in parented_from(root):
+                            target = node.a[0] if node.op == 'addr' else node.a
+                            if isinstance(target, (gen.Decl, gen.Func, gen.Table)):
+                                self.assertIs(visible(inner, target.name), target)
+                    slots = []
+                    for sub in statement.b:
+                        if sub is not None:
+                            check(sub, inner)
+
+            for function in program.funcs:
+                check(function.body, [top, {decl.name: decl for decl in function.params}])
+        self.assertGreater(hidden, 200)
+
+    def test_a_bare_local_is_the_last_declared_and_the_first_assigned(self):
+        bare = 0
+        for seed in range(1, 61):
+            program = gen.generate(seed)
+            for function in program.funcs:
+                self.assertTrue(all(decl.init is not None for decl in function.body.decls))
+                for block in gen.nested_blocks(function):
+                    for decl in block.decls:
+                        if decl.init is not None:
+                            continue
+                        bare += 1
+                        self.assertIs(decl, block.decls[-1])
+                        store = block.stmts[0].e[0]
+                        self.assertEqual((block.stmts[0].op, store.op, store.a),
+                                         ('expr', 'asg', '='))
+                        self.assertIs(store.k[0].a, decl)
+                        self.assertIn('    %s %s;\n' % (decl.cname, decl.name),
+                                      gen.render(program))
+        self.assertGreater(bare, 100)
+
+    def test_long_offsets_keep_the_subscript_form_when_steered(self):
+        pointer = gen.Decl('p', gen.PtrType(gen.I16), 'local')
+        pointer.valid = 4
+        for typ, steered in ((gen.I16, '(*(p + (x & 3)))'), (gen.U32, 'p[x & 3]')):
+            with self.subTest(typ=typ):
+                index = gen.E('var', a=gen.Decl('x', typ, 'local'))
+                element = gen.E('pidx', [index], a=pointer, id=3)
+                self.assertEqual(gen.Renderer().ex(element), '(*(p + (x & 3)))')
+                self.assertEqual(gen.Renderer(off={'ptrwideoffset'}).ex(element), steered)
+                self.assertEqual(gen.Renderer(off={'ptrforms'}).ex(element), 'p[x & 3]')
+                element.id = 4
+                self.assertEqual(gen.Renderer().ex(element), 'p[x & 3]')
+
+    def test_checksum_counter_spans_the_longest_global_array(self):
+        for length, counter in ((200, 'uint8_t'), (255, 'uint8_t'), (260, 'uint16_t')):
+            with self.subTest(length=length):
+                program = gen.Program(0)
+                program.globals.append(gen.Decl('a', gen.U8, 'global', dims=(length,),
+                                                init=[1, 2]))
+                source = gen.render(program)
+                self.assertIn('    %s i, j;' % counter, source)
+                self.assertIn('for (i = 0; i < %d; i++)' % length, source)
+                self.assertIn('a[%d] = { 1, 2 };' % length, source)
+
+    def test_arguments_beside_an_impure_call_do_not_depend_on_evaluation_order(self):
+        nested = 0
+        for seed in range(1, 121):
+            for node, _ in parented(gen.generate(seed)):
+                if node.op != 'call':
+                    continue
+                inner = [a for a in node.k if a.op == 'call' and a.a.kind == 'impure']
+                if not inner:
+                    continue
+                nested += 1
+                self.assertEqual(len(inner), 1)
+                written = {id(e.k[0].a) for e, _ in parented_from(inner[0])
+                           if e.op in ('asg', 'incdec') and e.k[0].op == 'var'}
+                for argument in node.k:
+                    if argument is inner[0]:
+                        continue
+                    if argument.op == 'addrof':
+                        continue        # the address of a global
+                    if argument.op == 'addr':
+                        self.assertEqual(argument.k[0].op, 'const')
+                    elif argument.op == 'var':
+                        decl = argument.a
+                        self.assertNotEqual(decl.storage, 'global')
+                        self.assertFalse(decl.static or decl.addr_taken)
+                        self.assertNotIn(id(decl), written)
+                    else:
+                        self.assertEqual(argument.op, 'const')
+        self.assertGreater(nested, 20)

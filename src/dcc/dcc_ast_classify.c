@@ -1129,9 +1129,7 @@ int ast_index_pointer_array_elem_type(const struct AstNode *n, int *out_type)
     elem_type = s->type;
     if (type_ptr_depth(elem_type) <= 0 || type_size(elem_type) != 2)
         return 0;
-    if (n->b == NULL)
-        return 0;
-    if (!ast_value_is_plain_int(n->b))
+    if (!ast_value_is_plain_int(n->b) && !ast_value_is_long_word(n->b))
         return 0;
     *out_type = elem_type;
     return 1;
@@ -1208,7 +1206,7 @@ int ast_pointer_expr_type(const struct AstNode *n, int *out_type,
         return 1;
 
     case AST_IDENT:
-        s = find_sym(n->sval);
+        s = ast_ident_symbol(n);
         if (s == NULL || s->is_const_value)
             return 0;
         /* A function designator decays to a function pointer in every value

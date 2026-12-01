@@ -1224,7 +1224,7 @@ int ast_stmt_supported(const struct AstNode *n)
                 if (mir_is_active()) {
                     int checkpoint = mir_instruction_checkpoint();
                     ast_replay_decl_span(n->a);
-                    mir_neutralize_since(checkpoint);
+                    mir_neutralize_decl_probe_since(checkpoint);
                 } else
                     ast_scan_decl_span(n->a);
             }
@@ -1365,7 +1365,9 @@ int ast_stmt_supported(const struct AstNode *n)
                 if (c->kind == AST_DECL) {
                     if (mir_is_active()) {
                         ast_replay_decl_span(c);
-                        mir_neutralize_since(checkpoint);
+                        /* Keep the symbol and frame facts from the probe.
+                         * The declaration's initializer belongs in its block. */
+                        mir_neutralize_decl_probe_since(checkpoint);
                     } else
                         ast_scan_decl_span(c);
                 } else if (!ast_stmt_supported(c)) {

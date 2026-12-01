@@ -144,7 +144,7 @@ static int sz_sizeof_value(const struct AstNode *n, long *out)
             return 0;
         if (n->a->kind == AST_IDENT && n->a->sym == NULL &&
             n->a->sval != NULL &&
-            find_sym(resolve_local_rename(n->a->sval)) == NULL) {
+            ast_ident_symbol(n->a) == NULL) {
             /* The operand's declaration span is not replayed yet, so only a
              * noted simple scalar declaration has a trustworthy size. */
             int type = sz_deferred_ident_type(n->a);
@@ -176,7 +176,7 @@ static int sz_sizeof_stack_bounded(const struct AstNode *n)
         return 1;
     return operand->kind == AST_IDENT && operand->sym == NULL &&
            operand->sval != NULL &&
-           find_sym(resolve_local_rename(operand->sval)) == NULL &&
+           ast_ident_symbol(operand) == NULL &&
            !sz_noted_overflow && sz_noted_decl_declares(operand->sval);
 }
 

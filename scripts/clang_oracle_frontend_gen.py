@@ -378,6 +378,263 @@ def vla_probes(_seed, rng):
     ), (f'or_vla({n})',), (expected,)),)
 
 
+# Random constant expressions. Every value an expression computes on the way
+# stays inside a 16-bit int, and no operand is unsigned, so dcc and the host
+# must fold it to the same number whatever the width of their int.
+FOLD_MIN, FOLD_MAX = -32767, 32767
+FOLD_LEAVES = (0, 1, 2, 3, 5, 7, 8, 15, 16, 31, 64, 100, 127, 128, 255, 256, 1000, 4095, 32767)
+
+
+class Unfoldable(Exception):
+    """An expression left the range, divided by zero or shifted too far."""
+
+
+def fold_binary(op, a, b):
+    if op in ('/', '%'):
+        if b == 0:
+            raise Unfoldable
+        quotient = abs(a) // abs(b) * (1 if (a < 0) == (b < 0) else -1)
+        return quotient if op == '/' else a - quotient * b
+    if op in ('<<', '>>'):
+        if a < 0 or not 0 <= b <= 14:
+            raise Unfoldable
+        return a << b if op == '<<' else a >> b
+    return {'+': a + b, '-': a - b, '*': a * b, '&': a & b, '|': a | b, '^': a ^ b,
+            '<': int(a < b), '>': int(a > b), '<=': int(a <= b), '>=': int(a >= b),
+            '==': int(a == b), '!=': int(a != b)}[op]
+
+
+def fold_leaf(rng, directive):
+    value = rng.choice(FOLD_LEAVES) if rng.randrange(3) else rng.randint(0, 300)
+    forms = [str(value), f'0x{value:x}', f'0{value:o}']
+    if 32 < value < 127 and chr(value) not in '\'\\':
+        forms.append(f"'{chr(value)}'")
+    if not directive:
+        if value == 1:
+            forms.append('(int)sizeof(char)')
+        if value == 2:
+            forms.append('(int)sizeof(short)')
+    return rng.choice(forms), value
+
+
+def fold_expression(rng, depth, directive):
+    """(text, value). directive: usable in `#if`, so no cast or sizeof."""
+    if depth <= 0 or rng.randrange(5) == 0:
+        return fold_leaf(rng, directive)
+    sub = lambda: fold_expression(rng, depth - 1, directive)
+    for _ in range(12):
+        kind = rng.choice(('binary',) * 6 + ('unary', 'unary', 'logic', 'logic', 'choice',
+                                             'cast', 'unevaluated'))
+        try:
+            if kind == 'binary':
+                op = rng.choice(('+', '+', '-', '-', '*', '/', '%', '<<', '>>', '&', '|', '^',
+                                 '<', '>', '<=', '>=', '==', '!='))
+                (left, a), (right, b) = sub(), sub()
+                text, value = f'({left} {op} {right})', fold_binary(op, a, b)
+            elif kind == 'unary':
+                op = rng.choice('-~!')
+                operand, a = sub()
+                text, value = f'({op}{operand})', {'-': -a, '~': ~a, '!': int(not a)}[op]
+            elif kind == 'logic':
+                op = rng.choice(('&&', '||'))
+                (left, a), (right, b) = sub(), sub()
+                text = f'({left} {op} {right})'
+                value = int(bool(a) and bool(b)) if op == '&&' else int(bool(a) or bool(b))
+            elif kind == 'choice':
+                (test, a), (yes, b), (no, c) = sub(), sub(), sub()
+                text, value = f'({test} ? {yes} : {no})', b if a else c
+            elif kind == 'cast':
+                if directive:
+                    continue
+                name = rng.choice(('unsigned char', 'signed char', 'char', 'short', 'int', 'long'))
+                operand, a = sub()
+                value = a & 255 if name == 'unsigned char' else a
+                if name in ('signed char', 'char'):
+                    value = (a + 128) % 256 - 128
+                text = f'(({name}){operand})'
+            else:
+                # an operand that is never evaluated may divide by zero
+                operand, a = sub()
+                if rng.randrange(2):
+                    text, value = f'(0 && ({operand} / 0))', 0
+                else:
+                    text, value = f'(1 ? {operand} : ({operand} % 0))', a
+        except Unfoldable:
+            continue
+        if FOLD_MIN <= value <= FOLD_MAX:
+            return text, value
+    return fold_leaf(rng, directive)
+
+
+def fold_probes(_seed, rng):
+    shared_value = FOLD_MAX
+    while shared_value == FOLD_MAX:     # a case label below is one more
+        shared, shared_value = fold_expression(rng, rng.randint(2, 4), True)
+    typed, typed_value = fold_expression(rng, rng.randint(2, 4), False)
+    bound, bound_value = fold_expression(rng, 2, False)
+    route = rng.choice(('if', 'elif'))
+    # The preprocessor and the compiler each evaluate the same expression.
+    yield branch_probe('fold-directive', route, f'{shared} == {shared_value}', True, ())
+    yield Probe('fold-constant', (
+        f'enum {{ OR_FOLD_SHARED = {shared}, OR_FOLD_TYPED = {typed} }};',
+        f'static long or_fold_long = {typed};',
+        f'static int or_fold_array[(({bound}) & 15) + 1];',
+        f'struct OR_Fold {{ unsigned int bits : (({bound}) & 7) + 1; }};',
+        'static int or_fold_case(int n) {',
+        '    switch (n) {',
+        f'        case {shared}: return 1;',
+        f'        case ({shared}) + 1: return 2;',
+        '        default: return 0;',
+        '    }',
+        '}',
+        'static int or_fold_bits(void) {',
+        '    struct OR_Fold field;',
+        '    field.bits = 255;',
+        '    return (int)field.bits;',
+        '}',
+    ), ('OR_FOLD_SHARED', 'OR_FOLD_TYPED', '(int)or_fold_long',
+        '(int)(sizeof or_fold_array / sizeof or_fold_array[0])',
+        f'or_fold_case({shared_value})', f'or_fold_case({shared_value + 1})',
+        f'or_fold_case({shared_value - 1})', 'or_fold_bits()'),
+       (shared_value, typed_value, typed_value, (bound_value & 15) + 1, 1, 2, 0,
+        (1 << ((bound_value & 7) + 1)) - 1))
+
+
+# Random macro definitions. Each body is parenthesised, so expanding a use is
+# evaluating it with the definitions in force where the use appears: a macro
+# redefined after the macros that mention it changes what they expand to.
+def expand_value(node, macros, arguments, depth=0):
+    kind = node[0]
+    if kind == 'number':
+        return node[1]
+    if kind == 'parameter':
+        return arguments[node[1]]
+    if kind == 'operator':
+        value = fold_binary(node[1], expand_value(node[2], macros, arguments, depth),
+                            expand_value(node[3], macros, arguments, depth))
+    else:
+        parameters, body = macros[node[1]]
+        actual = [expand_value(a, macros, arguments, depth) for a in node[2]]
+        value = expand_value(body, macros, actual, depth + 1)
+    if not FOLD_MIN <= value <= FOLD_MAX:
+        raise Unfoldable
+    return value
+
+
+def expand_size(node, macros, arguments=()):
+    """Characters in the full expansion, which doubles wherever a body uses
+    a parameter twice; dcc holds an expanded argument in 4096."""
+    kind = node[0]
+    if kind == 'number':
+        return 2
+    if kind == 'parameter':
+        return arguments[node[1]] + 2
+    if kind == 'operator':
+        return expand_size(node[2], macros, arguments) + expand_size(node[3], macros, arguments) + 6
+    _, body = macros[node[1]]
+    return expand_size(body, macros, [expand_size(a, macros, arguments) for a in node[2]])
+
+
+def expand_text(node, parameters=()):
+    kind = node[0]
+    if kind == 'number':
+        return str(node[1])
+    if kind == 'parameter':
+        return f'({parameters[node[1]]})'
+    if kind == 'operator':
+        return f'({expand_text(node[2], parameters)} {node[1]} {expand_text(node[3], parameters)})'
+    if not node[2] and not node[3]:
+        return node[1]
+    return f"{node[1]}({', '.join(expand_text(a, parameters) for a in node[2])})"
+
+
+def expand_mentions(node, kind):
+    """The values at index 1 of every node of this kind: parameter numbers,
+    or the names of the macros used."""
+    found = {node[1]} if node[0] == kind else set()
+    for child in node[2:] if node[0] == 'operator' else node[2] if node[0] == 'use' else ():
+        found |= expand_mentions(child, kind)
+    return found
+
+
+def expand_tree(rng, depth, objects, functions, arity=0):
+    """An expression over numbers, the macro's own parameters and the macros
+    defined before it. A use node is ('use', name, arguments, is_function)."""
+    options = ['number']
+    if arity:
+        options += ['parameter'] * 3
+    if objects:
+        options += ['object'] * 2
+    if depth > 0:
+        options += ['operator'] * 4
+        if functions:
+            options += ['function'] * 3
+    kind = rng.choice(options)
+    sub = lambda: expand_tree(rng, depth - 1, objects, functions, arity)
+    if kind == 'number':
+        return ('number', rng.randint(0, 12))
+    if kind == 'parameter':
+        return ('parameter', rng.randrange(arity))
+    if kind == 'object':
+        return ('use', rng.choice(objects), (), False)
+    if kind == 'operator':
+        return ('operator', rng.choice(('+', '+', '-', '*', '*', '<', '==', '&', '|', '^')),
+                sub(), sub())
+    name, count = rng.choice(functions)
+    return ('use', name, tuple(sub() for _ in range(count)), True)
+
+
+def expansion_probes(_seed, rng):
+    letters = 'abc'
+    for _ in range(200):
+        macros, objects, functions, lines = {}, [], [], []
+        for index in range(rng.randint(3, 6)):
+            arity = rng.choice((0, 0, 1, 2, 2, 3))
+            name = f'OR_M{index}'
+            for _ in range(8):
+                body = expand_tree(rng, 2, objects, functions, arity)
+                if len(expand_mentions(body, 'parameter')) == arity:
+                    break       # a function-like macro uses each parameter
+            macros[name] = (arity, body)
+            if arity:
+                names = letters[:arity]
+                lines.append(f"#define {name}({', '.join(names)}) {expand_text(body, names)}")
+                functions.append((name, arity))
+            else:
+                lines.append(f'#define {name} {expand_text(body)}')
+                objects.append(name)
+        if not objects or not functions:
+            continue
+        use = expand_tree(rng, 3, objects, functions)
+        text = expand_text(use)
+        if not expand_mentions(use, 'use') & {name for name, _ in functions}:
+            continue
+        # redefine one object-like macro; every macro that mentions it follows
+        changed = rng.choice(objects)
+        replacement = ('number', rng.randint(13, 40))
+        if expand_size(use, macros) > 1000:
+            continue            # a limit of the compiler, not a defect
+        try:
+            before = expand_value(use, macros, ())
+            after = expand_value(use, dict(macros, **{changed: (0, replacement)}), ())
+        except Unfoldable:
+            continue
+        if before == after and rng.randrange(4):
+            continue            # mostly keep cases the redefinition reaches
+        route = rng.choice(('if', 'elif'))
+        first = branch_probe('expand-before', route, f'{text} == {before}', True, lines)
+        second = branch_probe('expand-after', route, f'{text} == {after}', True, (
+            f'#undef {changed}', f'#define {changed} {replacement[1]}'))
+        yield Probe('expand-macros', (
+            *first.prelude,
+            f'enum {{ OR_EXPAND_FIRST = {text} }};',
+            *second.prelude,
+            f'enum {{ OR_EXPAND_SECOND = {text} }};',
+        ), ('OR_EXPAND_BEFORE', 'OR_EXPAND_FIRST', 'OR_EXPAND_AFTER', 'OR_EXPAND_SECOND'),
+            (1, before, 1, after))
+        return
+
+
 REGRESSION_GENERATORS = {
     'pp-macro': macro_probes,
     'pp-unsigned': unsigned_probes,
@@ -392,6 +649,8 @@ BROAD_GENERATORS = {
     'initializers': aggregate_probes,
     'constant-expr': constant_probes,
     'vla-scope': vla_probes,
+    'constant-fold': fold_probes,
+    'macro-expansion': expansion_probes,
 }
 FEATURES = frozenset(REGRESSION_GENERATORS) | frozenset(BROAD_GENERATORS)
 

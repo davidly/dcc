@@ -158,6 +158,7 @@ struct MirInsn {
     int word_divmod_partner;
     /* MIR_BINARY '/': the exact stride division of a pointer difference. */
     int pointer_difference_stride;
+    int pointer_offset_scale;
     /* MIR_BINARY, MIR_PHI, MIR_UNARY: types unknown at build (a nested-block
      * local), so they are re-derived after repair. */
     int deferred_operand_types;

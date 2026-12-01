@@ -1,0 +1,15 @@
+hides array 6
+hides struct 6
+hides float 6
+hides local array 6
+hides struct parameter 6
+float hides word 13
+size of hiding byte 1
+size of hiding local 1
+hides pointers and function 14
+nested bindings 14
+same type 6
+hides nothing 7
+byte hides word 6
+outer objects 1 7 5 5 3
+outer pointers and function 3 3 3 3

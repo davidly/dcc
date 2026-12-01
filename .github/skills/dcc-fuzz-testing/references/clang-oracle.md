@@ -47,7 +47,7 @@ Scripts use `from __future__ import annotations` for 3.9.
    python3 scripts/clang-oracle-fuzz.py --gen float --seeds 1-300 --configs production --off known --timeout 6 --jobs 6
    ```
 
-   Integer and float campaigns also run up to eight frontend probes under
+   Integer and float campaigns also run up to ten frontend probes under
    the campaign's `frontend/` work directory. Use `--gen frontend` for a
    focused probe campaign and record its feature settings separately.
    Each campaign ends with a tally
@@ -63,6 +63,16 @@ Scripts use `from __future__ import annotations` for 3.9.
    (expected count of `fails`, zero `FIXED`), `runall.py -mode=full
    -extended` (`SUCCESS`), and
    `python3 -m unittest discover -s scripts/tests -p 'test_*.py'`.
+
+Compiler modes (`--configs modes`) add `debug`, `nonarrow` and
+`nonarrow-peep` to the production configurations. Debug code is larger: use
+`--tests 4` so its builds stay inside 64K instead of counting as
+`limit-only`. A failure in `debug` alone is a defect of `-g` builds.
+
+When campaigns stay clean, widen the generator instead of adding seeds: a
+clean run bounds the shapes the generator makes, not the compiler. Compile a
+few thousand generated programs with a `DCC_ENABLE_COVERAGE` build of dcc and
+compare covered branches before and after a generator change.
 
 Forced MIR candidates (`--configs all`, or a list from `--list-configs`)
 force each candidate emitter with `DCC_MIR_SELECT_CANDIDATE`; roughly ten
@@ -129,12 +139,15 @@ record it as such.
 7. **Steer integer or float findings.** Add a feature name to `FEATURES` and `KNOWN_BUGS`
    (`feature → "BUG-NNN"`), a detector in `known_shapes()`, and a rewrite in
    the generator that removes the shape when the feature is off. Edit nodes
-   in place. Then prove the steer:
+   in place. A bug of one compiler mode goes in `MODE_BUGS` under its
+   configuration name instead; `--off known` then removes the form only when
+   that configuration is tested. Then prove the steer:
 
    ```sh
    cd scripts && python3 -c "
-   from clang_oracle_gen import generate, known_shapes, KNOWN_BUGS
-   assert not any(known_shapes(generate(s, off=frozenset(KNOWN_BUGS))) for s in range(1, 3001))"
+   from clang_oracle_gen import generate, known_shapes, KNOWN_BUGS, MODE_BUGS
+   off = frozenset(KNOWN_BUGS) | frozenset(MODE_BUGS.get('debug', ()))
+   assert not any(known_shapes(generate(s, off=off)) for s in range(1, 3001))"
    ```
 
    (`known_shapes` returns the set of logged features still present; use
@@ -172,14 +185,25 @@ For bugs tracked with host output baselines, verify the fix as follows.
    emits for the neighbouring correct shape listed in the entry, not a
    fallback to a slower or larger schedule.
 
-Related bugs are grouped by probable root cause in `fix-plan.md`; work one
-cluster per branch, and if the first fix in a cluster does not clear its
-siblings, stop and report rather than force them together.
+Group related reproducers by their root cause. Investigate any reproducers
+that still fail after the first fix as separate cases.
 
 ## Pitfalls
 
 - A seed names a program only together with the generator version and
   `--tests`, `--size`, `--depth`, `--off`. Keep `reduced.c`, not the seed.
+- New generator constructs get their own feature and draw random numbers
+  only when it is on, so earlier seeds still name the same programs with the
+  feature off. `scripts/tests/test_clang_oracle_campaign.py` relies on this.
+- Operands with no sequence point between them are evaluated in an
+  unspecified order. Put an impure call only where the language fixes when it
+  runs; otherwise the two compilers may both be right and disagree.
+- Expressions refer to declarations, not names. `shadow()` may rename a
+  nested-block local to an outer name only when the block neither declares
+  nor mentions that name, or a use would bind to the wrong declaration.
+- The root toolchain must be built from the checked-out source: compare
+  `./dcc --version` with `git describe` before a campaign, and rebuild with
+  `python3 scripts/build-dcc.py` when they differ.
 - The int generator never spells `int` or `long`; the renderer adds the
   casts and masks that make 16-bit and 32-bit `int` agree. A shape that
   needs a plain `int` must be expressed through `int16_t`.

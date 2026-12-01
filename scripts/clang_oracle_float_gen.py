@@ -7,7 +7,10 @@ driver of clang_oracle_gen.py but generates programs whose values flow
 through `float`: float globals, arrays, struct members and pointers; float
 parameters and results; arithmetic, compound assignment and ++/--;
 comparisons and logic on floats; `?:` with float arms; and conversions in
-both directions between `float` and every integer type.
+both directions between `float` and every integer type. Floats also reach
+`switch`, `do`, `break` and `continue`, calls through function pointers,
+bounded recursion, comparisons against integers, and a union that overlays a
+float with integers of each width.
 
 Results are compared by IEEE bit pattern (see FLOAT_HARNESS), so the host
 must compute in strict single precision: the driver passes
@@ -22,6 +25,7 @@ logged integer defects do not drown float findings.
 from __future__ import annotations
 
 import random
+import struct
 
 from clang_oracle_gen import (  # noqa: F401  (re-exported for the driver)
     init_keeps_type,
@@ -46,16 +50,20 @@ FEATURES = frozenset((
     'fdiv', 'fneg', 'fcond', 'fcmp', 'flogic', 'fnot', 'ftruth', 'f2i', 'i2f', 'fcassign',
     'fincdec', 'fincdecval', 'fasgval', 'fconst', 'mixarith', 'f2u', 'f2i8', 'i8', 'u32',
     'fchain', 'fcmpconst',
+    # control flow, indirect and recursive calls, mixed comparisons, punning
+    'fswitch', 'fdo', 'fbrk', 'fviaptr', 'frec', 'fmixcmp', 'fpun', 'shadow',
     # forms that hit a logged dcc defect; see KNOWN_BUGS
     'fdivround', 'fconstfold', 'icasgf', 'fnegcmp', 'fretconv',
     'fintprodadd', 'fu32cast', 'fnegzero_not', 'fparamcmp', 'finittype',
     'fconstjump', 'fselfop', 'fconstcond', 'floopcallarg', 'fptrparam', 'farrloopindex',
-    'finitinterpret', 'fconstdivzero', 'fupdatepair'))
+    'finitinterpret', 'fconstdivzero', 'fupdatepair', 'blockinitsfx', 'shadowtype'))
 
 # Features switched off by `--off known`, with the entry in compiler-bugs.md
 # that each one would otherwise keep rediscovering.
-KNOWN_BUGS = {
-}
+KNOWN_BUGS = {}
+
+# The same for a defect of one compiler mode; see clang_oracle_gen.MODE_BUGS.
+MODE_BUGS = {}
 
 
 def float_const_div_zero(e):
@@ -341,6 +349,9 @@ def known_shapes(prog):
         for st in b.stmts:
             if base.const_jump(st):
                 found.add('fconstjump')
+            if st.op == 'block' and any(isinstance(d.init, E) and base.has_effect(d.init)
+                                        for d in st.b[0].decls):
+                found.add('blockinitsfx')
             roots = [st.e[0]] if st.op == 'for' else ([] if st.op == 'expr' else st.e)
             if st.op == 'for' and st.a is not None and isinstance(st.a.init, E):
                 roots.append(st.a.init)
@@ -349,6 +360,8 @@ def known_shapes(prog):
             tests = [st.e[1]] if st.op == 'for' else (st.e if st.op in ('if', 'while') else [])
             if any(e is not None and is_fconst(e) for e in tests):
                 found.add('fconstfold')
+    if base.hides_other_type(prog):
+        found.add('shadowtype')
     for fn in prog.funcs:
         if loop_float_array_stores(fn):
             found.add('farrloopindex')
@@ -550,6 +563,7 @@ class Ctx:
         self.floats, self.ints, self.farrs, self.fptrs, self.svars = [], [], [], [], []
         self.prot = set()
         self.loop = 0
+        self.kinds = []         # the enclosing loops, innermost last
         self.names = 0
         self.fresh()
 
@@ -582,6 +596,7 @@ class Gen:
         self.n_tests, self.size, self.depth = tests, size, depth
         self.off = frozenset(off)
         self.helpers = []
+        self.pun = None         # the union overlaying a float with integers
 
     def on(self, feature):
         return feature not in self.off
@@ -649,6 +664,15 @@ class Gen:
         fields.append(Field('m3', F32))
         r.shuffle(fields)
         self.prog.structs.append(StructType('S0', fields))
+        if self.on('fpun'):
+            # Both targets are little-endian IEEE, so the integers see the
+            # same bytes of the float.
+            fields = [Field('f', F32), Field('w', U16, dims=(2,))]
+            if self.on('u32'):
+                fields.append(Field('u', U32))
+            if self.on('i8'):
+                fields.append(Field('b', U8, dims=(4,)))
+            self.prog.structs.append(StructType('FU0', fields, union=True))
 
     def init_value(self, t, dims):
         if dims:
@@ -686,6 +710,11 @@ class Gen:
             d = Decl('s1', s0, 'global', dims=(4,), init=self.init_value(s0, (4,)))
             d.static = True
             g.append(d)
+        if self.on('fpun'):
+            # a union's initialiser sets its first member, the float
+            self.pun = Decl('fu0', self.prog.structs[-1], 'global', init=[self.fvalue()])
+            self.pun.static = r.random() < 0.6
+            g.append(self.pun)
 
     def ctx(self, fn, pure):
         c = Ctx(fn, pure)
@@ -776,6 +805,23 @@ class Gen:
             kids.append(self.small(0, f.dims[0] - 1))
         return self.mk('fld', kids, a=f)
 
+    def pun_read(self, c, t):
+        """Integer bits of the union's float, or None. The sign bit is
+        masked off: the harness shows -0 as 0, so it may differ."""
+        d = self.pun
+        if d is None or d in c.banned or self.rng.random() >= 0.15:
+            return None
+        self.touch(c, d, False)
+        f = self.rng.choice(d.t.fields[1:])
+        kids = [self.mk('var', a=d)]
+        at = self.rng.randint(0, f.dims[0] - 1) if f.dims else 0
+        if f.dims:
+            kids.append(self.small(at, at))
+        e = self.mk('fld', kids, a=f)
+        if not f.dims or at == f.dims[0] - 1:
+            e = self.mk('bin', [e, self.mk('const', a=f.t.hi >> 1, t=f.t)], '&')
+        return e if ty(e) is t else self.mk('cast', [e], t=t)
+
     def ilvalue(self, c, write):
         cands = self.sequenced(c, c.ints, write)
         if not cands:
@@ -864,6 +910,9 @@ class Gen:
         if t is None:
             t = self.int_type()
         if depth <= 0 or r.random() < 0.3:
+            pun = self.pun_read(c, t)
+            if pun is not None:
+                return pun
             ints = self.sequenced(c, c.ints, False)
             cands = [d for d in ints if d.t is t] or ints
             if cands and r.random() < 0.7:
@@ -895,6 +944,7 @@ class Gen:
         r = self.rng
         opts = [('fcmp', 6 if self.on('fcmp') else 0),
                 ('fcmpconst', 3 if self.on('fcmp') and self.on('fcmpconst') else 0),
+                ('mixcmp', 2 if self.on('fcmp') and self.on('fmixcmp') else 0),
                 ('ftruth', 1 if self.on('ftruth') else 0),
                 ('fnot', 1 if self.on('fnot') else 0),
                 ('logic', 2 if self.on('flogic') and depth > 0 else 0),
@@ -904,6 +954,11 @@ class Gen:
             return self.cmp_ok(self.fexpr(c, depth), self.fexpr(c, depth), r.choice(CMP))
         if kind == 'fcmpconst':
             return self.cmp_ok(self.fexpr(c, depth), self.fconst(), r.choice(CMP))
+        if kind == 'mixcmp':
+            # the integer operand is converted to float for the comparison
+            pair = [self.fexpr(c, depth), self.iexpr(c, depth)]
+            r.shuffle(pair)
+            return self.cmp_ok(pair[0], pair[1], r.choice(CMP))
         if kind in ('ftruth', 'fnot'):
             e = self.fexpr(c, depth)
             if is_fconst(e) and not self.on('fconstfold'):
@@ -940,6 +995,9 @@ class Gen:
                 args.append(self.fexpr(c, depth - 1))
             else:
                 args.append(self.iexpr(c, depth - 1, p.t))
+        return self.called(fn, args)
+
+    def called(self, fn, args):
         e = self.mk('call', args, a=fn)
         if not self.on('floopcallarg') and is_loopcallarg(e):
             e.k = [self.mk('bin', [a, E('const', a=0.0, t=F32)], '+')
@@ -958,6 +1016,10 @@ class Gen:
                 ('for', 3 if self.on('ffor') and depth > 0 and c.loop < 2 else 0),
                 ('while', 2 if self.on('fwhile') and depth > 0 and c.loop < 2 else 0),
                 ('block', 2 if self.on('fblock') and depth > 0 else 0),
+                ('do', 2 if self.on('fdo') and depth > 0 and c.loop < 2 else 0),
+                ('switch', 2 if self.on('fswitch') and self.on('f2i') and depth > 0 else 0),
+                ('brk', 2 if self.on('fbrk') and c.loop else 0),
+                ('pun', 1 if self.pun is not None and self.on('u32') and not c.pure else 0),
                 ('ret', 1 if self.on('fret_early') and c.fn.ret is not None and c.loop == 0
                  and depth < self.depth else 0),
                 ('call', 1 if self.on('fcall') and self.helpers else 0)]
@@ -1014,12 +1076,14 @@ class Gen:
             cnt = Decl(c.name('i'), I16, 'block')
             body = Block()
             c.loop += 1
+            c.kinds.append('for')
             m = c.mark()
             c.ints.append(cnt)
             c.prot.add(cnt)
             self.body(c, depth - 1, body, r.randint(1, 3))
             c.release(m)
             c.prot.discard(cnt)
+            c.kinds.pop()
             c.loop -= 1
             n = r.randint(1, 8)
             cnt.rng = n - 1
@@ -1042,12 +1106,14 @@ class Gen:
             c.fn.body.decls.append(acc)
             body = Block()
             c.loop += 1
+            c.kinds.append('while')
             m = c.mark()
             c.floats.append(acc)
             c.prot.add(cnt)
             self.body(c, depth - 1, body, r.randint(1, 3))
             c.release(m)
             c.prot.discard(cnt)
+            c.kinds.pop()
             c.loop -= 1
             dec = self.mk('asg', [self.mk('var', a=cnt),
                                   self.mk('bin', [self.mk('var', a=cnt), self.small(1, 1)], '-')], '=')
@@ -1065,12 +1131,17 @@ class Gen:
                 if r.random() < 0.7:
                     d = Decl(c.name('b'), F32, 'block', init=self.fexpr(c, 1))
                     c.floats.append(d)
+                    if not self.on('blockinitsfx') and base.has_effect(d.init):
+                        # the side effect moves to an assignment
+                        init, d.init = d.init, self.mk('const', a=0.0, t=F32)
+                        inner.stmts.append(S('expr', [self.mk('asg', [self.mk('var', a=d), init], '=')]))
                 else:
                     t = self.int_type()
                     init = self.iexpr(c, 1, t)
                     d = Decl(c.name('b'), t, 'block', init=init)
                     c.ints.append(d)
-                    if not self.on('finittype') and not init_keeps_type(init, t):
+                    if (not self.on('finittype') and not init_keeps_type(init, t)) or (
+                            not self.on('blockinitsfx') and base.has_effect(init)):
                         # BUG-016: initialise with a constant, assign after
                         d.init = mk_const(0, t if t.bits >= 16 else I16)
                         inner.stmts.append(S('expr', [self.mk('asg', [self.mk('var', a=d), init], '=')]))
@@ -1097,6 +1168,61 @@ class Gen:
             if lv is not None:
                 e = self.mk('asg', [lv, e], '=')
             block.stmts.append(S('expr', [e]))
+        elif kind == 'do':
+            # do { … } while (++n < limit), with n set just before the loop
+            cnt = Decl(c.name('d'), I16, 'local', init=self.small(0, 0))
+            c.fn.body.decls.append(cnt)
+            c.prot.add(cnt)
+            body = Block()
+            c.loop += 1
+            c.kinds.append('do')
+            m = c.mark()
+            self.body(c, depth - 1, body, r.randint(1, 3))
+            c.release(m)
+            c.kinds.pop()
+            c.loop -= 1
+            var = lambda: self.mk('var', a=cnt)
+            block.stmts.append(S('expr', [self.mk('asg', [var(), self.small(0, 0)], '=')]))
+            test = self.mk('bin', [self.mk('incdec', [var()], ('++', True)),
+                                   self.small(1, 6)], '<')
+            block.stmts.append(S('do', [test], [body]))
+        elif kind == 'switch':
+            # switch on the low bits of a float converted to an integer
+            values = [0, 1, 2, 3]
+            r.shuffle(values)
+            cases, blocks = [], []
+            for v in values[:r.randint(2, 4)]:
+                arm = Block()
+                self.body(c, depth - 1, arm, r.randint(1, 2))
+                cases.append(([v], r.random() < 0.75))
+                blocks.append(arm)
+            if r.random() < 0.6:
+                arm = Block()
+                self.body(c, depth - 1, arm, r.randint(1, 2))
+                at = r.randint(0, len(cases))
+                cases.insert(at, (None, r.random() < 0.75))
+                blocks.insert(at, arm)
+            c.fresh()
+            whole = self.mk('cast', [self.fexpr(c, 1)], t=r.choice((I16, I32)))
+            ctrl = self.mk('bin', [whole, self.small(3, 3)], '&')
+            block.stmts.append(S('switch', [ctrl], blocks, a=cases))
+        elif kind == 'brk':
+            # `continue` would skip the step at the end of a `while` body
+            jumps = ['break'] if c.kinds[-1] == 'while' else ['break', 'continue']
+            then = Block()
+            then.stmts.append(S(r.choice(jumps)))
+            block.stmts.append(S('if', [self.cond(c, 1)], [then]))
+        elif kind == 'pun':
+            # give the union's float the bits of a finite value
+            d = self.pun
+            if d not in self.sequenced(c, [d], True):
+                return
+            self.touch(c, d, True)
+            bits = struct.unpack('<I', struct.pack('<f', self.fvalue()))[0]
+            field = next(f for f in d.t.fields if f.name == 'u')
+            lv = self.mk('fld', [self.mk('var', a=d)], a=field)
+            block.stmts.append(S('expr', [self.mk('asg', [
+                lv, self.mk('const', a=bits, t=U32)], '=')]))
 
     def rhs_for(self, lv, rhs):
         """rhs, unless it has a side effect on lv's object: that is
@@ -1185,6 +1311,26 @@ class Gen:
         for _ in range(r.randint(0, 3)):
             self.gen_stmt(c, 1, fn.body)
         fn.body.stmts.append(S('ret', [self.result(c)]))
+        fn.via_ptr = self.on('fviaptr') and r.random() < 0.3
+        return fn
+
+    def gen_rec(self, n):
+        """A float carried through bounded recursion: the depth is at most 7
+        whatever the argument."""
+        fn = Func('r%d' % n, F32, [], 'rec')
+        c = self.ctx(fn, True)
+        cnt = Decl('x0', U8, 'param')
+        acc = Decl('x1', F32, 'param')
+        fn.params += [cnt, acc]
+        c.floats.append(acc)
+        var = lambda d: self.mk('var', a=d)
+        low = lambda: self.mk('bin', [var(cnt), self.small(7, 7)], '&')
+        stop = Block()
+        stop.stmts.append(S('ret', [var(acc)]))
+        fn.body.stmts.append(S('if', [self.mk('bin', [low(), self.small(0, 0)], '==')], [stop]))
+        c.fresh()
+        nxt = self.mk('cast', [self.mk('bin', [low(), self.small(1, 1)], '-')], t=U8)
+        fn.body.stmts.append(S('ret', [self.called(fn, [nxt, self.fexpr(c, 2)])]))
         return fn
 
     def gen_test(self, n):
@@ -1216,9 +1362,15 @@ class Gen:
             fn = self.gen_helper(n)
             self.prog.funcs.append(fn)
             self.helpers.append(fn)
+        if self.on('frec') and r.random() < 0.5:
+            fn = self.gen_rec(0)
+            self.prog.funcs.append(fn)
+            self.helpers.append(fn)
         for n in range(self.n_tests):
             self.prog.funcs.append(self.gen_test(n))
         self.steer()
+        if self.on('shadow'):
+            base.shadow(self.prog, r, types=self.on('shadowtype'))
         return self.prog
 
     # ---- post-generation steering away from logged shapes

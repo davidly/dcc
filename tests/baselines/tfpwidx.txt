@@ -1,0 +1,7 @@
+unsigned long index 6 4
+long index 6 4
+copied 6 4
+word index 6 4
+starred 6 4
+long constant 4
+data index 10 20
