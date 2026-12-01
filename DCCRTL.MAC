@@ -9188,35 +9188,29 @@ __lmul:
         ld      bc,(__lm_lhs_l)         ; BC = Xlo (multiplicand, constant)
         ld      hl,0                    ; HL = high accumulator
         ld      a,4                     ; 4 groups of 4 bits = 16 iterations
+        srl     d
+        rr      e                       ; CF = multiplier bit 0
 lmul_b:
-        ; 4 unrolled bit steps (see __m1u for the leading-or-a / jr z,$+3 idiom)
-        or      a
-        bit     0,e
-        jr      z,$+3
+        ; 4 unrolled bit steps (see __m1u for the pre-shift / jr nc,$+3 idiom)
+        jr      nc,$+3
         add     hl,bc
         rr      h
         rr      l
         rr      d
         rr      e
-        or      a
-        bit     0,e
-        jr      z,$+3
+        jr      nc,$+3
         add     hl,bc
         rr      h
         rr      l
         rr      d
         rr      e
-        or      a
-        bit     0,e
-        jr      z,$+3
+        jr      nc,$+3
         add     hl,bc
         rr      h
         rr      l
         rr      d
         rr      e
-        or      a
-        bit     0,e
-        jr      z,$+3
+        jr      nc,$+3
         add     hl,bc
         rr      h
         rr      l
@@ -9276,41 +9270,39 @@ __m1u:
         ex      de,hl                   ; DE = multiplier/low accumulator
         ld      hl,0                    ; HL = high accumulator
         ld      a,4                     ; 4 groups of 4 bits = 16 iterations
+        srl     d
+        rr      e                       ; CF = multiplier bit 0; the 0 entering
+                                        ; bit 15 leaves on the 16th step
 lm1u_b:
         ; --- 4 unrolled bit steps ---------------------------------------
-        ; A leading `or a` sets CF=0 so the shift is clean when the bit is
-        ; clear; `add hl,bc` overwrites CF with the real carry when the bit is
-        ; set.  `jr z,$+3` skips only the 1-byte `add hl,bc`, so neither branch
-        ; needs a label.  Unrolling by 4 cuts the dec/jr loop control from 16x
-        ; to 4x -- the 16x16->32 multiply is the hottest runtime routine in
-        ; fixed-point apps (e.g. attnc99's vdot/mvmul).
-        or      a
-        bit     0,e
-        jr      z,$+3
+        ; The multiplier is pre-shifted once (above), so CF always holds the
+        ; bit to test: each step's final `rr e` shifts the next one out.  A
+        ; clear bit leaves CF=0 for a clean shift; `add hl,bc` overwrites CF
+        ; with the real carry when the bit is set.  `jr nc,$+3` skips only the
+        ; 1-byte `add hl,bc`, so neither branch needs a label, and `dec a` /
+        ; `jr nz` keep CF across the group boundary.  Unrolling by 4 cuts the
+        ; dec/jr loop control from 16x to 4x -- the 16x16->32 multiply is the
+        ; hottest runtime routine in fixed-point apps (e.g. attnc99's
+        ; vdot/mvmul).
+        jr      nc,$+3
         add     hl,bc
         rr      h
         rr      l
         rr      d
         rr      e
-        or      a
-        bit     0,e
-        jr      z,$+3
+        jr      nc,$+3
         add     hl,bc
         rr      h
         rr      l
         rr      d
         rr      e
-        or      a
-        bit     0,e
-        jr      z,$+3
+        jr      nc,$+3
         add     hl,bc
         rr      h
         rr      l
         rr      d
         rr      e
-        or      a
-        bit     0,e
-        jr      z,$+3
+        jr      nc,$+3
         add     hl,bc
         rr      h
         rr      l
@@ -9629,31 +9621,41 @@ lm1q_ap:
         ld      l,a
         ld      h,0
 lm1q_bp:
-        ld      e,l
+        ; A:HL = 24-bit product, built MSB-first.  A starts as the byte
+        ; multiplier: each step shifts A:HL left, moving the next multiplier
+        ; bit out of the top of A while product bits 16..23 grow into its low
+        ; end.  After k steps the product is below 2^(16+k), so the two halves
+        ; of A never meet.  `jr nc,$+4` skips the two 1-byte add instructions.
+        ld      a,l
+        ld      d,b
+        ld      e,c                     ; DE = |LHS| multiplicand
         ld      hl,0
-        ld      a,4
+        ld      c,l                     ; C = 0: ADC folds in only the carry
+        ld      b,2                     ; 2 groups of 4 bits
 lm1q_b:
-        or      a
-        bit     0,e
-        jr      z,$+3
-        add     hl,bc
-        rr      h
-        rr      l
-        rr      e
-        or      a
-        bit     0,e
-        jr      z,$+3
-        add     hl,bc
-        rr      h
-        rr      l
-        rr      e
-        dec     a
-        jr      nz,lm1q_b
-        ld      d,h
-        ld      h,l
-        ld      l,e
-        ld      e,d
-        ld      d,0
+        add     hl,hl
+        rla
+        jr      nc,$+4
+        add     hl,de
+        adc     a,c
+        add     hl,hl
+        rla
+        jr      nc,$+4
+        add     hl,de
+        adc     a,c
+        add     hl,hl
+        rla
+        jr      nc,$+4
+        add     hl,de
+        adc     a,c
+        add     hl,hl
+        rla
+        jr      nc,$+4
+        add     hl,de
+        adc     a,c
+        djnz    lm1q_b
+        ld      e,a
+        ld      d,b                     ; B = 0: DE:HL = |product|
         jp      lm1s_sign
 
         public  __m1s
@@ -9684,35 +9686,29 @@ lm1s_bp:
         ex      de,hl                   ; DE = |RHS| multiplier/low accumulator
         ld      hl,0                    ; HL = high accumulator
         ld      a,4                     ; 4 groups of 4 bits = 16 iterations
+        srl     d
+        rr      e                       ; CF = multiplier bit 0
 lm1s_b:
-        ; 4 unrolled bit steps (see __m1u for the leading-or-a / jr z,$+3 idiom)
-        or      a
-        bit     0,e
-        jr      z,$+3
+        ; 4 unrolled bit steps (see __m1u for the pre-shift / jr nc,$+3 idiom)
+        jr      nc,$+3
         add     hl,bc
         rr      h
         rr      l
         rr      d
         rr      e
-        or      a
-        bit     0,e
-        jr      z,$+3
+        jr      nc,$+3
         add     hl,bc
         rr      h
         rr      l
         rr      d
         rr      e
-        or      a
-        bit     0,e
-        jr      z,$+3
+        jr      nc,$+3
         add     hl,bc
         rr      h
         rr      l
         rr      d
         rr      e
-        or      a
-        bit     0,e
-        jr      z,$+3
+        jr      nc,$+3
         add     hl,bc
         rr      h
         rr      l
@@ -9722,26 +9718,20 @@ lm1s_b:
         jr      nz,lm1s_b
         ex      de,hl                   ; HL = low, DE = high
 lm1s_sign:
-        pop     af
-        bit     7,a
-        ret     z
-        ld      a,l
-        cpl
+        pop     af                      ; S is still the saved `xor h` sign
+        ret     p
+        xor     a                       ; DE:HL = 0 - DE:HL
+        sub     l
         ld      l,a
-        ld      a,h
-        cpl
+        ld      a,0                     ; LD keeps the borrow
+        sbc     a,h
         ld      h,a
-        ld      a,e
-        cpl
+        ld      a,0
+        sbc     a,e
         ld      e,a
-        ld      a,d
-        cpl
+        ld      a,0
+        sbc     a,d
         ld      d,a
-        inc     hl
-        ld      a,h
-        or      l
-        ret     nz
-        inc     de
         ret
 
 ; __ldivu: unsigned 32-bit divide.  Returns DE:HL = LHS / RHS.
