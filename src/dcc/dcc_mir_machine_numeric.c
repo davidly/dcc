@@ -11153,176 +11153,125 @@ static void mir_emit_board_search_schedule(
             loop_done, return_value);
 }
 
+/* Keep the public stack ABI, but recurse through a private register worker:
+ * B/C = alpha/beta, D/E = depth/move, A = result. Split the maximizing and
+ * minimizing loop bodies so each child result needs no second parity test, while
+ * sharing the counter, callback and terminal checks to avoid code growth.
+ * The strict MIR matcher supplies all symbols and constants; neither source
+ * names nor page alignment are assumed. */
+static void mir_emit_recursive_byte_minimax_loop(
+    MirStream *out, const struct MirRecursiveByteMinimaxSchedule *plan,
+    int entry, int child, int return_score, int maximizing)
+{
+    const char *board_name = asm_name_for(sym_asm_name(plan->board));
+    int loop = new_label();
+    int tail = new_label();
+
+    mir_stream_printf(out,
+        "L%d:\n\tld d,%d\n\tld e,0\n\tld hl,%s\n"
+        "L%d:\n\tld a,(hl)\n\tcp %d\n\tjp nz,L%d\n"
+        "\tld (hl),%d\n",
+        entry, maximizing ? plan->score_min : plan->score_max,
+        board_name, loop, plan->blank, tail,
+        maximizing ? plan->piece_max : plan->piece_min);
+    /* Depth is the high byte of the saved word at SP. Extract it before
+     * saving the parent state, then pass depth+1 and the move in D/E. */
+    mir_stream_printf(out,
+        "\tpop af\n\tpush af\n\tinc a\n"
+        "\tpush hl\n\tpush de\n\tpush bc\n\tld d,a\n"
+        "\tcall L%d\n\tpop bc\n\tpop de\n\tpop hl\n"
+        "\tld (hl),%d\n\tcp %d\n\tjp z,L%d\n"
+        "\tcp d\n",
+        child, plan->blank,
+        maximizing ? plan->score_win : plan->score_lose, return_score);
+    if (maximizing)
+        mir_stream_printf(out,
+            "\tjp c,L%d\n\tjp z,L%d\n\tld d,a\n"
+            "\tcp c\n\tjp nc,L%d\n"
+            "\tcp b\n\tjp c,L%d\n\tjp z,L%d\n\tld b,a\n",
+            tail, tail, return_score, tail, tail);
+    else
+        mir_stream_printf(out,
+            "\tjp nc,L%d\n\tld d,a\n"
+            "\tcp b\n\tjp c,L%d\n\tjp z,L%d\n"
+            "\tcp c\n\tjp nc,L%d\n\tld c,a\n",
+            tail, return_score, return_score, tail);
+    mir_stream_printf(out,
+        "L%d:\n\tinc hl\n\tinc e\n\tld a,e\n\tcp %d\n"
+        "\tjp c,L%d\n\tld a,d\n\tjp L%d\n",
+        tail, plan->loop_bound, loop, return_score);
+}
+
 static void mir_emit_recursive_byte_minimax_schedule(
     MirStream *out, const struct MirRecursiveByteMinimaxSchedule *plan)
 {
-    const char *moves_name =
-        asm_name_for(sym_asm_name(plan->moves));
-    const char *winner_name =
-        asm_name_for(sym_asm_name(plan->winner_table));
-    const char *board_name =
-        asm_name_for(sym_asm_name(plan->board));
-    const char *self_name =
-        asm_name_for(sym_asm_name(plan->self));
+    struct Sym *symbols[3];
+    const char *moves_name = asm_name_for(sym_asm_name(plan->moves));
+    const char *winner_name = asm_name_for(sym_asm_name(plan->winner_table));
+    int index;
+    int worker = new_label();
     int moves_done = new_label();
     int no_terminal = new_label();
     int no_winner = new_label();
     int winner_lose = new_label();
-    int minimizing_depth = new_label();
-    int initialized = new_label();
-    int loop = new_label();
-    int tail = new_label();
-    int minimizing = new_label();
-    int max_not_win = new_label();
-    int max_alpha = new_label();
-    int min_not_lose = new_label();
-    int return_value = new_label();
-    int exit = new_label();
-    int local_byte;
+    int maximize = new_label();
+    int minimize = new_label();
+    int return_score = new_label();
 
-    if ((plan->moves->storage == SC_EXTERN ||
-         plan->moves->needs_extrn) &&
-        mir_extrn_should_emit(plan->moves))
-        mir_stream_printf(out, "\textrn %s\n", moves_name);
-    if ((plan->winner_table->storage == SC_EXTERN ||
-         plan->winner_table->needs_extrn) &&
-        mir_extrn_should_emit(plan->winner_table))
-        mir_stream_printf(out, "\textrn %s\n", winner_name);
-    if ((plan->board->storage == SC_EXTERN ||
-         plan->board->needs_extrn) &&
-        mir_extrn_should_emit(plan->board))
-        mir_stream_printf(out, "\textrn %s\n", board_name);
+    symbols[0] = plan->moves;
+    symbols[1] = plan->winner_table;
+    symbols[2] = plan->board;
+    for (index = 0; index < 3; ++index)
+        if ((symbols[index]->storage == SC_EXTERN ||
+             symbols[index]->needs_extrn) &&
+            mir_extrn_should_emit(symbols[index]))
+            mir_stream_printf(out, "\textrn %s\n",
+                asm_name_for(sym_asm_name(symbols[index])));
 
-    mir_stream_puts("\tpush ix\n\tld ix,0\n\tadd ix,sp\n", out);
-    for (local_byte = 0;
-         local_byte < -plan->piece_offset; ++local_byte)
-        mir_stream_puts("\tdec sp\n", out);
+    mir_stream_puts("; MIR minimax-register-workers\n"
+        "\tpush ix\n\tld ix,0\n\tadd ix,sp\n", out);
+    mir_stream_printf(out,
+        "\tld b,(ix%+d)\n\tld c,(ix%+d)\n"
+        "\tld d,(ix%+d)\n\tld e,(ix%+d)\n"
+        "\tcall L%d\n\tld l,a\n\tld h,0\n\tpop ix\n\tret\n"
+        "L%d:\n\tpush de\n",
+        plan->alpha_offset, plan->beta_offset,
+        plan->depth_offset, plan->move_offset, worker, worker);
     if (opt_stack_check)
         mir_emit_runtime_call(out, "__stchk");
-
     mir_stream_printf(out,
-            "\tld hl,%s\n"
-            "\tinc (hl)\n\tjp nz, L%d\n"
-            "\tinc hl\n\tinc (hl)\n\tjp nz, L%d\n"
-            "\tinc hl\n\tinc (hl)\n\tjp nz, L%d\n"
-            "\tinc hl\n\tinc (hl)\n"
-            "L%d:\n",
-            moves_name, moves_done, moves_done,
-            moves_done, moves_done);
-
-    mir_stream_printf(out,
-            "\tld a,(ix%+d)\n\tcp %d\n\tjp c, L%d\n"
-            "\tld l,(ix%+d)\n\tld h,0\n\tadd hl,hl\n"
-            "\tld de,%s\n\tadd hl,de\n"
-            "\tld e,(hl)\n\tinc hl\n\tld d,(hl)\n\tex de,hl\n",
-            plan->depth_offset, plan->depth_threshold, no_terminal,
-            plan->move_offset, winner_name);
+        "\tld hl,%s\n"
+        "\tinc (hl)\n\tjp nz,L%d\n"
+        "\tinc hl\n\tinc (hl)\n\tjp nz,L%d\n"
+        "\tinc hl\n\tinc (hl)\n\tjp nz,L%d\n"
+        "\tinc hl\n\tinc (hl)\nL%d:\n"
+        "\tld a,d\n\tcp %d\n\tjp c,L%d\n"
+        "\tpush bc\n\tpush de\n"
+        "\tld l,e\n\tld h,0\n\tadd hl,hl\n"
+        "\tld de,%s\n\tadd hl,de\n"
+        "\tld e,(hl)\n\tinc hl\n\tld d,(hl)\n\tex de,hl\n",
+        moves_name, moves_done, moves_done, moves_done, moves_done,
+        plan->depth_threshold, no_terminal, winner_name);
+    /* Winner callbacks retain the ordinary C ABI and may clobber all of
+     * AF/BC/DE/HL. Preserve every live argument across the indirect call. */
     mir_emit_runtime_call(out, "__call_hl");
     mir_stream_printf(out,
-            "\tld a,l\n\tor a\n\tjp z, L%d\n"
-            "\tcp %d\n\tjp nz, L%d\n"
-            "\tld l,%d\n\tjp L%d\n"
-            "L%d:\n\tld l,%d\n\tjp L%d\n"
-            "L%d:\n"
-            "\tld a,(ix%+d)\n\tcp %d\n\tjp nz, L%d\n"
-            "\tld l,%d\n\tjp L%d\n"
-            "L%d:\n",
-            no_winner, plan->piece_max, winner_lose,
-            plan->score_win, exit,
-            winner_lose, plan->score_lose, exit,
-            no_winner,
-            plan->depth_offset, plan->terminal_depth, no_terminal,
-            plan->score_tie, exit,
-            no_terminal);
-
-    mir_stream_printf(out,
-            "\tbit 0,(ix%+d)\n\tjp z, L%d\n"
-            "\tld c,%d\n\tld a,%d\n\tld (ix%+d),a\n"
-            "\tjp L%d\n"
-            "L%d:\n"
-            "\tld c,%d\n\tld a,%d\n\tld (ix%+d),a\n"
-            "L%d:\n"
-            "\tld b,0\n\tld hl,%s\n"
-            "L%d:\n"
-            "\tld a,(hl)\n\tor a\n\tjp nz, L%d\n"
-            "\tld a,(ix%+d)\n\tld (hl),a\n"
-            "\tpush hl\n\tpush bc\n"
-            "\tld l,b\n\tld h,0\n\tpush hl\n"
-            "\tld l,(ix%+d)\n\tld h,0\n\tinc hl\n\tpush hl\n"
-            "\tld l,(ix%+d)\n\tld h,0\n\tpush hl\n"
-            "\tld l,(ix%+d)\n\tld h,0\n\tpush hl\n"
-            "\tcall %s\n"
-            "\tpop bc\n\tpop bc\n\tpop bc\n\tpop bc\n"
-            "\tld e,l\n\tpop bc\n\tpop hl\n"
-            "\tld (hl),%d\n"
-            "\tbit 0,(ix%+d)\n\tjp z, L%d\n",
-            plan->depth_offset, minimizing_depth,
-            plan->score_min, plan->piece_max, plan->piece_offset,
-            initialized,
-            minimizing_depth,
-            plan->score_max, plan->piece_min, plan->piece_offset,
-            initialized,
-            board_name,
-            loop,
-            tail,
-            plan->piece_offset,
-            plan->depth_offset,
-            plan->beta_offset,
-            plan->alpha_offset,
-            self_name,
-            plan->blank,
-            plan->depth_offset, minimizing);
-
-    mir_stream_printf(out,
-            "\tld a,e\n\tcp %d\n\tjp nz, L%d\n"
-            "\tld l,%d\n\tjp L%d\n"
-            "L%d:\n"
-            "\tcp c\n\tjp c, L%d\n\tjp z, L%d\n"
-            "\tld c,a\n\tcp (ix%+d)\n\tjp c, L%d\n"
-            "\tjp L%d\n"
-            "L%d:\n"
-            "\tcp (ix%+d)\n\tjp c, L%d\n\tjp z, L%d\n"
-            "\tld (ix%+d),a\n\tjp L%d\n",
-            plan->score_win, max_not_win,
-            plan->score_win, exit,
-            max_not_win,
-            tail, tail,
-            plan->beta_offset, max_alpha,
-            return_value,
-            max_alpha,
-            plan->alpha_offset, tail, tail,
-            plan->alpha_offset, tail);
-
-    mir_stream_printf(out,
-            "L%d:\n"
-            "\tld a,e\n\tcp %d\n\tjp nz, L%d\n"
-            "\tld l,%d\n\tjp L%d\n"
-            "L%d:\n"
-            "\tcp c\n\tjp nc, L%d\n"
-            "\tld c,a\n\tcp (ix%+d)\n"
-            "\tjp c, L%d\n\tjp z, L%d\n"
-            "\tcp (ix%+d)\n\tjp nc, L%d\n"
-            "\tld (ix%+d),a\n\tjp L%d\n"
-            "L%d:\n\tld l,c\n\tjp L%d\n",
-            minimizing,
-            plan->score_lose, min_not_lose,
-            plan->score_lose, exit,
-            min_not_lose,
-            tail,
-            plan->alpha_offset,
-            return_value, return_value,
-            plan->beta_offset, tail,
-            plan->beta_offset, tail,
-            return_value, exit);
-
-    mir_stream_printf(out,
-            "L%d:\n"
-            "\tinc hl\n\tinc b\n\tld a,b\n\tcp %d\n"
-            "\tjp c, L%d\n"
-            "\tld l,c\n"
-            "L%d:\n"
-            "\tld h,0\n\tld sp,ix\n\tpop ix\n\tret\n",
-            tail, plan->loop_bound, loop, exit);
+        "\tpop de\n\tpop bc\n"
+        "\tld a,l\n\tcp %d\n\tjp z,L%d\n"
+        "\tcp %d\n\tjp nz,L%d\n"
+        "\tld a,%d\n\tjp L%d\n"
+        "L%d:\n\tld a,%d\n\tjp L%d\n"
+        "L%d:\n\tld a,d\n\tcp %d\n\tjp nz,L%d\n"
+        "\tld a,%d\n\tjp L%d\n"
+        "L%d:\n\tbit 0,d\n\tjp z,L%d\n",
+        plan->blank, no_winner, plan->piece_max, winner_lose,
+        plan->score_win, return_score,
+        winner_lose, plan->score_lose, return_score,
+        no_winner, plan->terminal_depth, no_terminal,
+        plan->score_tie, return_score, no_terminal, minimize);
+    mir_emit_recursive_byte_minimax_loop(out, plan, maximize, worker, return_score, 1);
+    mir_emit_recursive_byte_minimax_loop(out, plan, minimize, worker, return_score, 0);
+    mir_stream_printf(out, "L%d:\n\tpop hl\n\tret\n", return_score);
 }
 
 static int mir_board_bool_type(int type)
