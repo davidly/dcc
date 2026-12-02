@@ -9683,40 +9683,68 @@ lm1s_ap:
         sub     h
         ld      h,a
 lm1s_bp:
-        ex      de,hl                   ; DE = |RHS| multiplier/low accumulator
-        ld      hl,0                    ; HL = high accumulator
-        ld      a,4                     ; 4 groups of 4 bits = 16 iterations
-        srl     d
-        rr      e                       ; CF = multiplier bit 0
+        ; BC = |LHS|, HL = |RHS|.  Multiply by each byte of |RHS| with the
+        ; MSB-first step __m1q uses (see lm1q_bp): A carries the multiplier
+        ; byte out of its top while product bits 16..23 grow into its low
+        ; end.  Two 8-step passes over a 24-bit accumulator beat one 16-step
+        ; pass that has to shift all 32 bits every step, and a multiplier
+        ; below 256 skips the first pass altogether.
+        ;
+        ; Each pass is unrolled by two, not four: that keeps this within a
+        ; few bytes of the loop it replaced.
+        ld      a,h                     ; high multiplier byte first
+        ld      e,l                     ; E = low multiplier byte, for later
+        ld      hl,0
+        or      a
+        jr      z,lm1s_mid              ; high byte 0: its product is 0
+        inc     b
+        dec     b
+        jr      z,lm1s_swap             ; |LHS| below 256: let it multiply
+        ld      d,4                     ; 4 groups of 2 bits
 lm1s_b:
-        ; 4 unrolled bit steps (see __m1u for the pre-shift / jr nc,$+3 idiom)
-        jr      nc,$+3
+        add     hl,hl
+        rla
+        jr      nc,$+5
         add     hl,bc
-        rr      h
-        rr      l
-        rr      d
-        rr      e
-        jr      nc,$+3
+        adc     a,0
+        add     hl,hl
+        rla
+        jr      nc,$+5
         add     hl,bc
-        rr      h
-        rr      l
-        rr      d
-        rr      e
-        jr      nc,$+3
-        add     hl,bc
-        rr      h
-        rr      l
-        rr      d
-        rr      e
-        jr      nc,$+3
-        add     hl,bc
-        rr      h
-        rr      l
-        rr      d
-        rr      e
-        dec     a
+        adc     a,0
+        dec     d
         jr      nz,lm1s_b
-        ex      de,hl                   ; HL = low, DE = high
+lm1s_mid:
+        push    hl
+        ld      d,a                     ; D:(stack) = |LHS| * high byte
+        ld      a,e
+        ld      hl,0
+        ld      e,4
+lm1s_c:
+        add     hl,hl
+        rla
+        jr      nc,$+5
+        add     hl,bc
+        adc     a,0
+        add     hl,hl
+        rla
+        jr      nc,$+5
+        add     hl,bc
+        adc     a,0
+        dec     e
+        jr      nz,lm1s_c
+        ; A:HL = |LHS| * low byte.  Add the first product one byte higher.
+        pop     bc                      ; BC = its low word
+        ld      e,a
+        ld      a,h
+        add     a,c
+        ld      h,a
+        ld      a,e
+        adc     a,b
+        ld      e,a
+        ld      a,d
+        adc     a,0
+        ld      d,a                     ; DE:HL = |product|
 lm1s_sign:
         pop     af                      ; S is still the saved `xor h` sign
         ret     p
@@ -9733,6 +9761,15 @@ lm1s_sign:
         sbc     a,d
         ld      d,a
         ret
+lm1s_swap:
+        ; |RHS| is still in A:E and |LHS| is just C.  Exchange their roles so
+        ; the one-byte operand is the multiplier and only one pass runs.
+        ld      d,c
+        ld      b,a
+        ld      c,e                     ; BC = |RHS|
+        ld      e,d                     ; E = |LHS|
+        xor     a                       ; high multiplier byte 0
+        jr      lm1s_mid
 
 ; __ldivu: unsigned 32-bit divide.  Returns DE:HL = LHS / RHS.
         public  __ldu
@@ -10129,271 +10166,209 @@ lmods_pos_result:
 
         public  __ltu
 __ltu:
-        ; High word first: if it differs from the other operand's high
-        ; word, its carry alone decides the 32-bit unsigned comparison
-        ; and the low word is never read. Falls through to the low word
-        ; only when the high words are equal.
-        push    ix
-        ld      ix,0
-        add     ix,sp
-        ld      l,(ix+10)
-        ld      h,(ix+11)
-        ld      e,(ix+6)
-        ld      d,(ix+7)
+        ; 32-bit comparisons.  The caller pushes LHS then RHS (high word
+        ; first within each) and removes all eight bytes after the call.
+        ;
+        ; No frame: pop the operands in the order one 32-bit subtract chain
+        ; consumes them, then push four words back.  The caller only discards
+        ; them, so their values do not matter, and PUSH and LD leave the
+        ; subtraction's flags for the result.  Clobbers BC and DE.
+        ;
+        ; unsigned LHS < RHS
+        pop     bc              ; return address
+        pop     de              ; RHS low
+        pop     hl              ; RHS high
+        ex      (sp),hl         ; HL = LHS low; RHS high waits on the stack
         or      a
-        sbc     hl,de
-        jr      nz,ltu_tail
-        ld      l,(ix+8)
-        ld      h,(ix+9)
-        ld      e,(ix+4)
-        ld      d,(ix+5)
-        or      a
-        sbc     hl,de
-ltu_tail:
+        sbc     hl,de           ; LHS low - RHS low
+        pop     de              ; RHS high
+        pop     hl              ; LHS high
+        sbc     hl,de           ; LHS - RHS: carry iff LHS < RHS
+        push    hl
+        push    hl
+        push    hl
+        push    hl              ; four argument words back, for the caller
+        push    bc
         ld      hl,0
         rl      l               ; carry -> 0/1
-        pop     ix
         ret
 
         public  __leu
 __leu:
-        ; LHS <= RHS  <==>  NOT (LHS > RHS)  <==>  NOT (RHS < LHS)
-        ; High word first, same early-exit as __ltu above.
-        push    ix
-        ld      ix,0
-        add     ix,sp
-        ld      l,(ix+6)
-        ld      h,(ix+7)
-        ld      e,(ix+10)
-        ld      d,(ix+11)
+        ; unsigned LHS <= RHS  <==>  NOT (RHS < LHS)
+        pop     bc              ; return address
+        pop     de              ; RHS low
+        pop     hl              ; RHS high
+        ex      (sp),hl         ; HL = LHS low; RHS high waits on the stack
+        ex      de,hl           ; HL = RHS low, DE = LHS low
         or      a
-        sbc     hl,de
-        jr      nz,leu_tail
-        ld      l,(ix+4)
-        ld      h,(ix+5)
-        ld      e,(ix+8)
-        ld      d,(ix+9)
-        or      a
-        sbc     hl,de
-leu_tail:
-        ; carry set iff RHS < LHS, i.e. LHS > RHS
-        sbc     hl,hl           ; 0 if LHS<=RHS, -1 otherwise
-        inc     hl              ; 1 if LHS<=RHS, 0 otherwise
-        pop     ix
+        sbc     hl,de           ; RHS low - LHS low
+        pop     hl              ; RHS high
+        pop     de              ; LHS high
+        sbc     hl,de           ; RHS - LHS: carry iff RHS < LHS
+        push    hl
+        push    hl
+        push    hl
+        push    hl              ; four argument words back, for the caller
+        push    bc
+        sbc     hl,hl           ; -1 on carry, 0 otherwise
+        inc     hl              ; 0 on carry, 1 otherwise
         ret
 
         public  __lgu
 __lgu:
-        ; LHS > RHS  <==>  RHS < LHS
-        ; High word first, same early-exit as __ltu above.
-        push    ix
-        ld      ix,0
-        add     ix,sp
-        ld      l,(ix+6)
-        ld      h,(ix+7)
-        ld      e,(ix+10)
-        ld      d,(ix+11)
+        ; unsigned LHS > RHS  <==>  RHS < LHS
+        pop     bc              ; return address
+        pop     de              ; RHS low
+        pop     hl              ; RHS high
+        ex      (sp),hl         ; HL = LHS low; RHS high waits on the stack
+        ex      de,hl           ; HL = RHS low, DE = LHS low
         or      a
-        sbc     hl,de
-        jr      nz,gtu_tail
-        ld      l,(ix+4)
-        ld      h,(ix+5)
-        ld      e,(ix+8)
-        ld      d,(ix+9)
-        or      a
-        sbc     hl,de
-gtu_tail:
+        sbc     hl,de           ; RHS low - LHS low
+        pop     hl              ; RHS high
+        pop     de              ; LHS high
+        sbc     hl,de           ; RHS - LHS: carry iff RHS < LHS
+        push    hl
+        push    hl
+        push    hl
+        push    hl              ; four argument words back, for the caller
+        push    bc
         ld      hl,0
         rl      l               ; carry -> 0/1
-        pop     ix
         ret
 
         public  __lku
 __lku:
-        ; LHS >= RHS  <==>  NOT (LHS < RHS)
-        ; High word first, same early-exit as __ltu above.
-        push    ix
-        ld      ix,0
-        add     ix,sp
-        ld      l,(ix+10)
-        ld      h,(ix+11)
-        ld      e,(ix+6)
-        ld      d,(ix+7)
+        ; unsigned LHS >= RHS  <==>  NOT (LHS < RHS)
+        pop     bc              ; return address
+        pop     de              ; RHS low
+        pop     hl              ; RHS high
+        ex      (sp),hl         ; HL = LHS low; RHS high waits on the stack
         or      a
-        sbc     hl,de
-        jr      nz,geu_tail
-        ld      l,(ix+8)
-        ld      h,(ix+9)
-        ld      e,(ix+4)
-        ld      d,(ix+5)
-        or      a
-        sbc     hl,de
-geu_tail:
-        sbc     hl,hl           ; -1 if LHS<RHS, 0 otherwise
-        inc     hl              ; 0 if LHS<RHS, 1 otherwise
-        pop     ix
+        sbc     hl,de           ; LHS low - RHS low
+        pop     de              ; RHS high
+        pop     hl              ; LHS high
+        sbc     hl,de           ; LHS - RHS: carry iff LHS < RHS
+        push    hl
+        push    hl
+        push    hl
+        push    hl              ; four argument words back, for the caller
+        push    bc
+        sbc     hl,hl           ; -1 on carry, 0 otherwise
+        inc     hl              ; 0 on carry, 1 otherwise
         ret
 
-; Signed comparisons: same as unsigned but check sign bits differently.
-; For signed 32-bit a < b:
-;   if sign(a) != sign(b): a < b iff a is negative
-;   else: a - b has borrow (same as unsigned)
-; Implemented as: (a - b) has "signed overflow" indicated by
-;   (result sign != expected sign), or equivalently check
-;   carry XOR overflow. Simpler: use sbc and check signed flags.
-; Actually on Z80 for signed compare: after sbc hl,de on high word,
-;   the S and P/V flags together indicate signed overflow.
-;   Signed less-than: S xor P/V (i.e. jp m after XOR check).
-;   But after 32-bit subtraction we only have the high-word flags.
-;   The flags from the high-word sbc are sufficient for signed compare.
-
+; Signed comparisons use the same subtract chain.  The high-word SBC includes
+; the low word's borrow, so its S and P/V are the sign and signed overflow of
+; the whole 32-bit difference: a < b exactly when they differ.
         public  __lts
 __lts:
-        ; High word first: the SIGNED comparison of the high words alone
-        ; decides whenever they differ (the low word only ever refines a
-        ; tie, and is compared unsigned since it is a pure magnitude
-        ; extension). Falls through to the low word only when the high
-        ; words are equal.
-        push    ix
-        ld      ix,0
-        add     ix,sp
-        ld      l,(ix+10)
-        ld      h,(ix+11)
-        ld      e,(ix+6)
-        ld      d,(ix+7)
+        ; signed LHS < RHS
+        pop     bc              ; return address
+        pop     de              ; RHS low
+        pop     hl              ; RHS high
+        ex      (sp),hl         ; HL = LHS low; RHS high waits on the stack
         or      a
-        sbc     hl,de
-        jr      z,lts_eq
-        ; Signed less-than: S xor P/V
-        ; jp pe = jump if parity/overflow set; jp m = jump if sign (negative)
+        sbc     hl,de           ; LHS low - RHS low
+        pop     de              ; RHS high
+        pop     hl              ; LHS high
+        sbc     hl,de           ; LHS - RHS: S xor P/V iff LHS < RHS
+        push    hl
+        push    hl
+        push    hl
+        push    hl              ; four argument words back, for the caller
+        push    bc
         ld      hl,0
-        jp      pe,lts_ov  ; overflow set
-        jp      m,lts_true ; no overflow, negative  LHS < RHS
-        jr      lts_done
-lts_ov:
-        jp      p,lts_true ; overflow + positive  LHS < RHS
-        jr      lts_done
-lts_eq:
-        ld      l,(ix+8)
-        ld      h,(ix+9)
-        ld      e,(ix+4)
-        ld      d,(ix+5)
-        or      a
-        sbc     hl,de
-        ld      hl,0
-        jr      nc,lts_done
-lts_true:
+        jp      pe,lts_ov
+        ret     p               ; no overflow: sign clear means not less
         inc     l
-lts_done:
-        pop     ix
+        ret
+lts_ov:
+        ret     m               ; overflow inverts the sign's meaning
+        inc     l
         ret
 
         public  __lks
 __lks:
-        ; LHS >= RHS: NOT (LHS < RHS)
-        ; High word first, same early-exit as __lts above.
-        push    ix
-        ld      ix,0
-        add     ix,sp
-        ld      l,(ix+10)
-        ld      h,(ix+11)
-        ld      e,(ix+6)
-        ld      d,(ix+7)
+        ; signed LHS >= RHS  <==>  NOT (LHS < RHS)
+        pop     bc              ; return address
+        pop     de              ; RHS low
+        pop     hl              ; RHS high
+        ex      (sp),hl         ; HL = LHS low; RHS high waits on the stack
         or      a
-        sbc     hl,de
-        jr      z,ges_eq
+        sbc     hl,de           ; LHS low - RHS low
+        pop     de              ; RHS high
+        pop     hl              ; LHS high
+        sbc     hl,de           ; LHS - RHS: S xor P/V iff LHS < RHS
+        push    hl
+        push    hl
+        push    hl
+        push    hl              ; four argument words back, for the caller
+        push    bc
         ld      hl,1
-        jp      pe,ges_ov
-        jp      m,ges_false
-        jr      ges_done
-ges_ov:
-        jp      p,ges_false
-        jr      ges_done
-ges_eq:
-        ld      l,(ix+8)
-        ld      h,(ix+9)
-        ld      e,(ix+4)
-        ld      d,(ix+5)
-        or      a
-        sbc     hl,de
-        ld      hl,1
-        jr      nc,ges_done
-ges_false:
-        ld      l,0
-ges_done:
-        pop     ix
+        jp      pe,lks_ov
+        ret     p               ; no overflow: sign clear means not less
+        dec     l
+        ret
+lks_ov:
+        ret     m               ; overflow inverts the sign's meaning
+        dec     l
         ret
 
         public  __lgs
 __lgs:
-        ; LHS > RHS: RHS < LHS (swap operands, do signed-lt)
-        ; High word first, same early-exit as __lts above.
-        push    ix
-        ld      ix,0
-        add     ix,sp
-        ld      l,(ix+6)
-        ld      h,(ix+7)
-        ld      e,(ix+10)
-        ld      d,(ix+11)
+        ; signed LHS > RHS  <==>  RHS < LHS
+        pop     bc              ; return address
+        pop     de              ; RHS low
+        pop     hl              ; RHS high
+        ex      (sp),hl         ; HL = LHS low; RHS high waits on the stack
+        ex      de,hl           ; HL = RHS low, DE = LHS low
         or      a
-        sbc     hl,de
-        jr      z,gts_eq
+        sbc     hl,de           ; RHS low - LHS low
+        pop     hl              ; RHS high
+        pop     de              ; LHS high
+        sbc     hl,de           ; RHS - LHS: S xor P/V iff RHS < LHS
+        push    hl
+        push    hl
+        push    hl
+        push    hl              ; four argument words back, for the caller
+        push    bc
         ld      hl,0
-        jp      pe,gts_ov
-        jp      m,gts_true
-        jr      gts_done
-gts_ov:
-        jp      p,gts_true
-        jr      gts_done
-gts_eq:
-        ld      l,(ix+4)
-        ld      h,(ix+5)
-        ld      e,(ix+8)
-        ld      d,(ix+9)
-        or      a
-        sbc     hl,de
-        ld      hl,0
-        jr      nc,gts_done
-gts_true:
+        jp      pe,lgs_ov
+        ret     p               ; no overflow: sign clear means not less
         inc     l
-gts_done:
-        pop     ix
+        ret
+lgs_ov:
+        ret     m               ; overflow inverts the sign's meaning
+        inc     l
         ret
 
         public  __les
 __les:
-        ; LHS <= RHS: NOT (RHS < LHS)
-        ; High word first, same early-exit as __lts above.
-        push    ix
-        ld      ix,0
-        add     ix,sp
-        ld      l,(ix+6)
-        ld      h,(ix+7)
-        ld      e,(ix+10)
-        ld      d,(ix+11)
+        ; signed LHS <= RHS  <==>  NOT (RHS < LHS)
+        pop     bc              ; return address
+        pop     de              ; RHS low
+        pop     hl              ; RHS high
+        ex      (sp),hl         ; HL = LHS low; RHS high waits on the stack
+        ex      de,hl           ; HL = RHS low, DE = LHS low
         or      a
-        sbc     hl,de
-        jr      z,les_eq
+        sbc     hl,de           ; RHS low - LHS low
+        pop     hl              ; RHS high
+        pop     de              ; LHS high
+        sbc     hl,de           ; RHS - LHS: S xor P/V iff RHS < LHS
+        push    hl
+        push    hl
+        push    hl
+        push    hl              ; four argument words back, for the caller
+        push    bc
         ld      hl,1
         jp      pe,les_ov
-        jp      m,les_false
-        jr      les_done
+        ret     p               ; no overflow: sign clear means not less
+        dec     l
+        ret
 les_ov:
-        jp      p,les_false
-        jr      les_done
-les_eq:
-        ld      l,(ix+4)
-        ld      h,(ix+5)
-        ld      e,(ix+8)
-        ld      d,(ix+9)
-        or      a
-        sbc     hl,de
-        ld      hl,1
-        jr      nc,les_done
-les_false:
-        ld      l,0
-les_done:
-        pop     ix
+        ret     m               ; overflow inverts the sign's meaning
+        dec     l
         ret
 
 ; ============================================================
