@@ -5728,6 +5728,7 @@ static int mir_match_string_putchar_loop(
     };
     const struct MirInsn *call = &mir.insns[35];
     int call_argument;
+    int condition_value;
     long numerator;
     long denominator;
     int instruction;
@@ -5737,8 +5738,17 @@ static int mir_match_string_putchar_loop(
         mir.has_vla || type_size(mir.return_type) != 2)
         return mir_machine_reject("string-putchar-loop", "shape");
     for (instruction = 0; instruction < mir.count; ++instruction)
-        if (mir.insns[instruction].opcode != expected_opcodes[instruction])
+        if (mir.insns[instruction].opcode != expected_opcodes[instruction] &&
+            !(instruction == 13 && mir.insns[instruction].opcode == MIR_UNARY))
             return mir_machine_reject("string-putchar-loop", "opcode");
+    condition_value = mir.insns[11].dst;
+    if (mir.insns[13].opcode == MIR_UNARY) {
+        if (mir.insns[11].type != TYPE_CHAR || mir.insns[11].memory_size != 1 ||
+            mir.insns[13].src1 != condition_value ||
+            mir.insns[13].type != TYPE_INT || mir.insns[13].immediate != 0)
+            return mir_machine_reject("string-putchar-loop", "condition-promotion");
+        condition_value = mir.insns[13].dst;
+    }
     numerator = (long)((unsigned long)mir.insns[2].immediate & 0xffffUL);
     denominator = (long)((unsigned long)mir.insns[3].immediate & 0xffffUL);
     if (numerator >= 32768)
@@ -5763,7 +5773,7 @@ static int mir_match_string_putchar_loop(
         (mir.insns[11].memory_flags & (1 | 8)) != 0 ||
         !mir_machine_constant_equals(mir.insns[12].dst, 0) ||
         mir.insns[14].immediate != '<' ||
-        mir.insns[14].src1 != mir.insns[11].dst ||
+        mir.insns[14].src1 != condition_value ||
         mir.insns[14].src2 != mir.insns[12].dst ||
         mir.insns[15].src1 != mir.insns[14].dst ||
         mir.insns[15].label != mir.insns[18].label ||

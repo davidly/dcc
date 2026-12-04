@@ -362,7 +362,7 @@ static int ast_integer_compound_supported(const struct AstNode *n)
         return 0;
     }
     if ((!ast_is_plain_int_type(type) && !type_is_long(type)) ||
-        type_ptr_depth(type) > 0 || type_is_bool(type) ||
+        type_ptr_depth(type) > 0 ||
         !ast_expr_supported(n->b))
         return 0;
     if (ast_value_is_plain_int(n->b) || ast_value_is_long_word(n->b))
@@ -1430,6 +1430,8 @@ int ast_call_arg_supported(struct Sym *fn_sym, int arg_index,
         if (arg_sym != NULL && type_is_struct_object(arg_sym->type))
             return 1;
     }
+    if (ast_struct_addr_expr_supported(arg, NULL))
+        return 1;
     return ast_call_arg_word_supported(arg) || ast_value_is_long_word(arg) ||
            ast_value_is_float_word(arg);
 }

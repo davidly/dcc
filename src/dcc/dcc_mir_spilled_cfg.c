@@ -35261,8 +35261,7 @@ static int mir_emit_spilled_scalar_cfg_candidate(MirStream *out)
             (insn->immediate < -128 || insn->immediate > 126 ||
              (insn->secondary_offset != 2 && insn->secondary_offset != 4)))
             return mir_scalar_cfg_preflight_reject("va-arg", i);
-        if ((insn->opcode == MIR_VLA_SIZE ||
-             insn->opcode == MIR_VA_START ||
+        if ((insn->opcode == MIR_VA_START ||
              insn->opcode == MIR_VA_END) &&
             (insn->immediate < -128 || insn->immediate > 126))
             return mir_scalar_cfg_preflight_reject("frame-offset", i);
@@ -36674,10 +36673,7 @@ static int mir_emit_spilled_scalar_cfg_candidate(MirStream *out)
             mir_emit_virtual_store(out, insn->dst);
             break;
         case MIR_VLA_SIZE:
-            if (insn->immediate < -128 || insn->immediate + 1 > 127)
-                goto done;
-            mir_stream_printf(out, "\tld l,(ix%+ld)\n\tld h,(ix%+ld)\n",
-                    insn->immediate, insn->immediate + 1);
+            mir_emit_frame_word_load(out, (int)insn->immediate);
             mir_emit_virtual_store(out, insn->dst);
             break;
         case MIR_MEMBER_ADDRESS:

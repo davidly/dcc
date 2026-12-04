@@ -440,6 +440,10 @@ void leave_scope(void)
     int i;
     if (g_func_pass.scope_depth <= 0)
         return;
+    for (i = nstruct_defs - 1; i >= 0; --i) {
+        if (struct_defs[i].scope_depth == g_func_pass.scope_depth)
+            struct_defs[i].scope_depth = -1;
+    }
     /* Block-local names leave scope.  local_size is intentionally left alone:
      * storage is monotonic (slots are never reused), so the frame size still
      * equals the sum over every scope. */
@@ -631,17 +635,22 @@ struct Sym *add_local_alloc(const char *name, int type, int bytes)
     return s;
 }
 
-struct Sym *add_compound_literal_local(int type)
+struct Sym *add_compound_literal_local(int type, int size, const int *dims,
+                                       int dim_count)
 {
     char name[64];
-    int bytes;
-
-    bytes = type_size(type);
-    if (bytes <= 0)
-        bytes = 2;
+    struct Sym *s;
 
     sprintf(name, "#clit%d", g_func_pass.compound_literal_seq++);
-    return add_local_alloc(name, type, bytes);
+    s = add_local_alloc(name, type, size > 0 ? size : 2);
+    if (dim_count > 0) {
+        s->is_array = 1;
+        s->array_len = dims[0];
+        s->elem_size = size / dims[0];
+        s->dim_count = dim_count;
+        memcpy(s->dims, dims, dim_count * sizeof(*dims));
+    }
+    return s;
 }
 
 struct Sym *add_param_alloc(const char *name, int type)

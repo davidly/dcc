@@ -20,9 +20,9 @@ recording. Use the closure procedure when the task includes fixing a logged bug.
 | Tool | Role |
 | --- | --- |
 | `scripts/clang-oracle-fuzz.py` | Driver: generate, prove, build, run, compare, reduce |
-| `scripts/clang_oracle_gen.py` | Integer generator; `FEATURES`, `KNOWN_BUGS`, `known_shapes()` |
-| `scripts/clang_oracle_float_gen.py` | Float generator (`--gen float`); same structure |
-| `scripts/clang_oracle_frontend_gen.py` | Preprocessor and parser probes (`--gen frontend`) |
+| `scripts/clang_oracle_gen.py` | Integer generator; `FEATURES`, `EXTENDED`, `KNOWN_BUGS`, `known_shapes()` |
+| `scripts/clang_oracle_float_gen.py` | Float generator (`--gen float`); same structure, and the integer generator's `SHARED` features |
+| `scripts/clang_oracle_frontend_gen.py` | Preprocessor and parser probes (`--gen frontend`); seventeen families, seven of them in `EXTENDED` |
 | `scripts/run-known-bugs.py` | Proves each `tests/known-bugs/bugNNN.c` baseline on the host, then reports `fails`/`FIXED` for dcc peep and nopeep |
 | `scripts/bug-issue-body.py` | Builds a GitHub issue body from the reproducer, baseline and dcc's current behaviour; `--create` opens it |
 | `compiler-bugs.md` | The bug log: one `## BUG-NNN` entry plus a summary-table row per bug |
@@ -34,59 +34,128 @@ Scripts use `from __future__ import annotations` for 3.9.
 
 ## Campaign procedure
 
-1. **Check the setup** with a small batch. For a formal discovery campaign,
-   run `python3 scripts/run-known-bugs.py` and
+1. **Check the setup.** Compare `./dcc --version` with `git describe` and
+   rebuild when they differ. For a formal discovery campaign, run
+   `python3 scripts/run-known-bugs.py` and
    `python3 scripts/runall.py --mode full --extended` to establish the
-   known bug and regression baseline before the full batches.
-   Investigate unexpected changes in those results before using them as a baseline.
-2. **Run a batch** of 300 seeds per integer or float generator with the production
-   configurations and every logged shape steered out:
+   known bug and regression baseline before the batches. Investigate
+   unexpected changes in those results before using them as a baseline.
+2. **Run small batches first**, one per generator, with the production
+   configurations:
+
+   ```sh
+   python3 scripts/clang-oracle-fuzz.py --seeds 1-40 --configs production --jobs 8
+   python3 scripts/clang-oracle-fuzz.py --gen float --seeds 1-40 --configs production --jobs 8
+   python3 scripts/clang-oracle-fuzz.py --gen frontend --seeds 1-34 --configs production --jobs 8
+   ```
+
+   Thirty-four frontend seeds go twice round the seventeen probe families.
+   Integer and float campaigns also run one frontend probe per family under
+   the campaign's `frontend/` work directory, with a tally of its own.
+3. **Read the summary.** Each campaign ends with a tally and one line for
+   each cause of failure, most seeds first:
+
+   ```text
+   32 programs: FAIL 30, ok 2
+      17  COMPILE error DCC-E0902: constant initializer expected near '{'  (seeds 503 504 505 …)
+       2  COMPILE ; MIR fN: instruction N uses non-dominating vN  (seeds 502 520)
+       1  CRASH dcc stopped without a diagnostic  (seeds 527)
+   ```
+
+   A cause is the kind and the diagnostic without its line number. A
+   program is reported for the first diagnostic dcc gives, so a common
+   cause hides the ones behind it.
+4. **Peel a dominant cause off** to see what is behind it, by leaving out
+   the constructs that produce it:
+
+   ```sh
+   python3 scripts/clang-oracle-fuzz.py --seeds 1-40 --off gclitscalar,clitarr,designated,revindex
+   ```
+
+   First note one failing seed of the cause and the options of its run:
+   step 5 reduces it with those options, not with the peeling ones.
+   `--off` here is for looking further. It does not log or steer the bug,
+   and the constructs stay on by default.
+5. **Shrink one seed per cause**, with the same `--off` and `--no-swarm` as
+   the run that found it, then triage it (next section) before the next
+   batch. Do not file from the raw seed; always reduce and confirm.
+
+   ```sh
+   python3 scripts/clang-oracle-fuzz.py --reduce 6 --config nopeep --timeout 3
+   ```
+
+6. **Widen the batches** once small ones are mostly clean: 300 seeds per
+   integer or float generator, with every logged shape steered out.
 
    ```sh
    python3 scripts/clang-oracle-fuzz.py --seeds 1-300 --configs production --off known --timeout 6 --jobs 6
    python3 scripts/clang-oracle-fuzz.py --gen float --seeds 1-300 --configs production --off known --timeout 6 --jobs 6
    ```
 
-   Integer and float campaigns also run up to seventeen frontend probes
-   under the campaign's `frontend/` work directory. Use `--gen frontend` for
-   a focused probe campaign and record its feature settings separately.
-   Each campaign ends with a tally
-   (`300 programs: FAIL 1, INVALID 29, ok 270`) and one line for each cause
-   of failure with its seeds. `INVALID` is the host proof rejecting a
-   program; `limit-only` is a target limit (stack, 64K, `out of ram`), not
-   a defect.
-3. **Triage every FAIL** (next section) before the next batch. Do not file
-   from the raw seed; always reduce and confirm.
-4. **Stop rule:** two consecutive clean batches per generator *after the
+7. **Stop rule:** two consecutive clean batches per generator *after the
    last generator change*. Any edit to a generator re-randomises every
    seed, so the count restarts. Use a fresh seed range for each batch.
-5. **Validate confirmed bug changes** before committing: `run-known-bugs.py`
+8. **Validate confirmed bug changes** before committing: `run-known-bugs.py`
    (expected count of `fails`, zero `FIXED`), `runall.py -mode=full
    -extended` (`SUCCESS`), and
    `python3 -m unittest discover -s scripts/tests -p 'test_*.py'`.
 
+### Results
+
+| Result | Meaning |
+| --- | --- |
+| `ok` | Same output as the host in every configuration |
+| `COMPILE` | dcc rejects the program, or reports a fatal or MIR error |
+| `CRASH` | dcc or dccpeep stops without a diagnostic, for example on a signal |
+| `VERIFY` | dcc prints a MIR verifier diagnostic and still produces a program |
+| `MISMATCH` | The program runs and prints something else; the detail names the first wrong lines |
+| `RUN-HANG`, `BUILD-HANG` | The program, or the build, ran past `--timeout` or `--build-timeout` |
+| `BUILD` | Another build step failed |
+| `limit-only` | Stack overflow, 64K or `out of ram`: a limit of the target, not a defect |
+| `INVALID` | The host proof rejected the program; it was not given to dcc |
+| `GENERATOR` | The generator raised an exception: a fault in the fuzzer, and the campaign exits nonzero |
+
+`--verbose` prints the reason for each `INVALID`. A few per cent is normal
+for the integer and float generators. A rise after a generator change, or
+any `INVALID` in a frontend campaign, means the generator made something the
+host does not accept or does not agree with; fix the generator.
+
 ### Extended constructs
 
 `EXTENDED` in `clang_oracle_gen.py` names the constructs that widen the
-search beyond the first generator: `_Bool`, VLAs, compound literals,
-designated initialisers, anonymous members, old-style definitions,
-qualifiers, typedefs, named constants, late declarations, further loop and
-`goto` forms, string literals, byte access and other spellings. The float
-generator has its own `EXTENDED`, and the frontend generator a set of
-further probe families. `scripts/README.md` lists every feature name.
+search beyond the first generator, each with a feature name for `--off`.
+`scripts/README.md` has the full table.
 
-- Each program gets a random subset (swarm testing), from a random stream of
-  its own. One rejected construct fails only the programs that have it.
-- `--off NAME,NAME` leaves constructs out. Use it to look behind a failure
-  that dominates a batch; it is not a steering rule, so do not add the
-  feature to `KNOWN_BUGS` unless the bug is logged.
+| Features | Constructs |
+| --- | --- |
+| `bool` | `_Bool` objects, parameters, results, members and casts |
+| `vla`, `vla2d`, `vlaswitch` | VLAs with only the first dimension variable, leaving their scope, and a `switch` inside it |
+| `clit`, `clitarr`, `gclit`, `gclitscalar` | Compound literals at block and file scope |
+| `designated`, `anon` | Designated initialisers and anonymous members |
+| `oldstyle`, `callback`, `arrparam` | Old-style definitions, functions as arguments, array-syntax parameters |
+| `register`, `const`, `volatile`, `typedef` | Storage classes, qualifiers and typedef names |
+| `enumconst`, `macro`, `charlit`, `charhigh`, `string` | Named and character constants, string literals |
+| `mixeddecl`, `forever`, `forcomma`, `gotoout` | Late declarations and further loop and `goto` forms |
+| `bytes`, `uplus` | Byte access through `(uint8_t *)&x`, unary plus |
+| `revindex`, `ptrspell`, `sizeofexpr`, `unbraced`, `elseif` | Other spellings of the same program |
+
+The float generator has `fbool` and the features above that only change how
+a program is written (`SHARED`). The frontend generator's extended families
+are `c99-syntax`, `scopes`, `strings`, `headers`, `pragmas`, `anonymous` and
+`switch-forms`.
+
+- Each program gets a random subset, about six in ten, from a random stream
+  of its own. One rejected construct fails only the programs that have it.
+- `--off NAME,NAME` leaves constructs out.
 - `--off extended` leaves all of them out. The seeds then name the programs
-  of earlier campaigns, which is the control when a failure might be a
-  generator fault.
-- `--no-swarm` puts every construct in every program. Reduce and replay
-  with the same setting as the run that failed.
-- Start with 20 to 40 seeds. Reduce one seed for each cause in the summary
-  before running more.
+  of earlier campaigns. Run such a batch as the control when a failure
+  might be a generator fault.
+- `--no-swarm` puts every construct that is not off in every program. Use it
+  to stress combinations once the single constructs pass.
+- The generators stay inside what dcc documents. A VLA has one variable
+  dimension, the first, and constant inner ones; nothing jumps into its
+  scope. A form that `docs/docs/en/01-c-conformance.md` lists as not
+  supported must not be generated.
 
 Compiler modes (`--configs modes`) add `debug`, `nonarrow` and
 `nonarrow-peep` to the production configurations. Debug code is larger: use
@@ -123,11 +192,16 @@ record it as such.
    ```
 
    Result: `build/clang-oracle-red-SEED/SEED-reduce-nopeep/reduced.c`,
-   `.expected` (host) and `.actual` (dcc). Use `--config peep` when only the
-   peep configuration failed. Preserve `--gen`, `--tests`, `--size`,
-   `--depth`, `--off` and `--no-swarm` from the original run, along with
-   relevant target options. A `CRASH` (dcc or dccpeep stopped without a
-   diagnostic) reduces like a `COMPILE` failure. Use `--gen frontend` when reducing a frontend probe.
+   `.expected` (host) and `.actual` (dcc). Without `--work` it is under
+   `build/clang-oracle-fuzz/` (`-float`, `-frontend` for those generators).
+   Use `--config peep` when only the peep configuration failed. Preserve
+   `--gen`, `--tests`, `--size`, `--depth`, `--off` and `--no-swarm` from
+   the original run, along with relevant target options; with other
+   settings the seed is another program, and the reducer reports
+   `does not fail`. A `CRASH` reduces like a `COMPILE` failure. Use
+   `--gen frontend` when reducing a frontend probe, which drops the probes
+   that are not needed. The reducer leaves unused typedefs, enumerators and
+   macros in `reduced.c`; delete them by hand.
 2. **Confirm by hand** with one-statement variants in one file: change one
    thing at a time (constant vs variable, parameter vs global, block vs
    function scope, operand order, the statement before it) and run both
@@ -145,7 +219,16 @@ record it as such.
    - Fault in the generator or the host proof (program was not defined C,
      or the renderer did not preserve 16-bit semantics) → fix the fuzzer,
      do not file.
+   - A construct the conformance page lists as not supported → a generator
+     fault; one it lists as supported, or does not mention, that dcc
+     rejects → a bug, or a limit to document.
    - Otherwise → new bug.
+
+   To find which extended construct a failure needs, read `reduced.c`, or
+   rerun the seed with `--off NAME` for the candidates. Leaving out a
+   spelling, qualifier, typedef or constant feature keeps the rest of the
+   program; leaving out one that generates statements or objects gives
+   another program, so a pass then proves less.
 4. **Park host output reproducers** in `tests/known-bugs/bugNNN.c`: failing cases plus passing
    controls, `<stdint.h>` types only, one printed line per shape. Then
    `python3 scripts/run-known-bugs.py --update bugNNN` writes the host
@@ -164,7 +247,10 @@ record it as such.
 7. **Steer integer or float findings.** Add a feature name to `FEATURES` and `KNOWN_BUGS`
    (`feature → "BUG-NNN"`), a detector in `known_shapes()`, and a rewrite in
    the generator that removes the shape when the feature is off. Edit nodes
-   in place. A bug of one compiler mode goes in `MODE_BUGS` under its
+   in place. A bug of a whole extended construct needs no detector: put its
+   existing feature in `KNOWN_BUGS`. When only one shape of the construct
+   fails, split that shape into a feature of its own first (as `charhigh`
+   is split from `charlit`), so the rest stays covered. A bug of one compiler mode goes in `MODE_BUGS` under its
    configuration name instead; `--off known` then removes the form only when
    that configuration is tested. Then prove the steer:
 

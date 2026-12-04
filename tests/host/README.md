@@ -61,6 +61,11 @@ and bounded EOF behavior. Global-text ownership tests exercise same/different
 function writes, absent/multiple writes, and live AST classifier/value-numbering
 acceptance or rejection; shared state is restored afterward.
 
+Deferred subscript tests consume lowering-only markers on discarded probes
+without clearing volatile access or opcode-specific call flags. VLA-size
+tests accept frame loads beyond IX displacement bounds while retaining
+transactional rejection and retry checks for unsupported varargs offsets.
+
 Character assertions exercise the preprocessing evaluator and shared literal
 decoder against 22 fixed byte-value oracles, including simple, octal and
 hexadecimal escapes and false equality controls.

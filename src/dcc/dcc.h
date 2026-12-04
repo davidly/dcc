@@ -477,6 +477,10 @@ struct StructDef {
     int size;
     int is_union; /* 1 = union: all fields at offset 0, size = max(field_sizes) */
     int is_complete; /* 1 once its member list has been parsed */
+    int scope_depth;
+    int definition_had_errors;
+    long definition_pos;
+    long definition_generation;
 };
 
 /* Constant-folding value: a raw 32-bit payload plus the dcc type it carries. */
@@ -875,7 +879,7 @@ int sym_array_index_elem_size(struct Sym *s, int index_count);
 int sym_pointer_array_index_elem_size(struct Sym *s, int cur_type, int index_count);
 void infer_omitted_first_dim_from_init(struct Sym *s, int init_elems);
 int find_struct_def(const char *name);
-int add_struct_def(const char *name);
+int add_struct_def(const char *name, int declares_tag, int anonymous);
 struct FieldDef *find_field_def(int struct_id, const char *field_name);
 void parse_struct_definition(int struct_id);
 int find_typedef(const char *name);
@@ -888,6 +892,7 @@ int parse_type(void);
 void advance_pointer_qualifiers(void);
 void skip_type_name_param_list(void);
 int parse_type_name_decl(int *typep, int *sizep);
+int parse_type_name_dimensions(int *typep, int *sizep, int *dims);
 
 /* ---- constexpr ---- */
 int parse_typed_const_int_expr(void);
@@ -909,7 +914,8 @@ struct Sym *add_local_known(const char *name, int type, int storage, int offset,
 struct Sym *add_block_extern_alias(const char *name, const char *link_name,
                                    int type, int bytes);
 struct Sym *add_local_alloc(const char *name, int type, int bytes);
-struct Sym *add_compound_literal_local(int type);
+struct Sym *add_compound_literal_local(int type, int size, const int *dims,
+                                       int dim_count);
 struct Sym *add_param_alloc(const char *name, int type);
 int add_string_ex(const char *s, int len, int is_wide);
 char *read_adjacent_string_literals_ex(int *is_widep, int *lenp);
@@ -995,7 +1001,7 @@ unsigned int bitfield_init_part(struct FieldDef *fd, long v);
 unsigned int bitfield_field_mask(struct FieldDef *fd);
 int next_parent_field_index(int sid, int start);
 unsigned int pack_struct_bitfield_unit(int sid, int i, struct FieldDef *fd,
-                                       int allow_promoted_owner,
+                                       int allow_promoted_owner, int had_brace,
                                        int *unit_offs, unsigned int *unit_vals,
                                        int *nunits, int cap,
                                        int *out_unit_off, int *out_k,

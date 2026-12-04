@@ -1097,7 +1097,7 @@ static void verify_global_pointer_write_ownership(void)
         "",
         "void writer() { verify_hoist_twice = 0; verify_hoist_twice = 0; }\n"
     };
-    int sid = add_struct_def("verify_hoist_record");
+    int sid = add_struct_def("verify_hoist_record", 1, 0);
     int index;
     int ok = 1;
 
@@ -1796,7 +1796,7 @@ static void verify_ast_assignment_support(void)
         struct FieldDef *pointer_field;
         struct FieldDef *bitfield;
         struct FieldDef *bool_field;
-        int sid = add_struct_def("verify_assignment_record");
+        int sid = add_struct_def("verify_assignment_record", 1, 0);
 
         pointer_field = &field_defs[nfield_defs++];
         memset(pointer_field, 0, sizeof(*pointer_field));
@@ -1877,14 +1877,12 @@ static void verify_ast_assignment_support(void)
         bool_field->type = TYPE_BOOL;
         member.sval = bool_field->name;
         member.type = bool_field->type;
-        /* `_Bool` members accept plain `=` conversions but reject compound
-         * operators entirely. */
         ok = expect_ast_assignment_support(
             "bool member float assignment", &assign, &member, &real,
             '=', 1) && ok;
         ok = expect_ast_assignment_support(
-            "bool member compound rejection", &assign, &member, &integer,
-            TOK_ADDEQ, 0) && ok;
+            "bool member compound conversion", &assign, &member, &integer,
+            TOK_ADDEQ, 1) && ok;
 
         member.sval = pointer_field->name;
         pointer_field->type = type_add_ptr(pointer_field->type);
@@ -3048,7 +3046,7 @@ static void verify_member_metadata_and_address(void)
     struct Sym *unsafe_global;
     struct Sym *callee;
     struct MirResolvedNamedAddress resolved;
-    int sid = add_struct_def("verify_record_type");
+    int sid = add_struct_def("verify_record_type", 1, 0);
     int ok = 1;
 
     if (nfield_defs >= MAX_FIELDS) {
@@ -4123,6 +4121,33 @@ static void verify_deferred_metadata_coordinates(void)
     }
 }
 
+static void verify_deferred_subscript_probe_cleanup(void)
+{
+    setup(6, 3, 1);
+    mir.insns[2].memory_flags = MIR_MEMORY_FLAG_SUBSCRIPT_VALUE;
+    mir.insns[3].opcode = MIR_LOAD_INDIRECT;
+    mir.insns[3].dst = 1;
+    mir.insns[3].src1 = 0;
+    mir.insns[3].type = TYPE_INT;
+    mir.insns[3].memory_size = 2;
+    mir.insns[3].memory_flags =
+        MIR_MEMORY_FLAG_SUBSCRIPT_VALUE | MIR_MEMORY_FLAG_VOLATILE;
+    mir.insns[4].opcode = MIR_CALL;
+    mir.insns[4].dst = 2;
+    mir.insns[4].memory_flags = MIR_CALL_FLAG_REVERSE_CONDITIONAL_ARGS;
+    strcpy(mir.insns[4].name, "verify_subscript_cleanup");
+
+    mir_resolve_deferred_metadata();
+    if (mir.insns[2].opcode != MIR_NOP || mir.insns[2].memory_flags != 0 ||
+        mir.insns[3].opcode != MIR_LOAD_INDIRECT ||
+        mir.insns[3].src1 != 0 ||
+        mir.insns[3].memory_flags != MIR_MEMORY_FLAG_VOLATILE ||
+        mir.insns[4].memory_flags != MIR_CALL_FLAG_REVERSE_CONDITIONAL_ARGS) {
+        fprintf(stderr, "FAIL deferred subscript probe cleanup\n");
+        ++failures;
+    }
+}
+
 static void verify_deferred_metadata_alias_bounds(void)
 {
     int ok = 1;
@@ -4903,7 +4928,7 @@ static void verify_homed_parameter_preflight_transaction(void)
     mir_extrn_begin_attempt();
     result = mir_try_emit_homed_scalar_cfg(control);
     ok = ok && result == 1 && mir_stream_size(control) > 0;
-    sid = add_struct_def("verify_homed_invalid_parameter");
+    sid = add_struct_def("verify_homed_invalid_parameter", 1, 0);
     struct_defs[sid - 1].size = 6;
     mir_stream_rewind(control);
     control_bytes = mir_stream_read(
@@ -6602,13 +6627,13 @@ static void verify_spilled_preflight_rejection(void)
     mir.dead_local_suffix_bytes = INT_MIN;
     expect_spilled_candidate("overflowing effective frame rejection", 0);
 
-    sid = add_struct_def("verify_spilled_invalid_return");
+    sid = add_struct_def("verify_spilled_invalid_return", 1, 0);
     struct_defs[sid - 1].size = 0;
     setup(3, 1, 1);
     mir.return_type = make_struct_type(sid);
     expect_spilled_candidate("invalid return rejection", 0);
 
-    sid = add_struct_def("verify_spilled_wide_value");
+    sid = add_struct_def("verify_spilled_wide_value", 1, 0);
     struct_defs[sid - 1].size = 6;
     setup(3, 1, 1);
     mir.insns[1].type = make_struct_type(sid);
@@ -6657,7 +6682,7 @@ static void verify_spilled_preflight_rejection(void)
     mir.next_value = 0;
     expect_spilled_candidate("wide call ABI rejection", 0);
 
-    sid = add_struct_def("verify_spilled_indirect_aggregate");
+    sid = add_struct_def("verify_spilled_indirect_aggregate", 1, 0);
     struct_defs[sid - 1].size = 2;
     setup(4, 2, 1);
     mir.local_bytes = 2;
@@ -6883,7 +6908,7 @@ static void verify_spilled_aggregate_call_abi_exact_rejection(void)
     long prefix_end;
     int ok = 1;
 
-    sid = add_struct_def("verify_spilled_aggregate_result_abi");
+    sid = add_struct_def("verify_spilled_aggregate_result_abi", 1, 0);
     struct_defs[sid - 1].size = 2;
     setup(3, 1, 1);
     mir.local_bytes = 2;
@@ -7380,7 +7405,7 @@ static void verify_aggregate_call_name_preflight(void)
     int result;
     int sid;
 
-    sid = add_struct_def("verify_named_aggregate_result");
+    sid = add_struct_def("verify_named_aggregate_result", 1, 0);
     struct_defs[sid - 1].size = 2;
     setup(3, 1, 1);
     mir.local_bytes = 2;
@@ -8232,7 +8257,7 @@ static void verify_spilled_aggregate_call_preflight(void)
     int struct_id;
     int struct_type;
 
-    struct_id = add_struct_def("verify_spilled_aggregate_argument");
+    struct_id = add_struct_def("verify_spilled_aggregate_argument", 1, 0);
     struct_defs[struct_id - 1].size = 4;
     struct_type = make_struct_type(struct_id);
     callee = add_global("spilled_aggregate_target", struct_type, SC_FUNC);
@@ -8303,6 +8328,7 @@ static void verify_spilled_aggregate_call_preflight(void)
 
 static void verify_spilled_vla_size_preflight_transaction(void)
 {
+    static const int wide_offsets[] = { -130, -129, 127, 128 };
     MirStream *control;
     MirStream *retry;
     char control_text[2048];
@@ -8311,6 +8337,7 @@ static void verify_spilled_vla_size_preflight_transaction(void)
     size_t retry_bytes;
     int first_label;
     int result;
+    int index;
     int ok = 1;
 
     setup(4, 2, 1);
@@ -8344,7 +8371,22 @@ static void verify_spilled_vla_size_preflight_transaction(void)
         control_text, 1, sizeof(control_text), control);
     ok = ok && control_bytes < sizeof(control_text);
 
+    for (index = 0;
+         index < (int)(sizeof(wide_offsets) / sizeof(wide_offsets[0]));
+         ++index) {
+        MirStream *wide = mir_stream_open();
+        if (wide == NULL)
+            fatal("cannot allocate VLA-size offset test stream");
+        label_id = first_label;
+        mir.insns[2].immediate = wide_offsets[index];
+        mir_extrn_begin_attempt();
+        result = mir_try_emit_spilled_scalar_cfg(wide);
+        ok = ok && result == 1 && mir_stream_size(wide) > 0;
+        mir_stream_close(wide);
+    }
+
     label_id = first_label;
+    mir.insns[2].opcode = MIR_VA_START;
     mir.insns[2].immediate = 127;
     mir_extrn_begin_attempt();
     result = mir_try_emit_spilled_scalar_cfg(retry);
@@ -8353,6 +8395,7 @@ static void verify_spilled_vla_size_preflight_transaction(void)
          label_id == first_label &&
          mir_spilled_cfg_emitted_frame_bytes() == 0;
 
+    mir.insns[2].opcode = MIR_VLA_SIZE;
     mir.insns[2].immediate = -2;
     mir_extrn_begin_attempt();
     result = mir_try_emit_spilled_scalar_cfg(retry);
@@ -8420,6 +8463,7 @@ static void verify_spilled_frame_offset_exact_rejection(void)
 
     mir_stream_puts("; preserved prefix\n", retry);
     prefix_end = mir_stream_tell(retry);
+    mir.insns[2].opcode = MIR_VA_START;
     mir.insns[2].immediate = 127;
     mir_invalidate_use_cache();
     label_id = first_label;
@@ -8431,6 +8475,7 @@ static void verify_spilled_frame_offset_exact_rejection(void)
     ok = ok && mir_spilled_cfg_emitted_frame_bytes() == 0;
     ok = ok && spilled_report_mentions_reason(report, "frame-offset");
 
+    mir.insns[2].opcode = MIR_VLA_SIZE;
     mir.insns[2].immediate = -2;
     mir_invalidate_use_cache();
     mir_extrn_begin_attempt();
@@ -9640,7 +9685,7 @@ static void verify_uncached_call_use_counts(void)
 
 static void verify_indexed_backend_queries(void)
 {
-    int struct_id = add_struct_def("verify_odd_argument");
+    int struct_id = add_struct_def("verify_odd_argument", 1, 0);
     int odd_type = make_struct_type(struct_id);
     int ok;
     struct_defs[struct_id - 1].size = 3;
@@ -9782,6 +9827,7 @@ int main(int argc, char **argv)
     verify_deferred_direct_call_conversion();
     verify_deferred_binary_conversion();
     verify_deferred_metadata_coordinates();
+    verify_deferred_subscript_probe_cleanup();
     verify_deferred_metadata_alias_bounds();
     verify_deferred_for_init_alias_window();
     verify_deferred_metadata_merge_demotion();

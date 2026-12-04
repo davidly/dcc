@@ -578,7 +578,8 @@ int array_dim_has_runtime_identifier(void)
             }
             continue;
         }
-        if (g_lex.tok.kind == TOK_ID && find_enum_const(g_lex.tok.text) < 0) {
+        if (g_lex.tok.kind == TOK_STR || g_lex.tok.kind == TOK_WSTR ||
+            (g_lex.tok.kind == TOK_ID && find_enum_const(g_lex.tok.text) < 0)) {
             has_runtime = 1;
             break;
         }

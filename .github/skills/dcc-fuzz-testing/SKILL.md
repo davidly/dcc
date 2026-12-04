@@ -11,7 +11,7 @@ different expectations.
 
 | Driver under `scripts/` | Use it for | Reference |
 | --- | --- | --- |
-| `clang-oracle-fuzz.py` | Integer and float code generation or valid frontend constructs, compared with host clang | [Clang oracle](references/clang-oracle.md) |
+| `clang-oracle-fuzz.py` | Integer and float code generation over C89 and the C99 and C11 features dcc documents, or valid frontend constructs, compared with host clang | [Clang oracle](references/clang-oracle.md) |
 | `typed-expr-fuzz.py` | Integer conversions, expression evaluation and stores, checked against a Python model of dcc's types | [Typed expressions](references/typed-expr.md) |
 | `rtl-oracle-fuzz.py` | Runtime library behavior such as formatted I/O, math, and files, compared with the host under target-aware rules | [Runtime library](references/rtl-oracle.md) |
 | `syntax-crash-fuzz.py` | Compiler robustness on mutated C or preprocessor directives, with an optional clang acceptance check | [Syntax robustness](references/syntax-crash.md) |
@@ -20,9 +20,17 @@ different expectations.
 
 - From the repository root, start with a small batch to check the toolchain,
   then size the campaign and worker count for the driver and available time.
+- Check that the tools in the repository root were built from the checked-out
+  source (`./dcc --version` against `git describe`) and rebuild with
+  `python3 scripts/build-dcc.py` when they differ. A stale compiler reports
+  bugs that are already fixed.
 - Record the repo revision, compiler build and full command, including
   generator settings, configuration and timeouts. A seed alone is insufficient
   to reproduce an input.
+- When one cause accounts for most of a batch, leave its construct out with
+  the driver's feature option to see what is behind it. That is a way to
+  look further, not a fix: record the option, and keep the construct in the
+  default set unless its bug is logged.
 - Use a separate `--work` directory under `build/` for each run or rerun that
   needs to preserve prior evidence. Keep the log, retained sources and
   expected/actual results or diagnostics there. Several drivers replace

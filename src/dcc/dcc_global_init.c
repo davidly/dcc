@@ -97,25 +97,40 @@ static int parse_float_static_init(unsigned long *bits)
 
 static int global_compound_literal_seq;
 
-static int parse_global_compound_literal_address(char *label, int labelsz)
+static int parse_global_compound_literal_address(char *label, int labelsz,
+                                                 int address_of)
 {
     int type;
     int size;
+    int dims[MAX_ARRAY_DIMS];
+    int dim_count;
     char name[64];
     struct Sym *lit;
+    LexState saved;
+    int saved_long;
+    int saved_unsigned;
 
     if (g_lex.tok.kind != '(' || !paren_starts_cast())
         return 0;
 
+    saved = lex_save();
+    saved_long = g_tok_long_suffix;
+    saved_unsigned = g_tok_unsigned_suffix;
     next_token();
-    parse_type_name_decl(&type, &size);
+    dim_count = parse_type_name_dimensions(&type, &size, dims);
     expect(')');
 
-    if (g_lex.tok.kind != '{') {
+    if (g_lex.tok.kind != '{' && address_of) {
         error_here("compound literal initializer expected");
         if (label && labelsz > 1)
             strcpy(label, "0");
         return 1;
+    }
+    if (g_lex.tok.kind != '{' || (!address_of && dim_count == 0)) {
+        lex_restore(&saved);
+        g_tok_long_suffix = saved_long;
+        g_tok_unsigned_suffix = saved_unsigned;
+        return 0;
     }
 
     sprintf(name, "__clit%d", global_compound_literal_seq++);
@@ -126,7 +141,21 @@ static int parse_global_compound_literal_address(char *label, int labelsz)
     lit->has_init = 1;
     lit->init_count = 0;
     lit->size = size;
-    parse_global_init_type_at(lit, type, size, 0);
+    if (dim_count > 0) {
+        struct FieldDef array = {0};
+        array.elem_type = type;
+        array.elem_size = type_size(type);
+        array.dim_count = dim_count;
+        memcpy(array.dims, dims, dim_count * sizeof(*dims));
+        lit->is_array = 1;
+        lit->array_len = dims[0];
+        lit->elem_size = size / dims[0];
+        lit->dim_count = dim_count;
+        memcpy(lit->dims, dims, dim_count * sizeof(*dims));
+        parse_global_init_field_array_at(lit, &array, 0, 0);
+    } else {
+        parse_global_init_type_at(lit, type, size, 0);
+    }
 
     if (label && labelsz > 0) {
         strncpy(label, name, labelsz - 1);
@@ -491,6 +520,12 @@ int parse_global_init_atom(long *val, char *label, int labelsz)
         next_token();
         parse_type_name_decl(&cast_type, &cast_size);
         expect(')');
+        if (g_lex.tok.kind == '{') {
+            lex_restore(&_ls);
+            if (parse_global_compound_literal_address(label, labelsz, 0))
+                return 2;
+            /* A scalar compound literal's value is not an address. */
+        }
         if (!(type_ptr_depth(cast_type) > 0 &&
               (g_lex.tok.kind == TOK_STR || g_lex.tok.kind == TOK_WSTR ||
                g_lex.tok.kind == '&')))
@@ -635,7 +670,7 @@ int parse_global_init_atom(long *val, char *label, int labelsz)
             }
             lex_restore(&_ls);
         }
-        if (parse_global_compound_literal_address(label, labelsz))
+        if (parse_global_compound_literal_address(label, labelsz, 1))
             return 2;
         if (parse_global_string_element_address(label, labelsz))
             return 2;
@@ -1072,6 +1107,57 @@ static int field_def_index(struct FieldDef *fd)
     return (int)(fd - field_defs);
 }
 
+static void parse_global_designated_field(struct Sym *s, struct FieldDef *fd,
+                                          int baseoff)
+{
+    int level = 0;
+
+    baseoff += fd->offset;
+    while (g_lex.tok.kind == '.' || g_lex.tok.kind == '[') {
+        if (accept('[')) {
+            int idx = parse_typed_designator_index_expr();
+            expect(']');
+            if (!fd->is_array || level >= fd->dim_count ||
+                idx < 0 || idx >= fd->dims[level]) {
+                error_here("array initializer designator out of range");
+                skip_initializer_or_decl_tail();
+                return;
+            }
+            baseoff += idx * field_array_stride(fd, level++);
+        } else {
+            int type = fd->is_array ? fd->elem_type : fd->type;
+            next_token();
+            fd = g_lex.tok.kind == TOK_ID
+                ? find_field_def(type_struct_id(type), g_lex.tok.text) : NULL;
+            if (fd == NULL) {
+                error_here("unknown field initializer designator");
+                skip_initializer_or_decl_tail();
+                return;
+            }
+            baseoff += fd->offset;
+            level = 0;
+            next_token();
+        }
+    }
+    expect('=');
+    if (fd->is_array && level < fd->dim_count)
+        parse_global_init_field_array_at(s, fd, level, baseoff);
+    else if (fd->bit_width > 0) {
+        unsigned int unit = 0;
+        int i;
+        for (i = 0; i < 2; ++i) {
+            int index = global_init_entry_at_offset(s, baseoff + i, NULL);
+            if (index >= 0 && index < s->init_count && s->init_sizes[index] == 1)
+                unit |= (unsigned int)strtoul(s->init_labels[index], NULL, 10) << (8 * i);
+        }
+        unit &= ~bitfield_field_mask(fd);
+        unit |= bitfield_init_part(fd, parse_struct_init_const_value());
+        global_init_write_value_at(s, baseoff, NULL, (long)unit, 2, 0);
+    } else
+        parse_global_init_type_at(s, fd->is_array ? fd->elem_type : fd->type,
+                                  fd->is_array ? fd->elem_size : fd->size, baseoff);
+}
+
 static void parse_global_init_struct_at(struct Sym *s, int type, int baseoff)
 {
     int sid;
@@ -1109,7 +1195,17 @@ static void parse_global_init_struct_at(struct Sym *s, int type, int baseoff)
         }
 
         if (first && g_lex.tok.kind != TOK_EOF && g_lex.tok.kind != '}') {
-            if (first->is_array)
+            if (accept('.')) {
+                struct FieldDef *fd = g_lex.tok.kind == TOK_ID
+                    ? find_field_def(sid, g_lex.tok.text) : NULL;
+                if (fd == NULL) {
+                    error_here("unknown field initializer designator");
+                    skip_initializer_or_decl_tail();
+                } else {
+                    next_token();
+                    parse_global_designated_field(s, fd, baseoff);
+                }
+            } else if (first->is_array)
                 parse_global_init_field_array_at(s, first, 0, baseoff);
             else
                 parse_global_init_type_at(s, first->type, first->size, baseoff);
@@ -1133,6 +1229,7 @@ static void parse_global_init_struct_at(struct Sym *s, int type, int baseoff)
 
     for (i = 0; i < nfield_defs && g_lex.tok.kind != TOK_EOF && g_lex.tok.kind != '}'; ++i) {
         struct FieldDef *fd;
+        int initialized = 0;
         if (g_lex.tok.kind == '.') {
             next_token();
             if (g_lex.tok.kind != TOK_ID) {
@@ -1150,20 +1247,24 @@ static void parse_global_init_struct_at(struct Sym *s, int type, int baseoff)
             }
             i = field_def_index(fd);
             next_token();
-            expect('=');
+            if (g_lex.tok.kind == '.' || g_lex.tok.kind == '[') {
+                parse_global_designated_field(s, fd, baseoff);
+                initialized = 1;
+            } else
+                expect('=');
         } else {
             fd = &field_defs[i];
             if (fd->parent_struct_id != sid || fd->is_promoted)
                 continue;
         }
 
-        if (fd->bit_width > 0) {
+        if (!initialized && fd->bit_width > 0) {
             int unit_off;
             int k;
             int stop;
             unsigned int unit;
 
-            unit = pack_struct_bitfield_unit(sid, i, fd, 0,
+            unit = pack_struct_bitfield_unit(sid, i, fd, 1, had_brace,
                 bf_unit_offs, bf_unit_vals, &bf_nunits,
                 (int)(sizeof(bf_unit_offs) / sizeof(bf_unit_offs[0])),
                 &unit_off, &k, &stop);
@@ -1180,9 +1281,9 @@ static void parse_global_init_struct_at(struct Sym *s, int type, int baseoff)
             continue;
         }
 
-        if (fd->is_array)
+        if (!initialized && fd->is_array)
             parse_global_init_field_array_at(s, fd, 0, baseoff + fd->offset);
-        else
+        else if (!initialized)
             parse_global_init_type_at(s, fd->type, fd->size, baseoff + fd->offset);
 
         if (!had_brace && next_parent_field_index(sid, i + 1) < 0)
@@ -1219,6 +1320,13 @@ static void parse_global_init_type_at(struct Sym *s, int type, int size, int bas
 
     if ((type & TYPE_STRUCT) && type_ptr_depth(type) == 0) {
         parse_global_init_struct_at(s, type, baseoff);
+        return;
+    }
+
+    if (accept('{')) {
+        parse_global_init_type_at(s, type, size, baseoff);
+        accept(',');
+        expect('}');
         return;
     }
 
@@ -1319,13 +1427,40 @@ void parse_global_scalar_array_zero_to(struct Sym *s, int *np, int limit)
     }
 }
 
+/* Resolve a chain such as [1][2] to an offset in the scalar element list.
+ * A designator can end at a whole row, so return its remaining rank too. */
+static int parse_global_array_designator(struct Sym *s, int *level)
+{
+    int target = 0;
+
+    while (accept('[')) {
+        int index = parse_typed_designator_index_expr();
+        int dim = *level;
+        int rank = s->dim_count > 0 ? s->dim_count : 1;
+        int bound = s->dim_count > 0 && dim < rank
+            ? s->dims[dim] : s->array_len;
+        int span = sym_array_elems_from_level(s, dim + 1);
+        expect(']');
+        if (index < 0 || dim >= rank || (bound > 0 && index >= bound)) {
+            error_here("array initializer designator out of range");
+        } else {
+            target += index * (span > 0 ? span : 1);
+        }
+        ++*level;
+    }
+    expect('=');
+    return target;
+}
+
 void parse_global_scalar_array_init_level(struct Sym *s, int *np, int level)
 {
     int start;
     int limit;
     int had_brace;
+    int high_water;
 
     start = np[0];
+    high_water = start;
     limit = start + sym_array_elems_from_level(s, level);
     had_brace = accept('{');
 
@@ -1376,34 +1511,24 @@ void parse_global_scalar_array_init_level(struct Sym *s, int *np, int level)
     }
 
     while (g_lex.tok.kind != TOK_EOF && g_lex.tok.kind != '}') {
+        int child_level = level + 1;
         if (g_lex.tok.kind == '[') {
-            int idx;
-            int span;
-
-            next_token();
-            idx = parse_typed_designator_index_expr();
-            expect(']');
-            expect('=');
-            span = sym_array_elems_from_level(s, level + 1);
-            if (span <= 0) span = 1;
-            if (idx < 0)
-                error_here("negative array initializer designator");
-            else {
-                int target;
-                target = start + idx * span;
-                if (target > np[0])
-                    parse_global_scalar_array_zero_to(s, np, target);
-                else
-                    np[0] = target;
-            }
+            int target;
+            child_level = level;
+            target = start + parse_global_array_designator(s, &child_level);
+            if (target > high_water)
+                parse_global_scalar_array_zero_to(s, &high_water, target);
+            *np = target;
         }
         if ((g_lex.tok.kind == '{' ||
              (g_lex.tok.kind == TOK_STR && (s->type & 15) == TYPE_CHAR &&
               type_ptr_depth(s->type) == 0)) &&
-            s->dim_count > 0 && level + 1 < s->dim_count)
-            parse_global_scalar_array_init_level(s, np, level + 1);
+            child_level < s->dim_count)
+            parse_global_scalar_array_init_level(s, np, child_level);
         else
             parse_global_scalar_array_init_scalar(s, np);
+        if (*np > high_water)
+            high_water = *np;
 
         if (!accept(','))
             break;
@@ -1412,6 +1537,7 @@ void parse_global_scalar_array_init_level(struct Sym *s, int *np, int level)
     }
     expect('}');
 
+    *np = high_water;
     parse_global_scalar_array_zero_to(s, np, limit);
 }
 
@@ -1544,32 +1670,20 @@ void parse_global_init_list(struct Sym *s)
     n = 0;
     maxn = 0;
     while (g_lex.tok.kind != TOK_EOF && g_lex.tok.kind != '}') {
+        int child_level = 1;
         if (g_lex.tok.kind == '[') {
-            int idx;
-            int span;
             int target;
 
-            next_token();
-            idx = parse_typed_designator_index_expr();
-            expect(']');
-            expect('=');
-
-            span = sym_array_elems_from_level(s, 1);
-            if (span <= 0) span = 1;
-            if (idx < 0) {
-                error_here("negative array initializer designator");
-            } else {
-                target = idx * span;
-                if (target > n)
-                    parse_global_scalar_array_zero_to(s, &n, target);
-                else
-                    n = target;
-            }
+            child_level = 0;
+            target = parse_global_array_designator(s, &child_level);
+            if (target > maxn)
+                parse_global_scalar_array_zero_to(s, &maxn, target);
+            n = target;
         }
         if ((g_lex.tok.kind == '{' ||
              (g_lex.tok.kind == TOK_STR && (s->type & 15) == TYPE_CHAR &&
-              type_ptr_depth(s->type) == 0)) && s->dim_count > 1)
-            parse_global_scalar_array_init_level(s, &n, 1);
+              type_ptr_depth(s->type) == 0)) && child_level < s->dim_count)
+            parse_global_scalar_array_init_level(s, &n, child_level);
         else
             parse_global_scalar_array_init_scalar(s, &n);
         if (n > maxn) maxn = n;

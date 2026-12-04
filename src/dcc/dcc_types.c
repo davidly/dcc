@@ -365,17 +365,32 @@ int find_struct_def(const char *name)
     int i;
 
     for (i = nstruct_defs - 1; i >= 0; --i)
-        if (!strcmp(struct_defs[i].name, name)) return i + 1;
+        if (struct_defs[i].scope_depth >= 0 &&
+            !strcmp(struct_defs[i].name, name)) return i + 1;
 
     return 0;
 }
 
-int add_struct_def(const char *name)
+int add_struct_def(const char *name, int declares_tag, int anonymous)
 {
     int id;
+    int i;
+
+    /* Frame scanning, AST support checks, and declaration replay revisit
+     * the same local definition. Keep its type ID stable across those passes. */
+    if (!anonymous && g_func_pass.scope_depth > 0 && g_lex.tok.kind == '{') {
+        for (i = nstruct_defs - 1; i >= 0; --i)
+            if (struct_defs[i].definition_generation == g_src_generation &&
+                struct_defs[i].definition_pos == g_lex.tok_start_pos) {
+                struct_defs[i].scope_depth = g_func_pass.scope_depth;
+                return i + 1;
+            }
+    }
 
     id = find_struct_def(name);
-    if (id) return id;
+    if (id && (!declares_tag ||
+               struct_defs[id - 1].scope_depth == g_func_pass.scope_depth))
+        return id;
 
     if (nstruct_defs >= MAX_STRUCTS)
         fatal("too many structs");
@@ -384,7 +399,41 @@ int add_struct_def(const char *name)
     memset(&struct_defs[id - 1], 0, sizeof(struct_defs[id - 1]));
     dcc_copy_str(struct_defs[id - 1].name, sizeof(struct_defs[id - 1].name), name);
     struct_defs[id - 1].first_field = nfield_defs;
+    struct_defs[id - 1].scope_depth = anonymous ? 0 : g_func_pass.scope_depth;
     return id;
+}
+
+static void parse_tag_definition(int sid)
+{
+    struct StructDef *tag = &struct_defs[sid - 1];
+    int diagnostics_before = g_diag_error_count;
+    if (tag->is_complete && tag->scope_depth > 0 &&
+        !tag->definition_had_errors &&
+        tag->definition_generation == g_src_generation &&
+        tag->definition_pos == g_lex.tok_start_pos) {
+        LexState saved = lex_save();
+        int depth = 0;
+        do {
+            /* A member declaration can introduce tags and enumerators in
+             * the enclosing scope. Replay those bindings on every pass. */
+            if (g_lex.tok.kind == TOK_ENUM || g_lex.tok.kind == TOK_STRUCT ||
+                g_lex.tok.kind == TOK_UNION || g_lex.tok.kind == TOK_STATIC_ASSERT)
+                break;
+            if (g_lex.tok.kind == '{')
+                ++depth;
+            else if (g_lex.tok.kind == '}')
+                --depth;
+            next_token();
+        } while (depth > 0 && g_lex.tok.kind != TOK_EOF);
+        if (depth == 0)
+            return;
+        lex_restore(&saved);
+    }
+    tag->definition_pos = g_lex.tok_start_pos;
+    tag->definition_generation = g_src_generation;
+    parse_struct_definition(sid);
+    tag->definition_had_errors = g_diag_error_count != diagnostics_before;
+    tag->is_complete = 1;
 }
 
 struct FieldDef *find_field_def(int struct_id, const char *field_name)
@@ -894,19 +943,19 @@ int parse_base_type(void)
             if (g_lex.tok.kind == TOK_ID) {
                 dcc_copy_str(sname, sizeof(sname), g_lex.tok.text);
                 next_token();
-                sid = add_struct_def(sname);
+                sid = add_struct_def(sname, g_lex.tok.kind == '{' ||
+                                            g_lex.tok.kind == ';', 0);
             } else if (g_lex.tok.kind == '{') {
                 sprintf(sname, "__anon_%d", ++g_anon_struct_counter);
-                sid = add_struct_def(sname);
+                sid = add_struct_def(sname, 1, 1);
             } else {
                 error_here("struct/union name or '{' expected");
                 sprintf(sname, "__anon_%d", ++g_anon_struct_counter);
-                sid = add_struct_def(sname);
+                sid = add_struct_def(sname, 1, 1);
             }
             if (is_union_kw) struct_defs[sid - 1].is_union = 1;
             if (g_lex.tok.kind == '{') {
-                parse_struct_definition(sid);
-                struct_defs[sid - 1].is_complete = 1;
+                parse_tag_definition(sid);
                 g_decl.is_volatile = struct_is_volatile;
                 g_decl.pointee_is_volatile = struct_pointee_is_volatile;
                 g_decl.pointee_volatile_mask = struct_volatile_mask;
@@ -1100,7 +1149,7 @@ void skip_type_name_param_list(void)
     }
 }
 
-int parse_type_name_decl(int *typep, int *sizep)
+int parse_type_name_dimensions(int *typep, int *sizep, int *dims)
 {
     int t;
     int sz;
@@ -1108,6 +1157,7 @@ int parse_type_name_decl(int *typep, int *sizep)
     int saw_paren_ptr;
     int size_is_pointer_object;
     int return_type;
+    int dim_count = 0;
     struct Sym *result_prototype;
 
     t = parse_base_type();
@@ -1118,6 +1168,10 @@ int parse_type_name_decl(int *typep, int *sizep)
     sz = type_size(t);
     if (g_typedef_array_len > 0)
         sz = object_array_size(t, g_typedef_array_len);
+    if (dims != NULL && g_typedef_array_len > 0 && g_lex.tok.kind != '*') {
+        dim_count = g_typedef_array_dim_count;
+        memcpy(dims, g_typedef_array_dims, dim_count * sizeof(*dims));
+    }
     if (sz <= 0)
         sz = 1;
 
@@ -1132,7 +1186,7 @@ int parse_type_name_decl(int *typep, int *sizep)
     if (g_lex.tok.kind == '(' && parse_abstract_funcptr_declarator(&t)) {
         typep[0] = t;
         sizep[0] = 2;
-        return 1;
+        return 0;
     }
     if (g_lex.tok.kind == '(') {
         next_token();
@@ -1187,8 +1241,11 @@ int parse_type_name_decl(int *typep, int *sizep)
              * result pointer-sized.  Without this, sizeof(char (*)[4]) was
              * incorrectly computed as 2 * 4.
              */
-            if (!size_is_pointer_object)
+            if (!size_is_pointer_object) {
                 sz *= n;
+                if (dims != NULL && dim_count < MAX_ARRAY_DIMS)
+                    dims[dim_count++] = n;
+            }
         } else if (g_lex.tok.kind == '(') {
             /* Function type suffix.  Function designators are pointer-sized
              * only when the declarator already introduced a pointer, e.g.
@@ -1217,6 +1274,12 @@ int parse_type_name_decl(int *typep, int *sizep)
 
     typep[0] = t;
     sizep[0] = sz;
+    return dim_count;
+}
+
+int parse_type_name_decl(int *typep, int *sizep)
+{
+    parse_type_name_dimensions(typep, sizep, NULL);
     return 1;
 }
 

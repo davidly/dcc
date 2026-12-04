@@ -2166,6 +2166,8 @@ static int scan_compound_literal_if_present(void)
     int type;
     int size;
     int depth;
+    int dims[MAX_ARRAY_DIMS];
+    int dim_count;
 
     if (g_lex.tok.kind != '(' || !paren_starts_cast())
         return 0;
@@ -2196,7 +2198,7 @@ static int scan_compound_literal_if_present(void)
     g_tok_unsigned_suffix = save_unsigned_suffix;
 
     next_token();
-    parse_type_name_decl(&type, &size);
+    dim_count = parse_type_name_dimensions(&type, &size, dims);
     expect(')');
 
     if (g_lex.tok.kind != '{') {
@@ -2204,7 +2206,7 @@ static int scan_compound_literal_if_present(void)
         return 0;
     }
 
-    add_compound_literal_local(type);
+    add_compound_literal_local(type, size, dims, dim_count);
 
     /* Walk the braced initializer, recursing into nested compound literals so
      * each reserves its own frame slot in source order. The codegen pass
@@ -2238,14 +2240,17 @@ static int scan_compound_literal_if_present(void)
     return 1;
 }
 
-static void scan_initializer_or_decl_tail(void)
+static void scan_initializer_or_decl_tail(int bound)
 {
     int depth;
 
     depth = 0;
 
     while (g_lex.tok.kind != TOK_EOF) {
-        if (depth == 0 && (g_lex.tok.kind == ',' || g_lex.tok.kind == ';')) return;
+        if (depth == 0 &&
+            (g_lex.tok.kind == ',' || g_lex.tok.kind == ';' ||
+             (bound && g_lex.tok.kind == ']')))
+            return;
 
         if (g_lex.tok.kind == '(' && scan_compound_literal_if_present())
             continue;
@@ -2267,7 +2272,26 @@ static void scan_initializer_or_decl_tail(void)
     }
 }
 
+static void scan_vla_bound_temporaries(void)
+{
+    LexState saved = lex_save();
+    DeclState saved_decl = g_decl;
+    int saved_long = g_tok_long_suffix;
+    int saved_unsigned = g_tok_unsigned_suffix;
 
+    /* The declarator scan skipped the dynamic bound. Code generation
+     * evaluates it after allocating the pointer, size and SP-save slots. */
+    g_lex.posi = g_vla_dim_posi;
+    g_lex.tok_start_pos = g_vla_dim_tok_start;
+    g_lex.line_no = g_vla_dim_line;
+    g_lex.tok_line = g_vla_dim_tok_line;
+    g_lex.tok = g_vla_dim_tok;
+    scan_initializer_or_decl_tail(1);
+    lex_restore(&saved);
+    g_decl = saved_decl;
+    g_tok_long_suffix = saved_long;
+    g_tok_unsigned_suffix = saved_unsigned;
+}
 
 int local_name_address_taken_ahead(const char *name)
 {
@@ -2974,6 +2998,7 @@ void scan_local_decl_after_type(int base)
                     /* Reserve this scope's SP-save slot (first VLA only) so the
                      * frame matches the codegen pass, which also emits it. */
                     vla_scope_ensure_save_slot();
+                    scan_vla_bound_temporaries();
                 } else {
                     /* A VLA's slot holds a runtime pointer, not a fixed
                      * address, so
@@ -2994,7 +3019,7 @@ void scan_local_decl_after_type(int base)
         g_ptr_array_elem_size = 0;
 
         if (s && !s->is_const_value && accept('=')) {
-            scan_initializer_or_decl_tail();
+            scan_initializer_or_decl_tail(0);
         } else if (freshly_allocated && !g_vla_pending && !local_name_used_ahead(source_name)) {
             /* No initializer, and never referenced again in this scope:
              * add_local_alloc just appended this Sym as the last local and

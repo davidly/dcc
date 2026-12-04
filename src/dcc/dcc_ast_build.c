@@ -114,6 +114,7 @@ static int ast_index_root_and_count(const struct AstNode *n,
                                     const struct AstNode **root);
 static int ast_block_enum_value(const char *name, long *value);
 static int ast_block_decl_hides(const char *name);
+static int ast_block_decl_is_array(const char *name);
 static int ast_expr_is_array_row(const struct AstNode *n);
 
 struct Sym *ast_ident_symbol(const struct AstNode *n)
@@ -604,7 +605,9 @@ static void ast_skip_braced_initializer(void)
     } while (depth > 0);
 }
 
-static struct AstNode *ast_build_compound_literal(struct AstArena *ar, int type)
+static struct AstNode *ast_build_compound_literal(struct AstArena *ar, int type,
+                                                  int size, const int *dims,
+                                                  int dim_count)
 {
     struct AstNode *n;
     struct AstCompoundLitSpan *sp;
@@ -618,7 +621,7 @@ static struct AstNode *ast_build_compound_literal(struct AstArena *ar, int type)
 
     n = ast_new(ar, AST_COMPOUND_LITERAL);
     n->type = type;
-    n->sym = add_compound_literal_local(type);
+    n->sym = add_compound_literal_local(type, size, dims, dim_count);
     n->aux = sp;
     n->line = sp->tok_line;
 
@@ -845,12 +848,41 @@ static int ast_reject_address_of_rvalue(const struct AstNode *n)
     return 1;
 }
 
+/* Keep the compact read paths for the classic 1["x"] and 1[array]
+ * spellings. Stores need the array or pointer in the base operand. */
+static int ast_reverse_subscript(struct AstNode *index, int lvalue)
+{
+    struct AstNode *left = index->a;
+    struct AstNode *right = index->b;
+    struct Sym *symbol;
+    int pointer_type;
+    int no_deref;
+
+    if (ast_pointer_expr_type(left, &pointer_type, &no_deref))
+        return 0;
+    if (!ast_pointer_expr_type(right, &pointer_type, &no_deref)) {
+        if (right->kind != AST_IDENT || !ast_block_decl_is_array(right->sval))
+            return 0;
+    } else if (!lvalue && left->kind == AST_INT_LIT &&
+               !type_is_struct_object(type_decay_ptr(pointer_type)) &&
+               type_size(type_decay_ptr(pointer_type)) <= 2) {
+        symbol = right->kind == AST_IDENT ? ast_ident_symbol(right) : NULL;
+        if (right->kind == AST_STR_LIT || (symbol != NULL && symbol->is_array))
+            return 0;
+    }
+    index->a = right;
+    index->b = left;
+    return 1;
+}
+
 static struct AstNode *p_postfix_tail(struct AstArena *ar, struct AstNode *n)
 {
     for (;;) {
         if (g_lex.tok.kind == '[') {
             struct AstNode *m = ast_new(ar, AST_INDEX);
             int base_type = ast_expr_type_for_sizeof(n);
+            int invalid_base = 0;
+            LexState subscript;
             /* `(*p)[i]` is exactly `p[0][i]` when p points to an array.
              * Preserve that equivalence in the AST so every later lowering
              * uses the established pointer-to-N-dimensional-array indexing
@@ -872,19 +904,29 @@ static struct AstNode *p_postfix_tail(struct AstArena *ar, struct AstNode *n)
             if (n != NULL && n->kind == AST_IDENT) {
                 struct Sym *base_sym = ast_ident_symbol(n);
                 if (base_sym != NULL && !base_sym->is_array && type_ptr_depth(base_type) == 0)
-                    error_here("subscripted value is not an array or pointer");
+                    invalid_base = 1;
             } else if (n != NULL && n->kind == AST_MEMBER && base_type != 0 &&
                        type_ptr_depth(base_type) == 0) {
                 struct FieldDef *base_field = (n != NULL && n->kind == AST_MEMBER) ?
                     ast_member_field_for_sizeof(n) : NULL;
                 if (base_field == NULL || !base_field->is_array)
-                    error_here("subscripted value is not an array or pointer");
+                    invalid_base = 1;
             }
+            if (invalid_base)
+                subscript = lex_save();
             next_token();
             m->a = n;
             m->b = ast_build_expr(ar);
             if (m->b == NULL)
                 return NULL;
+            if (type_ptr_depth(base_type) == 0 && ast_reverse_subscript(m, 0))
+                invalid_base = 0;
+            if (invalid_base) {
+                LexState end = lex_save();
+                lex_restore(&subscript);
+                error_here("subscripted value is not an array or pointer");
+                lex_restore(&end);
+            }
             expect(']');
             ast_note_height(m);
             n = m;
@@ -946,6 +988,8 @@ static struct AstNode *p_postfix_tail(struct AstArena *ar, struct AstNode *n)
 
             if (ast_reject_function_target(n))
                 return NULL;
+            if (n->kind == AST_INDEX && n->a->kind == AST_INT_LIT)
+                ast_reverse_subscript(n, 1);
             m = ast_new(ar, AST_POSTFIX);
             m->op = g_lex.tok.kind;
             m->a = n;
@@ -1003,8 +1047,20 @@ static struct AstNode *p_unary_operand(struct AstArena *ar)
             return NULL;
         if ((k == TOK_INC || k == TOK_DEC) && ast_reject_function_target(operand))
             return NULL;
+        if ((k == TOK_INC || k == TOK_DEC) && operand->kind == AST_INDEX &&
+            operand->a->kind == AST_INT_LIT)
+            ast_reverse_subscript(operand, 1);
         if (k == '&' && ast_reject_address_of_rvalue(operand))
             return NULL;
+        if (k == '*' && operand->kind == AST_UNARY && operand->op == '&' &&
+            operand->a->kind == AST_IDENT) {
+            struct Sym *symbol = ast_ident_symbol(operand->a);
+            /* Taking this address would exceed the type encoding's two
+             * pointer levels. Cancel the pair before it loses a level. */
+            if (symbol != NULL && !symbol->is_register &&
+                type_ptr_depth(symbol->type) == 2)
+                return operand->a;
+        }
         unary = ast_unary(ar, k, operand, 0);
         unary->type = ast_expr_type_for_sizeof(unary);
         return unary;
@@ -1038,17 +1094,20 @@ static struct AstNode *p_unary_operand(struct AstArena *ar)
         struct AstNode *operand;
         int cty;
         int csz;
+        int dims[MAX_ARRAY_DIMS];
+        int dim_count;
         unsigned int volatile_mask;
         struct AstNode *cast;
         struct Sym *prototype = NULL;
         next_token();                    /* consume '(' */
-        parse_type_name_decl(&cty, &csz); /* parse ( type-name */
+        dim_count = parse_type_name_dimensions(&cty, &csz, dims);
         volatile_mask = g_decl.pointee_volatile_mask |
             (unsigned int)(g_decl.pointee_is_volatile != 0);
         prototype = capture_funcptr_prototype(cty, g_funcptr_return_type != 0);
         expect(')');
         if (g_lex.tok.kind == '{')
-            return p_postfix_tail(ar, ast_build_compound_literal(ar, cty));
+            return p_postfix_tail(ar, ast_build_compound_literal(ar, cty,
+                                                               csz, dims, dim_count));
         operand = p_unary(ar);
         if (operand == NULL)
             return NULL;
@@ -1222,6 +1281,8 @@ static struct AstNode *p_assign(struct AstArena *ar)
             return NULL;
         if (ast_reject_function_target(lhs))
             return NULL;
+        if (lhs->kind == AST_INDEX && lhs->a->kind == AST_INT_LIT)
+            ast_reverse_subscript(lhs, 1);
         if (op == '=' && type_ptr_depth(ast_expr_type_for_sizeof(lhs)) > 0 &&
             !ast_expr_is_pointer_assignment_rhs(rhs))
             error_here("incompatible integer to pointer assignment");
@@ -1700,6 +1761,7 @@ static struct AstNode *ast_build_switch_stmt(struct AstArena *ar)
 struct DeclBinding {
     const char *name;
     struct DeclBinding *next;
+    int is_array;
 };
 
 struct DeclSpan {
@@ -1827,6 +1889,7 @@ static struct AstNode *ast_build_decl_span(struct AstArena *ar)
             struct DeclBinding *binding = ast_arena_alloc(ar, sizeof(*binding));
 
             binding->name = ast_arena_strdup(ar, identifier);
+            binding->is_array = depth == 0 && kind == '[';
             binding->next = sp->bindings;
             sp->bindings = binding;
             recorded_declarator = 1;
@@ -2235,7 +2298,7 @@ static int ast_block_enum_value(const char *name, long *value)
     return 1;
 }
 
-static int ast_block_decl_hides(const char *name)
+static const struct DeclBinding *ast_block_decl_binding(const char *name)
 {
     int i;
 
@@ -2245,9 +2308,20 @@ static int ast_block_decl_hides(const char *name)
 
         for (binding = span->bindings; binding != NULL; binding = binding->next)
             if (strcmp(binding->name, name) == 0)
-                return 1;
+                return binding;
     }
-    return 0;
+    return NULL;
+}
+
+static int ast_block_decl_hides(const char *name)
+{
+    return ast_block_decl_binding(name) != NULL;
+}
+
+static int ast_block_decl_is_array(const char *name)
+{
+    const struct DeclBinding *binding = ast_block_decl_binding(name);
+    return binding != NULL && binding->is_array;
 }
 
 /* Build a brace-delimited block `{ stmt* }`.  Local declarations (and

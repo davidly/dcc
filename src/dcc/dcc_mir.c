@@ -2331,6 +2331,31 @@ static void mir_set_field_memory(struct MirInsn *insn,
     insn->bit_mask = field->bit_mask;
 }
 
+/* True when a pending declaration in the current block hides the symbol the
+ * parser resolved for the subscripted identifier and has not been replayed
+ * yet, so name-based classifiers would see the hidden outer object. */
+static int mir_index_base_hidden(const struct AstNode *node)
+{
+    const struct AstNode *root = node;
+
+    while (root != NULL && root->kind == AST_INDEX)
+        root = root->a;
+    return root != NULL && root->kind == AST_IDENT &&
+           root->hidden_sym != NULL && mir_ident_symbol(root) == NULL;
+}
+
+/* True when the subscript address indexes a pointer loaded by name, whose
+ * element type is only known once the pending declaration is replayed. */
+static int mir_index_pending_base_load(int address)
+{
+    const struct MirInsn *index = mir_mutable_definition(address);
+    const struct MirInsn *base = index != NULL &&
+        index->opcode == MIR_INDEX_ADDRESS
+        ? mir_mutable_definition(index->src1) : NULL;
+
+    return base != NULL && base->opcode == MIR_LOAD;
+}
+
 static struct Sym *mir_index_root(const struct AstNode *node, int *depth)
 {
     const struct AstNode *root = node;
@@ -2580,7 +2605,7 @@ static int mir_lower_lvalue_address(const struct AstNode *node)
         insn->dst = value;
         insn->type = type_add_ptr(node->type);
         insn->immediate = node->sym->offset;
-        insn->memory_size = type_size(node->type);
+        insn->memory_size = node->sym->size;
         insn->memory_flags = 8;
         mir_copy_name(insn->name, node->sym->name);
         return value;
@@ -2606,6 +2631,7 @@ static int mir_lower_lvalue_address(const struct AstNode *node)
         if (node->a != NULL && node->a->kind == AST_INT_LIT &&
             node->b != NULL) {
             const struct MirInsn *base_definition;
+            const struct AstNode *consumer = mir_lowering_expr_parent;
             base = mir_lower_expr(node->b);
             index = mir_lower_expr(node->a);
             if (base < 0 || index < 0)
@@ -2615,8 +2641,20 @@ static int mir_lower_lvalue_address(const struct AstNode *node)
             insn->dst = value;
             insn->src1 = base;
             insn->src2 = index;
-            insn->type = type_add_ptr(element_type);
             base_definition = mir_definition(base);
+            if (base_definition != NULL &&
+                base_definition->opcode == MIR_STRING_ADDRESS) {
+                int target_type = consumer != NULL &&
+                    consumer->kind == AST_ASSIGN && consumer->op == '=' &&
+                    consumer->b == node
+                    ? ast_expr_type_for_sizeof(consumer->a) : 0;
+                /* The low byte of an in-bounds word read already suffices
+                 * for a byte store. Other consumers need the char type. */
+                if (type_size(target_type) != 1 || type_is_bool(target_type) ||
+                    node->a->ival < 0 || (unsigned long)node->a->ival >= node->b->uval)
+                    element_type = type_decay_ptr(base_definition->type);
+            }
+            insn->type = type_add_ptr(element_type);
             insn->immediate = base_definition != NULL &&
                               type_ptr_depth(base_definition->type) > 0
                 ? type_index_elem_size(base_definition->type)
@@ -2663,7 +2701,9 @@ static int mir_lower_lvalue_address(const struct AstNode *node)
         if (array_symbol != NULL && array_symbol->is_array) {
             element_type = array_symbol->type;
             element_type_resolved = 1;
-        } else
+        } else if (mir_index_base_hidden(node))
+            element_type_resolved = 0;
+        else
             element_type_resolved = ast_index_composite_elem_type(
                 node, &element_type);
         if (!element_type_resolved) {
@@ -2765,9 +2805,12 @@ static int mir_lvalue_type(const struct AstNode *node)
         struct Sym *array_symbol = node->a != NULL &&
                                    node->a->kind == AST_IDENT
             ? (node->a->sym != NULL ? node->a->sym
-                                    : find_sym(node->a->sval))
+                                    : mir_ident_symbol(node->a))
             : NULL;
         type = node->type;
+        if ((array_symbol == NULL || !array_symbol->is_array) &&
+            mir_index_base_hidden(node))
+            return type;
         if (!ast_index_composite_elem_type(node, &type) &&
             array_symbol != NULL && array_symbol->is_array)
             type = array_symbol->type;
@@ -2917,7 +2960,7 @@ static int mir_lower_compound_value(int left, int right, int operation,
         right_definition = mir_mutable_definition(right);
         if (type_size(target_type) == 1 &&
             type_ptr_depth(target_type) == 0 &&
-            (result_used ||
+            (type_is_bool(target_type) || result_used ||
              (right_definition != NULL &&
               type_ptr_depth(right_definition->type) == 0 &&
               (type_size(right_definition->type) == 1 ||
@@ -3071,6 +3114,11 @@ static int mir_lower_incdec(const struct AstNode *operand, int operation,
     }
     if (narrow_result && operand->kind == AST_IDENT)
         new_value = mir_lower_ident_assignment_conversion(new_value, operand);
+    if (type_is_bool(operand_type)) {
+        insn->type = TYPE_INT;
+        insn->secondary_offset = TYPE_INT;
+        new_value = mir_lower_conversion(new_value, operand_type);
+    }
     if (operand->kind == AST_IDENT) {
         mir_emit_ident_store(operand, new_value);
     } else {
@@ -3842,10 +3890,11 @@ static int mir_lower_expr_impl(const struct AstNode *node)
         {
         int element_type = node->type;
         int row_pointer_type;
+        int deferred_element;
         struct Sym *array_symbol = node->a != NULL &&
                        node->a->kind == AST_IDENT
             ? (node->a->sym != NULL ? node->a->sym
-                        : find_sym(node->a->sval))
+                        : mir_ident_symbol(node->a))
             : NULL;
         left = mir_lower_lvalue_address(node);
         if (left < 0)
@@ -3858,24 +3907,29 @@ static int mir_lower_expr_impl(const struct AstNode *node)
         }
         if (array_symbol != NULL && array_symbol->is_array)
             element_type = array_symbol->type;
-        else if (!ast_index_composite_elem_type(node, &element_type)) {
+        else if (mir_index_base_hidden(node) ||
+                 !ast_index_composite_elem_type(node, &element_type)) {
             const struct MirInsn *address_definition =
                 mir_mutable_definition(left);
             if (address_definition != NULL &&
                 type_ptr_depth(address_definition->type) > 0)
                 element_type = type_decay_ptr(address_definition->type);
         }
-        if (mir_index_result_is_array(node) || type_is_struct_object(element_type))
+        deferred_element = mir_index_base_hidden(node) &&
+                           mir_index_pending_base_load(left);
+        if (!deferred_element &&
+            (mir_index_result_is_array(node) ||
+             type_is_struct_object(element_type)))
             return left;
         value = mir_new_value();
         insn = mir_emit(MIR_LOAD_INDIRECT);
+        insn->deferred_operand_types = deferred_element;
         insn->dst = value;
         insn->src1 = left;
         insn->type = element_type;
         mir_set_node_memory(insn, node);
         insn->memory_size = type_size(element_type);
-        if (mir.has_vla)
-            insn->memory_flags |= MIR_MEMORY_FLAG_SUBSCRIPT_VALUE;
+        insn->memory_flags |= MIR_MEMORY_FLAG_SUBSCRIPT_VALUE;
         return value;
         }
     case AST_MEMBER:
@@ -3903,6 +3957,8 @@ static int mir_lower_expr_impl(const struct AstNode *node)
         left = mir_lower_lvalue_address(node);
         if (left < 0)
             break;
+        if (node->sym->is_array)
+            return left;
         if (type_ptr_depth(node->type) == 0 &&
             type_is_struct_object(node->type))
             return left;
@@ -4411,8 +4467,17 @@ static int mir_lower_expr_impl(const struct AstNode *node)
             if (address < 0)
                 break;
             if (node->op == '=') {
+                const struct MirInsn *source;
                 value = mir_lower_expr(node->b);
-                value = mir_lower_conversion(value, target_type);
+                source = mir_definition(value);
+                /* A block-local base resolved during replay may already
+                 * have the byte width that the deferred store will use. */
+                if (node != mir_discarded_expr ||
+                    node->a->a->kind != AST_IDENT || node->a->a->sym != NULL ||
+                    type_size(target_type) != 1 ||
+                    type_is_bool(target_type) || source == NULL ||
+                    source->opcode != MIR_CONST || type_size(source->type) != 2)
+                    value = mir_lower_conversion(value, target_type);
             } else {
                 int binary_operator = mir_compound_binary_operator(node->op);
                 if (binary_operator == 0)
@@ -5767,6 +5832,8 @@ void mir_neutralize_decl_probe_since(int checkpoint)
 
             if (insn->opcode == MIR_CALL || insn->opcode == MIR_CALL_AGGREGATE)
                 break;
+            if (insn->opcode == MIR_COMPOUND_ADDRESS)
+                break;
             /* Replay can identify a scalar probe by its promoted object even
              * if the block number changed. Without one, remove a probe whose
              * initializer writes memory, such as `volatile long t = s++`. */
@@ -6169,6 +6236,26 @@ void mir_end_compound_literal(struct Sym *symbol)
         memcpy(&mir.insns[placeholder], captured,
                (size_t)captured_count * sizeof(*captured));
         free(captured);
+        /* Declaration placeholders and debug points refer to instructions
+         * in the displaced range. Replay must continue to address the same
+         * instructions after inserting the compound literal's initializer. */
+        for (i = 0; i < mir.declaration_count; ++i) {
+            if (!mir.declaration_consumed[i] &&
+                mir.declaration_placeholders[i] > placeholder &&
+                mir.declaration_placeholders[i] < capture_start)
+                mir.declaration_placeholders[i] += captured_count;
+            if (mir.declaration_scope_ends[i] > placeholder &&
+                mir.declaration_scope_ends[i] <= capture_start)
+                mir.declaration_scope_ends[i] += captured_count;
+        }
+        for (i = 0; i < mir.debug_event_count; ++i) {
+            int point = mir.debug_events[i].point;
+            if (point >= capture_start)
+                mir.debug_events[i].point = placeholder + point - capture_start;
+            else if (point > placeholder)
+                mir.debug_events[i].point += captured_count;
+        }
+        mir_invalidate_debug_event_index();
         placeholder += captured_count;
     }
     mir.insns[placeholder] = address;
@@ -8538,7 +8625,7 @@ static int mir_declared_is_array_object(const char *name)
     return 0;
 }
 
-static void mir_repair_vla_subscript(struct MirInsn *insn)
+static void mir_repair_array_subscript(struct MirInsn *insn)
 {
     const struct MirInsn *base;
     int depth;
@@ -8546,7 +8633,11 @@ static void mir_repair_vla_subscript(struct MirInsn *insn)
     int type;
     int stride;
     int dimension;
-
+    /* Neutralized declaration probes can retain this lowering-only marker. */
+    if (insn->opcode == MIR_NOP) {
+        insn->memory_flags &= ~MIR_MEMORY_FLAG_SUBSCRIPT_VALUE;
+        return;
+    }
     if (insn->opcode == MIR_LOAD_INDIRECT &&
         (insn->memory_flags & MIR_MEMORY_FLAG_SUBSCRIPT_VALUE) != 0)
         insn->memory_flags &= ~MIR_MEMORY_FLAG_SUBSCRIPT_VALUE;
@@ -8560,14 +8651,17 @@ static void mir_repair_vla_subscript(struct MirInsn *insn)
         ++depth;
         base = mir_definition(base->src1);
     }
-    if (depth == 0 || base == NULL || base->opcode != MIR_LOAD ||
+    if (depth == 0 || base == NULL ||
+        (base->opcode != MIR_LOAD && base->opcode != MIR_ADDRESS) ||
         base->name[0] == 0)
         return;
     for (decl = 0; decl < mir.declared_count; ++decl)
-        if (mir.declared_is_vla[decl] &&
-            strcmp(mir.declared_names[decl], base->name) == 0)
+        if (strcmp(mir.declared_names[decl], base->name) == 0)
             break;
     if (decl == mir.declared_count || depth > mir.declared_dim_counts[decl])
+        return;
+    if (base->opcode == MIR_LOAD ? !mir.declared_is_vla[decl]
+                                : !mir.declared_is_array[decl])
         return;
 
     /* An index under a deferred block declaration was built without its
@@ -8580,6 +8674,10 @@ static void mir_repair_vla_subscript(struct MirInsn *insn)
         }
         return;
     }
+    /* The fixed-array root already gets its row stride from the named
+     * address below. Inner subscripts need the remaining dimensions. */
+    if (base->opcode == MIR_ADDRESS && depth == 1)
+        return;
     type = mir.declared_types[decl];
     stride = type_size(type);
     if (stride <= 0)
@@ -11126,9 +11224,8 @@ scoped_type_repair_done:
         (void)mir_try_resolve_deferred_member_address(insn);
     }
 
-    if (mir.has_vla)
-        for (i = 0; i < mir.count; ++i)
-            mir_repair_vla_subscript(&mir.insns[i]);
+    for (i = 0; i < mir.count; ++i)
+        mir_repair_array_subscript(&mir.insns[i]);
 
     for (i = 0; i < mir.count; ++i) {
         struct MirInsn *insn = &mir.insns[i];
@@ -11199,6 +11296,21 @@ scoped_type_repair_done:
                         type_size(type_decay_ptr(base->type));
                     mir.insns[i].deferred_operand_types = 0;
                 }
+            }
+        }
+
+    /* A subscript read of a pending block declaration was lowered before
+     * its element type was known; take it from the repaired address. */
+    for (i = 0; i < mir.count; ++i)
+        if (mir.insns[i].opcode == MIR_LOAD_INDIRECT &&
+            mir.insns[i].deferred_operand_types) {
+            const struct MirInsn *address =
+                mir_mutable_definition(mir.insns[i].src1);
+            if (address != NULL && address->opcode == MIR_INDEX_ADDRESS &&
+                type_ptr_depth(address->type) > 0) {
+                mir.insns[i].type = type_decay_ptr(address->type);
+                mir.insns[i].memory_size = type_size(mir.insns[i].type);
+                mir.insns[i].deferred_operand_types = 0;
             }
         }
 

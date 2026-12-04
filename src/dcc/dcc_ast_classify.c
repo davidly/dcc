@@ -1200,6 +1200,13 @@ int ast_pointer_expr_type(const struct AstNode *n, int *out_type,
         return 0;
 
     switch (n->kind) {
+    case AST_COMPOUND_LITERAL:
+        if (n->sym == NULL || !n->sym->is_array)
+            return 0;
+        *out_type = type_add_ptr(n->sym->type);
+        *out_no_deref = 0;
+        return 1;
+
     case AST_STR_LIT:
         *out_type = TYPE_CHAR | TYPE_PTR;
         *out_no_deref = 0;

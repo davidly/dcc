@@ -22,11 +22,13 @@
 #include "dcc_mir.h"
 
 static int metadata_switch_depth;
+static int metadata_switch_vla_depth[MAX_FLOW];
 
 void ast_replay_compound_literal(const struct AstNode *node)
 {
     struct AstCompoundLitSpan *span;
     struct Sym *symbol;
+    struct AstArena saved_arena;
     LexState saved;
     int type;
 
@@ -44,8 +46,16 @@ void ast_replay_compound_literal(const struct AstNode *node)
     g_lex.tok_line = span->tok_line;
     g_lex.tok = span->tok;
 
+    /* Replaying an initializer can parse another expression while the
+     * enclosing initializer still owns live nodes in this arena. */
+    saved_arena = g_ast_init_arena;
+    ast_arena_init(&g_ast_init_arena);
     mir_begin_compound_literal(symbol);
-    if ((type & TYPE_STRUCT) && type_ptr_depth(type) == 0) {
+    if (symbol->is_array && type_is_struct_object(type)) {
+        parse_auto_struct_array_initializer_list(symbol);
+    } else if (symbol->is_array) {
+        parse_auto_array_initializer_list(symbol, type);
+    } else if ((type & TYPE_STRUCT) && type_ptr_depth(type) == 0) {
         parse_auto_struct_initializer_list(symbol);
     } else if (accept('{')) {
         parse_auto_struct_scalar_initializer(symbol, 0, type);
@@ -56,6 +66,11 @@ void ast_replay_compound_literal(const struct AstNode *node)
         parse_auto_struct_scalar_initializer(symbol, 0, type);
     }
     mir_end_compound_literal(symbol);
+    ast_arena_reset(&g_ast_init_arena);
+    if (g_ast_init_arena.nblocks > 0)
+        free(g_ast_init_arena.blocks[0]);
+    free(g_ast_init_arena.blocks);
+    g_ast_init_arena = saved_arena;
     lex_restore(&saved);
 }
 
@@ -372,7 +387,8 @@ void ast_process_stmt_metadata(const struct AstNode *node)
             fatal(node->kind == AST_CASE
                 ? "case label outside switch"
                 : "default label outside switch");
-        if (vla_active_scope_depth() != 0)
+        if (vla_active_scope_depth() >
+            metadata_switch_vla_depth[metadata_switch_depth - 1])
             error_here(node->kind == AST_CASE
                 ? "case label inside a variable-length array scope is not supported"
                 : "default label inside a variable-length array scope is not supported");
@@ -399,6 +415,7 @@ void ast_process_stmt_metadata(const struct AstNode *node)
         enter_scope();
         flow_scope_depth[nflow] = g_func_pass.scope_depth;
         ++nflow;
+        metadata_switch_vla_depth[metadata_switch_depth] = vla_active_scope_depth();
         ++metadata_switch_depth;
         ast_process_stmt_metadata(node->b);
         --metadata_switch_depth;

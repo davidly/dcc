@@ -842,7 +842,7 @@ int next_parent_field_index(int sid, int start)
  * global path does not.
  */
 unsigned int pack_struct_bitfield_unit(int sid, int i, struct FieldDef *fd,
-                                       int allow_promoted_owner,
+                                       int allow_promoted_owner, int had_brace,
                                        int *unit_offs, unsigned int *unit_vals,
                                        int *nunits, int cap,
                                        int *out_unit_off, int *out_k,
@@ -866,6 +866,10 @@ unsigned int pack_struct_bitfield_unit(int sid, int i, struct FieldDef *fd,
             unit &= ~bitfield_field_mask(bfd);
             unit |= bitfield_init_part(bfd, parse_struct_init_const_value());
             unit_mask |= bitfield_field_mask(bfd);
+            if (!had_brace && next_parent_field_index(sid, k + 1) < 0) {
+                stop = 1;
+                break;
+            }
             if (!accept(',')) {
                 stop = 1;
                 break;
@@ -1130,7 +1134,7 @@ void parse_auto_struct_initializer(struct Sym *s, int baseoff, int type)
             trial_n = 0;
             g_bitfield_const_trial_failed = 0;
             asm_suppress_depth++;
-            (void)pack_struct_bitfield_unit(sid, i, fd, 1,
+            (void)pack_struct_bitfield_unit(sid, i, fd, 1, had_brace,
                 trial_offs, trial_vals, &trial_n,
                 (int)(sizeof(trial_offs) / sizeof(trial_offs[0])),
                 &trial_unit_off, &trial_k, &trial_stop);
@@ -1141,7 +1145,7 @@ void parse_auto_struct_initializer(struct Sym *s, int baseoff, int type)
                 int unit_off, k, stop;
                 unsigned int unit;
 
-                unit = pack_struct_bitfield_unit(sid, i, fd, 1,
+                unit = pack_struct_bitfield_unit(sid, i, fd, 1, had_brace,
                     bf_const_unit_offs, bf_const_unit_vals, &bf_const_nunits,
                     (int)(sizeof(bf_const_unit_offs) / sizeof(bf_const_unit_offs[0])),
                     &unit_off, &k, &stop);
@@ -1255,7 +1259,7 @@ int sym_array_elems_from_level(struct Sym *s, int level)
     int n;
 
     if (s->dim_count <= 0)
-        return s->array_len;
+        return level <= 0 ? s->array_len : 1;
 
     if (level < 0)
         level = 0;
@@ -1314,6 +1318,7 @@ void parse_auto_array_initializer_level(struct Sym *s, int elem_type, int *np, i
     int start;
     int limit;
     int maxn;
+    unsigned char *initialized = NULL;
 
     if (!accept('{')) {
         parse_auto_array_scalar_initializer(s, elem_type, np);
@@ -1325,6 +1330,8 @@ void parse_auto_array_initializer_level(struct Sym *s, int elem_type, int *np, i
     maxn = np[0];
 
     while (g_lex.tok.kind != TOK_EOF && g_lex.tok.kind != '}') {
+        int first;
+
         if (g_lex.tok.kind == '[') {
             int idx;
             int span;
@@ -1340,10 +1347,22 @@ void parse_auto_array_initializer_level(struct Sym *s, int elem_type, int *np, i
             else
                 np[0] = start + idx * span;
         }
+        first = np[0];
+        if (first > maxn && maxn < limit && initialized == NULL) {
+            initialized = xmalloc((size_t)(limit - start));
+            memset(initialized, 1, (size_t)(maxn - start));
+            memset(initialized + (maxn - start), 0, (size_t)(limit - maxn));
+        }
         if (g_lex.tok.kind == '{' && s->dim_count > 0 && level + 1 < s->dim_count)
             parse_auto_array_initializer_level(s, elem_type, np, level + 1);
         else
             parse_auto_array_scalar_initializer(s, elem_type, np);
+        if (initialized != NULL && first >= start && first < limit) {
+            int end = np[0] < limit ? np[0] : limit;
+
+            if (end > first)
+                memset(initialized + (first - start), 1, (size_t)(end - first));
+        }
         if (np[0] > maxn) maxn = np[0];
 
         if (!accept(','))
@@ -1353,6 +1372,18 @@ void parse_auto_array_initializer_level(struct Sym *s, int elem_type, int *np, i
     }
     expect('}');
 
+    if (initialized != NULL) {
+        int n;
+
+        /* Designators can jump in either direction. Zero-fill only the
+         * elements not covered by an initializer within these braces. */
+        for (n = start; n < limit; ++n)
+            if (!initialized[n - start])
+                capture_local_array_init_constant(s, elem_type, n, 0);
+        free(initialized);
+        np[0] = maxn > limit ? maxn : limit;
+        return;
+    }
     if (maxn > np[0])
         np[0] = maxn;
     while (np[0] < limit) {
@@ -1696,6 +1727,10 @@ void parse_local_decl_after_type(int base)
             mir_note_declared_symbol(s);
             mir_note_declared_alias(source_name, s);
             emit_debug_variable(s);
+        } else if (s && s->is_const_value) {
+            /* A folded local still binds uses in a deferred block even
+             * though it never gets a frame slot. */
+            mir_note_declared_alias(source_name, s);
         }
         if (narrowed_as_counter)
             mir_note_narrowed_for_counter();
