@@ -954,6 +954,7 @@ int cf_parse_land(struct ConstVal *out);
 int cf_parse_lor(struct ConstVal *out);
 int cf_parse_cond(struct ConstVal *out);
 int try_parse_const_expr_value(struct ConstVal *out);
+int try_parse_speculative_const_expr_value(struct ConstVal *out);
 int try_parse_integer_const_expr_value(struct ConstVal *out);
 
 /* ---- expr ---- */

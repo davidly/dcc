@@ -2798,6 +2798,8 @@ void next_token(void)
         } else {
             g_lex.tok.val = getc_src();
         }
+        /* char is signed, so '\377' and '\xff' are -1 outside #if. */
+        g_lex.tok.val = (signed char)g_lex.tok.val;
         if (peekc() == '\'') getc_src();
         g_lex.tok.kind = TOK_CHARLIT;
         strcpy(g_lex.tok.text, "charlit");

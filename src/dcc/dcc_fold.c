@@ -121,6 +121,10 @@ void cf_convert_to_type(struct ConstVal *v, int type)
 static int cf_no_eval;
 static int cf_ice_mode;
 static int cf_ice_invalid;
+/* Nonzero while an initializer is only probed for a constant value: a
+ * division by zero then declines silently so the caller can compile the
+ * expression for run time instead. */
+static int cf_speculative;
 
 static long cf_signed_min_for_type(int type)
 {
@@ -442,7 +446,8 @@ int cf_parse_mul(struct ConstVal *out)
             out->u = (out->u * rhs.u) & cf_mask_for_type(common);
         } else if (common & TYPE_UNSIGNED) {
             if ((rhs.u & cf_mask_for_type(common)) == 0) {
-                error_here("division by zero in constant expression");
+                if (!cf_speculative)
+                    error_here("division by zero in constant expression");
                 return 0;
             }
             if (op == '/')
@@ -452,7 +457,8 @@ int cf_parse_mul(struct ConstVal *out)
         } else {
             rs = cf_signed_value(rhs);
             if (rs == 0) {
-                error_here("division by zero in constant expression");
+                if (!cf_speculative)
+                    error_here("division by zero in constant expression");
                 return 0;
             }
             ls = cf_signed_value(*out);
@@ -765,6 +771,16 @@ int cf_parse_cond(struct ConstVal *out)
 int try_parse_const_expr_value(struct ConstVal *out)
 {
     return cf_parse_cond(out);
+}
+
+int try_parse_speculative_const_expr_value(struct ConstVal *out)
+{
+    int parsed;
+
+    cf_speculative++;
+    parsed = cf_parse_cond(out);
+    cf_speculative--;
+    return parsed;
 }
 
 int try_parse_integer_const_expr_value(struct ConstVal *out)

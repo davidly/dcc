@@ -55,6 +55,11 @@ void f(void)
 | Float seed 1102 | Bind a for-init scope to the declaration captured for that loop | [tforscop.c](tests/tforscop.c) |
 | Integer seeds 411, 1182, 4166, 5013, and 7315 | Preserve lexical bindings and pointer types through deferred declaration replay | [tstatshd.c](tests/tstatshd.c) |
 | Integer seed 4035 | Compare deferred block pointers as unsigned addresses across `0x8000` | [tptrbnd.c](tests/tptrbnd.c) |
+| Integer seed 41 | Sign-extend character literals outside `#if` | [tfuzzcon.c](tests/tfuzzcon.c) |
+| Integer seed 46 | Keep a wide offset-0 compound-literal member whole when the type fallback came from a zero-fill | [tfuzzcon.c](tests/tfuzzcon.c) |
+| Integer seed 52 | Fall back to runtime code for constant division by zero in speculative local initializers | [tfuzzcon.c](tests/tfuzzcon.c) |
+| Integer seed 65 | Drop a support probe's VLA allocation whose hidden slots differ from the replayed declaration | [tfuzzcon.c](tests/tfuzzcon.c) |
+| Integer seeds 70 and 74 | Treat a comma operator in an array bound as a variable-length bound | [tfuzzcon.c](tests/tfuzzcon.c) |
 
 For BUG-096 through BUG-099, all reported seeds passed seven compiler
 configurations. The wider campaigns found zero mismatches across 602 seeds,

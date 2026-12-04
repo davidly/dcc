@@ -258,7 +258,7 @@ int try_parse_local_const_initializer(int type, unsigned long *valuep)
         }
     } else {
         struct ConstVal cv;
-        if (try_parse_const_expr_value(&cv) &&
+        if (try_parse_speculative_const_expr_value(&cv) &&
             (g_lex.tok.kind == ';' || g_lex.tok.kind == ',' || g_lex.tok.kind == '}') &&
             errors == save_errors) {
             cf_cast_to_type(&cv, type);
@@ -339,7 +339,7 @@ int try_parse_auto_const_init_value(int type, long *valuep)
     save_long_suffix = g_tok_long_suffix;
     save_unsigned_suffix = g_tok_unsigned_suffix;
 
-    if (try_parse_const_expr_value(&cv) &&
+    if (try_parse_speculative_const_expr_value(&cv) &&
         (g_lex.tok.kind == ',' || g_lex.tok.kind == '}') &&
         errors == save_errors) {
         cf_cast_to_type(&cv, type);

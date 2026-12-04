@@ -583,6 +583,12 @@ int array_dim_has_runtime_identifier(void)
             has_runtime = 1;
             break;
         }
+        /* A comma operator is never an integer constant expression, even
+         * with constant operands, so the bound is variable-length. */
+        if (g_lex.tok.kind == ',') {
+            has_runtime = 1;
+            break;
+        }
         if (g_lex.tok.kind == '[' || g_lex.tok.kind == '{')
             depth++;
         else if (g_lex.tok.kind == ')' || g_lex.tok.kind == ']' || g_lex.tok.kind == '}') {
