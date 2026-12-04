@@ -2621,8 +2621,23 @@ static int mir_lower_lvalue_address(const struct AstNode *node)
          * (e.g. char) back up to a 2-byte pointer load. */
         return mir_emit_pointer_word_load(
             mir_lower_lvalue_address(node->a), node->a->type);
-    if (node->kind == AST_UNARY && node->op == '*')
-        return mir_lower_expr(node->a);
+    if (node->kind == AST_UNARY && node->op == '*') {
+        value = mir_lower_expr(node->a);
+        /* `*&x` names x: its address takes x's type, which the identifier
+         * node does not carry. */
+        if (node->a != NULL && node->a->kind == AST_UNARY &&
+            node->a->op == '&' && node->a->a != NULL &&
+            node->a->a->kind == AST_IDENT) {
+            struct Sym *object = mir_ident_symbol(node->a->a);
+            struct MirInsn *address = mir_mutable_definition(value);
+
+            if (object != NULL && !object->is_array &&
+                !type_is_struct_object(object->type) && address != NULL &&
+                address->opcode == MIR_ADDRESS)
+                address->type = type_add_ptr(object->type);
+        }
+        return value;
+    }
     if (node->kind == AST_INDEX) {
         int index;
         int element_type = node->type;
@@ -2863,6 +2878,16 @@ static int mir_lower_deferred_arm(int value, int conditional_type)
     return result;
 }
 
+/* Whether n is `*&name` for a nested-block local whose span is not replayed
+ * yet, so the type of the object it names is only repaired later. */
+static int mir_addressed_ident_deferred(const struct AstNode *n)
+{
+    return n != NULL && n->kind == AST_UNARY && n->op == '*' &&
+           n->a != NULL && n->a->kind == AST_UNARY && n->a->op == '&' &&
+           n->a->a != NULL && n->a->a->kind == AST_IDENT &&
+           mir_ident_symbol(n->a->a) == NULL;
+}
+
 /* Whether a compound assignment's rhs derives from a nested-block local, whose
  * type its lowering can only assume. */
 static int mir_compound_rhs_deferred(const struct AstNode *rhs)
@@ -2877,14 +2902,26 @@ static int mir_compound_rhs_deferred(const struct AstNode *rhs)
            rhs->kind == AST_POSTFIX ||
            (rhs->kind == AST_UNARY &&
             (rhs->op == '*' || rhs->op == '-' || rhs->op == '~' ||
-             rhs->op == '+' || rhs->op == TOK_INC || rhs->op == TOK_DEC)))
+             rhs->op == '+' || rhs->op == TOK_INC || rhs->op == TOK_DEC))) {
+        if (mir_addressed_ident_deferred(rhs))
+            return 1;
         rhs = rhs->a;
+    }
     /* Under the unary, an operation on one (`g %= ~(1 % k)`) carries its
      * own mark. */
     if (rhs->deferred_types)
         return 1;
     /* A closed block's local no longer resolves; its load is typed later. */
     return rhs->kind == AST_IDENT && mir_ident_symbol(rhs) == NULL;
+}
+
+/* Whether a difference operand's pointer-ness waits on a nested-block local:
+ * the local itself, or the address of an element of it. */
+static int mir_difference_operand_deferred(const struct AstNode *operand)
+{
+    if (operand != NULL && operand->kind == AST_UNARY && operand->op == '&')
+        operand = operand->a;
+    return mir_compound_rhs_deferred(operand);
 }
 
 /* Whether a compound assignment through `*p` or `p[i]` dereferences a
@@ -2896,9 +2933,12 @@ static int mir_compound_pointer_lhs_deferred(const struct AstNode *lvalue)
 
     if (base == NULL)
         return 0;
-    if (base->kind == AST_UNARY && base->op == '*')
+    if (base->kind == AST_UNARY && base->op == '*') {
         base = base->a;
-    else {
+        while (base != NULL && base->kind == AST_BINARY &&
+               (base->op == '+' || base->op == '-'))
+            base = base->a;
+    } else {
         while (base != NULL && base->kind == AST_INDEX)
             base = base->a;
     }
@@ -3062,6 +3102,8 @@ static int mir_lower_incdec(const struct AstNode *operand, int operation,
         struct Sym *symbol = mir_ident_symbol(operand);
         if (symbol != NULL)
             operand_type = symbol->type;
+    } else if (mir_addressed_ident_deferred(operand)) {
+        operand_type = 0;
     } else if (operand->kind == AST_MEMBER) {
         field = mir_member_field(operand);
         if (field != NULL)
@@ -4261,6 +4303,10 @@ static int mir_lower_expr_impl(const struct AstNode *node)
         insn->immediate = node->op;
         insn->deferred_operand_types = node->deferred_types &&
                                        !left_is_pointer && !right_is_pointer;
+        insn->deferred_pointer_difference =
+            node->op == '-' &&
+            (mir_difference_operand_deferred(node->a) ||
+             mir_difference_operand_deferred(node->b));
         if (node->op == '-' && left_is_pointer && right_is_pointer) {
             int stride = mir_pointer_arithmetic_stride(node->a);
             mir.has_pointer_difference = 1;
@@ -8661,6 +8707,70 @@ static int mir_declared_is_array_object(const char *name)
     return 0;
 }
 
+static struct MirInsn *mir_insert_instruction_before(int index, int opcode);
+
+/* Scale the integer operand of a pointer-plus-integer sum whose pointer type
+ * became known only after lowering. */
+static void mir_repair_pointer_offset_scaling(void)
+{
+    int i;
+
+    for (i = 0; i < mir.count; ++i)
+        if (mir.insns[i].opcode == MIR_BINARY &&
+            (mir.insns[i].immediate == '+' ||
+             mir.insns[i].immediate == '-') &&
+            type_ptr_depth(mir.insns[i].type) == 0) {
+            struct MirInsn *left =
+                mir_mutable_definition(mir.insns[i].src1);
+            struct MirInsn *right =
+                mir_mutable_definition(mir.insns[i].src2);
+            struct MirInsn *pointer = NULL;
+            struct MirInsn *offset = NULL;
+            if (left != NULL && type_ptr_depth(left->type) > 0 &&
+                right != NULL && type_ptr_depth(right->type) == 0) {
+                pointer = left;
+                offset = right;
+            } else if (mir.insns[i].immediate == '+' && right != NULL &&
+                       type_ptr_depth(right->type) > 0 && left != NULL &&
+                       type_ptr_depth(left->type) == 0) {
+                pointer = right;
+                offset = left;
+            }
+            if (pointer != NULL && offset != NULL) {
+                int stride = type_index_elem_size(pointer->type);
+                int pointer_type = pointer->type;
+                int pointer_value = pointer->dst;
+                int offset_value = offset->dst;
+
+                if (stride > 1 && offset->opcode == MIR_CONST &&
+                    mir_value_use_count(offset_value) == 1) {
+                    offset->immediate *= stride;
+                } else if (stride > 1) {
+                    int scale_value = mir_new_value();
+                    int scaled_value = mir_new_value();
+                    struct MirInsn *inserted =
+                        mir_insert_instruction_before(i++, MIR_CONST);
+
+                    inserted->dst = scale_value;
+                    inserted->type = TYPE_INT;
+                    inserted->immediate = stride;
+                    inserted = mir_insert_instruction_before(i++, MIR_BINARY);
+                    inserted->dst = scaled_value;
+                    inserted->src1 = offset_value;
+                    inserted->src2 = scale_value;
+                    inserted->type = TYPE_INT;
+                    inserted->secondary_offset = TYPE_INT;
+                    inserted->immediate = '*';
+                    offset_value = scaled_value;
+                }
+                mir.insns[i].src1 = pointer_value;
+                mir.insns[i].src2 = offset_value;
+                mir.insns[i].type = pointer_type;
+                mir.insns[i].secondary_offset = TYPE_INT;
+            }
+        }
+}
+
 static void mir_repair_array_subscript(struct MirInsn *insn)
 {
     const struct MirInsn *base;
@@ -10649,6 +10759,15 @@ void mir_resolve_deferred_metadata(void)
                     insn->src1 >= 0 && insn->bit_width == 0 &&
                     (insn->memory_flags & 256) == 0) {
                     source = mir_mutable_definition(insn->src1);
+                    /* `p[i]` and `*(p + i)` read through an index address
+                     * or a sum whose base is that block pointer's load. */
+                    if (source != NULL &&
+                        (source->opcode == MIR_INDEX_ADDRESS ||
+                         (source->opcode == MIR_BINARY &&
+                          (source->immediate == '+' ||
+                           source->immediate == '-'))) &&
+                        source->src1 >= 0)
+                        source = mir_mutable_definition(source->src1);
                     if (source == NULL || type_ptr_depth(source->type) == 0 ||
                         source->opcode != MIR_LOAD ||
                         strstr(source->name, "#b") == NULL)
@@ -11352,60 +11471,7 @@ scoped_type_repair_done:
             }
         }
 
-    for (i = 0; i < mir.count; ++i)
-        if (mir.insns[i].opcode == MIR_BINARY &&
-            (mir.insns[i].immediate == '+' ||
-             mir.insns[i].immediate == '-') &&
-            type_ptr_depth(mir.insns[i].type) == 0) {
-            struct MirInsn *left =
-                mir_mutable_definition(mir.insns[i].src1);
-            struct MirInsn *right =
-                mir_mutable_definition(mir.insns[i].src2);
-            struct MirInsn *pointer = NULL;
-            struct MirInsn *offset = NULL;
-            if (left != NULL && type_ptr_depth(left->type) > 0 &&
-                right != NULL && type_ptr_depth(right->type) == 0) {
-                pointer = left;
-                offset = right;
-            } else if (mir.insns[i].immediate == '+' && right != NULL &&
-                       type_ptr_depth(right->type) > 0 && left != NULL &&
-                       type_ptr_depth(left->type) == 0) {
-                pointer = right;
-                offset = left;
-            }
-            if (pointer != NULL && offset != NULL) {
-                int stride = type_index_elem_size(pointer->type);
-                int pointer_type = pointer->type;
-                int pointer_value = pointer->dst;
-                int offset_value = offset->dst;
-
-                if (stride > 1 && offset->opcode == MIR_CONST &&
-                    mir_value_use_count(offset_value) == 1) {
-                    offset->immediate *= stride;
-                } else if (stride > 1) {
-                    int scale_value = mir_new_value();
-                    int scaled_value = mir_new_value();
-                    struct MirInsn *inserted =
-                        mir_insert_instruction_before(i++, MIR_CONST);
-
-                    inserted->dst = scale_value;
-                    inserted->type = TYPE_INT;
-                    inserted->immediate = stride;
-                    inserted = mir_insert_instruction_before(i++, MIR_BINARY);
-                    inserted->dst = scaled_value;
-                    inserted->src1 = offset_value;
-                    inserted->src2 = scale_value;
-                    inserted->type = TYPE_INT;
-                    inserted->secondary_offset = TYPE_INT;
-                    inserted->immediate = '*';
-                    offset_value = scaled_value;
-                }
-                mir.insns[i].src1 = pointer_value;
-                mir.insns[i].src2 = offset_value;
-                mir.insns[i].type = pointer_type;
-                mir.insns[i].secondary_offset = TYPE_INT;
-            }
-        }
+    mir_repair_pointer_offset_scaling();
 
     for (i = 0; i < mir.count; ++i) {
         struct MirInsn *insn = &mir.insns[i];
@@ -11501,6 +11567,7 @@ scoped_type_repair_done:
         insn->type = pointee_type;
         insn->memory_size = type_size(pointee_type);
     }
+    mir_repair_pointer_offset_scaling();
     /* The store-conversion mark is lowering metadata only; downstream
      * matchers require unflagged unaries. */
     for (i = 0; i < mir.count; ++i)
@@ -11548,6 +11615,99 @@ scoped_type_repair_done:
             }
         }
     }
+    /* A difference with a nested-block operand was lowered before that
+     * operand's type was known, as pointer minus integer or plain integers.
+     * Once both operands are pointers it is a pointer difference. */
+    for (i = 0; i < mir.count; ++i) {
+        struct MirInsn *insn = &mir.insns[i];
+        struct MirInsn *left;
+        struct MirInsn *right;
+        struct MirInsn *operand;
+        int stride;
+        int j;
+
+        if (insn->opcode != MIR_BINARY || !insn->deferred_pointer_difference)
+            continue;
+        insn->deferred_pointer_difference = 0;
+        left = mir_mutable_definition(insn->src1);
+        right = mir_mutable_definition(insn->src2);
+        if (left == NULL || right == NULL)
+            continue;
+        if (type_ptr_depth(left->type) > 0 && right->opcode == MIR_BINARY &&
+            right->immediate == '*' && right->pointer_offset_scale) {
+            operand = mir_mutable_definition(right->src1);
+            if (operand != NULL && type_ptr_depth(operand->type) > 0) {
+                int scale_value = right->src2;
+
+                insn->src2 = right->src1;
+                right->opcode = MIR_NOP;
+                right->dst = -1;
+                right->src1 = -1;
+                right->src2 = -1;
+                if (mir_value_use_count(scale_value) == 0) {
+                    struct MirInsn *scale = mir_mutable_definition(scale_value);
+
+                    if (scale != NULL) {
+                        scale->opcode = MIR_NOP;
+                        scale->dst = -1;
+                    }
+                }
+                right = operand;
+            }
+        }
+        if (type_ptr_depth(left->type) == 0 || type_ptr_depth(right->type) == 0)
+            continue;
+        stride = type_index_elem_size(left->type);
+        /* Lowering already divided, by a stride assumed for the untyped
+         * operand: correct it to the repaired one. */
+        {
+            struct MirInsn *division = i + 1 < mir.count
+                ? &mir.insns[i + 1] : NULL;
+            struct MirInsn *constant;
+
+            for (j = i + 1; j < mir.count && j <= i + 3; ++j)
+                if (mir.insns[j].opcode == MIR_BINARY &&
+                    mir.insns[j].pointer_difference_stride &&
+                    mir.insns[j].src1 == insn->dst) {
+                    division = &mir.insns[j];
+                    break;
+                }
+            if (division != NULL && division->opcode == MIR_BINARY &&
+                division->pointer_difference_stride &&
+                division->src1 == insn->dst) {
+                constant = mir_mutable_definition(division->src2);
+                if (constant != NULL && constant->opcode == MIR_CONST &&
+                    mir_value_use_count(division->src2) == 1)
+                    constant->immediate = stride > 0 ? stride : 1;
+                continue;
+            }
+        }
+        insn->type = TYPE_INT;
+        insn->secondary_offset = TYPE_INT;
+        mir.has_pointer_difference = 1;
+        if (stride > 1) {
+            int raw = mir_new_value();
+            int divisor = mir_new_value();
+            int difference = insn->dst;
+            struct MirInsn *division;
+            struct MirInsn *constant;
+
+            insn->dst = raw;
+            constant = mir_insert_instruction_before(i + 1, MIR_CONST);
+            constant->dst = divisor;
+            constant->type = TYPE_INT;
+            constant->immediate = stride;
+            division = mir_insert_instruction_before(i + 2, MIR_BINARY);
+            division->dst = difference;
+            division->src1 = raw;
+            division->src2 = divisor;
+            division->type = TYPE_INT;
+            division->secondary_offset = TYPE_INT;
+            division->immediate = '/';
+            division->pointer_difference_stride = 1;
+            i += 2;
+        }
+    }
     /* An untyped inc/dec must follow the repaired lvalue, not the default
      * word arithmetic. Its private unit constant also needs float bits.
      * Leave byte/word shapes unchanged for the incumbent schedules. */
@@ -11561,8 +11721,18 @@ scoped_type_repair_done:
         old_value = mir_mutable_definition(insn->src1);
         one = mir_mutable_definition(insn->src2);
         if (old_value == NULL || one == NULL ||
-            type_size(old_value->type) != 4 ||
             one->opcode != MIR_CONST || one->immediate != 1)
+            continue;
+        /* A pointer lvalue steps by its pointee size, which lowering could
+         * not know. */
+        if (type_ptr_depth(old_value->type) > 0) {
+            insn->type = old_value->type;
+            insn->secondary_offset = old_value->type;
+            one->type = old_value->type;
+            one->immediate = type_index_elem_size(old_value->type);
+            continue;
+        }
+        if (type_size(old_value->type) != 4)
             continue;
         insn->type = old_value->type;
         insn->secondary_offset = old_value->type;

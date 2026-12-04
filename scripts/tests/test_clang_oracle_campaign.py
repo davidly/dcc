@@ -265,6 +265,37 @@ class DriverExtensionTests(unittest.TestCase):
                 args)
         self.assertEqual((kind, detail), ('CRASH', 'dcc stopped without a diagnostic'))
 
+    def test_unchecked_builds_are_not_judged_past_the_stack_limit(self):
+        run_seed = self.driver['run_seed']
+        configs = self.driver['select_configs']('production')
+        overflow = 'a\n\n?stack overflow: exceeded by 0x6921 limit 0x1000\n'
+
+        def outcome(unchecked):
+            def run(source, build, cfg, args):
+                if cfg.stack_check:
+                    return 'ok', '', overflow
+                return unchecked
+            return run
+
+        def run_seed_with(run):
+            args = SimpleNamespace(work=Path(folder), keep=True, gen='int', stack=4096)
+            with mock.patch.dict(run_seed.__globals__, {
+                    'make_program': lambda seed, args: object(),
+                    'host_oracle': lambda prog, work: ('a\nb\n', None),
+                    'dcc_run': run}), \
+                    mock.patch.object(integer, 'known_shapes', return_value=()):
+                return run_seed(7, args, configs)[2]
+
+        with TemporaryDirectory() as folder:
+            hang = ('RUN-HANG', 'ran past 20 s', '')
+            failures = run_seed_with(outcome(hang))
+            self.assertEqual({v[0] for v in failures.values()}, {'STACK'})
+            self.assertTrue(all(c.stack_check for c in configs if c.name in failures))
+            # a hang with every stack check passing is still a failure
+            failures = run_seed_with(lambda source, build, cfg, args: (
+                'ok', '', 'a\nb\n') if cfg.stack_check else hang)
+            self.assertEqual({v[0] for v in failures.values()}, {'RUN-HANG'})
+
     def test_reducer_keeps_what_tables_and_pointer_initialisers_name(self):
         program = integer.Program(0)
         array = integer.Decl('a', integer.I16, 'global', dims=(4,), init=[1])

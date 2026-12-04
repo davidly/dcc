@@ -369,6 +369,7 @@ def run_seed(seed, args, configs):
         return seed, 'INVALID', {'-': ('INVALID', 'repair made a logged shape: %s'
                                        % ','.join(sorted(logged)))}
     failures = {}
+    checked = {cfg.name: cfg.stack_check for cfg in configs}
     for cfg in configs:
         build = work / cfg.name
         kind, detail, output = dcc_run(work / 't.c', build, cfg, args)
@@ -379,6 +380,10 @@ def run_seed(seed, args, configs):
             failures[cfg.name] = (kind, detail)
             if output:
                 (work / ('out-%s.txt' % cfg.name)).write_text(output)
+    if any(v[0] == 'STACK' for k, v in failures.items() if checked[k]):
+        # past its stack limit a program has no defined behavior; a build
+        # without the check overruns silently, wrong or never ending
+        failures = {k: v for k, v in failures.items() if checked[k]}
     if not failures and not args.keep:
         shutil.rmtree(work, ignore_errors=True)
     return seed, 'FAIL' if failures else 'ok', failures

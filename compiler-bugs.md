@@ -60,6 +60,11 @@ void f(void)
 | Integer seed 52 | Fall back to runtime code for constant division by zero in speculative local initializers | [tfuzzcon.c](tests/tfuzzcon.c) |
 | Integer seed 65 | Drop a support probe's VLA allocation whose hidden slots differ from the replayed declaration | [tfuzzcon.c](tests/tfuzzcon.c) |
 | Integer seeds 70 and 74 | Treat a comma operator in an array bound as a variable-length bound | [tfuzzcon.c](tests/tfuzzcon.c) |
+| Integer seeds 84, 109, 333 and 381 | Give `*&x` the type of `x` so compound assignment and `>>=` through it are unsigned or 32-bit | [tfuzzblk.c](tests/tfuzzblk.c) |
+| Integer seeds 134 and 257 | Step `++(*&q)` on a nested-block pointer by its element size | [tfuzzblk.c](tests/tfuzzblk.c) |
+| Integer seeds 249 and 330 | Scale pointer differences involving nested-block pointers and VLAs by the element size | [tfuzzblk.c](tests/tfuzzblk.c) |
+| Integer seed 222 | Compute `q[i] op= v` and `*(q+i) op= v` at full width for nested-block pointers to 32-bit elements | [tfuzzblk.c](tests/tfuzzblk.c) |
+| Integer seeds 293 and 295 | Harness: do not judge stack-unchecked builds of a program that exceeds the stack limit | [test_clang_oracle_campaign.py](scripts/tests/test_clang_oracle_campaign.py) |
 
 For BUG-096 through BUG-099, all reported seeds passed seven compiler
 configurations. The wider campaigns found zero mismatches across 602 seeds,
