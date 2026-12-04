@@ -65,6 +65,15 @@ void f(void)
 | Integer seeds 249 and 330 | Scale pointer differences involving nested-block pointers and VLAs by the element size | [tfuzzblk.c](tests/tfuzzblk.c) |
 | Integer seed 222 | Compute `q[i] op= v` and `*(q+i) op= v` at full width for nested-block pointers to 32-bit elements | [tfuzzblk.c](tests/tfuzzblk.c) |
 | Integer seeds 293 and 295 | Harness: do not judge stack-unchecked builds of a program that exceeds the stack limit | [test_clang_oracle_campaign.py](scripts/tests/test_clang_oracle_campaign.py) |
+| Integer seeds 472, 486, 605, 639, 673, 797 and 800 | Swap an integer-constant subscript written before a nested-block pointer in a store, `++`/`--` or `op=` so the pointer is the base (previously an unsupported statement, then a two-byte store) | [tfuzzscp.c](tests/tfuzzscp.c) |
+| Integer seed 517 | Type a deferred bit-field read from the pointer to its structure, not a same-named member of another structure | [tfuzzscp.c](tests/tfuzzscp.c) |
+| Integer seeds 611 and 760 | Keep a block local that reads a wider global or parameter array out of byte narrowing, and narrow by the source name of a renamed local | [tfuzzscp.c](tests/tfuzzscp.c) |
+| Integer seed 691 | Type `0[array]` as the element type so `>>` on an unsigned array element is a logical shift | [tfuzzscp.c](tests/tfuzzscp.c) |
+| Integer seed 766 | Do not give a block-local array the dimensions of a global multi-dimensional array it hides | [tfuzzscp.c](tests/tfuzzscp.c) |
+| Integer seeds 541 and 828 | Do not spill a live value into the frame bytes of an earlier block's VLA slots | [tfuzzscp.c](tests/tfuzzscp.c) |
+| Integer seed 841 | Step and size `*(*&q)` as the block pointer's target | [tfuzzscp.c](tests/tfuzzscp.c) |
+| Integer seed 980 | Resolve a block-local pointer that hides a global union array before looking up the element type | [tfuzzscp.c](tests/tfuzzscp.c) |
+| Integer seeds 940 and 952 | Generator: convert the unsigned 16-bit operand of a `_Bool +=` so a 32-bit host int and a 16-bit dcc int agree | [test_clang_oracle_campaign.py](scripts/tests/test_clang_oracle_campaign.py) |
 
 For BUG-096 through BUG-099, all reported seeds passed seven compiler
 configurations. The wider campaigns found zero mismatches across 602 seeds,

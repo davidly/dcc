@@ -970,6 +970,18 @@ static int narrow_name_used_by_sizeof(const struct AstNode *n,
     return 0;
 }
 
+/* Whether every value of `s`, or of an element when `is_array`, fits an
+ * unsigned byte by its declared type alone. */
+static int narrow_dep_is_unsigned_byte(const struct Sym *s, int is_array)
+{
+    int type = s->type;
+
+    if (is_array && !s->is_array)
+        type = type_decay_ptr(type);
+    return (type & 15) == TYPE_CHAR && (type & TYPE_UNSIGNED) != 0 &&
+           type_ptr_depth(type) == 0;
+}
+
 static int narrow_is_byte_safe_impl(const struct AstNode *scope, const char *name,
                                     int is_array)
 {
@@ -1035,8 +1047,21 @@ static int narrow_is_byte_safe_impl(const struct AstNode *scope, const char *nam
              * prior declaration broke that case as a first attempt at fixing
              * tpromo32's gap; has_init is the precise distinguishing fact. */
             dep_sym = find_local(deps[j]);
-            if (dep_sym != NULL && dep_sym->has_init)
-                return 0;
+            if (dep_sym != NULL && dep_sym->storage != SC_PARAM) {
+                if (dep_sym->has_init)
+                    return 0;
+            } else {
+                /* An array element of a parameter or static object takes
+                 * values this scan never sees: only its own type can bound
+                 * it. */
+                if (dep_is_array[j]) {
+                    if (dep_sym == NULL)
+                        dep_sym = find_global(deps[j]);
+                    if (dep_sym != NULL &&
+                        !narrow_dep_is_unsigned_byte(dep_sym, 1))
+                        return 0;
+                }
+            }
             before = group.n;
             if (narrow_group_add(&group, deps[j], dep_is_array[j]) < 0)
                 return 0;

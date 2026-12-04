@@ -2683,7 +2683,7 @@ static int mir_lower_lvalue_address(const struct AstNode *node)
         struct Sym *array_symbol = node->a != NULL &&
                        node->a->kind == AST_IDENT
             ? (node->a->sym != NULL ? node->a->sym
-                        : find_sym(node->a->sval))
+                        : mir_ident_symbol(node->a))
             : NULL;
         if (node->a != NULL && node->a->kind == AST_UNARY &&
             node->a->op == '*') {
@@ -2942,8 +2942,11 @@ static int mir_compound_pointer_lhs_deferred(const struct AstNode *lvalue)
         while (base != NULL && base->kind == AST_INDEX)
             base = base->a;
     }
-    return base != NULL && base != lvalue && base->kind == AST_IDENT &&
-           mir_ident_symbol(base) == NULL;
+    if (base == NULL || base == lvalue)
+        return 0;
+    if (mir_addressed_ident_deferred(base))
+        return 1;
+    return base->kind == AST_IDENT && mir_ident_symbol(base) == NULL;
 }
 
 /* The expression whose value its statement discards (an expression
@@ -10589,6 +10592,20 @@ static void mir_insert_repair_widening(int index, int operand, int type)
         mir.insns[index + 1].src2 = value;
 }
 
+/* Whether `load` is the word load of a block-local pointer through its
+ * address (the inner step of `*(*&p)`). */
+static int mir_block_pointer_word_load(const struct MirInsn *load)
+{
+    const struct MirInsn *address;
+
+    if (load->opcode != MIR_LOAD_INDIRECT ||
+        (load->memory_flags & 256) == 0 || load->src1 < 0)
+        return 0;
+    address = mir_definition(load->src1);
+    return address != NULL && address->opcode == MIR_ADDRESS &&
+           strstr(address->name, "#b") != NULL;
+}
+
 void mir_resolve_deferred_metadata(void)
 {
 
@@ -10759,6 +10776,22 @@ void mir_resolve_deferred_metadata(void)
                     insn->src1 >= 0 && insn->bit_width == 0 &&
                     (insn->memory_flags & 256) == 0) {
                     source = mir_mutable_definition(insn->src1);
+                    /* `*(*&p)` reads through a word load of the block
+                     * pointer itself. */
+                    if (source != NULL && type_ptr_depth(source->type) > 0 &&
+                        mir_block_pointer_word_load(source)) {
+                        repaired_type = type_decay_ptr(source->type);
+                        if (type_size(repaired_type) > 0 &&
+                            type_ptr_depth(repaired_type) == 0 &&
+                            !type_is_float(repaired_type) &&
+                            !type_is_struct_object(repaired_type) &&
+                            insn->type != repaired_type) {
+                            insn->type = repaired_type;
+                            insn->memory_size = type_size(repaired_type);
+                            changed = 1;
+                        }
+                        continue;
+                    }
                     /* `p[i]` and `*(p + i)` read through an index address
                      * or a sum whose base is that block pointer's load. */
                     if (source != NULL &&
@@ -10781,6 +10814,16 @@ void mir_resolve_deferred_metadata(void)
                     if (insn->type != repaired_type) {
                         insn->type = repaired_type;
                         insn->memory_size = type_size(repaired_type);
+                        changed = 1;
+                    }
+                } else if (insn->opcode == MIR_LOAD_INDIRECT &&
+                           (insn->memory_flags & 256) != 0 &&
+                           type_ptr_depth(insn->type) == 0 && insn->src1 >= 0) {
+                    source = mir_mutable_definition(insn->src1);
+                    if (source != NULL && source->opcode == MIR_ADDRESS &&
+                        strstr(source->name, "#b") != NULL &&
+                        type_ptr_depth(source->type) == 2) {
+                        insn->type = type_decay_ptr(source->type);
                         changed = 1;
                     }
                 } else if (insn->opcode == MIR_UNARY && insn->src1 >= 0 &&
@@ -11497,6 +11540,11 @@ scoped_type_repair_done:
         insn->bit_width = address->bit_width;
         insn->bit_shift = address->bit_shift;
         insn->bit_mask = address->bit_mask;
+        /* A bit-field is extracted with its declared signedness, which the
+         * unresolved load's assumed type does not carry. */
+        if (insn->opcode == MIR_LOAD_INDIRECT && address->bit_width > 0 &&
+            type_ptr_depth(address->type) > 0)
+            insn->type = type_decay_ptr(address->type);
     }
 
     for (i = 0; i < mir.count; ++i) {

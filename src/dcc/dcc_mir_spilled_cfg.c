@@ -7168,6 +7168,21 @@ static int mir_promoted_local_slot_hole(int object, int *offset, int *size)
         int memory_offset;
         int memory_size;
 
+        /* Block-scope VLA slots keep the offset a closed block's local
+         * released, and these opcodes reach them without a scalar memory
+         * operand, so a hole there is still live inside the VLA's scope. */
+        if (insn->opcode == MIR_VLA_ALLOC) {
+            if (mir_ranges_overlap(*offset, *size, insn->immediate, 2) ||
+                mir_ranges_overlap(*offset, *size, insn->secondary_offset, 2))
+                return 0;
+            continue;
+        }
+        if ((insn->opcode == MIR_VLA_SAVE || insn->opcode == MIR_VLA_RESTORE) &&
+            insn->immediate != 0) {
+            if (mir_ranges_overlap(*offset, *size, insn->immediate, 2))
+                return 0;
+            continue;
+        }
         if (insn->opcode != MIR_PARAM && insn->opcode != MIR_LOAD &&
             insn->opcode != MIR_STORE && insn->opcode != MIR_ADDRESS)
             continue;

@@ -158,6 +158,16 @@ class FrontendProbeTests(unittest.TestCase):
                 isolated = frontend.generate(seed, off=frontend.FEATURES - {family})
                 self.assertEqual(kept.probes[-len(isolated.probes):], isolated.probes)
 
+    def test_bool_sum_with_an_unsigned_16_bit_operand_is_made_signed(self):
+        # A host's 32-bit int keeps 1 + 0xffff nonzero; dcc's 16-bit unsigned sum wraps to 0.
+        flag = integer.E('var', a=SimpleNamespace(t=integer.BOOL, storage='local', name='b'))
+        generator = integer.Gen(0)
+        wide = generator.compound(flag, integer.mk_const(0xffff, integer.U16), '+=')
+        self.assertEqual(wide.k[1].op, 'cast')
+        self.assertIs(integer.ty(wide.k[1]), integer.I16)
+        small = generator.compound(flag, integer.mk_const(5, integer.I16), '+=')
+        self.assertEqual(small.k[1].op, 'const')
+
     def test_duffs_device_model_enters_at_the_remainder_and_then_runs_whole_passes(self):
         # case 0 adds 1, case 3 adds 2, case 2 adds 3, case 1 adds 4
         for count, total in ((1, 4), (2, 7), (3, 9), (4, 10), (5, 14), (8, 20), (9, 24)):

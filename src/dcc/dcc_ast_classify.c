@@ -462,7 +462,7 @@ int ast_index_array_row_ptr_type(const struct AstNode *n, int *out_type)
     }
     if (count < 1 || root == NULL || root->kind != AST_IDENT)
         return 0;
-    s = find_sym(root->sval);
+    s = ast_ident_symbol(root);
     if (s == NULL || s->is_const_value || s->storage == SC_FUNC)
         return 0;
     /* Any partial subscript chain of a multidimensional array denotes a

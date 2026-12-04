@@ -3396,6 +3396,9 @@ class Gen:
         lt = ty(lv)
         if op == '=' and not self.on('blockwidecopy') and wide_block_store(lv, rhs):
             rhs = self.mk('cast', [rhs], t=lt)
+        if op == '+=' and lt is BOOL and ty(rhs) is U16:
+            # A 16-bit int sum of 1 and 0xffff wraps to 0; a 32-bit one does not.
+            rhs = self.mk('cast', [rhs], t=I16)
         if op != '=' and is_int(lt):
             if not self.on('bfdivrhs') and op in ('/=', '%=') \
                     and is_bitfield(rhs) and not rhs.a.t.signed and 0 < rhs.a.bf < 16:

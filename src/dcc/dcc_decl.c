@@ -1646,7 +1646,7 @@ void parse_local_decl_after_type(int base)
              * stride even though Sym.type is now correctly narrowed. */
             current_field_array_elem_size = 0;
         } else if (!g_decl.is_extern && !g_decl.is_volatile &&
-                   try_narrow_register_scalar(name, type, g_decl.is_register,
+                   try_narrow_register_scalar(source_name, type, g_decl.is_register,
                                               arrlen, total_elems)) {
             type = (type & ~15) | TYPE_CHAR | TYPE_UNSIGNED;
         } else if (!g_decl.is_extern && !g_decl.is_volatile &&

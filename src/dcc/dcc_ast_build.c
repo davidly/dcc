@@ -219,6 +219,19 @@ int ast_expr_type_for_sizeof(const struct AstNode *n)
             if (s != NULL && s->is_array)
                 return s->type;
         }
+        /* An integer literal subscript kept in front (`0[array]`) types as
+         * the element of the array or pointer behind it. */
+        if (n->a != NULL && n->a->kind == AST_INT_LIT && n->b != NULL) {
+            lt = ast_expr_type_for_sizeof(n->b);
+            if (n->b->kind == AST_IDENT) {
+                s = ast_ident_symbol(n->b);
+                if (s != NULL && s->is_array)
+                    return s->type;
+            }
+            if (type_ptr_depth(lt) > 0)
+                return type_decay_ptr(lt);
+            return TYPE_INT;
+        }
         /* n->a is a struct/union array FIELD (`f.arr[i]` / `p->arr[i]`):
          * the AST_MEMBER case above already returns fd->elem_type for an
          * array field - i.e. lt here is already arr[i]'s own type, not
@@ -848,6 +861,41 @@ static int ast_reject_address_of_rvalue(const struct AstNode *n)
     return 1;
 }
 
+/* Whether the form of the expression makes it an integer whatever the
+ * pending declarations in its operands turn out to be: a literal, a sizeof,
+ * a cast to an integer, or an operator that has no pointer or array result. */
+static int ast_integer_by_form(const struct AstNode *n)
+{
+    switch (n->kind) {
+    case AST_INT_LIT:
+    case AST_SIZEOF_EXPR:
+    case AST_SIZEOF_TYPE:
+        return 1;
+    case AST_CAST:
+        return type_ptr_depth(n->type) == 0 && !type_is_struct_object(n->type) &&
+               n->type != 0;
+    case AST_BINARY:
+        return n->op == '&' || n->op == '|' || n->op == '^' || n->op == '*' ||
+               n->op == '/' || n->op == '%' || n->op == TOK_SHL ||
+               n->op == TOK_SHR;
+    default:
+        return 0;
+    }
+}
+
+/* An lvalue subscript spelled with an integer before the pointer: a
+ * literal, or an integer expression before a pointer that a pending
+ * nested-block declaration has not yet given a type. */
+static int ast_lvalue_subscript_reversible(const struct AstNode *index)
+{
+    if (index->kind != AST_INDEX)
+        return 0;
+    if (index->a->kind == AST_INT_LIT)
+        return 1;
+    return index->b->kind == AST_IDENT && ast_block_decl_hides(index->b->sval) &&
+           ast_integer_by_form(index->a);
+}
+
 /* Keep the compact read paths for the classic 1["x"] and 1[array]
  * spellings. Stores need the array or pointer in the base operand. */
 static int ast_reverse_subscript(struct AstNode *index, int lvalue)
@@ -861,7 +909,11 @@ static int ast_reverse_subscript(struct AstNode *index, int lvalue)
     if (ast_pointer_expr_type(left, &pointer_type, &no_deref))
         return 0;
     if (!ast_pointer_expr_type(right, &pointer_type, &no_deref)) {
-        if (right->kind != AST_IDENT || !ast_block_decl_is_array(right->sval))
+        /* A pointer declared in a pending nested block has no type yet, and
+         * a store through it is only lowered with the pointer as the base. */
+        if (right->kind != AST_IDENT ||
+            !(ast_block_decl_is_array(right->sval) ||
+              (lvalue && ast_block_decl_hides(right->sval))))
             return 0;
     } else if (!lvalue && left->kind == AST_INT_LIT &&
                !type_is_struct_object(type_decay_ptr(pointer_type)) &&
@@ -988,7 +1040,7 @@ static struct AstNode *p_postfix_tail(struct AstArena *ar, struct AstNode *n)
 
             if (ast_reject_function_target(n))
                 return NULL;
-            if (n->kind == AST_INDEX && n->a->kind == AST_INT_LIT)
+            if (ast_lvalue_subscript_reversible(n))
                 ast_reverse_subscript(n, 1);
             m = ast_new(ar, AST_POSTFIX);
             m->op = g_lex.tok.kind;
@@ -1047,8 +1099,8 @@ static struct AstNode *p_unary_operand(struct AstArena *ar)
             return NULL;
         if ((k == TOK_INC || k == TOK_DEC) && ast_reject_function_target(operand))
             return NULL;
-        if ((k == TOK_INC || k == TOK_DEC) && operand->kind == AST_INDEX &&
-            operand->a->kind == AST_INT_LIT)
+        if ((k == TOK_INC || k == TOK_DEC) &&
+            ast_lvalue_subscript_reversible(operand))
             ast_reverse_subscript(operand, 1);
         if (k == '&' && ast_reject_address_of_rvalue(operand))
             return NULL;
@@ -1281,7 +1333,7 @@ static struct AstNode *p_assign(struct AstArena *ar)
             return NULL;
         if (ast_reject_function_target(lhs))
             return NULL;
-        if (lhs->kind == AST_INDEX && lhs->a->kind == AST_INT_LIT)
+        if (ast_lvalue_subscript_reversible(lhs))
             ast_reverse_subscript(lhs, 1);
         if (op == '=' && type_ptr_depth(ast_expr_type_for_sizeof(lhs)) > 0 &&
             !ast_expr_is_pointer_assignment_rhs(rhs))
