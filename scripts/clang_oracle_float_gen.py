@@ -10,7 +10,9 @@ comparisons and logic on floats; `?:` with float arms; and conversions in
 both directions between `float` and every integer type. Floats also reach
 `switch`, `do`, `break` and `continue`, calls through function pointers,
 bounded recursion, comparisons against integers, and a union that overlays a
-float with integers of each width.
+float with integers of each width. Programs also take the extended features
+of the integer generator that only change how a program is written
+(clang_oracle_gen.SHARED), and convert floats to `_Bool`.
 
 Results are compared by IEEE bit pattern (see FLOAT_HARNESS), so the host
 must compute in strict single precision: the driver passes
@@ -32,7 +34,7 @@ from clang_oracle_gen import (  # noqa: F401  (re-exported for the driver)
     ARITH, CMP, LOGIC, DIV, E, S, Block, Func, Program, Decl, Field, StructType, PtrType,
     IntType, I8, U8, I16, U16, I32, U32, F32, INT_TYPES, is_int, is_float, is_scalar, ty,
     promote, common, Renderer, clone, expr_slots, slot_get, slot_set, all_blocks, mk_const,
-    float_text, is_bitfield, same_variable)
+    float_text, is_bitfield, same_variable, BOOL)
 import clang_oracle_gen as base
 
 FARITH = ('+', '-', '*')
@@ -56,7 +58,13 @@ FEATURES = frozenset((
     'fdivround', 'fconstfold', 'icasgf', 'fnegcmp', 'fretconv',
     'fintprodadd', 'fu32cast', 'fnegzero_not', 'fparamcmp', 'finittype',
     'fconstjump', 'fselfop', 'fconstcond', 'floopcallarg', 'fptrparam', 'farrloopindex',
-    'finitinterpret', 'fconstdivzero', 'fupdatepair', 'blockinitsfx', 'shadowtype'))
+    'finitinterpret', 'fconstdivzero', 'fupdatepair', 'blockinitsfx', 'shadowtype',
+    # a float converted to `_Bool`
+    'fbool')) | base.SHARED
+
+# The constructs added after the first campaigns; see clang_oracle_gen.EXTENDED.
+EXTENDED = dict({name: base.EXTENDED[name] for name in base.SHARED},
+                fbool='conversion of a float to `_Bool`, which compares it with zero')
 
 # Features switched off by `--off known`, with the entry in compiler-bugs.md
 # that each one would otherwise keep rediscovering.
@@ -489,13 +497,16 @@ class FRenderer(Renderer):
 
     def ex_const(self, e):
         if e.t is F32:
-            return float_text(e.a)
+            return e.sp or float_text(e.a)
         return super().ex_const(e)
 
     def ex_cast(self, e):
         src = ty(e.k[0])
         if e.t is F32:
             return '((float)%s)' % self.ex(e.k[0])
+        if src is F32 and e.t is BOOL:
+            # every float converts: the result is whether it is not zero
+            return '((_Bool)%s)' % self.ex(e.k[0])
         if src is F32:
             return self.f2i(e.t, self.ex(e.k[0]), e.id)
         return super().ex_cast(e)
@@ -924,6 +935,9 @@ class Gen:
                 ('call', 2 if self.on('fcall') and self.helpers else 0)]
         kind = self.pick(opts)
         if kind == 'f2i':
+            if self.on('fbool') and r.random() < 0.15:
+                truth = self.mk('cast', [self.fexpr(c, depth - 1)], t=BOOL)
+                return self.mk('cast', [truth], t=t)
             if (t.bits == 8 and not self.on('f2i8')) or (not t.signed and not self.on('f2u')):
                 return self.iconst(t)
             return self.mk('cast', [self.fexpr(c, depth - 1)], t=t)
@@ -1371,6 +1385,7 @@ class Gen:
         self.steer()
         if self.on('shadow'):
             base.shadow(self.prog, r, types=self.on('shadowtype'))
+        base.finish(self.prog, r)
         return self.prog
 
     # ---- post-generation steering away from logged shapes
@@ -1515,7 +1530,10 @@ def all_blocks_of(fn):
     return out
 
 
-def generate(seed, tests=6, size=10, depth=3, off=frozenset()):
+def generate(seed, tests=6, size=10, depth=3, off=frozenset(), swarm=True):
+    off = frozenset(off)
+    if swarm:
+        off |= base.swarm_off(seed, EXTENDED, off)
     return Gen(seed, tests, size, depth, off).generate()
 
 

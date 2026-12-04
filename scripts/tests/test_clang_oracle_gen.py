@@ -1,6 +1,7 @@
 """Keep parked byte shapes separate from restored wide and scalar value forms."""
 
 from pathlib import Path
+import re
 import sys
 import unittest
 from unittest import mock
@@ -326,7 +327,7 @@ def traits(program):
         for block in gen.nested_blocks(function):
             if any(decl.name in outer for decl in block.decls):
                 found.add('shadow')
-            if any(decl.init is None for decl in block.decls):
+            if any(decl.init is None and decl.vla is None for decl in block.decls):
                 found.add('noinit')
     for node, parent in parented(program):
         if node.op == 'call' and node.a.kind == 'impure' and sequenced_parent(parent):
@@ -337,9 +338,10 @@ def traits(program):
 class AddedConstructTests(unittest.TestCase):
     def test_each_added_construct_is_generated_and_follows_its_feature(self):
         with_all, without = set(), set()
+        extended = frozenset(gen.EXTENDED)
         for seed in range(1, 41):
-            with_all |= traits(gen.generate(seed))
-            without |= traits(gen.generate(seed, off=ADDED))
+            with_all |= traits(gen.generate(seed, off=extended))
+            without |= traits(gen.generate(seed, off=ADDED | extended))
         self.assertEqual(with_all, set(ADDED))
         self.assertEqual(without, set())
 
@@ -376,15 +378,28 @@ class AddedConstructTests(unittest.TestCase):
                 for decl in block.decls:
                     if isinstance(decl.init, gen.E):
                         slots.append((decl, 'init'))
+                for decl in block.decls:
+                    if decl.vla is not None:
+                        slots.append((decl, 'vla'))
                 for statement in block.stmts:
                     inner = scopes
                     if statement.op == 'for' and statement.a is not None:
                         inner = scopes + [{statement.a.name: statement.a}]
                         slots.append((statement.a, 'init'))
+                    elif statement.op == 'decl':
+                        # in scope from here to the end of the block, and in
+                        # its own initialiser
+                        self.assertNotIn(statement.a.name, scopes[-1])
+                        scopes[-1][statement.a.name] = statement.a
+                        slots.append((statement.a, 'init'))
                     roots = [e for e in statement.e if e is not None]
                     for root in roots + [gen.slot_get(slot) for slot in slots]:
                         for node, _ in parented_from(root):
                             target = node.a[0] if node.op == 'addr' else node.a
+                            if node.op == 'call' and node.a.callback:
+                                # the wrapper the call may go through is not hidden
+                                self.assertFalse(any(node.a.name + '_cb' in scope
+                                                     for scope in inner[1:]))
                             if isinstance(target, (gen.Decl, gen.Func, gen.Table)):
                                 self.assertIs(visible(inner, target.name), target)
                     slots = []
@@ -404,7 +419,7 @@ class AddedConstructTests(unittest.TestCase):
                 self.assertTrue(all(decl.init is not None for decl in function.body.decls))
                 for block in gen.nested_blocks(function):
                     for decl in block.decls:
-                        if decl.init is not None:
+                        if decl.init is not None or decl.vla is not None:
                             continue
                         bare += 1
                         self.assertIs(decl, block.decls[-1])
@@ -412,7 +427,7 @@ class AddedConstructTests(unittest.TestCase):
                         self.assertEqual((block.stmts[0].op, store.op, store.a),
                                          ('expr', 'asg', '='))
                         self.assertIs(store.k[0].a, decl)
-                        self.assertIn('    %s %s;\n' % (decl.cname, decl.name),
+                        self.assertIn('    %s%s %s;\n' % (decl.quals, decl.cname, decl.name),
                                       gen.render(program))
         self.assertGreater(bare, 100)
 
@@ -468,3 +483,224 @@ class AddedConstructTests(unittest.TestCase):
                     else:
                         self.assertEqual(argument.op, 'const')
         self.assertGreater(nested, 20)
+
+
+def initialisers(value):
+    """value and every initialiser list nested in it."""
+    yield value
+    if isinstance(value, gen.Desig):
+        for _, item, _ in value.items:
+            yield from initialisers(item)
+    elif isinstance(value, list):
+        for item in value:
+            yield from initialisers(item)
+
+
+def blocks_under(block):
+    yield block
+    for statement in block.stmts:
+        for sub in statement.b:
+            if sub is not None:
+                yield from blocks_under(sub)
+
+
+def extended_traits(program):
+    """Which of the extended constructs the program contains."""
+    found = set()
+    decls = [decl for decl, _ in gen.program_decls(program)]
+    for decl in decls:
+        found |= {name for name in ('register', 'const', 'volatile') if name in decl.quals}
+        if decl.t is gen.BOOL:
+            found.add('bool')
+        if decl.vla is not None:
+            found.add('vla2d' if len(decl.dims) > 1 else 'vla')
+        if isinstance(decl.t, gen.PtrType) and decl.form:
+            found.add('arrparam')
+        if isinstance(decl.init, gen.Str):
+            found.add('string')
+        if any(isinstance(v, gen.Desig) for v in initialisers(decl.init)):
+            found.add('designated')
+    found |= {name for name, decl in (('gclit', 'gq0'), ('gclitscalar', 'gc0'))
+              if any(g.name == decl for g in program.globals)}
+    if any(g.name == 'ga0' for g in program.globals):
+        found.add('clitarr')
+    if any(st.groups for st in program.structs):
+        found.add('anon')
+    found |= {name for name, there in (('typedef', program.typedefs), ('macro', program.macros),
+                                       ('enumconst', program.enums)) if there}
+    for function in program.funcs:
+        if function.old:
+            found.add('oldstyle')
+        if function.callback:
+            found.add('callback')
+        for block in blocks_under(function.body):
+            inside = any(decl.vla is not None for decl in block.decls)
+            for statement in block.stmts:
+                if statement.op == 'decl':
+                    found.add('mixeddecl')
+                elif statement.op == 'goto' and statement.a.split('_')[-1].startswith('X'):
+                    found.add('gotoout')
+                elif statement.op == 'for' and statement.e[1] is None:
+                    found.add('forever')
+                elif statement.op == 'while' and statement.e[0].op == 'const':
+                    found.add('forever')
+                elif statement.op == 'for' and statement.e[2].op == 'comma':
+                    found.add('forcomma')
+                elif statement.op == 'switch' and any(
+                        isinstance(v, gen.Label) for values, _ in statement.a
+                        for v in values or ()):
+                    found.add('charlit')
+                if inside and any(s.op == 'switch' for sub in statement.b if sub is not None
+                                  for b in blocks_under(sub) for s in b.stmts):
+                    found.add('vlaswitch')
+                if inside and statement.op == 'switch':
+                    found.add('vlaswitch')
+    for node, _ in parented(program):
+        if node.op in ('clit', 'slit'):
+            found.add('clit')
+        elif node.op == 'alit':
+            found.add('clitarr')
+        elif node.op in ('str', 'bytes'):
+            found.add('string' if node.op == 'str' else 'bytes')
+        elif node.op == 'un' and node.a == '+':
+            found.add('uplus')
+        elif node.op == 'const' and node.sp and node.sp[0] in "'0":
+            found.add('charhigh' if node.a < 0 else 'charlit')
+        if node.op in ('slit', 'alit') and any(
+                isinstance(v, gen.Desig) for v in initialisers(node.a[-1])):
+            found.add('designated')
+    # the forms that are only a way of writing the same tree
+    text = gen.render(program)
+    body = text[text.index('    return ck;\n}'):]      # after the fixed harness
+    for name, there in (('revindex', ')[' in body), ('ptrspell', ')->' in body or '(*&' in body),
+                        ('sizeofexpr', '(sizeof ' in body), ('elseif', 'else if (' in body),
+                        ('unbraced', re.search(r'^ +(if|for|while) \(.*\)$', body, re.M))):
+        if there:
+            found.add(name)
+    return found
+
+
+class ExtendedConstructTests(unittest.TestCase):
+    def test_each_extended_construct_is_generated_and_follows_its_feature(self):
+        everything = frozenset(gen.EXTENDED)
+        self.assertLessEqual(everything, gen.FEATURES)
+        with_all, without = set(), set()
+        for seed in range(1, 61):
+            with_all |= extended_traits(gen.generate(seed, swarm=False))
+            without |= extended_traits(gen.generate(seed, off=everything))
+        self.assertEqual(with_all, set(everything))
+        self.assertEqual(without, set())
+
+    def test_each_program_gets_a_subset_unless_swarm_is_off(self):
+        everything = frozenset(gen.EXTENDED)
+        kept, dropped = set(), set()
+        for seed in range(1, 41):
+            off = gen.generate(seed).off
+            self.assertLessEqual(off, everything)
+            self.assertEqual(off, gen.generate(seed).off)
+            kept |= everything - off
+            dropped |= off
+        self.assertEqual((kept, dropped), (set(everything), set(everything)))
+        self.assertEqual(gen.generate(5, swarm=False).off, frozenset())
+        self.assertLessEqual({'sizeof', 'vla'}, gen.generate(5, off={'sizeof', 'vla'}).off)
+        # the choice has its own random stream: the program is otherwise the same
+        choice = gen.generate(5).off
+        self.assertEqual(gen.render(gen.generate(5)),
+                         gen.render(gen.generate(5, off=choice, swarm=False)))
+
+    def test_a_vla_varies_only_its_first_dimension_and_is_filled_before_use(self):
+        arrays = jumps = 0
+        for seed in range(1, 81):
+            program = gen.generate(seed, off={'vlaswitch'}, swarm=False)
+            for function in program.funcs:
+                for block in blocks_under(function.body):
+                    for decl in block.decls:
+                        if decl.vla is None:
+                            continue
+                        arrays += 1
+                        self.assertEqual(block.decls, [decl])
+                        self.assertIsNone(decl.init)
+                        self.assertIn(len(decl.dims), (1, 2))
+                        dims = ''.join('[%d]' % n for n in decl.dims[1:])
+                        self.assertRegex(gen.Renderer().decl(decl),
+                                         r'^[\w ]+ %s\[.*\]%s$' % (decl.name, re.escape(dims)))
+                        # the size is at least the elements the program indexes
+                        size = decl.vla
+                        self.assertEqual((size.op, size.a, size.k[1].a), ('bin', '+', decl.dims[0]))
+                        self.assertEqual((size.k[0].a, size.k[0].k[1].a), ('&', 3))
+                        fill = block.stmts[0]
+                        for dim in decl.dims:
+                            self.assertEqual((fill.op, fill.e[1].a, fill.e[1].k[1].a),
+                                             ('for', '<', dim))
+                            fill = fill.b[0].stmts[0]
+                        self.assertIs(fill.e[0].k[0].a, decl)
+                        inner = [s for b in blocks_under(block) for s in b.stmts]
+                        self.assertFalse(any(s.op == 'switch' for s in inner))
+                        jumps += any(s.op in ('break', 'continue', 'ret', 'goto') for s in inner)
+        self.assertGreater(arrays, 100)
+        self.assertGreater(jumps, 20)
+
+    def test_qualifiers_and_late_declarations_keep_the_program_valid(self):
+        qualified = late = 0
+        for seed in range(1, 41):
+            program = gen.generate(seed, swarm=False)
+            written, taken = set(), set()
+            for node, _ in parented(program):
+                if node.op in ('asg', 'incdec'):
+                    written.add(gen.lvalue_root(node.k[0]))
+                elif node.op in ('addr', 'aend', 'addrof', 'bytes'):
+                    taken.add(node.a[0] if node.op == 'addr' else node.a)
+            for decl, function in gen.program_decls(program):
+                qualified += bool(decl.quals)
+                if 'const' in decl.quals:
+                    self.assertNotIn(decl, written | taken)
+                    self.assertTrue(decl.init is not None or decl.storage == 'param')
+                if 'register' in decl.quals:
+                    self.assertNotIn(decl, taken)
+                    self.assertFalse(decl.static or decl.addr_taken or function is None)
+                    self.assertNotIn('register', gen.Renderer(checked=True).decl(decl))
+            for block in gen.all_blocks(program):
+                for statement in block.stmts:
+                    late += statement.op == 'decl'
+                    if statement.op == 'switch':
+                        # a declaration cannot follow a case label directly
+                        self.assertFalse(any(s.op == 'decl' for arm in statement.b
+                                             for s in arm.stmts))
+        self.assertGreater(qualified, 400)
+        self.assertGreater(late, 100)
+
+    def test_old_style_definitions_cast_each_argument_to_its_parameter(self):
+        program = gen.Program(0)
+        helper = gen.Func('h', gen.I16, [gen.Decl('x0', gen.U8, 'param'),
+                                         gen.Decl('x1', gen.I32, 'param'),
+                                         gen.Decl('x2', gen.BOOL, 'param')], 'pure')
+        helper.old = True
+        helper.body.stmts.append(gen.S('ret', [gen.mk_const(1, gen.I16)]))
+        test = gen.Func('f0', gen.I16, [], 'test')
+        call = gen.E('call', [gen.mk_const(300, gen.I16), gen.mk_const(2, gen.I16),
+                              gen.mk_const(5, gen.I16)], a=helper)
+        test.body.stmts.append(gen.S('ret', [call]))
+        test.inputs.append([])
+        program.funcs += [helper, test]
+        source = gen.render(program)
+        self.assertIn('static int16_t h();\n', source)
+        self.assertIn('static int16_t h(x0, x1, x2)\n    uint8_t x0;\n    int32_t x1;\n'
+                      '    _Bool x2;\n{\n', source)
+        self.assertIn('return h(((uint8_t)300), ((int32_t)2), ((_Bool)5));', source)
+        helper.old = False
+        self.assertIn('return h(300, 2, 5);', gen.render(program))
+
+    def test_initialisers_spell_designators_and_anonymous_members(self):
+        render = gen.Renderer().init
+        listed = gen.Desig([(2, 7, True), (0, 1, True), (1, 5, False)])
+        self.assertEqual(render(listed, gen.I16, (4,)), '{ [2] = 7, [0] = 1, 5 }')
+        fields = [gen.Field('m%d' % i, t) for i, t in enumerate((gen.I16, gen.I32, gen.U8,
+                                                                 gen.U16))]
+        struct = gen.StructType('S', fields)
+        struct.groups.append(('union', 1, 3))
+        # the union takes one value, for its first member, in its own braces
+        self.assertEqual(render([1, 2, 3, 4], struct, ()), '{ 1, { 2 }, 4 }')
+        self.assertEqual(gen.union_rest(struct), {2})
+        self.assertEqual(render(gen.Desig([(3, 4, True), (1, 2, True)]), struct, ()),
+                         '{ .m3 = 4, .m1 = 2 }')
+        self.assertEqual(render(gen.Str((97, 34, 200)), gen.U8, (4,)), '"a\\"\\310"')

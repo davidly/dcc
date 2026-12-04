@@ -29,6 +29,12 @@ ordinary undefined behaviour (division by zero, 32-bit signed overflow). The
 checked rendering detects those at run time; the driver then repairs the
 tripped nodes or rejects the program. A program is used only when its checked
 build reports no trips, so its natural source is defined for both compilers.
+
+EXTENDED lists the constructs added to cover the rest of the language dcc
+documents (`_Bool`, VLAs, compound literals, designated initialisers and so
+on). They are features like the others; in addition each program takes a
+random subset of them (swarm_off), and several are passes over the finished
+program that only change how it is written (finish).
 """
 from __future__ import annotations
 
@@ -85,6 +91,24 @@ I32 = IntType('i32', 32, True, ('int32_t',))
 U32 = IntType('u32', 32, False, ('uint32_t',))
 INT_TYPES = (I8, U8, I16, U16, I32, U32)
 UNSIGNED_OF = {I8: U8, I16: U16, I32: U32, U8: U8, U16: U16, U32: U32}
+
+
+class BoolType(IntType):
+    """C99 `_Bool`: one byte that holds 0 or 1. A conversion to it compares
+    with zero, which means the same with a 16-bit and a 32-bit `int`. It is
+    not in INT_TYPES: only objects are declared with it, never a counter."""
+    __slots__ = ()
+
+    @property
+    def hi(self):
+        return 1
+
+    def wrap(self, v):
+        return int(v != 0)
+
+
+BOOL = BoolType('bool', 8, False, ('_Bool', 'bool'))
+UNSIGNED_OF[BOOL] = BOOL
 
 
 class FloatType:
@@ -153,10 +177,13 @@ class Field:
 
 
 class StructType:
-    __slots__ = ('name', 'fields', 'union')
+    __slots__ = ('name', 'fields', 'union', 'groups')
 
     def __init__(self, name, fields, union=False):
         self.name, self.fields, self.union = name, fields, union
+        # C11 anonymous members: (kind, first, end) ranges of fields that
+        # are declared inside one unnamed `struct { }` or `union { }`
+        self.groups = []
 
     @property
     def cname(self):
@@ -187,7 +214,8 @@ def common(a, b):
 class Decl:
     """A variable. storage: global, param, local (function top), block."""
     __slots__ = ('name', 't', 'dims', 'storage', 'init', 'cname', 'addr_taken',
-                 'valid', 'tgt_local', 'tgt', 'rng', 'static')
+                 'valid', 'tgt_local', 'tgt', 'rng', 'static', 'vla', 'quals', 'form',
+                 'tdims', 'ro')
 
     def __init__(self, name, t, storage, dims=(), init=None, cname=None):
         self.name, self.t, self.storage, self.dims, self.init = name, t, storage, dims, init
@@ -198,6 +226,11 @@ class Decl:
         self.tgt = None         # pointers: the pointee's declaration, if known
         self.rng = None         # loop counters: largest value seen in the body
         self.static = False
+        self.vla = None         # arrays: the run-time size of the first dimension
+        self.quals = ''         # `register `, `const `, `volatile `, `auto `
+        self.form = None        # pointer parameters: spelled as an array, `[static 4]`
+        self.tdims = False      # arrays: the dimensions are in the typedef cname
+        self.ro = False         # pointers: the pointee is a string literal
 
 
 class E:
@@ -225,11 +258,17 @@ class E:
     asg     lvalue, value           operator (= += ...)
     incdec  lvalue                  (operator, is_prefix)
     sizeof  -                       Decl or IntType  (t is U16: size_t)
+    clit    initialiser             type             `&(T){ e }`, `&(struct S){ … }`
+    slit    member expressions      (struct, values) `(struct S){ … }`, a struct value
+    alit    -                       (type, values)   `(T[n]){ … }`, a pointer
+    str     index                   bytes            `"text"[i]`, a char
+    bytes   index                   Decl             `((uint8_t *)&x)[i]`
     """
-    __slots__ = ('op', 't', 'k', 'a', 'id')
+    __slots__ = ('op', 't', 'k', 'a', 'id', 'sp')
 
     def __init__(self, op, k=(), a=None, t=None, id=0):
         self.op, self.k, self.a, self.t, self.id = op, list(k), a, t, id
+        self.sp = None          # constants: an enum, macro or literal spelling
 
 
 class S:
@@ -247,6 +286,7 @@ class S:
     block                           body
     goto      test                                    label
     label                                             label
+    decl                                              Decl declared among the statements
     """
     __slots__ = ('op', 'e', 'b', 'a')
 
@@ -262,7 +302,8 @@ class Block:
 
 
 class Func:
-    __slots__ = ('name', 'ret', 'params', 'body', 'kind', 'static', 'inputs', 'via_ptr')
+    __slots__ = ('name', 'ret', 'params', 'body', 'kind', 'static', 'inputs', 'via_ptr',
+                 'old', 'callback', 'rname')
 
     def __init__(self, name, ret, params, kind):
         self.name, self.ret, self.params, self.kind = name, ret, params, kind
@@ -270,14 +311,18 @@ class Func:
         self.static = True
         self.inputs = []
         self.via_ptr = False
+        self.old = False        # defined old-style: `f(a, b) int a; long b; { … }`
+        self.callback = None    # 'ptr' or 'fn': also called through an argument
+        self.rname = None       # a typedef name for the return type
 
 
 class Table:
     """A static array of pointers to functions that share one signature."""
-    __slots__ = ('name', 'funcs')
+    __slots__ = ('name', 'funcs', 'typedef')
 
     def __init__(self, name, funcs):
         self.name, self.funcs = name, funcs
+        self.typedef = False    # declared through a typedef of its element type
 
     @property
     def ret(self):
@@ -289,7 +334,8 @@ class Table:
 
 
 class Program:
-    __slots__ = ('seed', 'structs', 'globals', 'funcs', 'tables', 'nid', 'off', 'floats')
+    __slots__ = ('seed', 'structs', 'globals', 'funcs', 'tables', 'nid', 'off', 'floats',
+                 'bools', 'typedefs', 'enums', 'macros')
 
     def __init__(self, seed, off=frozenset()):
         self.seed = seed
@@ -297,6 +343,10 @@ class Program:
         self.structs, self.globals, self.funcs, self.tables = [], [], [], []
         self.nid = 1
         self.floats = False         # uses F32: emit the float harness and checks
+        self.bools = False          # spells `bool`: include <stdbool.h>
+        self.typedefs = []          # [(type or None, name, text, needs the structs)]
+        self.enums = []             # [(name, value)] enumeration constants
+        self.macros = []            # [(name, replacement text)] object-like macros
 
     @property
     def tests(self):
@@ -344,12 +394,22 @@ def ty(e):
         return F32
     if op in ('asg', 'incdec'):
         return ty(e.k[0])
+    if op == 'clit':
+        return PtrType(e.a)
+    if op in ('slit', 'alit'):
+        return e.a[0] if op == 'slit' else PtrType(e.a[0])
+    if op == 'str':
+        return I8
+    if op == 'bytes':
+        return U8
     raise ValueError(op)
 
 
 def clone(e):
     """Copy an expression tree, sharing the declarations it refers to."""
-    return E(e.op, [clone(k) for k in e.k], e.a, e.t, e.id)
+    copy_ = E(e.op, [clone(k) for k in e.k], e.a, e.t, e.id)
+    copy_.sp = e.sp
+    return copy_
 
 
 def host_size_t(e):
@@ -380,6 +440,8 @@ def is_bitfield(e):
 
 def block_slots(block, out):
     for d in block.decls:
+        if d.vla is not None:
+            out.append((d, 'vla'))
         if isinstance(d.init, E):
             out.append((d, 'init'))
     for s in block.stmts:
@@ -387,7 +449,7 @@ def block_slots(block, out):
 
 
 def stmt_slots(s, out):
-    if s.op == 'for' and s.a is not None and isinstance(s.a.init, E):
+    if s.op in ('for', 'decl') and s.a is not None and isinstance(s.a.init, E):
         out.append((s.a, 'init'))
     for i, e in enumerate(s.e):
         if e is not None:
@@ -707,7 +769,7 @@ def names_under(block):
         b = stack.pop()
         names.update(d.name for d in b.decls)
         for st in b.stmts:
-            if st.op == 'for' and st.a is not None:
+            if st.op in ('for', 'decl') and st.a is not None:
                 names.add(st.a.name)
             stack.extend(sub for sub in st.b if sub is not None)
     block_slots(block, slots)
@@ -717,10 +779,12 @@ def names_under(block):
         if e.op == 'addr':
             names.add(e.a[0].name)
         elif e.op == 'call':
-            names.update((e.a.name, e.a.name + '_p'))
-        elif e.op in ('var', 'idx', 'pidx', 'aend', 'addrof', 'tcall') \
+            names.update((e.a.name, e.a.name + '_p', e.a.name + '_cb'))
+        elif e.op in ('var', 'idx', 'pidx', 'aend', 'addrof', 'tcall', 'bytes') \
                 or (e.op == 'sizeof' and isinstance(e.a, Decl)):
             names.add(e.a.name)
+        if e.sp is not None:
+            names.add(e.sp)
         nodes.extend(e.k)
     return names
 
@@ -753,6 +817,8 @@ def outer_names(prog, fn):
         names[f.name] = None
         if f.via_ptr:
             names[f.name + '_p'] = None
+        if f.callback:
+            names[f.name + '_cb'] = None
     names.update((d.name, scalar_type(d)) for d in fn.params + fn.body.decls)
     return names
 
@@ -942,7 +1008,7 @@ def known_shapes(prog):
                 found.add('bytearm')
             if word_arm(s):
                 found.add('wordarm')
-            if s.op == 'for' and s.a is not None:
+            if s.op in ('for', 'decl') and s.a is not None:
                 decl(s.a)
             for e in s.e:
                 if e is not None:
@@ -1051,14 +1117,39 @@ def repair_node(node):
 
 
 def repair(prog, trips):
-    """Repair every node whose id tripped. Returns the ids left unrepaired."""
+    """Repair every node whose id tripped. Returns the ids left unrepaired.
+    A node that the repair of the one around it moved (a division whose
+    divisor is another tripping division) is not reached in this pass; it is
+    still in the program, and is repaired when it trips in the next check."""
     trips = set(trips)
     left = set(trips)
     for slot in expr_slots(prog):
         node = slot_get(slot)
         if node.id in trips and node.op != 'cast' and repair_node(node):
             left.discard(node.id)
+    if left:
+        failed = set()
+        for slot in expr_slots(prog):
+            node = slot_get(slot)
+            if node.id in left and node.op != 'cast':
+                failed.add(node.id)
+        # only a tripping node that no slot holds, or that cannot be
+        # repaired, makes the program unusable
+        moved = {slot_get(slot).id for slot in expr_slots(prog)} & left
+        left = {i for i in left if i not in moved or not repairable(prog, i)}
     return left
+
+
+def repairable(prog, node_id):
+    """repair_node can make the node with this id defined."""
+    for slot in expr_slots(prog):
+        node = slot_get(slot)
+        if node.id == node_id and node.op != 'cast':
+            return node.op in ('asg', 'incdec') or (node.op == 'un' and node.a == '-') \
+                or (node.op == 'bin' and (node.a in DIV or (node.a == '*' and not ty(node).signed)
+                                          or ((node.a in ARITH or node.a == '<<')
+                                              and ty(node).signed)))
+    return False
 
 
 # ---------------------------------------------------------------- rendering
@@ -1200,10 +1291,45 @@ def index_mask(n):
     return m - 1
 
 
+ESCAPES = {0: '\\0', 7: '\\a', 8: '\\b', 9: '\\t', 10: '\\n', 11: '\\v', 12: '\\f',
+           13: '\\r', 34: '\\"', 39: "\\'", 63: '\\?', 92: '\\\\'}
+
+
+def string_text(data, key=0):
+    """A string literal for the bytes in data. A byte that is not a plain
+    character is an escape; the text is cut into adjacent literals after a
+    hexadecimal escape, which would otherwise take in the digits after it,
+    and now and then elsewhere."""
+    out = ['"']
+    for i, v in enumerate(data):
+        if 32 <= v < 127 and v not in (34, 63, 92):
+            out.append(chr(v))
+        elif v in ESCAPES and v and (key + i) % 3:
+            out.append(ESCAPES[v])
+        elif (key + i) % 5 == 2:
+            out.append('\\x%x" "' % v)
+        else:
+            out.append('\\%03o' % v)
+        if (key + i) % 7 == 6 and i + 1 < len(data) and not out[-1].endswith('" "'):
+            out.append('" "')
+    text = ''.join(out)
+    return text[:-2] if text.endswith(' "') else text + '"'
+
+
 class Renderer:
     def __init__(self, checked=False, off=frozenset()):
         self.checked = checked
         self.off = off
+        self.tnames = {}        # scalar type -> its typedef name
+
+    def on(self, feature):
+        return feature not in self.off
+
+    @staticmethod
+    def pick(e, n):
+        """0..n-1, fixed by the node: which of several spellings it gets.
+        A node made after generation, with no id, keeps the plain one."""
+        return (e.id * 2654435761 >> 9) % n if e.id else -1
 
     # ---- expressions
 
@@ -1219,7 +1345,7 @@ class Renderer:
     def index(self, e, n):
         """An index into n elements."""
         if e.op == 'const' and 0 <= e.a < n:
-            return str(e.a)
+            return e.sp or str(e.a)
         if e.op == 'var' and e.a.rng is not None and e.a.rng < n and not self.checked:
             return e.a.name
         if e.op == 'var' and e.a.rng is not None and e.a.rng < n:
@@ -1233,18 +1359,36 @@ class Renderer:
         return getattr(self, 'ex_' + e.op)(e)
 
     def ex_const(self, e):
-        return const_text(e.a, e.t)
+        return e.sp or const_text(e.a, e.t)
 
     def ex_var(self, e):
+        if self.on('ptrspell') and self.pick(e, 23) == 5 and 'register' not in e.a.quals:
+            return '(*&%s)' % e.a.name
         return e.a.name
 
     def ex_idx(self, e):
-        return e.a.name + ''.join('[%s]' % self.index(i, n) for i, n in zip(e.k, e.a.dims))
+        d = e.a
+        if len(d.dims) == 1:
+            way = self.pick(e, 8)
+            index = self.index(e.k[0], d.dims[0])
+            if way == 0 and self.on('revindex'):
+                return '(%s)[%s]' % (index, d.name)
+            if way == 1 and self.on('ptrspell'):
+                return '(*(%s + (%s)))' % (d.name, index)
+            if way == 2 and self.on('ptrspell'):
+                return '(*((%s) + %s))' % (index, d.name)
+            return '%s[%s]' % (d.name, index)
+        return d.name + ''.join('[%s]' % self.index(i, n) for i, n in zip(e.k, d.dims))
 
     def ex_fld(self, e, raw=False):
         base = e.k[0]
-        if base.op == 'deref' and base.k[0].op == 'var':
+        way = self.pick(e, 4) if self.on('ptrspell') else -1
+        if base.op == 'deref' and base.k[0].op == 'var' and way != 0:
             s = '%s->%s' % (base.k[0].a.name, e.a.name)
+        elif base.op == 'var' and way == 0:
+            s = '(&%s)->%s' % (base.a.name, e.a.name)
+        elif base.op == 'idx' and way == 0:
+            s = '(&%s)->%s' % (self.ex(base), e.a.name)
         else:
             s = '%s.%s' % (self.ex(base), e.a.name)
         if e.a.dims:
@@ -1260,10 +1404,14 @@ class Renderer:
         return self.ex_fld(e, raw=True) if e.op == 'fld' else self.ex(e)
 
     def ex_deref(self, e):
+        if e.k[0].op == 'var' and self.on('ptrspell') and self.pick(e, 5) == 0:
+            return '%s[0]' % e.k[0].a.name
         return '(*%s)' % self.ex(e.k[0])
 
     def ex_pidx(self, e):
         index = self.index(e.k[0], e.a.valid)
+        if self.on('revindex') and self.pick(e, 8) == 0:
+            return '(%s)[%s]' % (index, e.a.name)
         # with `ptrwideoffset` off a 32-bit offset keeps the subscript form
         if 'ptrforms' not in self.off and offset_form(e) and not (
                 'ptrwideoffset' in self.off and wide_index(e.k[0], e.a.valid)):
@@ -1280,13 +1428,53 @@ class Renderer:
     def ex_addrof(self, e):
         return '(&%s)' % e.a.name
 
+    def type_name(self, t, e):
+        """t as a cast or `sizeof` operand: sometimes its typedef name."""
+        if t in self.tnames and self.pick(e, 3) == 0:
+            return self.tnames[t]
+        return t.cname
+
     def ex_cast(self, e):
-        return self.cast(e.t.cname, e.k[0])
+        return self.cast(self.type_name(e.t, e), e.k[0])
 
     def ex_sizeof(self, e):
         """sizeof an object or fixed-width type: `size_t` on both compilers,
         so only the U16 result casts of the enclosing operators are needed."""
-        return 'sizeof(%s)' % (e.a.name if isinstance(e.a, Decl) else e.a.cname)
+        if not isinstance(e.a, Decl):
+            return 'sizeof(%s)' % self.type_name(e.a, e)
+        if self.on('sizeofexpr') and self.pick(e, 3) == 1:
+            return '(sizeof %s)' % e.a.name
+        return 'sizeof(%s)' % e.a.name
+
+    def ex_clit(self, e):
+        """The address of a compound literal. A scalar's initialiser is
+        converted as if by assignment, like any other."""
+        if isinstance(e.a, StructType):
+            return '(&%s)' % self.ex(e.k[0])[1:-1]
+        return '(&(%s){ %s })' % (e.a.cname, self.top(e.k[0]))
+
+    def ex_slit(self, e):
+        st, values = e.a
+        return '((%s)%s)' % (st.cname, self.init(values, st, (), e.k))
+
+    def ex_alit(self, e):
+        t, n, values = e.a
+        return '((%s[%d])%s)' % (t.cname, n, self.init(values, t, (n,)))
+
+    def ex_str(self, e):
+        text = string_text(e.a, e.id)
+        index = self.index(e.k[0], len(e.a) + 1)
+        if self.on('revindex') and self.pick(e, 4) == 0:
+            return '((%s)[%s])' % (index, text)
+        return '(%s[%s])' % (text, index)
+
+    def ex_bytes(self, e):
+        """One byte of a 16- or 32-bit object. Both targets are
+        little-endian, and a character type may alias anything."""
+        index = self.index(e.k[0], e.a.t.bits // 8)
+        if self.pick(e, 3) == 0:
+            return '(*((uint8_t *)&%s + (%s)))' % (e.a.name, index)
+        return '(((uint8_t *)&%s)[%s])' % (e.a.name, index)
 
     def ex_un(self, e):
         a = self.ex(e.k[0])
@@ -1302,7 +1490,7 @@ class Renderer:
 
     def count(self, e, bits, node_id):
         if e.op == 'const' and 0 <= e.a < bits:
-            s = str(e.a)
+            s = e.sp or str(e.a)
         else:
             s = '(%s & %d)' % (self.ex(e), bits - 1)
         return 'ck_cnt(%d, %s, %d)' % (node_id, s, bits) if self.checked else s
@@ -1356,10 +1544,22 @@ class Renderer:
         t = ty(e)
         return '((uint16_t)%s)' % s if t is U16 else s
 
+    def args(self, f, exprs):
+        """The arguments of a call to f. A function defined old-style has no
+        prototype to convert them, and `int` is not the same width on both
+        compilers, so each is cast to the type of its parameter."""
+        if not f.old:
+            return [self.ex(k) for k in exprs]
+        return [self.cast(p.t.cname, k) if is_int(p.t) else self.ex(k)
+                for k, p in zip(exprs, f.params)]
+
     def ex_call(self, e):
         f = e.a
+        args = self.args(f, e.k)
+        if f.callback and self.pick(e, 3) == 0:
+            return '%s_cb(%s)' % (f.name, ', '.join([f.name] + args))
         name = '(*%s_p)' % f.name if f.via_ptr and e.id % 2 else f.name
-        return '%s(%s)' % (name, ', '.join(self.ex(k) for k in e.k))
+        return '%s(%s)' % (name, ', '.join(args))
 
     def ex_tcall(self, e):
         table = e.a
@@ -1466,9 +1666,23 @@ class Renderer:
             stars, to = '*', d.t.to
             while isinstance(to, PtrType):
                 stars, to = stars + '*', to.to
-            s = '%s %s%s' % (to.cname, stars, d.name)
+            if d.form is not None:
+                s = '%s %s%s' % (to.cname, d.name, d.form)
+            elif d.cname:
+                s = '%s %s' % (d.cname, d.name)     # a typedef of the pointer type
+            else:
+                s = '%s %s%s' % (to.cname, stars, d.name)
+        elif d.vla is not None:
+            s = '%s %s[%s]%s' % (d.cname, d.name, self.top(d.vla),
+                                 ''.join('[%d]' % n for n in d.dims[1:]))
+        elif d.tdims:
+            s = '%s %s' % (d.cname, d.name)
+        elif d.form is not None:
+            s = '%s %s%s' % (d.cname, d.name, d.form)
         else:
             s = '%s %s%s' % (d.cname, d.name, ''.join('[%d]' % n for n in d.dims))
+        # the checking layer takes the address of what it increments
+        s = (d.quals.replace('register ', '') if self.checked else d.quals) + s
         if d.static:
             s = 'static ' + s
         if isinstance(d.init, E):
@@ -1477,11 +1691,43 @@ class Renderer:
             s += ' = ' + self.init(d.init, d.t, d.dims)
         return s
 
-    def init(self, v, t, dims):
+    def init(self, v, t, dims, holes=()):
+        """A braced initialiser. holes: the expressions that Hole values
+        stand for, in a compound literal."""
+        if isinstance(v, Str):
+            return string_text(v.data, len(v.data))
+        if isinstance(v, Desig):
+            parts = []
+            for i, x, explicit in v.items:
+                if dims:
+                    text, name = self.init(x, t, dims[1:], holes), '[%d]' % i
+                else:
+                    f = t.fields[i]
+                    text, name = self.init(x, f.t, f.dims, holes), '.' + f.name
+                parts.append('%s = %s' % (name, text) if explicit else text)
+            return '{ %s }' % ', '.join(parts)
         if dims:
-            return '{ %s }' % ', '.join(self.init(x, t, dims[1:]) for x in v)
+            return '{ %s }' % ', '.join(self.init(x, t, dims[1:], holes) for x in v)
         if isinstance(t, StructType):
-            return '{ %s }' % ', '.join(self.init(x, f.t, f.dims) for x, f in zip(v, t.fields))
+            groups = {first: (kind, end) for kind, first, end in t.groups}
+            parts = []
+            i = 0
+            while i < len(v):
+                if i in groups:
+                    # an anonymous member has braces of its own; a union
+                    # takes the value of its first member only
+                    kind, end = groups[i]
+                    inner = list(zip(v[i:end], t.fields[i:end]))[:1 if kind == 'union' else None]
+                    parts.append('{ %s }' % ', '.join(
+                        self.init(x, f.t, f.dims, holes) for x, f in inner))
+                    i = end
+                else:
+                    f = t.fields[i]
+                    parts.append(self.init(v[i], f.t, f.dims, holes))
+                    i += 1
+            return '{ %s }' % ', '.join(parts)
+        if isinstance(v, Hole):
+            return self.top(holes[v.i])
         return static_text(v, t)
 
     def block(self, b, out, ind):
@@ -1495,28 +1741,74 @@ class Renderer:
         self.block(b, out, ind + '    ')
         out.append('%s}%s' % (ind, tail))
 
+    def lone(self, b, key, way=0):
+        """b is written without braces: one statement that is not an `if`
+        (an `else` after it would bind to that one), a declaration or a
+        label. key: the node whose id decides, the controlling expression."""
+        return self.on('unbraced') and key is not None and self.pick(key, 3) == way \
+            and not b.decls and len(b.stmts) == 1 \
+            and b.stmts[0].op in ('expr', 'break', 'continue', 'ret')
+
+    def body(self, b, out, ind, head, key, tail=''):
+        """A loop body or `if` arm; true when it was written without braces."""
+        if not self.lone(b, key):
+            self.braced(b, out, ind, head, tail and ' ' + tail)
+            return False
+        out.append(ind + head)
+        self.stmt(b.stmts[0], out, ind + '    ')
+        if tail:
+            out.append(ind + tail)
+        return True
+
+    def clause(self, e):
+        """The first or third expression of a `for`: a comma operator
+        needs no parentheses there."""
+        if e is None:
+            return ''
+        s = self.top(e)
+        return s[1:-1] if e.op == 'comma' else s
+
     def stmt(self, s, out, ind):
         op = s.op
         if op == 'expr':
             out.append('%s%s;' % (ind, self.top(s.e[0])))
+        elif op == 'decl':
+            out.append('%s%s;' % (ind, self.decl(s.a)))
         elif op == 'if':
-            self.braced(s.b[0], out, ind, 'if (%s)' % self.top(s.e[0]))
-            if len(s.b) > 1 and s.b[1] is not None:
-                out[-1] += ' else {'
-                self.block(s.b[1], out, ind + '    ')
-                out.append(ind + '}')
+            key = s.e[0]
+            bare = self.body(s.b[0], out, ind, 'if (%s)' % self.top(key), key)
+            other = s.b[1] if len(s.b) > 1 else None
+            if other is not None:
+                # after an arm without braces `else` starts its own line
+                if bare:
+                    out.append(ind + 'else')
+                else:
+                    out[-1] += ' else'
+                chain = self.on('elseif') and not other.decls and len(other.stmts) == 1 \
+                    and other.stmts[0].op == 'if' and self.pick(key, 3) != 0
+                if chain:
+                    rest = []
+                    self.stmt(other.stmts[0], rest, ind)
+                    out[-1] += ' ' + rest[0].lstrip()
+                    out.extend(rest[1:])
+                elif self.lone(other, key, 1):
+                    self.stmt(other.stmts[0], out, ind + '    ')
+                else:
+                    out[-1] += ' {'
+                    self.block(other, out, ind + '    ')
+                    out.append(ind + '}')
         elif op == 'for':
             if s.a is not None:
                 init = self.decl(s.a)
             else:
-                init = self.top(s.e[0]) if s.e[0] is not None else ''
+                init = self.clause(s.e[0])
             test = self.top(s.e[1]) if s.e[1] is not None else ''
-            step = self.top(s.e[2]) if s.e[2] is not None else ''
-            self.braced(s.b[0], out, ind, 'for (%s; %s; %s)' % (init, test, step))
+            self.body(s.b[0], out, ind, 'for (%s; %s; %s)' % (init, test, self.clause(s.e[2])),
+                      s.e[1])
         elif op == 'while':
-            self.braced(s.b[0], out, ind, 'while (%s)' % self.top(s.e[0]))
+            self.body(s.b[0], out, ind, 'while (%s)' % self.top(s.e[0]), s.e[0])
         elif op == 'do':
-            self.braced(s.b[0], out, ind, 'do', ' while (%s);' % self.top(s.e[0]))
+            self.body(s.b[0], out, ind, 'do', s.e[0], 'while (%s);' % self.top(s.e[0]))
         elif op == 'switch':
             out.append('%sswitch (%s) {' % (ind, self.top(s.e[0])))
             for (labels, has_break), body in zip(s.a, s.b):
@@ -1524,7 +1816,7 @@ class Renderer:
                     out.append(ind + 'default:')
                 else:
                     for v in labels:
-                        out.append('%scase %d:' % (ind, v))
+                        out.append('%scase %s:' % (ind, getattr(v, 'name', None) or '%d' % v))
                 self.block(body, out, ind + '    ')
                 if has_break:
                     out.append(ind + '    break;')
@@ -1549,10 +1841,33 @@ class Renderer:
 
     # ---- program
 
-    def signature(self, f):
-        ret = 'void' if f.ret is None else f.ret.cname
-        params = ', '.join(self.decl(p) for p in f.params) or 'void'
-        return '%s%s %s(%s)' % ('static ' if f.static else '', ret, f.name, params)
+    def result(self, f):
+        return 'void' if f.ret is None else f.rname or f.ret.cname
+
+    def signature(self, f, define=False):
+        """A prototype, or the head of the definition. A function defined
+        old-style is declared with an empty parameter list."""
+        head = '%s%s %s' % ('static ' if f.static else '', self.result(f), f.name)
+        if not f.old:
+            return '%s(%s)' % (head, ', '.join(self.decl(p) for p in f.params) or 'void')
+        if not define:
+            return head + '()'
+        return '\n'.join(['%s(%s)' % (head, ', '.join(p.name for p in f.params))]
+                         + ['    %s;' % self.decl(p) for p in f.params])
+
+    def callback(self, f, out):
+        """f_cb(f, …) calls f through its first parameter, declared as a
+        pointer to a function or as a function, which is adjusted to one."""
+        types = ', '.join(p.cname for p in f.params) or 'void'
+        names = ['a%d' % i for i in range(len(f.params))]
+        first = '%s (*fn)(%s)' % (self.result(f), types) if f.callback == 'ptr' \
+            else '%s fn(%s)' % (self.result(f), types)
+        params = ', '.join([first] + ['%s %s' % (p.cname, a) for p, a in zip(f.params, names)])
+        out.append('static %s %s_cb(%s)' % (self.result(f), f.name, params))
+        out.append('{')
+        out.append('    return %s(%s);' % ('fn' if f.callback == 'ptr' else '(*fn)',
+                                          ', '.join(names)))
+        out.append('}')
 
     def state(self, prog, out):
         def longest(t, dims):
@@ -1595,6 +1910,8 @@ class Renderer:
     def program(self, prog, title=''):
         out = ['/* generated by clang-oracle-fuzz.py%s */' % title,
                '#include <stdint.h>', '#include <stdio.h>']
+        if prog.bools:
+            out.append('#include <stdbool.h>')
         if 'varargs' not in prog.off:
             out.append('#include <stdarg.h>')
         if self.checked:
@@ -1603,13 +1920,31 @@ class Renderer:
             if prog.floats:
                 out.append(FLOAT_CHECK_PRELUDE)
         out.append('')
+        self.tnames = {t: name for t, name, _, _ in prog.typedefs if is_scalar(t)}
+        for name, text in prog.macros:
+            out.append('#define %s %s' % (name, text))
+        if prog.enums:
+            # a comma after the last enumerator is C99
+            out.append('enum { %s%s };' % (', '.join(
+                '%s = %s' % (name, const_text(v, I16)) for name, v in prog.enums),
+                ',' if len(prog.enums) % 2 else ''))
+        out.extend(text for _, _, text, late in prog.typedefs if not late)
         for st in prog.structs:
             out.append('%s {' % st.cname)
-            for f in st.fields:
+            groups = {first: (kind, end) for kind, first, end in st.groups}
+            ind = '    '
+            for i, f in enumerate(st.fields):
+                if i in groups:
+                    out.append('    %s {' % groups[i][0])
+                    ind = '        '
                 dims = ''.join('[%d]' % n for n in f.dims)
                 bits = ' : %d' % f.bf if f.bf else ''
-                out.append('    %s %s%s%s;' % (f.t.cname, f.name, dims, bits))
+                out.append('%s%s %s%s%s;' % (ind, f.t.cname, f.name, dims, bits))
+                if any(end == i + 1 for _, end in groups.values()):
+                    out.append('    };')
+                    ind = '    '
             out.append('};')
+        out.extend(text for _, _, text, late in prog.typedefs if late)
         out.append('')
         for g in prog.globals:
             out.append('%s;' % self.decl(g))
@@ -1621,7 +1956,7 @@ class Renderer:
         self.state(prog, out)
         out.append('')
         for f in prog.funcs:
-            if f.kind in ('rec', 'tab') or f.via_ptr:
+            if f.kind in ('rec', 'tab') or f.via_ptr or f.old:
                 out.append(self.signature(f) + ';')
         for f in prog.funcs:
             if f.via_ptr:
@@ -1629,16 +1964,23 @@ class Renderer:
                 params = ', '.join(p.cname for p in f.params) or 'void'
                 out.append('static %s (*%s_p)(%s) = %s;' % (ret, f.name, params, f.name))
         for table in prog.tables:
+            members = ', '.join(f.name for f in table.funcs)
+            if table.typedef:
+                out.append('static F_%s %s[%d] = { %s };' % (
+                    table.name, table.name, len(table.funcs), members))
+                continue
             out.append('static %s (*%s[%d])(%s) = { %s };' % (
                 table.ret.cname, table.name, len(table.funcs),
-                ', '.join(p.cname for p in table.params) or 'void',
-                ', '.join(f.name for f in table.funcs)))
+                ', '.join(p.cname for p in table.params) or 'void', members))
         for f in prog.funcs:
             out.append('')
-            out.append(self.signature(f))
+            out.append(self.signature(f, define=True))
             out.append('{')
             self.block(f.body, out, '    ')
             out.append('}')
+            if f.callback:
+                out.append('')
+                self.callback(f, out)
         out.append('')
         out.append('int main(void)')
         out.append('{')
@@ -1646,7 +1988,7 @@ class Renderer:
         for f in prog.tests:
             for args in f.inputs:
                 n += 1
-                call = '%s(%s)' % (f.name, ', '.join(self.ex(a) for a in args))
+                call = '%s(%s)' % (f.name, ', '.join(self.args(f, args)))
                 if is_int(f.ret):
                     out.append('    show(%d, (uint32_t)%s);' % (n, call))
                 elif f.ret is F32:
@@ -1695,6 +2037,314 @@ static uint32_t vmix(const char *fmt, ...)
 }
 '''
 
+# ------------------------------------------------------ extended constructs
+
+class Str:
+    """An array or pointer initialiser that is a string literal."""
+    __slots__ = ('data',)
+
+    def __init__(self, data):
+        self.data = tuple(data)
+
+
+class Hole:
+    """In a compound literal's values: the i-th expression of the node."""
+    __slots__ = ('i',)
+
+    def __init__(self, i):
+        self.i = i
+
+
+class Desig:
+    """A designated initialiser list: [(index, value, explicit)] in source
+    order. index is an element or member number; an entry that is not
+    explicit follows the one before it and is written without a designator.
+    What the list leaves out is zero."""
+    __slots__ = ('items',)
+
+    def __init__(self, items):
+        self.items = list(items)
+
+
+class Label(int):
+    """A case label written as an enumeration or character constant."""
+
+    def __new__(cls, value, name):
+        self = int.__new__(cls, value)
+        self.name = name
+        return self
+
+    def __deepcopy__(self, memo):
+        return self
+
+    def __copy__(self):
+        return self
+
+
+def nodes(e):
+    """e and every expression under it."""
+    stack = [e]
+    while stack:
+        e = stack.pop()
+        yield e
+        stack.extend(e.k)
+
+
+def program_decls(prog):
+    """[(declaration, its function or None)] for every object, in order."""
+    out = [(g, None) for g in prog.globals]
+    for f in prog.funcs:
+        out += [(d, f) for d in f.params]
+        stack = [f.body]
+        while stack:
+            b = stack.pop()
+            out += [(d, f) for d in b.decls]
+            for s in b.stmts:
+                if s.op in ('for', 'decl') and s.a is not None:
+                    out.append((s.a, f))
+            stack.extend(sub for s in reversed(b.stmts) for sub in reversed(s.b)
+                         if sub is not None)
+    return out
+
+
+def union_rest(t):
+    """The members of struct t that share an anonymous union with an
+    earlier member: an initialiser gives only the first a value."""
+    return {i for kind, first, end in t.groups if kind == 'union'
+            for i in range(first + 1, end)}
+
+
+def designated(v, t, dims, rng, depth=0):
+    """Initialiser v of an object of type t with some of its lists turned
+    into designated ones: out of order, with entries left out (so zero), or
+    with one far past the values of a partly initialised array."""
+    if not isinstance(v, list) or not v:
+        return v
+    if dims:
+        items = [designated(x, t, dims[1:], rng, depth + 1) for x in v]
+        skip = grouped = ()
+    elif isinstance(t, StructType):
+        items = [designated(x, f.t, f.dims, rng, depth + 1) for x, f in zip(v, t.fields)]
+        skip = union_rest(t)
+        # without a designator the next initialiser is for the anonymous
+        # member as a whole, not for the member inside it
+        grouped = {i for _, first, end in t.groups for i in range(first, end)}
+    else:
+        return v
+    if rng.random() >= (0.45 if depth == 0 else 0.25):
+        return items
+    order = [i for i in range(len(items)) if i not in skip]
+    if rng.random() < 0.5:
+        rng.shuffle(order)
+    order = [i for i in order if rng.random() < 0.8] or order[:1]
+    out = []
+    for at, i in enumerate(order):
+        # an entry right after its predecessor may drop the designator
+        follows = ((at == 0 and i == 0) or (at > 0 and order[at - 1] == i - 1)) \
+            and i not in grouped
+        out.append((i, items[i], not (follows and rng.random() < 0.3)))
+    if dims and len(v) < dims[0] and rng.random() < 0.5:
+        out.append((dims[0] - 1, items[0], True))
+    return Desig(out)
+
+
+def designate(prog, rng):
+    for d, _ in program_decls(prog):
+        if isinstance(d.init, list) and not isinstance(d.t, PtrType):
+            d.init = designated(d.init, d.t, d.dims, rng)
+
+
+def literal_spelling(v, rng, high=True):
+    """Another way to write the `int` constant v, or None: a character
+    constant, or hexadecimal or octal. high: char is signed, so a negative
+    value may be a character constant with the top bit set, `'\\377'` for -1."""
+    forms = []
+    if 32 <= v < 127 and v not in (39, 63, 92):
+        forms += ["'%s'" % chr(v)] * 3
+    if v in ESCAPES:
+        forms += ["'%s'" % ESCAPES[v]] * 3
+    if -128 <= v < 0 and high:
+        forms += ["'\\%03o'" % (v & 255), "'\\x%x'" % (v & 255)]
+    if 0 <= v < 128:
+        forms += ["'\\%o'" % v, "'\\x%x'" % v]
+    if v >= 0:
+        forms += ['0x%x' % v, '0X%X' % v, '0%o' % v]
+    return rng.choice(forms) if forms else None
+
+
+def name_constants(prog, rng):
+    """Spell some constants as enumeration constants, object-like macros,
+    or character, hexadecimal and octal constants. An enumeration constant
+    and a character constant are `int`s, as the literal they stand for is."""
+    on = lambda feature: feature not in prog.off
+    enums, macros = {}, {}
+
+    def enum(v):
+        if v not in enums:
+            enums[v] = 'E%d' % len(enums)
+            prog.enums.append((enums[v], v))
+        return enums[v]
+
+    for slot in expr_slots(prog):
+        e = slot_get(slot)
+        if e.op != 'const' or e.sp is not None:
+            continue
+        x = rng.random()
+        if e.t is I16 and x < 0.08:
+            if on('enumconst'):
+                e.sp = enum(e.a)
+        elif e.t is I16 and x < 0.22:
+            if on('charlit'):
+                e.sp = literal_spelling(e.a, rng, on('charhigh'))
+        elif x < 0.28 and on('macro'):
+            text = const_text(e.a, e.t)
+            if text not in macros:
+                macros[text] = 'K%d' % len(macros)
+                prog.macros.append((macros[text], text))
+            e.sp = macros[text]
+    for b in all_blocks(prog):
+        for s in b.stmts:
+            if s.op != 'switch':
+                continue
+            cases = []
+            for labels, has_break in s.a:
+                if labels is not None:
+                    named = []
+                    for v in labels:
+                        x = rng.random()
+                        if not -32768 <= v <= 32767 or isinstance(v, Label):
+                            pass
+                        elif x < 0.2 and on('enumconst'):
+                            v = Label(v, enum(v))
+                        elif x < 0.35 and on('charlit'):
+                            text = literal_spelling(v, rng, on('charhigh'))
+                            v = Label(v, text) if text else v
+                        named.append(v)
+                    labels = named
+                cases.append((labels, has_break))
+            s.a = cases
+
+
+def lvalue_root(e):
+    """The declaration an lvalue expression stores to, or through."""
+    while e.op in ('fld', 'deref', 'incdec', 'asg', 'cast'):
+        e = e.k[0]
+    return e.a if e.op in ('var', 'idx', 'pidx', 'bytes') else None
+
+
+def qualify(prog, rng):
+    """Storage classes and qualifiers that change no value: `register` (a
+    hint to dcc's allocator) on objects whose address is never taken, `auto`,
+    `const` on initialised objects that are never stored to or pointed at,
+    and `volatile` on scalars."""
+    on = lambda feature: feature not in prog.off
+    written, taken = set(), set()
+    roots = [slot_get(slot) for slot in expr_slots(prog)]
+    for g in prog.globals:
+        if isinstance(g.init, E):
+            roots.extend(nodes(g.init))
+    for f in prog.funcs:
+        for args in f.inputs:
+            for a in args:
+                roots.extend(nodes(a))
+    for e in roots:
+        if e.op in ('asg', 'incdec'):
+            written.add(lvalue_root(e.k[0]))
+        elif e.op == 'addr':
+            taken.add(e.a[0])
+        elif e.op in ('aend', 'addrof', 'bytes'):
+            taken.add(e.a)
+    for d, f in program_decls(prog):
+        x, y, z = rng.random(), rng.random(), rng.random()
+        if d.quals or d.ro:
+            continue
+        pointer = isinstance(d.t, PtrType)
+        scalar = is_scalar(d.t) and not d.dims
+        free = d not in taken and not d.addr_taken
+        local = f is not None and not d.static
+        quals = ''
+        if on('register') and local and free and (scalar or pointer) and x < 0.2:
+            quals = 'register '
+        elif on('register') and local and d.storage != 'param' and 0.2 <= x < 0.24:
+            quals = 'auto '
+        if on('const') and not pointer and d.vla is None and free and d not in written \
+                and (d.init is not None or d.storage == 'param') and y < 0.4:
+            quals += 'const '
+        elif on('volatile') and scalar and d not in taken and z < 0.06:
+            quals += 'volatile '
+        d.quals = quals
+
+
+def typedef_pass(prog, rng):
+    """Declare some objects, results and tables through typedef names."""
+    seen = {}
+
+    def named(key, name, text, late):
+        if key not in seen:
+            seen[key] = name
+            prog.typedefs.append((key if not isinstance(key, tuple) else None, name, text, late))
+        return seen[key]
+
+    def plain(t):
+        late = isinstance(t, StructType)
+        return named(t, 'T_' + t.name, 'typedef %s T_%s;' % (t.cname, t.name), late)
+
+    def pointer(to):
+        return named(('p', to), 'P_' + to.name, 'typedef %s *P_%s;' % (to.cname, to.name),
+                     isinstance(to, StructType))
+
+    def array(t, n):
+        name = 'A_%s_%d' % (t.name, n)
+        return named(('a', t, n), name, 'typedef %s %s[%d];' % (t.cname, name, n), False)
+
+    for d, _ in program_decls(prog):
+        x, y = rng.random(), rng.random()
+        if x >= 0.25:
+            continue
+        t = d.t
+        if isinstance(t, PtrType):
+            if d.form is None and d.cname is None and not isinstance(t.to, PtrType):
+                d.cname = pointer(t.to)
+        elif isinstance(t, StructType):
+            d.cname = plain(t)
+        elif len(d.dims) == 1 and d.vla is None and d.form is None and y < 0.4:
+            d.cname, d.tdims = array(t, d.dims[0]), True
+        elif is_scalar(t):
+            d.cname = plain(t)
+    for f in prog.funcs:
+        if f.ret is not None and rng.random() < 0.2:
+            f.rname = plain(f.ret)
+    for table in prog.tables:
+        if rng.random() < 0.5:
+            table.typedef = True
+            prog.typedefs.append((None, 'F_' + table.name, 'typedef %s (*F_%s)(%s);' % (
+                table.ret.cname, table.name,
+                ', '.join(q.cname for q in table.params) or 'void'), False))
+
+
+def body_inner(body):
+    """The declarations of loop body `body`, and its statements after the
+    first, moved to a block of their own."""
+    inner = Block()
+    inner.decls, body.decls = body.decls, []
+    inner.stmts = body.stmts[1:]
+    return inner
+
+
+def finish(prog, rng):
+    """The passes over a finished program that only change how it is
+    written. Each draws random numbers only when its feature is on."""
+    on = lambda feature: feature not in prog.off
+    if on('designated'):
+        designate(prog, rng)
+    if on('enumconst') or on('macro') or on('charlit'):
+        name_constants(prog, rng)
+    if on('register') or on('const') or on('volatile'):
+        qualify(prog, rng)
+    if on('typedef'):
+        typedef_pass(prog, rng)
+
+
 # --------------------------------------------------------------- generation
 
 POOL = [0, 1, 2, 3, 5, 7, 8, 15, 16, 31, 63, 100, 127, 128, 129, 255, 256, 257, 1000,
@@ -1719,6 +2369,10 @@ class Ctx:
         self.nosfx = 0
         self.names = 0
         self.labels = 0
+        self.vla = 0            # inside the scope of this many VLAs
+        self.nodecl = False     # directly under a case label: no declaration
+        self.exit = None        # label after the outermost loop, once jumped to
+        self.lit = 0            # inside a compound literal's initialiser
 
     def mark(self):
         return [len(x) for x in (self.ints, self.arrs, self.sarrs, self.svars, self.ptrs,
@@ -1731,6 +2385,8 @@ class Ctx:
 
     def can_write(self, d):
         """Whether d (or, for a pointer, what it points at) may be stored to."""
+        if d.ro:
+            return False
         if isinstance(d.t, PtrType):
             return d.tgt_local or not self.pure
         if d in self.prot or d in self.banned:
@@ -1757,6 +2413,13 @@ FEATURES = frozenset((
     'bigobj', 'stride', 'xcall', 'ptrforms', 'fntab', 'wideswitch', 'backgoto',
     # nested-block locals that hide an outer name, or have no initialiser
     'shadow', 'noinit',
+    # C89 forms the first generator left out, and the C99 and C11 additions
+    # dcc documents; see EXTENDED below
+    'bool', 'vla', 'vla2d', 'vlaswitch', 'oldstyle', 'register', 'const', 'volatile',
+    'typedef', 'enumconst', 'macro', 'charlit', 'clit', 'clitarr', 'gclit', 'gclitscalar',
+    'designated', 'anon', 'revindex', 'ptrspell', 'sizeofexpr', 'uplus', 'unbraced',
+    'elseif', 'forever', 'forcomma', 'gotoout', 'mixeddecl', 'string', 'bytes',
+    'callback', 'arrparam', 'charhigh',
     # forms that hit a logged dcc defect; see KNOWN_BUGS
     'widecassign', 'bytevarshl', 'castsfx', 'widepostinc', 'structbytecasg', 'negnotconst',
     'bfdivasg', 'bfdivrhs', 'bfcondcall', 'wideidxincdec', 'logicinit', 'logicbyteinit', 'blockwidediv', 'ptrcallconv',
@@ -1767,6 +2430,52 @@ FEATURES = frozenset((
     'loopcallarg', 'loopcopy', 'wordarm', 'peepbyteself', 'blockwordinit', 'blockcassign',
     'initinterpret', 'bfunsignedshift', 'tabwideindex', 'ptrwideoffset', 'blockinitsfx',
     'shadowtype'))
+
+# What each later construct adds. All are on by default; `--off extended`
+# leaves every one of them out, and the programs are then the ones the seeds
+# named before these were added.
+EXTENDED = {
+    'bool': '`_Bool` and `bool` globals, locals, parameters, results, members and casts',
+    'vla': 'variable-length arrays in nested blocks, their `sizeof`, and leaving their scope',
+    'vla2d': 'a VLA with a variable outer and a constant inner dimension',
+    'vlaswitch': 'a `switch` inside the scope of a VLA',
+    'oldstyle': 'old-style function definitions and declarations without a prototype',
+    'register': '`register` locals and parameters, and `auto`',
+    'const': '`const` on objects that are never stored to',
+    'volatile': '`volatile` scalars',
+    'typedef': 'typedef names for scalars, structs, pointers, arrays and function pointers',
+    'enumconst': 'enumeration constants as operands and case labels',
+    'macro': 'object-like macros as constants',
+    'charlit': 'character constants with escapes, and hexadecimal and octal constants',
+    'charhigh': "character constants with the top bit set, such as '\\377': char is "
+                'signed, so they are negative',
+    'clit': 'block-scope compound literals: `&(T){ e }`, `(struct S){ … }` and its members',
+    'clitarr': 'array compound literals, `(T[n]){ … }`',
+    'gclit': 'a file-scope pointer initialised with `&(struct S){ … }`',
+    'gclitscalar': 'a file-scope pointer initialised with `&(T){ k }`',
+    'designated': 'designated initialisers for arrays, structs and unions',
+    'anon': 'anonymous struct and union members',
+    'revindex': 'subscripts written `i[a]`',
+    'ptrspell': '`*(a + i)`, `(*p).m`, `(&s)->m`, `p[0]` and `*&x` spellings',
+    'sizeofexpr': '`sizeof x` without parentheses',
+    'uplus': 'unary plus',
+    'unbraced': 'single statements without braces as loop bodies and `if` arms',
+    'elseif': '`else if` chains',
+    'forever': '`for (;;)` and `while (1)` loops left by `break`',
+    'forcomma': '`for` loops with two counters joined by comma operators',
+    'gotoout': '`goto` out of nested loops, switches and blocks',
+    'mixeddecl': 'declarations after statements',
+    'string': 'string literals: indexed, as array initialisers, and through pointers',
+    'bytes': 'the bytes of a wider object through a cast pointer',
+    'callback': 'functions passed as arguments and called through the parameter',
+    'arrparam': 'pointer parameters declared as arrays, `a[]`, `a[4]`, `a[static 4]`',
+}
+
+# The ones that only change how a program is written, which the float
+# generator applies to its programs as well.
+SHARED = frozenset(('register', 'const', 'volatile', 'typedef', 'enumconst', 'macro',
+                    'charlit', 'charhigh', 'designated', 'revindex', 'ptrspell', 'sizeofexpr',
+                    'unbraced', 'elseif'))
 
 # Features switched off by `--off known`, with the entry in compiler-bugs.md
 # that each one would otherwise keep rediscovering. Remove a feature from this
@@ -1854,8 +2563,18 @@ class Gen:
                           (I16, 5), (U16, 5), (I32, 5 if self.on('i32') else 0),
                           (U32, 4 if self.on('i32') else 0)])
 
+    def obj_type(self):
+        """The type of a new object, parameter or result: sometimes `_Bool`."""
+        if self.on('bool') and self.rng.random() < 0.12:
+            self.prog.bools = True
+            return BOOL
+        return self.int_type()
+
     def value(self, t):
         r = self.rng
+        if t is BOOL:
+            # any nonzero initialiser must be stored as 1
+            return r.choice((0, 0, 1, 1, 2, 255, 256, 0x4000, -1))
         if r.random() < 0.7:
             return t.wrap(r.choice(POOL))
         return t.wrap(r.getrandbits(32) if r.random() < 0.5 else r.randint(-300, 300))
@@ -1893,8 +2612,10 @@ class Gen:
                 elif kind < 0.45 and n == 1 and self.on('nested'):
                     fields.append(Field(name, self.prog.structs[0]))
                 else:
-                    fields.append(Field(name, self.int_type()))
+                    fields.append(Field(name, self.obj_type()))
             self.prog.structs.append(StructType('S%d' % n, fields))
+            if self.on('anon') and r.random() < 0.5:
+                self.anon_group(self.prog.structs[-1])
         if self.on('union'):
             # Members of different widths overlay each other; both targets
             # are little-endian, so a read of another member than the last
@@ -1916,6 +2637,84 @@ class Gen:
                 else:
                     fields.append(Field('m%d' % i, self.int_type()))
             self.prog.structs.append(StructType('S2', fields))
+
+    def anon_group(self, st):
+        """Put two or three neighbouring members of st in an anonymous
+        struct or union. Members of a union overlay each other; the widest
+        goes first, so the initialiser, which sets the first, sets every
+        byte the others can read."""
+        r = self.rng
+        size = r.randint(2, 3)
+        first = r.randint(0, len(st.fields) - size)
+        members = st.fields[first:first + size]
+        plain = all(is_int(f.t) and f.t is not BOOL and not f.bf for f in members)
+        kind = 'union' if plain and r.random() < 0.6 else 'struct'
+        if kind == 'union':
+            members.sort(key=lambda f: -(f.t.bits // 8) * (f.dims[0] if f.dims else 1))
+            st.fields[first:first + size] = members
+        st.groups.append((kind, first, first + size))
+
+    def string_bytes(self):
+        r = self.rng
+        return tuple(r.choice((r.randint(32, 126), r.randint(32, 126), r.randint(1, 255)))
+                     for _ in range(r.randint(3, 7)))
+
+    def slit(self, c, st, constant=False):
+        """A compound literal of struct or union type st. Its initialisers
+        are evaluated in no fixed order, so the ones that are not constants
+        have no side effects."""
+        r = self.rng
+        values = self.init_value(st, ())
+        holes = []
+        if not constant and not st.union:
+            rest = union_rest(st)
+            c.nosfx += 1
+            c.lit += 1
+            for i, f in enumerate(st.fields):
+                if is_int(f.t) and not f.dims and not f.bf and i not in rest \
+                        and r.random() < 0.4:
+                    values[i] = Hole(len(holes))
+                    holes.append(self.gen_expr(c, 1))
+            c.lit -= 1
+            c.nosfx -= 1
+        if self.on('designated'):
+            values = designated(values, st, (), r)
+        return self.mk('slit', holes, a=(st, values))
+
+    def clit_pointer(self, c, storage):
+        """A pointer initialised with the address of a compound literal,
+        which lives as long as the block the pointer is declared in."""
+        r = self.rng
+        kinds = ['scalar', 'scalar']
+        if self.on('struct'):
+            kinds.append('struct')
+        if self.on('clitarr'):
+            kinds.append('array')
+        kind = r.choice(kinds)
+        valid = 1
+        if kind == 'struct':
+            # a union's initialiser sets only its first member's bytes
+            t = r.choice([st for st in self.prog.structs if st.name != 'S2' and not st.union])
+            init = self.mk('clit', [self.slit(c, t)], a=t)
+        elif kind == 'array':
+            t = self.int_type()
+            valid = r.choice((2, 4))
+            values = self.init_value(t, (valid,))
+            if self.on('designated'):
+                values = designated(values, t, (valid,), r)
+            init = self.mk('alit', a=(t, valid, values))
+        else:
+            t = self.obj_type()
+            c.nosfx += 1
+            c.lit += 1
+            init = self.mk('clit', [self.gen_expr(c, 1)], a=t)
+            c.lit -= 1
+            c.nosfx -= 1
+        d = Decl(c.name('cl'), PtrType(t), storage, init=init)
+        d.valid, d.tgt_local = valid, True
+        c.prot.add(d)
+        (c.sptrs if isinstance(t, StructType) else c.ptrs).append(d)
+        return d
 
     def init_value(self, t, dims):
         if dims:
@@ -1965,6 +2764,43 @@ class Gen:
                 d = Decl('ab%d' % i, t, 'global', dims=dims, init=self.init_value(t, dims))
                 d.static = r.random() < 0.6
                 g.append(d)
+        if self.on('bool'):
+            self.prog.bools = True
+            for i in range(r.randint(1, 2)):
+                d = Decl('gb%d' % i, BOOL, 'global', init=self.value(BOOL),
+                         cname=self.spelled(BOOL))
+                d.static = r.random() < 0.6
+                g.append(d)
+            d = Decl('gba', BOOL, 'global', dims=(4,), init=self.init_value(BOOL, (4,)),
+                     cname=self.spelled(BOOL))
+            d.static = r.random() < 0.6
+            g.append(d)
+        if self.on('string') and self.on('i8'):
+            # a character array sized by its string, or longer than it
+            data = self.string_bytes()
+            d = Decl('gs0', r.choice((I8, U8)), 'global', init=Str(data))
+            if r.random() < 0.5:
+                d.dims, d.form = (len(data) + 1,), '[]'
+            else:
+                d.dims = (len(data) + 1 + r.randint(0, 3),)
+            d.static = r.random() < 0.6
+            g.append(d)
+            data = self.string_bytes()
+            d = Decl('gt0', PtrType(I8), 'global', init=Str(data), cname='const char *')
+            d.valid, d.static, d.ro = len(data) + 1, True, True
+            g.append(d)
+        if self.on('gclitscalar') and r.random() < 0.35:
+            t = self.int_type()
+            d = Decl('gc0', PtrType(t), 'global', init=self.mk('clit', [self.const(t)], a=t))
+            d.static = True
+            g.append(d)
+        if self.on('clitarr') and r.random() < 0.35:
+            t = self.int_type()
+            n = r.choice((2, 4))
+            d = Decl('ga0', PtrType(t), 'global',
+                     init=self.mk('alit', a=(t, n, self.init_value(t, (n,)))))
+            d.valid, d.static = n, True
+            g.append(d)
         if self.on('ptr') and self.on('ptrforms'):
             # a pointer whose static initialiser is an element's address
             arrs = [d for d in g if len(d.dims) == 1]
@@ -1993,6 +2829,12 @@ class Gen:
                 d = Decl('sb0', t, 'global', init=self.init_value(t, ()))
                 d.static = True
                 g.append(d)
+        if self.on('gclit') and r.random() < 0.5:
+            t = r.choice((s0, s1))
+            d = Decl('gq0', PtrType(t), 'global',
+                     init=self.mk('clit', [self.slit(None, t, constant=True)], a=t))
+            d.static = True
+            g.append(d)
 
     def ctx(self, fn, pure):
         c = Ctx(fn, pure)
@@ -2110,7 +2952,31 @@ class Gen:
             return self.const()
         if x < 0.28 and self.on('sizeof'):
             return self.gen_sizeof(c)
-        return self.gen_lvalue(c, depth) or self.const()
+        return self.extended_leaf(c, depth) or self.gen_lvalue(c, depth) or self.const()
+
+    def extended_leaf(self, c, depth):
+        """A byte of a wider object, a character of a string literal, or a
+        member of a struct compound literal; None most of the time."""
+        r = self.rng
+        kinds = [k for k in ('bytes', 'string', 'clit') if self.on(k)]
+        if not kinds or r.random() >= 0.12:
+            return None
+        kind = r.choice(kinds)
+        if kind == 'bytes':
+            wide = [d for d in c.ints if d not in c.banned and d.t is not BOOL
+                    and d.t.bits >= 16]
+            if not wide:
+                return None
+            d = r.choice(wide)
+            c.used.add(d)
+            return self.mk('bytes', [self.gen_index(c, depth, d.t.bits // 8)], a=d)
+        if kind == 'string':
+            data = self.string_bytes()
+            return self.mk('str', [self.gen_index(c, depth, len(data) + 1)], a=data)
+        if c.lit or not self.on('struct') or not self.prog.structs:
+            return None
+        st = r.choice(self.prog.structs[:2])
+        return self.field_of(c, depth, self.slit(c, st), st)
 
     def gen_sizeof(self, c):
         """sizeof a scalar or array whose size is the same on the host: a
@@ -2170,12 +3036,17 @@ class Gen:
         if kind == 'un':
             op = r.choice(('-', '~', '!'))
             operand = sub()
+            if self.on('uplus') and r.random() < 0.12:
+                return self.mk('un', [operand], '+')
             if op in ('-', '~') and not self.on('negnotconst') and (logic_value(operand) or (
                     operand.op != 'const' and is_constant(operand))):
                 return operand
             return self.mk('un', [operand], op)
         if kind == 'cast':
-            return self.mk('cast', [sub()], t=self.int_type())
+            operand = sub()
+            if self.on('bool') and r.random() < 0.08:
+                return self.mk('cast', [operand], t=BOOL)
+            return self.mk('cast', [operand], t=self.int_type())
         if kind == 'cond':
             test, yes, no = self.gen_cond(c, depth - 1), sub(), sub()
             if not self.on('bfcondcall'):
@@ -2261,10 +3132,13 @@ class Gen:
             c.fn.body.decls.append(d)
         return d
 
-    def gen_block(self, c, depth, n, decls=0):
+    def gen_block(self, c, depth, n, decls=0, case=False):
+        """case: the statements of a `case`, which may not start with a
+        declaration and share one scope with the cases after them."""
         b = Block()
         mark = c.mark()
         c.arm += 1
+        outer, c.nodecl = c.nodecl, case
         if not self.on('blockdecl'):
             decls = 0
         for left in range(decls, 0, -1):
@@ -2274,12 +3148,13 @@ class Gen:
                             and self.rng.random() < 0.3)
         for _ in range(n):
             self.gen_stmt(c, depth, b)
+        c.nodecl = outer
         c.arm -= 1
         c.release(mark)
         return b
 
     def block_decl(self, c, b, depth, unset=False):
-        t = self.int_type()
+        t = self.obj_type()
         c.fresh()
         init, later = self.initialiser(c, t, self.gen_expr(c, min(depth, 2)), 'block')
         if later is None and not self.on('blockinitsfx') and has_effect(init):
@@ -2298,19 +3173,163 @@ class Gen:
         c.fresh()
         nest = depth > 0
         w = lambda feature, weight: weight if self.on(feature) else 0
+        # a statement outside every loop is where a `goto` out of the loops
+        # inside it lands
+        outside = not c.loop
+        if outside:
+            c.exit = None
         kind = self.pick([
             ('assign', 30), ('cassign', w('cassign', 12)), ('incdec', w('incdec', 5)),
             ('if', w('if', 13) if nest else 0), ('for', w('for', 8) if nest else 0),
             ('while', w('while', 3) if nest else 0), ('do', w('do', 3) if nest else 0),
-            ('switch', w('switch', 5) if nest else 0), ('block', w('block', 5) if nest else 0),
+            ('switch', w('switch', 5) if nest and (not c.vla or self.on('vlaswitch')) else 0),
+            ('block', w('block', 5) if nest else 0),
             ('call', w('call', 7) if self.impure_fns and not c.pure else 0),
             ('xcall', w('xcall', 5) if self.value_fns() and not c.pure else 0),
             ('bgoto', w('backgoto', 2) if nest else 0),
             ('scopy', w('scopy', 4)), ('walk', w('walk', 3) if nest and self.on('ptr') else 0),
             ('brk', w('brk', 4) if c.loop else 0), ('ret', w('ret', 2)),
             ('goto', w('goto', 2) if nest else 0),
-            ('ptr', 2 if c.ptrs or c.sptrs or c.pptrs else 0)])
+            ('ptr', 2 if c.ptrs or c.sptrs or c.pptrs else 0),
+            ('vla', w('vla', 4) if nest else 0), ('clitblk', w('clit', 3) if nest else 0),
+            ('forever', w('forever', 3) if nest else 0),
+            ('gotoout', w('gotoout', 3) if c.loop else 0),
+            ('decl', w('mixeddecl', 5) if not c.nodecl else 0), ('bytes', w('bytes', 3))])
         getattr(self, 'st_' + kind)(c, depth, b)
+        if outside and c.exit is not None:
+            b.stmts.append(S('label', a=c.exit))
+            c.exit = None
+
+    # ---- extended statements
+
+    def scoped(self, c, depth, blk, n):
+        """n statements in blk, a block that declares something of its own."""
+        c.arm += 1
+        outer, c.nodecl = c.nodecl, False
+        for _ in range(n):
+            self.gen_stmt(c, depth - 1, blk)
+        c.nodecl = outer
+        c.arm -= 1
+
+    def st_vla(self, c, depth, b):
+        """A block with a variable-length array: only the first dimension
+        is a run-time value, as dcc supports. The array has at least the
+        elements the program indexes, and all of those are stored to before
+        anything reads one. Statements in the block leave its scope with
+        `break`, `continue`, `return` and `goto`."""
+        r = self.rng
+        t = self.obj_type()
+        n = r.choice((2, 3, 4, 8))
+        inner = (r.choice((2, 3, 4)),) if self.on('vla2d') and r.random() < 0.3 else ()
+        c.nosfx += 1
+        size = self.gen_expr(c, 1)
+        value = self.gen_expr(c, 1)
+        c.nosfx -= 1
+        d = Decl(c.name('z'), t, 'block', dims=(n,) + inner, cname=self.spelled(t))
+        d.vla = self.mk('bin', [self.mk('bin', [size, self.small(3, 3)], '&'),
+                                self.small(n, n)], '+')
+        blk = Block()
+        blk.decls.append(d)
+        var = lambda i: self.mk('var', a=i)
+        counters = []
+        for dim in d.dims:
+            i = self.new_local(c, 'cv', U8 if self.on('i8') else U16, self.small(0, 0))
+            i.rng = dim - 1
+            c.prot.add(i)
+            counters.append(i)
+            value = self.mk('bin', [value, var(i)], '^')
+        fill = S('expr', [self.mk('asg', [self.mk('idx', [var(i) for i in counters], a=d),
+                                         value], '=')])
+        for i, dim in reversed(list(zip(counters, d.dims))):
+            body = Block()
+            body.stmts.append(fill)
+            fill = S('for', [self.mk('asg', [var(i), self.small(0, 0)], '='),
+                             self.mk('bin', [var(i), self.small(dim, dim)], '<'),
+                             self.mk('incdec', [var(i)], a=('++', False))], [body])
+        blk.stmts.append(fill)
+        mark = c.mark()
+        c.arrs.append(d)
+        c.vla += 1
+        if r.random() < 0.6:
+            # the size of the whole array is a run-time value
+            c.fresh()
+            lv = self.gen_lvalue(c, 1, write=True)
+            if lv is not None:
+                blk.stmts.append(S('expr', [self.compound(
+                    lv, self.mk('sizeof', a=d, t=U16), r.choice(('=', '+=', '^=')))]))
+        self.scoped(c, depth, blk, r.randint(2, 4))
+        c.vla -= 1
+        c.release(mark)
+        b.stmts.append(S('block', b=[blk]))
+
+    def st_clitblk(self, c, depth, b):
+        """A block that works on a compound literal through a pointer."""
+        blk = Block()
+        mark = c.mark()
+        blk.decls.append(self.clit_pointer(c, 'block'))
+        self.scoped(c, depth, blk, self.rng.randint(1, 3))
+        c.release(mark)
+        b.stmts.append(S('block', b=[blk]))
+
+    def st_forever(self, c, depth, b):
+        """A loop with no condition; its first statement counts the passes
+        and leaves, so a `continue` cannot skip the count."""
+        r = self.rng
+        d = self.new_local(c, 'cw', self.counter_type(), self.small(0, 0))
+        c.prot.add(d)
+        var = lambda: self.mk('var', a=d)
+        n = r.randint(1, 5)
+        b.stmts.append(S('expr', [self.mk('asg', [var(), self.small(0, 0)], '=')]))
+        body = self.loop_body(c, depth)
+        stop = Block()
+        stop.stmts.append(S('break'))
+        test = self.mk('bin', [self.mk('incdec', [var()], a=('++', True)), self.small(n, n)], '>')
+        body.stmts.insert(0, S('if', [test], [stop]))
+        if body.decls:
+            # the count comes before the declarations' initialisers too
+            body.stmts[1:] = [S('block', b=[body_inner(body)])]
+        if r.random() < 0.5:
+            b.stmts.append(S('for', [None, None, None], [body]))
+        else:
+            b.stmts.append(S('while', [self.mk('const', a=1, t=I16)], [body]))
+
+    def st_gotoout(self, c, depth, b):
+        """Leave every enclosing loop, and the blocks, switches and VLA
+        scopes between, for the label after the outermost one."""
+        cond = self.jump_cond(c)
+        if cond is None:
+            return self.st_assign(c, depth, b)
+        if c.exit is None:
+            c.labels += 1
+            c.exit = 'X%d' % c.labels if self.on('duplabel') \
+                else '%s_X%d' % (c.fn.name, c.labels)
+        b.stmts.append(S('goto', [cond], a=c.exit))
+
+    def st_decl(self, c, depth, b):
+        """A declaration after statements, in scope to the end of the block."""
+        t = self.obj_type()
+        init, later = self.initialiser(c, t, self.gen_expr(c, min(depth, 2)), 'block')
+        if later is None and not self.on('blockinitsfx') and has_effect(init):
+            init, later = mk_const(0, t if t.bits >= 16 else I16), init
+        d = Decl(c.name('o'), t, 'block', init=init, cname=self.spelled(t))
+        b.stmts.append(S('decl', a=d))
+        self.assign_after(b, d, later)
+        c.ints.append(d)
+
+    def st_bytes(self, c, depth, b):
+        """Store to one byte of a 16- or 32-bit object through a cast of
+        its address."""
+        r = self.rng
+        wide = [d for d in c.ints if c.can_write(d) and d not in c.used
+                and d.t is not BOOL and d.t.bits >= 16]
+        if not wide:
+            return self.st_assign(c, depth, b)
+        d = r.choice(wide)
+        c.used.add(d)
+        at = r.randint(0, d.t.bits // 8 - 1)
+        lv = self.mk('bytes', [self.small(at, at)], a=d)
+        op = r.choice(('=', '=', '^=', '+=', '|='))
+        b.stmts.append(S('expr', [self.compound(lv, self.gen_expr(c, depth - 1), op)]))
 
     def stored(self, rhs, t, storage, init=False):
         """rhs as the value stored to a local of type t (init: as its
@@ -2575,7 +3594,21 @@ class Gen:
             init = None
         else:
             init = self.mk('asg', [var(), start], '=')
+        second = None
+        if not c99 and self.on('forcomma') and r.random() < 0.25:
+            # a second counter, set and stepped by comma operators
+            second = self.new_local(c, 'cm', r.choice((I16, U16) + (
+                (I8, U8) if self.on('i8') else ())), self.small(0, 0))
+            c.prot.add(second)
+            other = lambda: self.mk('var', a=second)
+            init = self.mk('comma', [init, self.mk('asg', [other(), self.small(0, 20)], '=')])
+            step = self.mk('comma', [step, self.mk('incdec', [other()],
+                                                   a=(r.choice(('++', '--')), True))])
+            mark = c.mark()
+            c.ints.append(second)
         body = self.loop_body(c, depth, d, top)
+        if second is not None:
+            c.release(mark)
         b.stmts.append(S('for', [init, test, step], [body], a=d if c99 else None))
 
     def counter_type(self):
@@ -2649,11 +3682,11 @@ class Gen:
             if not labels:
                 break
             cases.append((labels, r.random() < 0.75))
-            blocks.append(self.gen_block(c, depth - 1, r.randint(1, 2)))
+            blocks.append(self.gen_block(c, depth - 1, r.randint(1, 2), case=True))
         if r.random() < 0.7:
             at = r.randint(0, len(cases))
             cases.insert(at, (None, r.random() < 0.75))
-            blocks.insert(at, self.gen_block(c, depth - 1, r.randint(1, 2)))
+            blocks.insert(at, self.gen_block(c, depth - 1, r.randint(1, 2), case=True))
         b.stmts.append(S('switch', [ctrl], blocks, a=cases))
 
     def wide_control(self, base):
@@ -2744,6 +3777,9 @@ class Gen:
         if dst is None:
             return self.st_assign(c, depth, b)
         st = ty(dst)
+        if self.on('clit') and st.name != 'S2' and not st.union and self.rng.random() < 0.3:
+            b.stmts.append(S('expr', [self.mk('asg', [dst, self.slit(c, st)], '=')]))
+            return
         srcs = [f for f in self.struct_fns if f.ret is st]
         args = None
         if srcs and not c.pure and dst.op == 'var' and self.rng.random() < 0.6:
@@ -2841,6 +3877,10 @@ class Gen:
             if isinstance(p.t, PtrType):
                 arg = self.ptr_arg(c, p)
             elif isinstance(p.t, StructType):
+                if self.on('clit') and p.t.name != 'S2' and not p.t.union \
+                        and self.rng.random() < 0.25:
+                    args.append(self.slit(c, p.t))
+                    continue
                 for _ in range(8):
                     cand = self.struct_lvalue(c, depth, write=False)
                     if cand is not None and ty(cand) is p.t:
@@ -3046,7 +4086,7 @@ class Gen:
     def locals_for(self, c, fn, n):
         r = self.rng
         for _ in range(n):
-            t = self.int_type()
+            t = self.obj_type()
             c.fresh()
             init, later = self.initialiser(c, t, self.gen_expr(c, 1), 'local')
             d = self.new_local(c, 'l', t, init)
@@ -3093,6 +4133,9 @@ class Gen:
             fn.body.decls.append(p)
             c.ptrs.append(p)
             self.pointer_to(c, fn, p)
+        if self.on('clit') and r.random() < 0.3:
+            c.fresh()
+            fn.body.decls.append(self.clit_pointer(c, 'local'))
 
     def pointer_to(self, c, fn, p):
         """Sometimes declare a pointer to the local pointer p, which then
@@ -3120,10 +4163,12 @@ class Gen:
                 t = r.choice(targets)
                 d = Decl('x%d' % i, PtrType(t), 'param')
                 d.valid = r.choice((1, 2, 4))
+                self.array_form(d)
                 c.prot.add(d)
                 c.ptrs.append(d)
             elif sptr and 0.12 <= x < 0.2:
                 d = Decl('x%d' % i, PtrType(r.choice(self.prog.structs)), 'param')
+                self.array_form(d)
                 c.prot.add(d)
                 c.sptrs.append(d)
             elif sval and 0.2 <= x < 0.27:
@@ -3131,9 +4176,34 @@ class Gen:
                 d = Decl('x%d' % i, st, 'param')
                 c.svars.append(d)
             else:
-                t = self.int_type()
+                t = self.obj_type()
                 d = self.int_param(c, fn, i, t, self.spelled(t))
             fn.params.append(d)
+
+    def array_form(self, d):
+        """Sometimes declare pointer parameter d as an array, which is
+        adjusted to the pointer: `a[]`, `a[4]`, `a[static 4]`, `a[const 4]`.
+        Callers pass at least d.valid elements, as `static` promises."""
+        if self.on('arrparam') and self.rng.random() < 0.5:
+            d.form = self.rng.choice(('[]', '[%d]', '[static %d]', '[const %d]'))
+            if '%' in d.form:
+                d.form %= d.valid
+
+    def calling(self, fn, chance):
+        """Sometimes define fn old-style, or pass it to a function that
+        calls it through the parameter."""
+        r = self.rng
+        if fn.via_ptr:
+            return
+        if self.on('oldstyle') and r.random() < chance:
+            fn.old = True
+            for d in fn.params:
+                if d.form and d.form not in ('[]', '[%d]' % d.valid):
+                    d.form = '[]'       # `static` and qualifiers need a prototype
+        elif self.on('callback') and fn.kind in ('pure', 'impure') and fn.ret is not None \
+                and is_int(fn.ret) and all(is_int(d.t) for d in fn.params) \
+                and r.random() < 0.3:
+            fn.callback = r.choice(('ptr', 'fn'))
 
     def int_param(self, c, fn, i, t, cname):
         d = Decl('x%d' % i, t, 'param', cname=cname)
@@ -3155,7 +4225,7 @@ class Gen:
 
     def gen_pure(self, n):
         r = self.rng
-        fn = Func('h%d' % n, self.int_type(), [], 'pure')
+        fn = Func('h%d' % n, self.obj_type(), [], 'pure')
         c = self.ctx(fn, True)
         self.params_for(c, fn, r.randint(1, 4), False)
         self.locals_for(c, fn, r.randint(0, 2))
@@ -3163,6 +4233,7 @@ class Gen:
             self.gen_stmt(c, 1, fn.body)
         self.finish(c, fn)
         fn.via_ptr = self.on('fnptr') and r.random() < 0.25
+        self.calling(fn, 0.25)
         return fn
 
     def gen_table(self, n):
@@ -3204,6 +4275,7 @@ class Gen:
         c.fresh()
         nxt = self.mk('cast', [self.mk('bin', [low(), self.small(1, 1)], '-')], t=U8)
         fn.body.stmts.append(S('ret', [self.mk('call', [nxt, self.gen_expr(c, 2)], a=fn)]))
+        self.calling(fn, 0.25)
         return fn
 
     def gen_impure(self, n):
@@ -3214,7 +4286,7 @@ class Gen:
         elif x < 0.3 and self.on('struct') and self.on('structval'):
             ret = r.choice(self.prog.structs)
         else:
-            ret = self.int_type()
+            ret = self.obj_type()
         fn = Func('k%d' % n, ret, [], 'impure')
         c = self.ctx(fn, False)
         self.params_for(c, fn, r.randint(1, 4), True)
@@ -3230,11 +4302,12 @@ class Gen:
             fn.body.stmts.append(S('ret', [self.mk('var', a=r.choice(srcs))]))
         else:
             self.finish(c, fn)
+        self.calling(fn, 0.2)
         return fn
 
     def gen_test(self, n):
         r = self.rng
-        fn = Func('f%d' % n, self.int_type(), [], 'test')
+        fn = Func('f%d' % n, self.obj_type(), [], 'test')
         fn.static = r.random() < 0.7
         c = self.ctx(fn, False)
         self.params_for(c, fn, r.randint(0, 5), True)
@@ -3242,6 +4315,7 @@ class Gen:
         for _ in range(r.randint(max(2, self.size // 2), self.size)):
             self.gen_stmt(c, self.depth, fn.body)
         self.finish(c, fn)
+        self.calling(fn, 0.1)
         for _ in range(3):
             args = []
             for p in fn.params:
@@ -3254,6 +4328,9 @@ class Gen:
                         args.append(self.mk('idx', [self.small(0, g.dims[0] - 1)], a=g))
                     else:
                         args.append(self.mk('var', a=g))
+                elif p.t is BOOL:
+                    # the prototype converts any value to 0 or 1
+                    args.append(self.mk('const', a=self.value(I16), t=I16))
                 else:
                     t = p.t if p.t.bits >= 16 else (I16 if p.t.signed else U16)
                     v = p.t.wrap(self.value(p.t))
@@ -3287,10 +4364,25 @@ class Gen:
             funcs.append(self.gen_test(n))
         if self.on('shadow'):
             shadow(self.prog, r, types=self.on('shadowtype'))
+        finish(self.prog, r)
         return self.prog
 
 
-def generate(seed, tests=6, size=10, depth=3, off=frozenset()):
+def swarm_off(seed, extended, off, keep=0.6):
+    """The extended constructs this seed's program goes without. Each
+    program gets a random subset of them (swarm testing): a construct that
+    dcc rejects then fails only the programs that have it, and the others
+    still reach the rest of the compiler. The choice has its own random
+    stream, so it does not change what the other features generate."""
+    rng = random.Random('swarm:%d' % seed)
+    return frozenset(name for name in sorted(extended)
+                     if rng.random() >= keep and name not in off)
+
+
+def generate(seed, tests=6, size=10, depth=3, off=frozenset(), swarm=True):
+    off = frozenset(off)
+    if swarm:
+        off |= swarm_off(seed, EXTENDED, off)
     return Gen(seed, tests, size, depth, off).generate()
 
 

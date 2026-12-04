@@ -44,9 +44,23 @@ python3 scripts/clang-oracle-fuzz.py --gen frontend \
 
 `--configs production` tests combinations of peephole optimization and stack checking. `--configs modes` adds full debug builds (`dcc-debug=true`) and builds without the byte-narrowing passes (`dcc-no-narrow=true`), which generate different code from the same source. Debug code is larger, so use `--tests 4` to keep those builds inside 64K. Add `--off known` to skip generated forms associated with logged bugs.
 
-Integer and float campaigns also run frontend probes on up to ten seeds. The probes have a separate tally and contribute to the campaign exit status. Ten consecutive seeds cover macro and literal checks, token rescanning, conditional directives, nested headers, lexical tokens, declarators, initializers, constant expressions, VLA scopes, random constant expressions, and random macro definitions. Use `--gen frontend` to probe the full range or to generate or reduce a frontend failure. Keep generated headers with the source when replaying an include case.
+Integer and float campaigns also run frontend probes on up to seventeen seeds. The probes have a separate tally and contribute to the campaign exit status. Seventeen consecutive seeds cover macro and literal checks, token rescanning, conditional directives, nested headers, lexical tokens, declarators, initializers, constant expressions, VLA scopes, random constant expressions, random macro definitions, C99 syntax, name spaces and scopes, string literals, standard header facts, pragmas, nested anonymous members and designators, and switch forms. Use `--gen frontend` to probe the full range or to generate or reduce a frontend failure. Keep generated headers with the source when replaying an include case.
 
-The final tally reports failures, passes, and `INVALID` inputs rejected by the host checks. Two consecutive clean batches after the last generator change are a reasonable stopping point.
+The final tally reports failures, passes, and `INVALID` inputs rejected by the host checks. It is followed by one line for each cause of failure, the diagnostic without its line number, with the number of seeds that hit it and the first few of them. Two consecutive clean batches after the last generator change are a reasonable stopping point.
+
+### Extended constructs
+
+The integer generator also uses the rest of the C89 that dcc compiles and the C99 and C11 additions listed in [C language conformance](../01-c-conformance.md): `_Bool`, variable-length arrays whose first dimension alone is variable, compound literals, designated initializers, anonymous members, declarations after statements, old-style definitions, `register`, `const` and `volatile`, typedef names, enumeration and character constants, object-like macros, string literals, byte access through a cast pointer, `goto` out of nested loops, and other spellings of the same expression such as `i[a]` and `(*p).m`. The float generator takes the ones that only change how a program is written. `scripts/README.md` lists the feature name of each.
+
+Each program gets a random subset of these constructs, chosen from its seed. A construct that dcc rejects then fails only the programs that contain it, and the others still reach the code generator. Three options control the selection:
+
+```sh
+python3 scripts/clang-oracle-fuzz.py --seeds 1-40 --off gclitscalar,clitarr   # leave constructs out by name
+python3 scripts/clang-oracle-fuzz.py --seeds 1-40 --off extended               # none of them: the earlier programs
+python3 scripts/clang-oracle-fuzz.py --seeds 1-40 --no-swarm                   # all of them in every program
+```
+
+Start with a small batch. When one cause accounts for most failures, fix it, or leave its feature out with `--off` to see what is behind it.
 
 Use `--configs all` to also force every MIR candidate emitter. This takes roughly ten times the work, so use a smaller batch. Record the configuration if a failure occurs only when an emitter is forced. Use `--list-configs` to list the available configurations.
 
@@ -77,7 +91,11 @@ The host compiler is the oracle. This method adapts the approach used by Csmith 
    conversions to and from every integer width, `switch`, `do`, `break`,
    `continue`, recursion, indirect calls and a union over a float. The program
    never spells `int` or `long`; the renderer inserts the casts and masks that
-   make every expression mean the same with a 16-bit and a 32-bit `int`.
+   make every expression mean the same with a 16-bit and a 32-bit `int`. The
+   extended constructs keep to the same rule: a compound literal's
+   initializers have no side effects, a VLA is filled before it is read, a
+   `const` object is never stored to, and an argument of a function defined
+   old-style is cast to the type of its parameter.
 2. **Prove it is defined C.** What a cast cannot fix — signed overflow at 16
    bits, division by zero, out-of-range shifts, an unsequenced modification —
    is caught on the host. A second rendering routes each such operation
@@ -96,8 +114,9 @@ The host compiler is the oracle. This method adapts the approach used by Csmith 
    emitters the cost policy does not pick today are exercised as well.
 4. **Compare.** Same output in every configuration: the program passes and
    its files are deleted. Otherwise the seed is reported as `COMPILE` (valid
-   C rejected), `VERIFY` (a MIR verifier diagnostic), `MISMATCH`, `RUN-HANG`
-   or `BUILD-HANG`. A program that only overflows the target stack, does not
+   C rejected), `CRASH` (dcc or dccpeep stopped without a diagnostic),
+   `VERIFY` (a MIR verifier diagnostic), `MISMATCH`, `RUN-HANG` or
+   `BUILD-HANG`. A program that only overflows the target stack, does not
    fit in 64K, or reports `out of ram` has met a limit of the target, not a
    defect, and is counted as `limit-only`.
 5. **Reduce.** A failing seed is shrunk automatically to the few lines that
@@ -133,7 +152,7 @@ The Clang oracle and its companion scripts live in `scripts/`.
 | `clang-oracle-fuzz.py` | The driver: generation, host proof, dcc build and run in each configuration, comparison, reduction |
 | `clang_oracle_gen.py` | The integer program model, generator, renderers and undefined-behaviour repair; `KNOWN_BUGS` maps generator features to logged bugs |
 | `clang_oracle_float_gen.py` | The float generator, built on the same model; selected with `--gen float` |
-| `clang_oracle_frontend_gen.py` | Preprocessor and parser probes, run automatically on the first ten seeds of integer and float campaigns |
+| `clang_oracle_frontend_gen.py` | Preprocessor and parser probes, run automatically on the first seventeen seeds of integer and float campaigns |
 | `run-known-bugs.py` | Checks every parked reproducer: proves its baseline on the host, then reports `fails` or `FIXED` for dcc with and without `dccpeep` |
 | `bug-issue-body.py` | Writes a GitHub issue body for an entry in `compiler-bugs.md` from the reproducer, its baseline and dcc's current behaviour; `--create` opens the issue |
 
@@ -148,7 +167,7 @@ reduces quickly:
 python3 scripts/clang-oracle-fuzz.py --gen int --reduce 4750 --config nopeep --off known --timeout 3
 ```
 
-The result is `build/clang-oracle-fuzz/4750-reduce-nopeep/reduced.c` with `reduced.expected` and `reduced.actual` beside it. Keep the reduced program and record the generator version and the `--gen`, `--tests`, `--size`, `--depth` and `--off` options used in the run.
+The result is `build/clang-oracle-fuzz/4750-reduce-nopeep/reduced.c` with `reduced.expected` and `reduced.actual` beside it. Keep the reduced program and record the generator version and the `--gen`, `--tests`, `--size`, `--depth`, `--off` and `--no-swarm` options used in the run.
 
 ### Logging a bug
 

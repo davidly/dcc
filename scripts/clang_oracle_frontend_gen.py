@@ -635,6 +635,261 @@ def expansion_probes(_seed, rng):
         return
 
 
+# Further families: C99 and C11 syntax, name spaces and scopes, string and
+# character literals, the target-independent facts of the standard headers,
+# pragmas, and switch forms. Each expectation is worked out here, and holds
+# for a 16-bit and a 32-bit int alike.
+def c99_probes(_seed, rng):
+    n = rng.randint(2, 9)
+    first = rng.randint(1, 20)
+    limit = rng.randint(2, 5)
+    total = n + sum(i * i for i in range(limit)) + 1
+    late = 2 * n
+    result = total + late + 1 + 0 + 3 + (first + 1) + 2 * n
+    yield Probe('c99-declarations', (
+        '#include <stdbool.h>',
+        f'enum or_c99_tag {{ OR_C99_A = {first}, OR_C99_B, }};   // a trailing comma',
+        'static inline int or_twice(int x) { return x + x; }   // a C99 comment',
+        'static int or_unnamed(int, long);',
+        'static int or_attr(int x) __attribute__((unused));',
+        'static _Noreturn void or_never(void) { for (;;) { } }',
+        'static int or_c99(int n, int *restrict out, const int *restrict in)',
+        '{',
+        '    int total = n;',
+        '    total += 0;',
+        '    int late = total * 2;   /* declared after a statement */',
+        f'    for (int i = 0; i < {limit}; ++i) {{ int square = i * i; total += square; }}',
+        '    for (register unsigned char i = 0; i != 2; i++) total += i;',
+        '    bool flag = late;',
+        '    _Bool other = !flag;',
+        '    const volatile int fixed = 3;',
+        '    auto int sum = total + late + flag + other + fixed + *in + or_twice(n);',
+        '    *out = sum;',
+        '    return or_unnamed(sum, 0L);',
+        '}',
+        'static int or_unnamed(int a, long b) { return a + (int)b; }',
+        'static int or_attr(int x) { return x; }',
+        'static int or_c99_run(void)',
+        '{',
+        '    int in = OR_C99_B, out = 0;',
+        f'    return or_c99({n}, &out, &in) == out ? out : -1;',
+        '}',
+    ), ('or_c99_run()', 'or_attr((int)sizeof(bool))', '(bool)0x100 + (_Bool)0.5f'),
+       (result, 1, 2))
+
+
+def scope_probes(_seed, rng):
+    x, a, b = rng.randint(1, 30), rng.randint(1, 30), rng.randint(1, 30)
+    one, two, shared = rng.randint(1, 9), rng.randint(10, 19), rng.randint(1, 50)
+    base = x + a + b + 1 + one + two + shared + 2
+    yield Probe('scope-name-spaces', (
+        'struct or_n { int or_n; };          /* a tag and a member of one name */',
+        f'int orshr = {shared};',
+        'static int or_scope(int x)',
+        '{',
+        '    struct or_n v = { x };',
+        '    int total = v.or_n;',
+        '    {',
+        f'        struct or_n {{ long a; long b; }} w = {{ {a}, {b} }};   /* hides the tag */',
+        '        total += (int)(w.a + w.b) + (sizeof(w) == 2 * sizeof(long));',
+        '    }',
+        f'    {{ enum {{ OR_LOCAL = {one} }}; total += OR_LOCAL; }}',
+        f'    {{ enum {{ OR_LOCAL = {two} }}; total += OR_LOCAL; }}',
+        '    goto or_n;                      /* and a label of that name */',
+        '    total += 1000;',
+        'or_n:',
+        '    { static int calls; calls++; total += calls; }',
+        '    { extern int orshr; total += orshr; }',
+        '    { int x = total; { int x = 2; total += x; } total += x - x; }',
+        '    return total;',
+        '}',
+    ), (f'or_scope({x}) + or_scope({x})', '(int)sizeof(struct or_n) == (int)sizeof(int)'),
+       (2 * base + 3, 1))
+
+
+def string_probes(_seed, rng):
+    word = lambda: ''.join(rng.choice('abcdefghkmnpqrstuvwxyz') for _ in range(rng.randint(2, 4)))
+    a, b = word(), word()
+    la, lb = len(a), len(b)
+    at = rng.randrange(la + lb)
+    escapes = (7, 8, 12, 10, 13, 9, 11, 92, 39, 34, 63)
+    yield Probe('lex-strings', (
+        f'static const char or_cat[] = "{a}" "{b}";',
+        f'static const char or_nul[] = "{a}\\0{b}";',
+        f'static char or_fit[{la}] = "{a}";      /* no room for the terminator */',
+        f'static char or_pad[{la + 3}] = "{a}";',
+        'static const char or_esc[] = "\\a\\b\\f\\n\\r\\t\\v\\\\\\\'\\"\\?";',
+        f'static const char or_cont[] = "{a}\\',
+        f'{b}";',
+        'static int or_sum(const char *s, int n)',
+        '{',
+        '    int total = 0;',
+        '    while (n-- > 0) total += *s++;',
+        '    return total;',
+        '}',
+    ), ('(int)sizeof or_cat', '(int)sizeof or_nul', f'or_nul[{la}]', f'or_nul[{la + 1}]',
+        '(int)sizeof or_fit', f'or_fit[{la - 1}]', f'or_pad[{la + 2}] + (int)sizeof or_pad',
+        'or_sum(or_esc, (int)sizeof or_esc)', f'or_cont[{la}] + (int)sizeof or_cont',
+        f'"{a}{b}"[{at}]', f'(int)sizeof("{a}" "{b}")', "'\\x41' + '\\101' + 'A'",
+        "'\\'' + '\"' + '\\\\'"),
+       (la + lb + 1, la + lb + 2, 0, ord(b[0]), la, ord(a[-1]), la + 3, sum(escapes),
+        ord(b[0]) + la + lb + 1, ord((a + b)[at]), la + lb + 1, 195, 39 + 34 + 92))
+
+
+HEADER_FACTS = (
+    ('CHAR_BIT', 8), ('SCHAR_MIN', -128), ('SCHAR_MAX', 127), ('UCHAR_MAX', 255),
+    ('CHAR_MIN', -128), ('CHAR_MAX', 127), ('SHRT_MIN + 1', -32767), ('SHRT_MAX', 32767),
+    ('USHRT_MAX == 65535U', 1), ('INT8_MIN', -128), ('INT8_MAX', 127), ('UINT8_MAX', 255),
+    ('INT16_MAX', 32767), ('INT16_MIN + 1', -32767), ('UINT16_MAX == 65535U', 1),
+    ('INT32_MAX == 2147483647L', 1), ('INT32_MIN + 1 == -2147483647L', 1),
+    ('UINT32_MAX == 4294967295UL', 1), ('LONG_MAX >= 2147483647L', 1),
+    ('ULONG_MAX >= 4294967295UL', 1), ('(INT_MAX == 32767) == (sizeof(int) == 2)', 1),
+    ('(UINT_MAX == 65535U) == (sizeof(int) == 2)', 1), ('(int)sizeof(int8_t)', 1),
+    ('(int)sizeof(uint16_t)', 2), ('(int)sizeof(int32_t)', 4),
+    ('sizeof(size_t) == sizeof(void *)', 1), ('sizeof(ptrdiff_t) == sizeof(char *)', 1),
+    ('sizeof(intptr_t) == sizeof(void *)', 1), ('(int)offsetof(struct OR_Off, d)', 5),
+    ('(int)offsetof(struct OR_Off, b)', 1), ('NULL == 0', 1), ('true + true', 2),
+    ('false', 0), ('(int)sizeof(bool)', 1), ('__bool_true_false_are_defined', 1),
+    ('FLT_RADIX', 2), ('FLT_MANT_DIG', 24), ('FLT_DIG', 6), ('(int8_t)UINT8_MAX', -1),
+    ('(uint8_t)INT8_MIN', 128), ('(int16_t)UINT16_MAX', -1), ('(INT8_MAX + 1) * 2', 256),
+    ('(size_t)-1 > 0', 1), ('(ptrdiff_t)-1 < 0', 1),
+)
+
+
+def header_probes(_seed, rng):
+    facts = rng.sample(HEADER_FACTS, 10)
+    held = rng.sample(HEADER_FACTS, 3)
+    yield Probe('headers-target-model', (
+        '#include <limits.h>', '#include <stdint.h>', '#include <stddef.h>',
+        '#include <stdbool.h>', '#include <float.h>',
+        'struct OR_Off { char a; char b; char c[3]; char d; };',
+        # the host's C99 <assert.h> has no static_assert macro to compare with
+        f'struct OR_Held {{ _Static_assert(({held[0][0]}) == {held[0][1]}, "header fact"); int m; }};',
+        f'_Static_assert(({held[1][0]}) == {held[1][1]}, "header fact");',
+        f'enum {{ or_fact = (({held[2][0]}) == {held[2][1]}) }};',
+    ), tuple(text for text, _ in facts) + ('or_fact',), tuple(v for _, v in facts) + (1,))
+
+
+def pragma_probes(seed, rng):
+    a, b = rng.randint(1, 40), rng.randint(41, 80)
+    header = f'oracle_{seed}_once.h'
+    body = '\n'.join((
+        '#pragma once',
+        '#ifdef OR_ONCE_SEEN',
+        '#undef OR_ONCE_COUNT',
+        '#define OR_ONCE_COUNT 2',
+        '#else',
+        '#define OR_ONCE_COUNT 1',
+        '#endif',
+        '#define OR_ONCE_SEEN',
+        '',
+    ))
+    guard = rng.choice(('on', 'off'))
+    yield Probe('pp-pragmas', (
+        f'#define OR_PM {a}',
+        '#pragma push_macro("OR_PM")',
+        '#undef OR_PM',
+        f'#define OR_PM {b}',
+        'enum { or_pm_inner = OR_PM };',
+        '#pragma pop_macro("OR_PM")',
+        'enum { or_pm_outer = OR_PM };',
+        '#pragma or_vendor_extension(1, 2) that no compiler knows',
+        '#pragma push_macro("OR_PM")',
+        '#undef OR_PM',
+        '#ifdef OR_PM',
+        '#define OR_PM_GONE 0',
+        '#else',
+        '#define OR_PM_GONE 1',
+        '#endif',
+        '#pragma pop_macro("OR_PM")',
+        f'#pragma stack_check({guard})',
+        'static int or_guarded(int x) { int local[4]; local[x & 3] = x; return local[x & 3] + 1; }',
+        f'_Pragma("stack_check({"off" if guard == "on" else "on"})")',
+        f'#include "{header}"',
+        f'#include "{header}"',
+    ), ('or_pm_inner', 'or_pm_outer', 'OR_PM_GONE', 'OR_PM', f'or_guarded({a})',
+        'OR_ONCE_COUNT'), (b, a, 1, a, a + 1, 1), ((header, body),))
+
+
+def anonymous_probes(_seed, rng):
+    h, t, u, a, b, c, d, e, f, g, v, w, k = (rng.randint(1, 60) for _ in range(13))
+    yield Probe('init-anonymous-nested', (
+        'struct OR_An { int tag; union { struct { int lo; int hi; }; long both; }; int tail; };',
+        f'static struct OR_An or_an = {{ .hi = {h}, .tag = {t}, .tail = {u} }};',
+        f'static int or_grid2[3][2] = {{ [1][1] = {a}, [2] = {{ {b}, {c} }}, [0][0] = {d} }};',
+        'struct OR_Deep { struct { int x; int y; } p; int q[3]; };',
+        f'static struct OR_Deep or_deep = {{ .p.y = {e}, .q[1] = {f}, .q[2] = {g} }};',
+        'static int or_anon(int v)',
+        '{',
+        f'    struct OR_An local = {{ .lo = v, .tail = {w} }};',
+        f'    struct OR_Deep deep = {{ .q = {{ [2] = v }}, .p = {{ .x = {k} }} }};',
+        '    local.hi = local.lo + 1;',
+        '    return local.lo + local.hi + local.tail + local.tag',
+        '        + deep.q[2] + deep.q[0] + deep.p.x + deep.p.y;',
+        '}',
+    ), ('or_an.lo', 'or_an.hi', 'or_an.tag', 'or_an.tail', 'or_grid2[1][1]', 'or_grid2[2][0]',
+        'or_grid2[2][1]', 'or_grid2[0][0]', 'or_grid2[1][0] + or_grid2[0][1]', 'or_deep.p.y',
+        'or_deep.p.x + or_deep.q[0]', 'or_deep.q[1]', 'or_deep.q[2]', f'or_anon({v})'),
+       (0, h, t, u, a, b, c, d, 0, e, 0, f, g, v + v + 1 + w + v + k))
+
+
+def duff_total(n):
+    """What the device below adds up: it enters the loop body at the case
+    for n % 4, and runs the whole body on each later pass."""
+    amounts = (1, 2, 3, 4)                  # at case 0, 3, 2, 1
+    start = (0, 3, 2, 1).index(n % 4)
+    total, passes = 0, (n + 3) // 4
+    while True:
+        total += sum(amounts[start:])
+        start = 0
+        passes -= 1
+        if passes <= 0:
+            return total
+
+
+def switch_probes(_seed, rng):
+    n = rng.randint(1, 30)
+    big = rng.randint(70000, 2000000)
+    key, other = rng.sample(range(2, 60), 2)
+    yield Probe('parse-switch-forms', (
+        f'enum {{ OR_SW_KEY = {key} }};',
+        'static int or_duff(int n)',
+        '{',
+        '    int total = 0;',
+        '    int passes = (n + 3) / 4;',
+        '    switch (n % 4) {',
+        '    case 0: do { total += 1;',
+        '    case 3:      total += 2;',
+        '    case 2:      total += 3;',
+        '    case 1:      total += 4;',
+        '            } while (--passes > 0);',
+        '    }',
+        '    return total;',
+        '}',
+        'static int or_nest(int a, long b)',
+        '{',
+        '    switch (a) {',
+        '    default:',
+        '        return -1;',
+        "    case 'a':",
+        '        switch (b) {',
+        f'        case {big}L: return 1;',
+        '        case -5L: return 2;',
+        '        }',
+        '        return 3;',
+        '    case OR_SW_KEY: {',
+        '        int inner;',
+        f'    case {other}:',
+        '        inner = 5;',
+        '        return inner + (a == OR_SW_KEY);',
+        '    }',
+        '    }',
+        '}',
+    ), (f'or_duff({n})', f"or_nest('a', {big}L)", "or_nest('a', -5L)", "or_nest('a', 0L)",
+        'or_nest(OR_SW_KEY, 0L)', f'or_nest({other}, 0L)', 'or_nest(1, 0L)'),
+       (duff_total(n), 1, 2, 3, 6, 5, -1))
+
+
 REGRESSION_GENERATORS = {
     'pp-macro': macro_probes,
     'pp-unsigned': unsigned_probes,
@@ -651,8 +906,19 @@ BROAD_GENERATORS = {
     'vla-scope': vla_probes,
     'constant-fold': fold_probes,
     'macro-expansion': expansion_probes,
+    'c99-syntax': c99_probes,
+    'scopes': scope_probes,
+    'strings': string_probes,
+    'headers': header_probes,
+    'pragmas': pragma_probes,
+    'anonymous': anonymous_probes,
+    'switch-forms': switch_probes,
 }
 FEATURES = frozenset(REGRESSION_GENERATORS) | frozenset(BROAD_GENERATORS)
+# The families added after the first campaigns; `--off extended` leaves them
+# out, and a seed then rotates through the families it did before.
+EXTENDED = frozenset(('c99-syntax', 'scopes', 'strings', 'headers', 'pragmas', 'anonymous',
+                      'switch-forms'))
 
 
 def generate(seed, off=frozenset()):

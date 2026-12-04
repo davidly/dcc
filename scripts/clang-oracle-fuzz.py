@@ -7,10 +7,16 @@ test functions over fixed-width integers, arrays, structs, unions, bit-fields
 and pointers, with loops, switches, nested-block locals, gotos, calls,
 recursion, calls through function pointers and tables of them, comma
 expressions, pointer differences and variadic calls, including objects larger
-than an 8-bit displacement or index. The same source is compiled by the host
-compiler and by dcc, and the two outputs are compared. Integer and float
-campaigns also run preprocessing and parser probes on up to ten
-of their seeds.
+than an 8-bit displacement or index. Programs also use the rest of the C89
+that dcc compiles and the C99 and C11 additions it documents: `_Bool`,
+variable-length arrays, compound literals, designated initialisers, anonymous
+members, declarations after statements, old-style definitions, `register`,
+`const` and `volatile`, typedefs, enumeration and character constants, macros
+and string literals. Each program gets a random subset of those extended
+constructs, so one that dcc rejects does not fail every program. The same
+source is compiled by the host compiler and by dcc, and the two outputs are
+compared. Integer and float campaigns also run preprocessing and parser
+probes on one seed for each family of probes.
 
 A program is used only when a host build with the checking layer, ASan and
 UBSan reports nothing that is undefined or that would differ with dcc's
@@ -21,6 +27,9 @@ So a mismatch is a dcc defect, not a porting difference.
   clang-oracle-fuzz.py --seeds 1-200 --configs modes also debug and no-narrow builds
   clang-oracle-fuzz.py --seeds 1-200 --configs all   also force every MIR candidate
   clang-oracle-fuzz.py --gen frontend --seeds 1-20 fuzz preprocessing and parsing
+  clang-oracle-fuzz.py --seeds 1-200 --off vla,bool  leave constructs out by name
+  clang-oracle-fuzz.py --seeds 1-200 --off extended  the programs of earlier versions
+  clang-oracle-fuzz.py --seeds 1-200 --no-swarm      every construct in every program
   clang-oracle-fuzz.py --reduce 17 --config nopeep   shrink seed 17's failure
   clang-oracle-fuzz.py --generate 17 prog.c          only write seed 17's program
   clang-oracle-fuzz.py --list-configs
@@ -28,8 +37,9 @@ So a mismatch is a dcc defect, not a porting difference.
 A failing seed keeps its source, any generated headers, t.expected and
 each failing config's output. An output line is a call number and the returned
 value, or 0x4000 + the call number and a checksum of every global after that
-call. A seed names a program only together with --tests, --size, --depth and
---off.
+call. A campaign ends with its tally and one line for each cause of failure,
+with the seeds that hit it. A seed names a program only together with
+--tests, --size, --depth, --off and --no-swarm.
 """
 from __future__ import annotations
 
@@ -232,7 +242,7 @@ def host_oracle(prog, work, repair=True, strict=True, timeout=10, rounds=40):
 
 def dcc_run(source, build, cfg, args):
     """(kind, detail, output) of building and running source with dcc.
-    kind: ok, COMPILE, BUILD, BUILD-HANG, VERIFY, RUN-HANG or TOOBIG."""
+    kind: ok, COMPILE, CRASH, BUILD, BUILD-HANG, VERIFY, RUN-HANG or TOOBIG."""
     shutil.rmtree(build, ignore_errors=True)
     env = dict(os.environ)
     for key in DIAGNOSTIC_ENV:
@@ -244,8 +254,10 @@ def dcc_run(source, build, cfg, args):
            'dcc-stack-bytes=%d' % args.stack, 'dcc-floatio=true', 'dcc-flongio=true',
            *cfg.options, 'ntvcm-tool=%s' % args.emulator]
     try:
+        # a diagnostic can quote the bytes of a string literal
         r = subprocess.run(cmd, cwd=REPO, env=env, stdin=subprocess.DEVNULL,
-                           capture_output=True, text=True, timeout=args.build_timeout)
+                           capture_output=True, text=True, errors='replace',
+                           timeout=args.build_timeout)
     except subprocess.TimeoutExpired:
         return 'BUILD-HANG', 'build ran past %d s' % args.build_timeout, ''
     log = r.stdout + r.stderr
@@ -254,6 +266,10 @@ def dcc_run(source, build, cfg, args):
         errors = [ln for ln in lines if 'error' in ln.lower() or 'fatal' in ln.lower()
                   or 'MIR' in ln]
         first = (errors or lines or ['build failed'])[0].strip()
+        crashed = re.match(r"command failed: '(?:[^']*/)?(dcc|dccpeep)'", first)
+        if crashed and not errors:
+            # the tool was killed, or gave up without saying why
+            return 'CRASH', '%s stopped without a diagnostic' % crashed.group(1), log
         first = first.replace(str(source) + ':', '')
         if args.gen == 'frontend':
             first = first.replace(str(source.parent) + os.sep, '', 1)
@@ -296,7 +312,7 @@ def judge(kind, detail, output, expected, max_wrong=6):
 
 def signature(kind, detail):
     """What a reduction must preserve."""
-    if kind in ('COMPILE', 'BUILD', 'VERIFY'):
+    if kind in ('COMPILE', 'CRASH', 'BUILD', 'VERIFY'):
         m = re.search(r'(DCC-[A-Z]\d+: .*?)(?: near |$)', detail)
         if m:
             return kind, m.group(1)
@@ -310,7 +326,7 @@ def make_program(seed, args):
     if args.gen == 'frontend':
         return frontend.generate(seed, off=args.off)
     return gen.generate(seed, tests=args.tests, size=args.size, depth=args.depth,
-                        off=args.off)
+                        off=args.off, swarm=not args.no_swarm)
 
 
 def write_program(prog, path, title='', *, export=False):
@@ -394,10 +410,26 @@ def progress_terminal():
             yield terminal
 
 
+def failure_class(kind, detail):
+    """What failures of one cause have in common: the kind and the
+    diagnostic without its line, or the kind alone for wrong output. The
+    token a diagnostic stops at is kept when it is punctuation, which tells
+    constructs apart, and dropped when it is a name or a number."""
+    if kind in ('MISMATCH', 'RUN-HANG', 'BUILD-HANG'):
+        return kind
+    text = re.sub(r'^\d+: ', '', detail)
+    text = re.sub(r"near '(.*)'$", lambda m: m.group(0) if not re.search(r'\w', m.group(1))
+                  else 'near …', text)
+    parts = re.split(r'(DCC-[A-Z]\d+)', text)
+    return ('%s %s' % (kind, ''.join(part if i % 2 else re.sub(r'\d+', 'N', part)
+                                     for i, part in enumerate(parts))))[:110]
+
+
 def fuzz(args, seeds, prefix=''):
     configs = select_configs(args.configs)
     counts = {}
     failing = []
+    classes = {}
     total = len(seeds)
     progress = ''
     started = time.monotonic()
@@ -455,12 +487,19 @@ def fuzz(args, seeds, prefix=''):
                 continue
             counts['FAIL'] = counts.get('FAIL', 0) + 1
             failing.append(seed)
+            for name in sorted({failure_class(*failure) for failure in real.values()}):
+                classes.setdefault(name, []).append(seed)
             report('%sseed %d: %s' % (prefix, seed, summarize(real)))
         if show_progress:
             update_progress(total)
             print(file=terminal, flush=True)
     tally = ', '.join('%s %d' % kv for kv in sorted(counts.items()))
     print('%s%d programs: %s' % (prefix, total, tally), flush=True)
+    if len(failing) > 1:
+        # one line per cause, most seeds first: where to start triage
+        for name, hit in sorted(classes.items(), key=lambda item: (-len(item[1]), item[0])):
+            shown = ' '.join(map(str, hit[:6])) + (' …' if len(hit) > 6 else '')
+            print('%s  %3d  %s  (seeds %s)' % (prefix, len(hit), name, shown), flush=True)
     return 1 if failing or counts.get('GENERATOR') else 0
 
 
@@ -488,7 +527,8 @@ def referenced(prog):
     used = set()
     for slot in gen.expr_slots(prog):
         e = gen.slot_get(slot)
-        if e.op in ('var', 'idx', 'pidx', 'aend', 'addrof'):
+        if e.op in ('var', 'idx', 'pidx', 'aend', 'addrof', 'bytes') \
+                or (e.op == 'sizeof' and isinstance(e.a, gen.Decl)):
             used.add(e.a)
         elif e.op == 'addr':
             used.add(e.a[0])
@@ -520,6 +560,8 @@ def parented_slots(prog):
             if isinstance(d.init, gen.E):
                 roots.append((d, 'init'))
         for s in b.stmts:
+            if s.op == 'decl' and isinstance(s.a.init, gen.E):
+                roots.append((s.a, 'init'))
             if s.op not in ('for', 'while', 'do'):
                 roots.extend((s.e, i) for i, e in enumerate(s.e) if e is not None)
             for sub in s.b:
@@ -570,7 +612,7 @@ class Reducer:
         except Exception:
             return False
         expected = None
-        if self.want[0] not in ('COMPILE', 'BUILD', 'BUILD-HANG', 'VERIFY'):
+        if self.want[0] not in ('COMPILE', 'CRASH', 'BUILD', 'BUILD-HANG', 'VERIFY'):
             ok, _ = host_build(src, work / 't.host', ['-O1'], timeout=60)
             if not ok:
                 return False
@@ -936,8 +978,13 @@ def main():
     parser.add_argument('--depth', type=int, default=3, help='statement nesting depth')
     parser.add_argument('--off', default='',
                         help='comma-separated generator features to leave out; `known` '
-                             'leaves out every form that hits a logged dcc bug. Features: %s'
+                             'leaves out every form that hits a logged dcc bug, `extended` '
+                             'every construct added to widen the search. Features: %s'
                              % ', '.join(sorted(gen.FEATURES | frontend.FEATURES)))
+    parser.add_argument('--no-swarm', action='store_true',
+                        help='put every extended construct that is not off in every '
+                             'program; by default each program gets a random subset, so '
+                             'one rejected construct does not fail them all')
     parser.add_argument('--jobs', type=int, default=os.cpu_count() or 1)
     parser.add_argument('--reduce-jobs', type=int, default=16,
                         help='candidate edits tried at once per reduction')
@@ -962,6 +1009,12 @@ def main():
         args.work = REPO / 'build' / ('clang-oracle-fuzz' + suffix)
     args.off = frozenset(x for x in args.off.split(',') if x)
     features = frontend.FEATURES if args.gen == 'frontend' else gen.FEATURES | frontend.FEATURES
+    if 'extended' in args.off:
+        # the constructs added to widen the search; without them a seed
+        # names the program it named before
+        args.off = args.off - {'extended'} | frontend.EXTENDED
+        if args.gen != 'frontend':
+            args.off |= frozenset(gen.EXTENDED)
     if 'known' in args.off:
         args.off -= {'known'}
         if args.gen != 'frontend':

@@ -218,6 +218,28 @@ function, parameter or outer local of the same name, and nested-block locals
 declared without an initialiser. The generator and renderers are in
 `clang_oracle_gen.py`.
 
+The extended constructs cover the rest of the language dcc documents. Each
+has a feature name for `--off`; `--off extended` leaves all of them out, and
+a seed then names the program it named before they were added.
+
+| Features for `--off` | Constructs |
+| --- | --- |
+| `bool` | `_Bool` and `bool` globals, locals, parameters, results, members and casts; any nonzero initialiser must be stored as 1 |
+| `vla`, `vla2d`, `vlaswitch` | Variable-length arrays in nested blocks with only the first dimension variable, their `sizeof`, leaving their scope by `break`, `continue`, `return` and `goto`, and a `switch` inside the scope |
+| `clit`, `clitarr`, `gclit`, `gclitscalar` | Compound literals: `&(T){ e }`, `(struct S){ … }` as a value, argument and member source, `(T[n]){ … }`, and file-scope pointers initialised with one |
+| `designated`, `anon` | Designated initialisers, in any order and with members left out, and C11 anonymous struct and union members |
+| `oldstyle`, `callback`, `arrparam` | Old-style definitions and unprototyped declarations, functions passed as arguments, and pointer parameters declared `a[]`, `a[4]`, `a[static 4]`, `a[const 4]` |
+| `register`, `const`, `volatile`, `typedef` | `register` and `auto` on objects whose address is never taken, `const` on objects never stored to, `volatile` scalars, and typedef names for scalars, structs, pointers, arrays and function pointers |
+| `enumconst`, `macro`, `charlit`, `charhigh`, `string` | Constants spelled as enumeration constants (also as case labels), object-like macros, character constants with escapes, hexadecimal and octal; negative character constants such as `'\377'`; string literals indexed, as array initialisers and through a pointer |
+| `mixeddecl`, `forever`, `forcomma`, `gotoout` | Declarations after statements, `for (;;)` and `while (1)` left by `break`, two loop counters joined by comma operators, and `goto` out of nested loops, switches and VLA scopes |
+| `bytes`, `uplus` | Reads and stores of one byte of a 16- or 32-bit object through `(uint8_t *)&x`, and unary plus |
+| `revindex`, `ptrspell`, `sizeofexpr`, `unbraced`, `elseif` | Other spellings of the same program: `i[a]`, `*(a + i)`, `(*p).m`, `(&s)->m`, `p[0]`, `*&x`, `sizeof x`, bodies without braces and `else if` chains |
+
+Each program gets a random subset of the extended constructs (about six in
+ten), chosen from the seed. A construct that dcc rejects then fails only the
+programs that have it, and the rest still reach the code generator.
+`--no-swarm` puts every construct that is not off in every program.
+
 `--gen float` switches to `clang_oracle_float_gen.py`, which builds on the
 same model to exercise dcc's only floating type: `float` globals, locals,
 parameters, arrays and struct members; arithmetic, negation, comparison,
@@ -225,17 +247,20 @@ truth tests, `?:`, `++`/`--`, compound assignment, conversions to and from
 every integer width, mixed integer/float arithmetic and comparison,
 `switch`, `do`, `break` and `continue`, calls through function pointers,
 bounded recursion, a union that overlays a float with integers, and
-nested-block locals that hide outer names. Every operation is
+nested-block locals that hide outer names. It also converts floats to
+`_Bool` (`fbool`), and takes the extended features above that only change how
+a program is written (qualifiers, typedefs, named constants, designated
+initialisers and the alternative spellings). Every operation is
 clamped so no value overflows, and floats are printed and checksummed as
 their IEEE bits with `-0` folded to `0`, so a difference is a difference in
 the arithmetic rather than in formatting. Its failures and reductions go
 under `build/clang-oracle-fuzz-float/`.
 
 Integer and float campaigns also run standalone frontend probes for their
-first ten seeds, or all seeds in a shorter campaign. Each seed checks macro
-precedence, unsigned arithmetic in conditional directives, and integer literal
-types. It also exercises one of ten additional families. Ten consecutive
-seeds cover all ten families when they are enabled.
+first seventeen seeds, or all seeds in a shorter campaign. Each seed checks
+macro precedence, unsigned arithmetic in conditional directives, and integer
+literal types. It also exercises one of seventeen additional families.
+Seventeen consecutive seeds cover every family when they are enabled.
 
 | Feature for `--off` | Probes |
 | --- | --- |
@@ -250,6 +275,15 @@ seeds cover all ten families when they are enabled.
 | `vla-scope` | Runtime array bounds, `sizeof`, and leaving VLA scopes via control flow |
 | `constant-fold` | Random constant expressions over every operator, casts, `sizeof` and unevaluated operands, folded by `#if` and by enums, static initialisers, array bounds, bit-field widths and case labels |
 | `macro-expansion` | Random object-like and function-like macros that use each other, expanded in `#if` and in C before and after one of them is redefined |
+| `c99-syntax` | `//` comments, declarations after statements and in `for`, `bool`, `static inline`, `restrict`, `_Noreturn`, `__attribute__`, unnamed prototype parameters and a trailing enum comma |
+| `scopes` | Tags, members, labels and objects of one name, tags and enumeration constants redeclared in nested blocks, block-scope `static` and `extern` |
+| `strings` | Adjacent, continued and embedded-NUL string literals, arrays sized by or shorter than their string, every simple escape, and character constants |
+| `headers` | Facts of `limits.h`, `stdint.h`, `stddef.h`, `stdbool.h` and `float.h` that hold for both compilers, in expressions, `_Static_assert` and enums |
+| `pragmas` | `push_macro`, `pop_macro`, `once`, `stack_check`, `_Pragma` and an unknown pragma |
+| `anonymous` | Nested anonymous members, and designators with more than one level such as `.p.y` and `[1][1]` |
+| `switch-forms` | Duff's device, nested switches, `long` and character case labels, and a case label inside a nested block |
+
+The last seven are the extended families; `--off extended` leaves them out.
 
 The frontend results have their own tally and failure files in the campaign's
 `frontend/` subdirectory. A frontend failure makes the campaign exit nonzero.
@@ -286,6 +320,9 @@ python3 scripts/clang-oracle-fuzz.py --gen float --seeds 1-300 --off known
 python3 scripts/clang-oracle-fuzz.py --gen float --reduce 36 --config nopeep --off known
 python3 scripts/clang-oracle-fuzz.py --gen frontend --seeds 1-300 --configs production
 python3 scripts/clang-oracle-fuzz.py --gen frontend --reduce 1 --config nopeep
+python3 scripts/clang-oracle-fuzz.py --seeds 1-40 --configs production --off gclitscalar,clitarr
+python3 scripts/clang-oracle-fuzz.py --seeds 1-300 --off extended
+python3 scripts/clang-oracle-fuzz.py --seeds 1-40 --no-swarm --off known
 ```
 
 - `--configs production` builds with and without `dccpeep` and with and
@@ -310,9 +347,12 @@ python3 scripts/clang-oracle-fuzz.py --gen frontend --reduce 1 --config nopeep
   generator features (`-h` lists them) to narrow a search by hand. A program
   whose undefined-behaviour repair rebuilt one of those forms is dropped and
   counted as `INVALID`.
-- Failures are reported as `COMPILE` (dcc rejects the program), `VERIFY` (dcc
-  prints a MIR verifier diagnostic but still exits 0), `MISMATCH`, `RUN-HANG`
-  or `BUILD-HANG`. A program that only overflows its stack, does not link
+- Failures are reported as `COMPILE` (dcc rejects the program), `CRASH` (dcc
+  or dccpeep stops without a diagnostic), `VERIFY` (dcc prints a MIR verifier
+  diagnostic but still exits 0), `MISMATCH`, `RUN-HANG` or `BUILD-HANG`. After
+  the tally a campaign prints one line for each cause, the diagnostic without
+  its line number, with the number of seeds and the first few of them; reduce
+  one seed of each cause. A program that only overflows its stack, does not link
   into 64K or reports `out of ram` at start-up has met a limit of the target,
   not a defect; it is counted as `limit-only`. A failing seed keeps `t.c`,
   `t.expected` and each failing
@@ -326,8 +366,8 @@ python3 scripts/clang-oracle-fuzz.py --gen frontend --reduce 1 --config nopeep
   short `--timeout`.
 
 A seed names a program only together with the generator version and
-`--tests`, `--size`, `--depth` and `--off`; keep the reduced program, not the
-seed.
+`--tests`, `--size`, `--depth`, `--off` and `--no-swarm`; keep the reduced
+program, not the seed.
 
 ## `run-known-bugs.py`
 

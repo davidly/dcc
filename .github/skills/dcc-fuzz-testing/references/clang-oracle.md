@@ -47,13 +47,14 @@ Scripts use `from __future__ import annotations` for 3.9.
    python3 scripts/clang-oracle-fuzz.py --gen float --seeds 1-300 --configs production --off known --timeout 6 --jobs 6
    ```
 
-   Integer and float campaigns also run up to ten frontend probes under
-   the campaign's `frontend/` work directory. Use `--gen frontend` for a
-   focused probe campaign and record its feature settings separately.
+   Integer and float campaigns also run up to seventeen frontend probes
+   under the campaign's `frontend/` work directory. Use `--gen frontend` for
+   a focused probe campaign and record its feature settings separately.
    Each campaign ends with a tally
-   (`300 programs: FAIL 1, INVALID 29, ok 270`). `INVALID` of 10–25 % is
-   normal (the host proof rejected a program); `limit-only` is a target
-   limit (stack, 64K, `out of ram`), not a defect.
+   (`300 programs: FAIL 1, INVALID 29, ok 270`) and one line for each cause
+   of failure with its seeds. `INVALID` is the host proof rejecting a
+   program; `limit-only` is a target limit (stack, 64K, `out of ram`), not
+   a defect.
 3. **Triage every FAIL** (next section) before the next batch. Do not file
    from the raw seed; always reduce and confirm.
 4. **Stop rule:** two consecutive clean batches per generator *after the
@@ -63,6 +64,29 @@ Scripts use `from __future__ import annotations` for 3.9.
    (expected count of `fails`, zero `FIXED`), `runall.py -mode=full
    -extended` (`SUCCESS`), and
    `python3 -m unittest discover -s scripts/tests -p 'test_*.py'`.
+
+### Extended constructs
+
+`EXTENDED` in `clang_oracle_gen.py` names the constructs that widen the
+search beyond the first generator: `_Bool`, VLAs, compound literals,
+designated initialisers, anonymous members, old-style definitions,
+qualifiers, typedefs, named constants, late declarations, further loop and
+`goto` forms, string literals, byte access and other spellings. The float
+generator has its own `EXTENDED`, and the frontend generator a set of
+further probe families. `scripts/README.md` lists every feature name.
+
+- Each program gets a random subset (swarm testing), from a random stream of
+  its own. One rejected construct fails only the programs that have it.
+- `--off NAME,NAME` leaves constructs out. Use it to look behind a failure
+  that dominates a batch; it is not a steering rule, so do not add the
+  feature to `KNOWN_BUGS` unless the bug is logged.
+- `--off extended` leaves all of them out. The seeds then name the programs
+  of earlier campaigns, which is the control when a failure might be a
+  generator fault.
+- `--no-swarm` puts every construct in every program. Reduce and replay
+  with the same setting as the run that failed.
+- Start with 20 to 40 seeds. Reduce one seed for each cause in the summary
+  before running more.
 
 Compiler modes (`--configs modes`) add `debug`, `nonarrow` and
 `nonarrow-peep` to the production configurations. Debug code is larger: use
@@ -101,8 +125,9 @@ record it as such.
    Result: `build/clang-oracle-red-SEED/SEED-reduce-nopeep/reduced.c`,
    `.expected` (host) and `.actual` (dcc). Use `--config peep` when only the
    peep configuration failed. Preserve `--gen`, `--tests`, `--size`,
-   `--depth`, and `--off` from the original run, along with relevant target
-   options. Use `--gen frontend` when reducing a frontend probe.
+   `--depth`, `--off` and `--no-swarm` from the original run, along with
+   relevant target options. A `CRASH` (dcc or dccpeep stopped without a
+   diagnostic) reduces like a `COMPILE` failure. Use `--gen frontend` when reducing a frontend probe.
 2. **Confirm by hand** with one-statement variants in one file: change one
    thing at a time (constant vs variable, parameter vs global, block vs
    function scope, operand order, the statement before it) and run both
@@ -191,10 +216,19 @@ that still fail after the first fix as separate cases.
 ## Pitfalls
 
 - A seed names a program only together with the generator version and
-  `--tests`, `--size`, `--depth`, `--off`. Keep `reduced.c`, not the seed.
+  `--tests`, `--size`, `--depth`, `--off`, `--no-swarm`. Keep `reduced.c`,
+  not the seed.
 - New generator constructs get their own feature and draw random numbers
   only when it is on, so earlier seeds still name the same programs with the
   feature off. `scripts/tests/test_clang_oracle_campaign.py` relies on this.
+  Add the feature to `EXTENDED` as well, so it takes part in the per-program
+  selection and `--off extended` covers it.
+- A construct must be valid for both compilers before it is generated: no
+  side effects in a compound literal's initialisers (their order is
+  unspecified), every VLA element stored before it is read, no `_Bool`
+  overlaid by a union or written through a byte pointer, and an argument of
+  an old-style function cast to its parameter type, because `int` differs
+  in width.
 - Operands with no sequence point between them are evaluated in an
   unspecified order. Put an impure call only where the language fixes when it
   runs; otherwise the two compilers may both be right and disagree.

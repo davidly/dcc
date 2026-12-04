@@ -19,9 +19,10 @@ finally:
 # Constructs added after the seeds below were found; with them off a seed
 # still names the program it named then.
 INTEGER_ADDED = frozenset({'bigobj', 'stride', 'xcall', 'ptrforms', 'fntab',
-                           'wideswitch', 'backgoto', 'shadow', 'noinit'})
+                           'wideswitch', 'backgoto', 'shadow', 'noinit'}) | frozenset(
+                               integer.EXTENDED)
 FLOAT_ADDED = frozenset({'fswitch', 'fdo', 'fbrk', 'fviaptr', 'frec', 'fmixcmp', 'fpun',
-                         'shadow'})
+                         'shadow'}) | frozenset(floating.EXTENDED)
 
 
 class CampaignSteeringTests(unittest.TestCase):
@@ -98,11 +99,13 @@ class FrontendProbeTests(unittest.TestCase):
         driver = Path(__file__).resolve().parents[1] / 'clang-oracle-fuzz.py'
         with mock.patch.object(sys, 'path', sys.path.copy()):
             run_campaign = runpy.run_path(str(driver))['run_campaign']
-        args = SimpleNamespace(gen='int', seeds='120001-120012', work=Path('work'),
+        # more seeds than the frontend generator has families to rotate through
+        seeds = list(range(120001, 120031))
+        args = SimpleNamespace(gen='int', seeds='120001-120030', work=Path('work'),
                                frontend_off=frozenset({'pp-unsigned'}))
         fuzz = mock.Mock(side_effect=(1, 0))
         with mock.patch.dict(run_campaign.__globals__, {'fuzz': fuzz}):
-            self.assertEqual(run_campaign(args, list(range(120001, 120013))), 1)
+            self.assertEqual(run_campaign(args, seeds), 1)
         probe_args, probe_seeds = fuzz.call_args_list[0].args
         self.assertEqual(probe_args.gen, 'frontend')
         self.assertEqual(probe_args.work, args.work / 'frontend')
@@ -110,7 +113,7 @@ class FrontendProbeTests(unittest.TestCase):
         # one seed for each family the frontend generator rotates through
         self.assertEqual(probe_seeds, list(range(
             120001, 120001 + len(frontend.BROAD_GENERATORS))))
-        fuzz.assert_called_with(args, list(range(120001, 120013)))
+        fuzz.assert_called_with(args, seeds)
 
     def test_each_preprocessor_family_covers_both_branches_on_each_route(self):
         observed = {}
@@ -144,6 +147,21 @@ class FrontendProbeTests(unittest.TestCase):
                 self.assertTrue(isolated.probes)
                 self.assertEqual(full.probes[-len(isolated.probes):], isolated.probes)
                 self.assertEqual(len({p.name for p in full.probes}), len(full.probes))
+
+    def test_seeds_keep_their_earlier_family_without_the_extended_ones(self):
+        self.assertLessEqual(frontend.EXTENDED, frozenset(frontend.BROAD_GENERATORS))
+        earlier = [f for f in frontend.BROAD_GENERATORS if f not in frontend.EXTENDED]
+        for seed in range(2 * len(earlier)):
+            family = earlier[seed % len(earlier)]
+            with self.subTest(family=family):
+                kept = frontend.generate(seed, off=frontend.EXTENDED)
+                isolated = frontend.generate(seed, off=frontend.FEATURES - {family})
+                self.assertEqual(kept.probes[-len(isolated.probes):], isolated.probes)
+
+    def test_duffs_device_model_enters_at_the_remainder_and_then_runs_whole_passes(self):
+        # case 0 adds 1, case 3 adds 2, case 2 adds 3, case 1 adds 4
+        for count, total in ((1, 4), (2, 7), (3, 9), (4, 10), (5, 14), (8, 20), (9, 24)):
+            self.assertEqual(frontend.duff_total(count), total)
 
     def test_folded_expressions_follow_c_and_stay_inside_a_16_bit_int(self):
         # C truncates a quotient toward zero; Python floors it.
@@ -222,6 +240,30 @@ class DriverExtensionTests(unittest.TestCase):
         self.assertTrue(all(not options[name][0] for name in production))
         self.assertLessEqual(set(integer.MODE_BUGS), {c.name for c in select('all')})
         self.assertEqual(set(integer.MODE_BUGS), set(floating.MODE_BUGS))
+
+    def test_failures_group_by_cause_and_a_silent_compiler_exit_is_a_crash(self):
+        group = self.driver['failure_class']
+        brace = group('COMPILE', "107: error DCC-E0902: constant initializer expected near '{'")
+        self.assertEqual(brace, group('COMPILE', "53: error DCC-E0902: constant initializer "
+                                                 "expected near '{'"))
+        self.assertIn("DCC-E0902: constant initializer expected near '{'", brace)
+        # punctuation tells constructs apart; a name or a number does not
+        self.assertNotEqual(brace, group('COMPILE', "53: error DCC-E0902: constant initializer "
+                                                    "expected near '.'"))
+        self.assertEqual(group('COMPILE', "9: error DCC-E1103: expected '}' near 'g5'"),
+                         group('COMPILE', "70: error DCC-E1103: expected '}' near '128'"))
+        self.assertEqual(group('COMPILE', '; MIR f0: instruction 683 uses non-dominating v503'),
+                         group('COMPILE', '; MIR f12: instruction 7 uses non-dominating v9'))
+        self.assertEqual(group('MISMATCH', 'lines 0001 4002'), 'MISMATCH')
+        failed = SimpleNamespace(returncode=1, stdout='+ ./dcc t.c\n', stderr=(
+            "command failed: './dcc' '-I' '.' 't.c' '-o' 'T.MAC'\n"))
+        args = SimpleNamespace(stack=4096, emulator='ntvcm', build_timeout=5, gen='int')
+        with TemporaryDirectory() as folder, \
+                mock.patch('subprocess.run', return_value=failed):
+            kind, detail, _ = self.driver['dcc_run'](
+                Path(folder) / 't.c', Path(folder) / 'build', self.driver['CONFIGS']['peep'],
+                args)
+        self.assertEqual((kind, detail), ('CRASH', 'dcc stopped without a diagnostic'))
 
     def test_reducer_keeps_what_tables_and_pointer_initialisers_name(self):
         program = integer.Program(0)
