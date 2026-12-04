@@ -73,6 +73,7 @@ void f(void)
 | Integer seeds 541 and 828 | Do not spill a live value into the frame bytes of an earlier block's VLA slots | [tfuzzscp.c](tests/tfuzzscp.c) |
 | Integer seed 841 | Step and size `*(*&q)` as the block pointer's target | [tfuzzscp.c](tests/tfuzzscp.c) |
 | Integer seed 980 | Resolve a block-local pointer that hides a global union array before looking up the element type | [tfuzzscp.c](tests/tfuzzscp.c) |
+| Narrowing dependency | Do not byte-narrow a block-local array or scalar that is assigned from a parameter or global whose range the scan cannot see (`len[0] = n;` with `n == 300`); only an unsigned byte type bounds it. `tvla` and `tsvbmod` keep the full-width store and their cycle baselines moved | [tfuzzscp.c](tests/tfuzzscp.c) |
 | Integer seeds 940 and 952 | Generator: convert the unsigned 16-bit operand of a `_Bool +=` so a 32-bit host int and a 16-bit dcc int agree | [test_clang_oracle_campaign.py](scripts/tests/test_clang_oracle_campaign.py) |
 
 For BUG-096 through BUG-099, all reported seeds passed seven compiler

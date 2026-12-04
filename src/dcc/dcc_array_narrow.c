@@ -1051,16 +1051,14 @@ static int narrow_is_byte_safe_impl(const struct AstNode *scope, const char *nam
                 if (dep_sym->has_init)
                     return 0;
             } else {
-                /* An array element of a parameter or static object takes
-                 * values this scan never sees: only its own type can bound
-                 * it. */
-                if (dep_is_array[j]) {
-                    if (dep_sym == NULL)
-                        dep_sym = find_global(deps[j]);
-                    if (dep_sym != NULL &&
-                        !narrow_dep_is_unsigned_byte(dep_sym, 1))
-                        return 0;
-                }
+                /* A parameter or static object takes values this scan never
+                 * sees (`len[0] = n;` with n == 300), so only its own type
+                 * can bound it. */
+                if (dep_sym == NULL)
+                    dep_sym = find_global(deps[j]);
+                if (dep_sym != NULL &&
+                    !narrow_dep_is_unsigned_byte(dep_sym, dep_is_array[j]))
+                    return 0;
             }
             before = group.n;
             if (narrow_group_add(&group, deps[j], dep_is_array[j]) < 0)

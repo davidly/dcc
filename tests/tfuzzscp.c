@@ -227,6 +227,30 @@ static uint32_t vla_slot_reuse(int8_t x0[4])
     return 1;
 }
 
+/* A parameter or global written into a block-local array is not bounded by
+ * anything in the function, so the array must keep its full width. */
+static int g_wide = 300;
+
+static int narrow_from_param(int n)
+{
+    int len[1];
+    int sum = 0;
+    int i;
+
+    len[0] = n;
+    for (i = 0; i < 3; i++)
+        sum += len[0];
+    return sum;
+}
+
+static int narrow_from_global(void)
+{
+    int len[1];
+
+    len[0] = g_wide;
+    return len[0] + 1;
+}
+
 int main(void)
 {
     printf("%d\n", reversed_index(1));
@@ -238,6 +262,8 @@ int main(void)
     shadow_union_array();
     shadow_2d_array();
     literal_subscript_shift();
+    printf("%d %d %d\n", narrow_from_param(300), narrow_from_param(7),
+           narrow_from_global());
     printf("%lu %ld\n", (unsigned long)vla_slot_reuse(&a6[4]), (long)g5);
     return 0;
 }
