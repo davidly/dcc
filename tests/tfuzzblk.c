@@ -46,7 +46,10 @@ static void addr_of_block_pointer(void)
         printf("%d ", (int)(q - u16));
         (*&q) = (*&q) - 1;
         printf("%d ", (int)(q - u16));
-        printf("%d %d ", (int)((*&q)++ - u16), (int)(q - u16));
+        /* Sequence the update before observing q; printf argument order is
+         * unspecified, and modifying/reading q in one call is unsequenced. */
+        i = (int)((*&q)++ - u16);
+        printf("%d %d ", i, (int)(q - u16));
         printf("%d\n", (int)(++(*&q) - u16));
     }
 }
@@ -103,7 +106,12 @@ static void block_element_update(int k)
         *(r + 3) -= (unsigned char)0x81;
     }
     printf("%lx %lx %lx %lx\n", u32[0], u32[1], u32[2], u32[3]);
-    printf("%lx %lx %lx %lx\n", s32[0], s32[1], s32[2], s32[3]);
+    /* This regression checks 32-bit patterns. Native LP64 hosts have 64-bit
+     * long, so explicitly select the low 32 bits and match %lx's unsigned type. */
+    printf("%lx %lx %lx %lx\n", (unsigned long)s32[0] & 0xffffffffUL,
+           (unsigned long)s32[1] & 0xffffffffUL,
+           (unsigned long)s32[2] & 0xffffffffUL,
+           (unsigned long)s32[3] & 0xffffffffUL);
 }
 
 int main(void)
