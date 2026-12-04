@@ -2863,6 +2863,162 @@ static int peep_call_uses_stack_args_only(const char *s)
     return name[0] == '_';
 }
 
+/* Stack-argument C calls end the lifetime of caller-clobbered registers.
+ * Shared liveness deliberately treats opaque calls as reading every register.
+ * Refine that proof for cache rewrites using the existing call ABI classifier,
+ * following every CFG successor and preserving explicit register reads. */
+static int cache_values_dead_after(int line, unsigned registers, unsigned flags)
+{
+    unsigned *visited;
+    unsigned *waiting;
+    int *pending;
+    int count = 0;
+    int dead = 1;
+    int func_start, func_end;
+    unsigned return_clobbers = PEEP_REG_A | PEEP_REG_BC |
+        ((PEEP_FLAG_C | PEEP_FLAG_Z | PEEP_FLAG_S | PEEP_FLAG_PV) << 16);
+    int scan;
+
+    if (peep_registers_dead_after(line, registers) &&
+        peep_flags_dead_after(line, flags))
+        return 1;
+    find_function_bounds_any(line, &func_start, &func_end);
+    if (line + 1 >= func_end ||
+        mask_range_is_user_asm(func_start, func_end))
+        return 0;
+    for (scan = func_start; scan < func_end; ++scan)
+        if (strstr(lines[scan], "@dcc.return-void")) {
+            return_clobbers |= PEEP_REG_DE | PEEP_REG_HL;
+            break;
+        }
+    visited = calloc((size_t)nlines, sizeof(*visited));
+    waiting = calloc((size_t)nlines, sizeof(*waiting));
+    pending = malloc((size_t)nlines * sizeof(*pending));
+    if (visited == NULL || waiting == NULL || pending == NULL) {
+        free(pending);
+        free(waiting);
+        free(visited);
+        return 0;
+    }
+    /* Registers occupy the low 16 bits and flags the high 16 bits.
+     * Queue a line once, merging newly arriving bits from its predecessors. */
+    pending[count++] = line + 1;
+    visited[line + 1] = waiting[line + 1] = registers | (flags << 16);
+    while (count > 0 && dead) {
+        int at = pending[--count];
+        unsigned live = waiting[at];
+        const PeepLineInfo *info = peep_line_info(at);
+        const PeepFlowLine *flow = peep_flow_line(at);
+        int successor;
+
+        waiting[at] = 0;
+        if (at < func_start || at >= func_end || info == NULL || flow == NULL) {
+            dead = 0;
+            break;
+        }
+        /* __real is realloc's stack-argument runtime entry. */
+        if (peep_call_uses_stack_args_only(lines[at]) ||
+            eq(at, "call __real"))
+            continue;
+        /* C returns expose DE:HL. A, BC and flags are caller-clobbered. */
+        if (eq(at, "ret") && (live & ~return_clobbers) == 0)
+            continue;
+        if (eq(at, "ex de,hl")) {
+            unsigned swapped = live & ~(PEEP_REG_DE | PEEP_REG_HL);
+
+            if (live & PEEP_REG_D) swapped |= PEEP_REG_H;
+            if (live & PEEP_REG_E) swapped |= PEEP_REG_L;
+            if (live & PEEP_REG_H) swapped |= PEEP_REG_D;
+            if (live & PEEP_REG_L) swapped |= PEEP_REG_E;
+            live = swapped;
+        } else {
+            unsigned flag_reads = info->effects.flags_read;
+            unsigned flag_writes = info->effects.flags_written;
+            unsigned register_reads = info->effects.reads;
+            unsigned register_writes = info->effects.writes;
+            int unknown = info->effects.unknown;
+            unsigned reads, writes;
+            char condition[16], target[128];
+
+            /* Refine common opaque instructions only for this cache proof. */
+            if (!strcmp(info->mnemonic, "bit")) {
+                register_reads = info->right.registers;
+                register_writes = flag_reads = 0;
+                flag_writes = PEEP_FLAG_Z | PEEP_FLAG_S | PEEP_FLAG_PV;
+                unknown = 0;
+            } else if (eq(at, "rlca") || eq(at, "rrca") ||
+                       eq(at, "rla") || eq(at, "rra")) {
+                register_reads = register_writes = PEEP_REG_A;
+                flag_reads = eq(at, "rla") || eq(at, "rra") ? PEEP_FLAG_C : 0;
+                flag_writes = PEEP_FLAG_C;
+                unknown = 0;
+            } else if (eq(at, "ex (sp),hl")) {
+                register_reads = PEEP_REG_HL | PEEP_REG_SP;
+                register_writes = PEEP_REG_HL;
+                flag_reads = flag_writes = 0;
+                unknown = 0;
+            } else if (eq(at, "call __smf")) {
+                /* Fast strcmp reads DE/HL and preserves BC. */
+                register_reads = PEEP_REG_DE | PEEP_REG_HL;
+                register_writes = register_reads | PEEP_REG_A;
+                flag_reads = 0;
+                flag_writes = PEEP_FLAG_C | PEEP_FLAG_Z |
+                              PEEP_FLAG_S | PEEP_FLAG_PV;
+                unknown = 0;
+            } else if (eq(at, "call __mulu")) {
+                /* Multiply takes DE/HL and saves/restores BC and AF. */
+                register_reads = register_writes = PEEP_REG_DE | PEEP_REG_HL;
+                flag_reads = flag_writes = 0;
+                unknown = 0;
+            } else if (eq(at, "call __sdivmod") || eq(at, "call __mods")) {
+                /* Division takes DE/HL, preserves BC and clobbers AF. */
+                register_reads = PEEP_REG_DE | PEEP_REG_HL;
+                register_writes = register_reads | PEEP_REG_A;
+                flag_reads = 0;
+                flag_writes = PEEP_FLAG_C | PEEP_FLAG_Z |
+                              PEEP_FLAG_S | PEEP_FLAG_PV;
+                unknown = 0;
+            }
+
+            /* The shared effects conservatively read all flags at a jump.
+             * A zero/sign/parity branch does not consume carry. */
+            if (peep_parse_any_cond_jump(lines[at], condition, target) &&
+                (!strcmp(condition, "z") || !strcmp(condition, "nz") ||
+                 !strcmp(condition, "m") || !strcmp(condition, "p") ||
+                 !strcmp(condition, "pe") || !strcmp(condition, "po")))
+                flag_reads &= ~PEEP_FLAG_C;
+            reads = register_reads | (flag_reads << 16);
+            writes = register_writes | (flag_writes << 16);
+            if (unknown || (reads & live)) {
+                dead = 0;
+                break;
+            }
+            live &= ~writes;
+        }
+        if (live == 0)
+            continue;
+        if (flow->successor_count == 0) {
+            dead = 0;
+            break;
+        }
+        for (successor = 0; successor < flow->successor_count; ++successor) {
+            int next = flow->successors[successor];
+            unsigned unseen = live & ~visited[next];
+
+            if (unseen != 0) {
+                if (waiting[next] == 0)
+                    pending[count++] = next;
+                waiting[next] |= unseen;
+                visited[next] |= unseen;
+            }
+        }
+    }
+    free(pending);
+    free(waiting);
+    free(visited);
+    return dead;
+}
+
 static int peep_call_uses_long_stack_args(const char *s)
 {
     char tmp[MAX_LINE];
@@ -6123,10 +6279,10 @@ static int pass_cache_global_word_field_reload(void)
                 if (noc == 0) {
                     /* The next BC reference may read a value already live
                      * when this segment began. */
-                    if (!peep_registers_dead_after(j + 2, PEEP_REG_BC))
+                    if (!cache_values_dead_after(j + 2, PEEP_REG_BC, 0))
                         continue;
-                } else if (!peep_registers_dead_after(j + 2, PEEP_REG_DE) ||
-                           !peep_flags_dead_after(j + 2, PEEP_FLAG_C)) {
+                } else if (!cache_values_dead_after(
+                               j + 2, PEEP_REG_DE, PEEP_FLAG_C)) {
                     continue;
                 }
                 if (noc < 64) occ[noc++] = j;
@@ -9102,7 +9258,7 @@ static int parse_mutable_iy_increment(int line, int offset, int func_start,
         !peep_parse_inc_ix_byte(lines[line + 4], &stored_offset) ||
         stored_offset != offset + 1 ||
         !jump_target_any(lines[line + 3], target) ||
-        !peep_registers_dead_after(line + 4, PEEP_REG_A))
+        !cache_values_dead_after(line + 4, PEEP_REG_A, 0))
         return 0;
     sprintf(highbuf, "jr nc,%s", target);
     if (!eq(line + 3, highbuf)) {
