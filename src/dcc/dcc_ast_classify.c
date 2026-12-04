@@ -1266,7 +1266,7 @@ int ast_pointer_expr_type(const struct AstNode *n, int *out_type,
         }
         if (n->a->kind != AST_IDENT)
             return 0;
-        s = find_sym(n->a->sval);
+        s = ast_ident_symbol(n->a);
         if (s == NULL || s->is_const_value || s->storage == SC_FUNC || s->is_array)
             return 0;
         if (type_ptr_depth(s->type) <= 0 || type_size(s->type) != 2)
@@ -2159,7 +2159,7 @@ int ast_preincdec_pointer_word(const struct AstNode *n)
     }
     if (n->a->kind != AST_IDENT)
         return 0;
-    s = find_sym(n->a->sval);
+    s = ast_ident_symbol(n->a);
     if (s == NULL || s->is_const_value || s->storage == SC_FUNC || s->is_array)
         return 0;
     return type_ptr_depth(s->type) > 0 && type_size(s->type) == 2;
@@ -2182,7 +2182,7 @@ static int ast_preincdec_pointer_type(const struct AstNode *n, int *out_type)
         if (!ast_deref_lvalue_type(n->a, &val_type))
             return 0;
     } else if (n->a->kind == AST_IDENT) {
-        s = find_sym(n->a->sval);
+        s = ast_ident_symbol(n->a);
         if (s == NULL)
             return 0;
         val_type = s->type;

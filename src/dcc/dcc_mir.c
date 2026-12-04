@@ -10445,8 +10445,10 @@ void mir_resolve_deferred_metadata(void)
                 continue;
             if (insn->object >= 0 && insn->object < mir.object_count)
                 named_type = mir.objects[insn->object].type;
+            /* An uninitialized shadowed scalar may have no object. Its
+             * replayed declaration still determines the store width. */
             else if (!mir_declared_location(insn->name, &named_type, NULL, NULL) ||
-                     type_ptr_depth(named_type) == 0)
+                     type_is_struct_object(named_type))
                 continue;
         } else
             named_type = mir_named_type(insn->name);

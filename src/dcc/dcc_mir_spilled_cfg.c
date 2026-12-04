@@ -36107,11 +36107,10 @@ static int mir_emit_spilled_scalar_cfg_candidate(MirStream *out)
             mir_stream_puts("\tpush iy\n", out);
             mir_emit_restore_virtual_iy(out);
         } else if (mir_register_iy_parameter >= 0) {
-            mir_stream_printf(out,
-                    "\tld l,(ix%+d)\n\tld h,(ix%+d)\n"
-                    "\tpush hl\n\tpop iy\n",
-                    mir_register_iy_offset,
-                    mir_register_iy_offset + 1);
+            /* A preceding by-value aggregate can put this parameter beyond
+             * the signed displacement range of an IX-relative load. */
+            mir_emit_frame_word_load(out, mir_register_iy_offset);
+            mir_stream_puts("\tpush hl\n\tpop iy\n", out);
         } else if (mir_register_iy_address_root >= 0 &&
                    mir_register_iy_row_consumer < 0) {
             const struct MirInsn *root =

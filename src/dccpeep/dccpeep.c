@@ -6120,7 +6120,20 @@ static int pass_cache_global_word_field_reload(void)
                 if (!parse_ld_de_imm(lines[j + 1], off_text, sizeof(off_text))) continue;
                 if (!parse_nonneg_int(off_text, &off) || off != best_off) continue;
                 if (!eq(j + 2, "add hl,de")) continue;
+                if (noc == 0) {
+                    /* The next BC reference may read a value already live
+                     * when this segment began. */
+                    if (!peep_registers_dead_after(j + 2, PEEP_REG_BC))
+                        continue;
+                } else if (!peep_registers_dead_after(j + 2, PEEP_REG_DE) ||
+                           !peep_flags_dead_after(j + 2, PEEP_FLAG_C)) {
+                    continue;
+                }
                 if (noc < 64) occ[noc++] = j;
+            }
+            if (noc < 2) {
+                segstart = i + 1;
+                continue;
             }
 
             delta = 0;
@@ -9088,7 +9101,8 @@ static int parse_mutable_iy_increment(int line, int offset, int func_start,
         stored_offset != offset ||
         !peep_parse_inc_ix_byte(lines[line + 4], &stored_offset) ||
         stored_offset != offset + 1 ||
-        !jump_target_any(lines[line + 3], target))
+        !jump_target_any(lines[line + 3], target) ||
+        !peep_registers_dead_after(line + 4, PEEP_REG_A))
         return 0;
     sprintf(highbuf, "jr nc,%s", target);
     if (!eq(line + 3, highbuf)) {
@@ -9432,13 +9446,8 @@ static int pass_cache_mutable_ix_pointer_in_iy(void)
                 ++k;
             } else if (parse_mutable_iy_increment(k, best_offset, func_start,
                                                   func_end, &amount)) {
-                int direct_tail = is_uncond_jp(lines[k + 5]) ||
-                                  is_uncond_jr(lines[k + 5]);
                 int replacement_count;
                 char increment[MAX_LINE];
-                char tail[MAX_LINE];
-                if (direct_tail)
-                    strcpy(tail, lines[k + 5]);
                 if (amount >= 4 &&
                     peep_registers_dead_after(
                         k + 4, PEEP_REG_D | PEEP_REG_E)) {
@@ -9469,23 +9478,20 @@ static int pass_cache_mutable_ix_pointer_in_iy(void)
                                     "mutable_ix_pointer_to_iy");
                     replacement_count = 4;
                 } else {
-                    for (q = 0; q < amount; ++q)
+                    /* Preserve the label or jump following the five
+                     * instructions even when the replacement is longer. */
+                    for (q = 0; q < amount && q < 5; ++q)
                         replace1_tagged(k + q, "inc iy",
                                         "mutable_ix_pointer_to_iy");
+                    for (; q < amount; ++q)
+                        insert_line_tagged(k + q, "inc iy",
+                                           "mutable_ix_pointer_to_iy");
                     replacement_count = amount;
                 }
-                if (direct_tail) {
-                    replace1(k + replacement_count, tail);
-                    delete_n(k + replacement_count + 1,
-                             5 - replacement_count);
-                    func_end -= 5 - replacement_count;
-                    k += replacement_count;
-                } else {
-                    delete_n(k + replacement_count,
-                             5 - replacement_count);
-                    func_end -= 5 - replacement_count;
-                    k += replacement_count - 1;
-                }
+                if (replacement_count < 5)
+                    delete_n(k + replacement_count, 5 - replacement_count);
+                func_end += replacement_count - 5;
+                k += replacement_count - 1;
             }
         }
         for (k = func_end - 1; k > func_start; --k) {
