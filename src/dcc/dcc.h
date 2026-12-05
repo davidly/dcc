@@ -779,6 +779,7 @@ struct VlaFwdGoto {
     int snap_depth;                  /* g_func_pass.scope_depth at the goto             */
     int snap_off[MAX_SCOPE_DEPTH];   /* g_vla_scope_off snapshot at the goto  */
     int line;                        /* goto source line, for diagnostics     */
+    int mir_point;                   /* MIR restore point owned by this goto, or -1 */
 };
 extern struct VlaFwdGoto g_vla_fwd_gotos[MAX_VLA_FWD_GOTOS];
 extern int g_vla_fwd_ngoto;

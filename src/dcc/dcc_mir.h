@@ -56,7 +56,9 @@ void mir_end_compound_literal(struct Sym *symbol);
 void mir_begin_scope_replay(void);
 void mir_end_scope_replay(void);
 void mir_begin_flow_replay(void);
-void mir_end_flow_replay(void);
+void mir_end_flow_replay(int keep_goto_point);
+int mir_flow_replay_point(void);
+void mir_capture_vla_restore_at(int point, int offset);
 void mir_begin_label_replay(const char *name);
 void mir_end_label_replay(void);
 

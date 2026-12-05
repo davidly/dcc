@@ -94,6 +94,12 @@ void f(void)
 | Integer seed 7015 | Same repair for a compound assignment whose right operand is `*(--q)` through a block-local pointer: a `_Bool ^=` of a 32-bit value was computed in 16 bits | [tfuzzcl2.c](tests/tfuzzcl2.c) |
 | Integer seed 9976 | Do not convert the source of a struct assignment through a block-local pointer (`*g = g[0]`) to the struct type; it left the store without a MIR candidate (`MIR emission is required`) | [tfuzzcl2.c](tests/tfuzzcl2.c) |
 | Integer seed 7703 | Accept `sizeof` of a variable-length array as a bare `if`, `while`, `do` or `for` condition instead of `DCC-E1002` | [tfuzzcl2.c](tests/tfuzzcl2.c) |
+| Integer seeds 11451 and 15015 | Narrow a value assigned through `*&x` of a block-local to the pointee, including a compound assignment and a used (`return *&b = 0x107`) result | [tfuzzcl3.c](tests/tfuzzcl3.c) |
+| Integer seeds 14009 and 19029 | Type an element of a member array whose name two structs share from the resolved index address, and resolve that member early when it is indexed | [tfuzzcl3.c](tests/tfuzzcl3.c) |
+| Integer seeds 13092 and 14466 | Infer the pointee of `*(++(*&q))` and `*(--(*&q))` again after pointer-step scaling; the access loaded an int | [tfuzzcl3.c](tests/tfuzzcl3.c) |
+| Integer seed 12231 | Do not narrow a `register` scalar to a byte when `sizeof` names it | [tfuzzcl3.c](tests/tfuzzcl3.c) |
+| Integer seeds 17464 and 19511 | Keep one VLA restore point per forward `goto`, so a goto out of a block with no VLA no longer takes the restore meant for a later block that has one (the stack pointer came from an unset slot and the program hung) | [tfuzzcl3.c](tests/tfuzzcl3.c) |
+| Integer seed 14113 | Give a by-value struct argument `*p`, with `p` a block-local pointer, its struct type once the pointee is known; the call pushed the address, shifting every later K&R parameter | [tfuzzcl3.c](tests/tfuzzcl3.c) |
 
 For BUG-096 through BUG-099, all reported seeds passed seven compiler
 configurations. The wider campaigns found zero mismatches across 602 seeds,

@@ -993,7 +993,7 @@ static int narrow_is_byte_safe_impl(const struct AstNode *scope, const char *nam
 
     if (scope == NULL || scope->kind != AST_COMPOUND)
         return 0;
-    if (is_array && narrow_name_used_by_sizeof(scope, name))
+    if (narrow_name_used_by_sizeof(scope, name))
         return 0;
 
     group.n = 0;

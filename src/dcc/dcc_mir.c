@@ -2117,7 +2117,8 @@ static int mir_deferred_conversion_type(int value, int target_type)
     /* An untyped prefix update is typed from the lvalue during repair. */
     return source->opcode == MIR_LOAD || source->opcode == MIR_LOAD_INDIRECT ||
            (source->opcode == MIR_BINARY && source->deferred_incdec_type) ||
-           (source->opcode == MIR_UNARY && (source->memory_flags & 512) != 0)
+           (source->opcode == MIR_UNARY &&
+            (source->memory_flags & (512 | 2048)) != 0)
         ? target_type : 0;
 }
 
@@ -2947,6 +2948,8 @@ static int mir_compound_pointer_lhs_deferred(const struct AstNode *lvalue)
 
     if (base == NULL)
         return 0;
+    if (mir_addressed_ident_deferred(lvalue))
+        return 1;
     if (base->kind == AST_UNARY && base->op == '*') {
         base = base->a;
         while (base != NULL && base->kind == AST_BINARY &&
@@ -4605,6 +4608,20 @@ static int mir_lower_expr_impl(const struct AstNode *node)
                  * typed); repair retargets it with the store. */
                 if (converted != value)
                     mir_mutable_definition(converted)->memory_flags |= 2048;
+                /* A used value owes the pointee's narrowing even when the
+                 * assumed target needed none (`return *&b = 0x107;`). */
+                else if (node != mir_discarded_expr &&
+                         mir_compound_pointer_lhs_deferred(node->a) &&
+                         mir_definition(value) != NULL &&
+                         mir_definition(value)->type != 0) {
+                    converted = mir_new_value();
+                    insn = mir_emit(MIR_UNARY);
+                    insn->dst = converted;
+                    insn->src1 = value;
+                    insn->type = target_type;
+                    insn->immediate = 0;
+                    insn->memory_flags |= 2048;
+                }
                 value = converted;
             } else {
                 int binary_operator = mir_compound_binary_operator(node->op);
@@ -6053,18 +6070,36 @@ void mir_begin_flow_replay(void)
     mir.flow_replay_active = 1;
 }
 
-void mir_end_flow_replay(void)
+/* A forward goto out of a VLA scope keeps its restore point until the label
+ * resolves it; every other flow point that needed no restore is removed. */
+void mir_end_flow_replay(int keep_goto_point)
 {
     struct MirInsn *point;
     if (!mir.active || !mir.flow_replay_active)
         return;
     point = mir_restore_point(mir.flow_replay_point);
-    if (point != NULL && point->immediate == 0 &&
-        (!mir.has_vla || point->name[0] == 0)) {
+    if (point != NULL && point->immediate == 0 && !keep_goto_point) {
         point->opcode = MIR_NOP;
         point->label = -1;
     }
     mir.flow_replay_active = 0;
+}
+
+int mir_flow_replay_point(void)
+{
+    return mir.active && mir.flow_replay_active ? mir.flow_replay_point : -1;
+}
+
+void mir_capture_vla_restore_at(int point, int offset)
+{
+    struct MirInsn *insn;
+    if (!mir.active || point < 0)
+        return;
+    insn = mir_restore_point(point);
+    if (insn != NULL && insn->immediate == 0) {
+        insn->opcode = MIR_VLA_RESTORE;
+        insn->immediate = offset;
+    }
 }
 
 void mir_begin_label_replay(const char *name)
@@ -6111,17 +6146,6 @@ void mir_capture_vla_restore(int offset)
             insn->immediate = offset;
             return;
         }
-    }
-    if (mir.label_replay_active) {
-        int i;
-        for (i = 0; i < mir.count; ++i)
-            if (mir.insns[i].opcode == MIR_VLA_RESTORE &&
-                mir.insns[i].immediate == 0 &&
-                strcmp(mir.insns[i].name, mir.label_replay_name) == 0) {
-                mir.insns[i].opcode = MIR_VLA_RESTORE;
-                mir.insns[i].immediate = offset;
-                return;
-            }
     }
     if (mir.scope_replay_depth > 0) {
         insn = mir_restore_point(
@@ -10607,7 +10631,9 @@ static int mir_repair_operand_type(const struct MirInsn *operand)
     if (operand->opcode == MIR_LOAD_INDIRECT && operand->bit_width == 0 &&
         operand->src1 >= 0) {
         address = mir_definition(operand->src1);
-        if (address != NULL && address->opcode == MIR_MEMBER_ADDRESS &&
+        if (address != NULL &&
+            (address->opcode == MIR_MEMBER_ADDRESS ||
+             address->opcode == MIR_INDEX_ADDRESS) &&
             type_ptr_depth(address->type) == 1 &&
             !type_is_float(type_decay_ptr(address->type)) &&
             !type_is_struct_object(type_decay_ptr(address->type)))
@@ -10764,6 +10790,14 @@ static void mir_infer_indirect_pointee_types(void)
         if (insn->opcode == MIR_LOAD_INDIRECT &&
             type_ptr_depth(pointee_type) == 0 &&
             type_is_struct_object(pointee_type)) {
+            int use;
+            /* A by-value aggregate argument lowered through a pointer that
+             * was untyped then still carries the placeholder scalar type. */
+            for (use = 0; use < mir.count; ++use)
+                if (mir.insns[use].opcode == MIR_ARG &&
+                    mir.insns[use].src1 == insn->dst &&
+                    !type_is_struct_object(mir.insns[use].type))
+                    mir.insns[use].type = pointee_type;
             mir_replace_value_uses(insn->dst, insn->src1);
             insn->opcode = MIR_NOP;
             insn->dst = -1;
@@ -10820,6 +10854,29 @@ static void mir_apply_resolved_member_metadata(void)
             type_ptr_depth(address->type) > 0)
             insn->type = type_decay_ptr(address->type);
     }
+}
+
+/* Reports whether a member address is indexed, directly or through the
+ * decay load of an array member. */
+static int mir_member_address_feeds_index(int instruction)
+{
+    int value = mir.insns[instruction].dst;
+    int i;
+
+    for (i = instruction + 1; value >= 0 && i < mir.count; ++i) {
+        const struct MirInsn *use = &mir.insns[i];
+        if (use->opcode == MIR_INDEX_ADDRESS && use->src1 == value)
+            return 1;
+        if (use->opcode == MIR_LOAD_INDIRECT && use->src1 == value &&
+            use->dst >= 0) {
+            int j;
+            for (j = i + 1; j < mir.count; ++j)
+                if (mir.insns[j].opcode == MIR_INDEX_ADDRESS &&
+                    mir.insns[j].src1 == use->dst)
+                    return 1;
+        }
+    }
+    return 0;
 }
 
 void mir_resolve_deferred_metadata(void)
@@ -10988,7 +11045,10 @@ void mir_resolve_deferred_metadata(void)
                  * pointer has its type, before an operation reads the
                  * member's type from it. */
                 if (insn->opcode == MIR_MEMBER_ADDRESS &&
-                    (insn->memory_flags & (8 | 16)) == (8 | 16)) {
+                    (insn->memory_flags & 8) != 0 &&
+                    ((insn->memory_flags & 16) != 0 ||
+                     (insn->src1 >= 0 &&
+                      mir_member_address_feeds_index(i)))) {
                     if (mir_try_resolve_deferred_member_address(insn))
                         changed = 1;
                     continue;
@@ -11002,6 +11062,34 @@ void mir_resolve_deferred_metadata(void)
                     insn->src1 >= 0 && insn->bit_width == 0 &&
                     (insn->memory_flags & 256) == 0) {
                     source = mir_mutable_definition(insn->src1);
+                    /* An element of a member array takes its type from the
+                     * resolved index address, which a comparison or shift
+                     * reads before the memory pass types the load. */
+                    if (source != NULL && source->opcode == MIR_INDEX_ADDRESS &&
+                        source->src1 >= 0 &&
+                        type_ptr_depth(source->type) == 1) {
+                        const struct MirInsn *member =
+                            mir_definition(source->src1);
+                        /* The array may still be a decay load of its
+                         * member address. */
+                        if (member != NULL &&
+                            member->opcode == MIR_LOAD_INDIRECT &&
+                            member->src1 >= 0)
+                            member = mir_definition(member->src1);
+                        repaired_type = type_decay_ptr(source->type);
+                        if (member != NULL &&
+                            member->opcode == MIR_MEMBER_ADDRESS &&
+                            type_size(repaired_type) > 0 &&
+                            !type_is_float(repaired_type) &&
+                            !type_is_struct_object(repaired_type)) {
+                            if (insn->type != repaired_type) {
+                                insn->type = repaired_type;
+                                insn->memory_size = type_size(repaired_type);
+                                changed = 1;
+                            }
+                            continue;
+                        }
+                    }
                     /* `*(*&p)` reads through a word load of the block
                      * pointer itself. */
                     if (source != NULL && type_ptr_depth(source->type) > 0 &&
@@ -11761,6 +11849,9 @@ scoped_type_repair_done:
 
     mir_infer_indirect_pointee_types();
     mir_repair_pointer_offset_scaling();
+    /* Scaling gives a pointer step through a deferred pointee its pointer
+     * type, which the access through the stepped pointer then adopts. */
+    mir_infer_indirect_pointee_types();
     /* The store-conversion mark is lowering metadata only; downstream
      * matchers require unflagged unaries. */
     for (i = 0; i < mir.count; ++i)

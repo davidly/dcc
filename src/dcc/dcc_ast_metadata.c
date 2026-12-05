@@ -344,11 +344,12 @@ void ast_process_stmt_metadata(const struct AstNode *node)
                 : "continue statement outside loop");
         mir_begin_flow_replay();
         capture_vla_restore_for_flow(flow_scope_depth[nflow - 1]);
-        mir_end_flow_replay();
+        mir_end_flow_replay(0);
         return;
     case AST_GOTO: {
         int label_index = find_or_alloc_user_label_index(node->sval);
         int active_depth;
+        int keep_point = 0;
 
         mir_begin_flow_replay();
         ulabel_referenced[label_index] = 1;
@@ -361,10 +362,11 @@ void ast_process_stmt_metadata(const struct AstNode *node)
                 capture_vla_restore_to_label_scope(label_index);
         } else if (active_depth != 0) {
             (void)vla_record_fwd_goto(label_index, node->line);
+            keep_point = 1;
         } else {
             ulabel_shallow_fwd_ref[label_index] = 1;
         }
-        mir_end_flow_replay();
+        mir_end_flow_replay(keep_point);
         return;
     }
     case AST_LABEL: {

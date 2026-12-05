@@ -282,11 +282,11 @@ int vla_record_fwd_goto(int label_index, int line)
     int fixup;
     int d, i, same;
 
-    /* Reuse an existing snapshot when another goto already targets this
-     * label with the identical active-VLA snapshot: same target and same
-     * scope offsets mean identical reclaim, so one shared entry suffices (and
-     * a fresh label is not consumed). */
-    for (i = 0; i < g_vla_fwd_ngoto; ++i) {
+    /* Another goto to this label with the identical active-VLA snapshot
+     * shares its metadata label (a fresh one is not consumed), but still has
+     * its own entry because each goto owns a MIR restore point. */
+    fixup = -1;
+    for (i = 0; i < g_vla_fwd_ngoto && fixup < 0; ++i) {
         g = &g_vla_fwd_gotos[i];
         if (g->label_index != label_index || g->snap_depth != g_func_pass.scope_depth)
             continue;
@@ -296,10 +296,10 @@ int vla_record_fwd_goto(int label_index, int line)
             if (g->snap_off[d] != off) { same = 0; break; }
         }
         if (same)
-            return g->fixup_id;
+            fixup = g->fixup_id;
     }
-
-    fixup = new_label();
+    if (fixup < 0)
+        fixup = new_label();
     if (g_vla_fwd_ngoto >= MAX_VLA_FWD_GOTOS) {
         if (asm_suppress_depth == 0)
             fatal("too many forward gotos out of variable-length array scopes");
@@ -309,6 +309,7 @@ int vla_record_fwd_goto(int label_index, int line)
     g->label_index = label_index;
     g->fixup_id = fixup;
     g->line = line;
+    g->mir_point = mir_flow_replay_point();
     g->snap_depth = g_func_pass.scope_depth;
     for (d = 0; d < MAX_SCOPE_DEPTH; ++d)
         g->snap_off[d] = (d <= g_func_pass.scope_depth) ? g_vla_scope_off[d] : 0;
@@ -427,7 +428,7 @@ void vla_resolve_fwd_gotos(int label_index)
         for (k = 1; k <= g->snap_depth && k < MAX_SCOPE_DEPTH; ++k) {
             int off = g->snap_off[k];
             if (off != 0 && !vla_off_active_now(off)) {
-                capture_vla_restore_sp(off);
+                mir_capture_vla_restore_at(g->mir_point, off);
                 break;
             }
         }
