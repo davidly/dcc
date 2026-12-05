@@ -815,6 +815,10 @@ int ast_cond_generic(const struct AstNode *n)
         /* if ((char)x) / while ((unsigned char)n): the converted value is
          * tested like any other supported plain-int value. */
         return 1;
+    case AST_SIZEOF_EXPR:
+    case AST_SIZEOF_TYPE:
+        /* if (sizeof(vla)): a size that does not fold is a runtime value. */
+        return 1;
     default:
         return 0;
     }

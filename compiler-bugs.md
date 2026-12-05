@@ -88,6 +88,12 @@ void f(void)
 | Integer seeds 1032, 2262, 2343, 2369 and 2889 | Generator: give a VLA a size that names an object, since a constant size overflows dcc's 16-bit `int` | [test_clang_oracle_campaign.py](scripts/tests/test_clang_oracle_campaign.py) |
 | Integer seed 1744 | Generator: cast a `uint16_t` call result added to a `_Bool` local, as for other `_Bool +=` operands, because the 32-bit host sum of 1 and 0xffff does not wrap | [test_clang_oracle_campaign.py](scripts/tests/test_clang_oracle_campaign.py) |
 | Integer seeds 2425 and 2468 | A `const` local initializer containing `sizeof` of a whole variable-length array printed a false `sizeof applied to a variable-length array is not supported` error from the speculative constant probe; the probe now declines silently and the initializer is computed at run time | [tfuzzclo.c](tests/tfuzzclo.c) |
+| Integer seeds 5175, 5261, 6445, 6970, 8172 and 9882 | Treat a constant or local-variable first operand of a subscript as the index when the second is a block-local pointer (`(1 & 0)[p]`, `j[p]`, `(j)[p] \|= v`); it was rejected with `DCC-E0602` or read through the wrong base | [tfuzzcl2.c](tests/tfuzzcl2.c) |
+| Integer seed 4166 | Resolve a member whose name two structures share (a bit-field in one, an array in the other) once the block pointer's type is known, and reapply the member metadata and pointee types to the loads that waited on it | [tfuzzcl2.c](tests/tfuzzcl2.c) |
+| Integer seeds 9088 and 9758 | Take the type of an operand read through a block-local pointer (`cl->m3`, `*(p + 0)`) from the pointer's pointee when repairing a deferred comparison or bitwise operation, so its signedness and width are those of the member | [tfuzzcl2.c](tests/tfuzzcl2.c) |
+| Integer seed 7015 | Same repair for a compound assignment whose right operand is `*(--q)` through a block-local pointer: a `_Bool ^=` of a 32-bit value was computed in 16 bits | [tfuzzcl2.c](tests/tfuzzcl2.c) |
+| Integer seed 9976 | Do not convert the source of a struct assignment through a block-local pointer (`*g = g[0]`) to the struct type; it left the store without a MIR candidate (`MIR emission is required`) | [tfuzzcl2.c](tests/tfuzzcl2.c) |
+| Integer seed 7703 | Accept `sizeof` of a variable-length array as a bare `if`, `while`, `do` or `for` condition instead of `DCC-E1002` | [tfuzzcl2.c](tests/tfuzzcl2.c) |
 
 For BUG-096 through BUG-099, all reported seeds passed seven compiler
 configurations. The wider campaigns found zero mismatches across 602 seeds,

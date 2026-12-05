@@ -10579,7 +10579,29 @@ static void mir_repair_deferred_float_types(void)
 static int mir_repair_operand_type(const struct MirInsn *operand)
 {
     const struct MirInsn *address;
+    const struct MirInsn *pointer;
 
+    if (operand->opcode == MIR_LOAD_INDIRECT && operand->bit_width == 0 &&
+        operand->src1 >= 0) {
+        address = mir_definition(operand->src1);
+        /* A load through a block-local pointer is untyped or was typed as if
+         * that pointer were an int; the pointer it is read through has the
+         * pointee. */
+        pointer = address;
+        if (pointer != NULL && pointer->opcode == MIR_BINARY &&
+            type_ptr_depth(pointer->type) == 0 &&
+            (pointer->immediate == '+' || pointer->immediate == '-') &&
+            pointer->src1 >= 0)
+            pointer = mir_definition(pointer->src1);
+        if (pointer != NULL &&
+            (pointer->opcode == MIR_LOAD || pointer->opcode == MIR_UNARY) &&
+            type_ptr_depth(pointer->type) == 1 &&
+            type_ptr_depth(operand->type) == 0 &&
+            !type_is_float(type_decay_ptr(pointer->type)) &&
+            !type_is_struct_object(type_decay_ptr(pointer->type)) &&
+            type_decay_ptr(pointer->type) != 0)
+            return promote_int_type(type_decay_ptr(pointer->type));
+    }
     if (operand->type != 0)
         return mir_promoted_operand_type(operand);
     if (operand->opcode == MIR_LOAD_INDIRECT && operand->bit_width == 0 &&
@@ -10683,10 +10705,128 @@ static int mir_block_pointer_word_load(const struct MirInsn *load)
            strstr(address->name, "#b") != NULL;
 }
 
+/* Types each indirect load and store from the pointer it goes through. */
+static void mir_infer_indirect_pointee_types(void)
+{
+    int i;
+
+    for (i = 0; i < mir.count; ++i) {
+        struct MirInsn *insn = &mir.insns[i];
+        struct MirInsn *address;
+        int pointee_type;
+        if (insn->opcode == MIR_INDEX_ADDRESS && insn->src1 >= 0) {
+            struct MirInsn *base = mir_mutable_definition(insn->src1);
+            if (base != NULL &&
+                (base->opcode == MIR_CALL ||
+                 (base->opcode == MIR_LOAD_INDIRECT &&
+                  (base->memory_flags & 256) != 0)) &&
+                type_ptr_depth(base->type) > 0) {
+                insn->type = base->type;
+                insn->memory_size = type_size(type_decay_ptr(base->type));
+                insn->immediate = type_index_elem_size(base->type);
+            }
+        }
+        if ((insn->opcode != MIR_LOAD_INDIRECT &&
+             insn->opcode != MIR_STORE_INDIRECT) ||
+            insn->bit_width > 0 || insn->src1 < 0)
+            continue;
+        address = mir_mutable_definition(insn->src1);
+        if (address == NULL || type_ptr_depth(address->type) == 0)
+            continue;
+        if (insn->opcode == MIR_LOAD_INDIRECT &&
+            address->opcode == MIR_LOAD && address->name[0] != 0 &&
+            (mir_declared_is_pointer_array(address->name) ||
+             mir_named_pointer_has_unique_array_address(address->name))) {
+            mir_replace_value_uses(insn->dst, insn->src1);
+            insn->opcode = MIR_NOP;
+            insn->dst = -1;
+            continue;
+        }
+        if ((insn->memory_flags & 256) != 0) {
+            if (type_ptr_depth(insn->type) == 0 &&
+                type_ptr_depth(address->type) == 2)
+                insn->type = type_decay_ptr(address->type);
+            continue;
+        }
+        pointee_type = type_decay_ptr(address->type);
+        if (type_size(pointee_type) <= 0)
+            continue;
+        /* TYPE_PTR2 is the deepest representable pointer type, so taking
+         * the address of a pointer-to-pointer saturates instead of creating
+         * a third pointer level.  Do not let repair infer a shallower load
+         * type from that saturated address and lose the original pointee
+         * depth; later index scaling needs the preserved pointer-to-pointer
+         * type to select a two-byte pointer-element stride. */
+        if (type_ptr_depth(address->type) == 2 &&
+            type_ptr_depth(insn->type) >
+                type_ptr_depth(pointee_type))
+            continue;
+        if (insn->opcode == MIR_LOAD_INDIRECT &&
+            type_ptr_depth(pointee_type) == 0 &&
+            type_is_struct_object(pointee_type)) {
+            mir_replace_value_uses(insn->dst, insn->src1);
+            insn->opcode = MIR_NOP;
+            insn->dst = -1;
+            continue;
+        }
+        if (insn->opcode == MIR_STORE_INDIRECT && insn->type != pointee_type) {
+            mir_retarget_store_conversion(insn, pointee_type);
+            /* So does the conversion owed to a source still untyped. */
+            if (type_is_struct_object(pointee_type))
+                insn->deferred_conversion_type = 0;
+            else if (insn->deferred_conversion_type != 0 ||
+                     type_is_bool(pointee_type))
+                insn->deferred_conversion_type = pointee_type;
+        }
+        insn->type = pointee_type;
+        insn->memory_size = type_size(pointee_type);
+    }
+}
+
+/* Gives each deferred member load and store the metadata of its member
+ * address once that address has its field. A load of an array member only
+ * decays to the member's address. */
+static void mir_apply_resolved_member_metadata(void)
+{
+    int i;
+
+    for (i = 0; i < mir.count; ++i) {
+        struct MirInsn *insn = &mir.insns[i];
+        struct MirInsn *address;
+        if ((insn->opcode != MIR_LOAD_INDIRECT &&
+             insn->opcode != MIR_STORE_INDIRECT) ||
+            (insn->memory_flags & 8) == 0)
+            continue;
+        address = mir_mutable_definition(insn->src1);
+        if (address == NULL || address->opcode == MIR_OPAQUE)
+            continue;
+        if (address->opcode != MIR_MEMBER_ADDRESS)
+            continue;
+        if ((address->memory_flags & 2) != 0 &&
+            insn->opcode == MIR_LOAD_INDIRECT) {
+            mir_replace_value_uses(insn->dst, insn->src1);
+            insn->opcode = MIR_NOP;
+            insn->dst = -1;
+            continue;
+        }
+        insn->memory_size = address->memory_size;
+        insn->memory_flags = address->memory_flags;
+        insn->bit_width = address->bit_width;
+        insn->bit_shift = address->bit_shift;
+        insn->bit_mask = address->bit_mask;
+        /* A bit-field is extracted with its declared signedness, which the
+         * unresolved load's assumed type does not carry. */
+        if (insn->opcode == MIR_LOAD_INDIRECT && address->bit_width > 0 &&
+            type_ptr_depth(address->type) > 0)
+            insn->type = type_decay_ptr(address->type);
+    }
+}
+
 void mir_resolve_deferred_metadata(void)
 {
 
     int i;
+    int retry_resolved = 0;
     /* Same self-interleaved read/mutate hazard as
      * mir_value_number_global_field_loads (see its comment), found via
      * DCC_MIR_CACHE_VERIFY=1 on tests/tpromo.c: a mir_value_use_count
@@ -10844,6 +10984,15 @@ void mir_resolve_deferred_metadata(void)
                 struct MirInsn *left;
                 struct MirInsn *right;
                 int repaired_type;
+                /* An operand's arrow member address resolves once its
+                 * pointer has its type, before an operation reads the
+                 * member's type from it. */
+                if (insn->opcode == MIR_MEMBER_ADDRESS &&
+                    (insn->memory_flags & (8 | 16)) == (8 | 16)) {
+                    if (mir_try_resolve_deferred_member_address(insn))
+                        changed = 1;
+                    continue;
+                }
                 /* A block pointer's load has been bound above, but its
                  * dereference still has the AST's assumed int type. Infer
                  * that integer pointee before repairing binary consumers and
@@ -11608,106 +11757,9 @@ scoped_type_repair_done:
 
     mir_repair_pointer_offset_scaling();
 
-    for (i = 0; i < mir.count; ++i) {
-        struct MirInsn *insn = &mir.insns[i];
-        struct MirInsn *address;
-        if ((insn->opcode != MIR_LOAD_INDIRECT &&
-             insn->opcode != MIR_STORE_INDIRECT) ||
-            (insn->memory_flags & 8) == 0)
-            continue;
-        address = mir_mutable_definition(insn->src1);
-        if (address == NULL || address->opcode == MIR_OPAQUE)
-            continue;
-        if (address->opcode != MIR_MEMBER_ADDRESS)
-            continue;
-        if ((address->memory_flags & 2) != 0 &&
-            insn->opcode == MIR_LOAD_INDIRECT) {
-            mir_replace_value_uses(insn->dst, insn->src1);
-            insn->opcode = MIR_NOP;
-            insn->dst = -1;
-            continue;
-        }
-        insn->memory_size = address->memory_size;
-        insn->memory_flags = address->memory_flags;
-        insn->bit_width = address->bit_width;
-        insn->bit_shift = address->bit_shift;
-        insn->bit_mask = address->bit_mask;
-        /* A bit-field is extracted with its declared signedness, which the
-         * unresolved load's assumed type does not carry. */
-        if (insn->opcode == MIR_LOAD_INDIRECT && address->bit_width > 0 &&
-            type_ptr_depth(address->type) > 0)
-            insn->type = type_decay_ptr(address->type);
-    }
+    mir_apply_resolved_member_metadata();
 
-    for (i = 0; i < mir.count; ++i) {
-        struct MirInsn *insn = &mir.insns[i];
-        struct MirInsn *address;
-        int pointee_type;
-        if (insn->opcode == MIR_INDEX_ADDRESS && insn->src1 >= 0) {
-            struct MirInsn *base = mir_mutable_definition(insn->src1);
-            if (base != NULL &&
-                (base->opcode == MIR_CALL ||
-                 (base->opcode == MIR_LOAD_INDIRECT &&
-                  (base->memory_flags & 256) != 0)) &&
-                type_ptr_depth(base->type) > 0) {
-                insn->type = base->type;
-                insn->memory_size = type_size(type_decay_ptr(base->type));
-                insn->immediate = type_index_elem_size(base->type);
-            }
-        }
-        if ((insn->opcode != MIR_LOAD_INDIRECT &&
-             insn->opcode != MIR_STORE_INDIRECT) ||
-            insn->bit_width > 0 || insn->src1 < 0)
-            continue;
-        address = mir_mutable_definition(insn->src1);
-        if (address == NULL || type_ptr_depth(address->type) == 0)
-            continue;
-        if (insn->opcode == MIR_LOAD_INDIRECT &&
-            address->opcode == MIR_LOAD && address->name[0] != 0 &&
-            (mir_declared_is_pointer_array(address->name) ||
-             mir_named_pointer_has_unique_array_address(address->name))) {
-            mir_replace_value_uses(insn->dst, insn->src1);
-            insn->opcode = MIR_NOP;
-            insn->dst = -1;
-            continue;
-        }
-        if ((insn->memory_flags & 256) != 0) {
-            if (type_ptr_depth(insn->type) == 0 &&
-                type_ptr_depth(address->type) == 2)
-                insn->type = type_decay_ptr(address->type);
-            continue;
-        }
-        pointee_type = type_decay_ptr(address->type);
-        if (type_size(pointee_type) <= 0)
-            continue;
-        /* TYPE_PTR2 is the deepest representable pointer type, so taking
-         * the address of a pointer-to-pointer saturates instead of creating
-         * a third pointer level.  Do not let repair infer a shallower load
-         * type from that saturated address and lose the original pointee
-         * depth; later index scaling needs the preserved pointer-to-pointer
-         * type to select a two-byte pointer-element stride. */
-        if (type_ptr_depth(address->type) == 2 &&
-            type_ptr_depth(insn->type) >
-                type_ptr_depth(pointee_type))
-            continue;
-        if (insn->opcode == MIR_LOAD_INDIRECT &&
-            type_ptr_depth(pointee_type) == 0 &&
-            type_is_struct_object(pointee_type)) {
-            mir_replace_value_uses(insn->dst, insn->src1);
-            insn->opcode = MIR_NOP;
-            insn->dst = -1;
-            continue;
-        }
-        if (insn->opcode == MIR_STORE_INDIRECT && insn->type != pointee_type) {
-            mir_retarget_store_conversion(insn, pointee_type);
-            /* So does the conversion owed to a source still untyped. */
-            if (insn->deferred_conversion_type != 0 ||
-                type_is_bool(pointee_type))
-                insn->deferred_conversion_type = pointee_type;
-        }
-        insn->type = pointee_type;
-        insn->memory_size = type_size(pointee_type);
-    }
+    mir_infer_indirect_pointee_types();
     mir_repair_pointer_offset_scaling();
     /* The store-conversion mark is lowering metadata only; downstream
      * matchers require unflagged unaries. */
@@ -11725,10 +11777,19 @@ scoped_type_repair_done:
         if (insn->opcode != MIR_MEMBER_ADDRESS ||
             (insn->memory_flags & 8) == 0)
             continue;
-        if (!mir_try_resolve_deferred_member_address(insn)) {
+        if (mir_try_resolve_deferred_member_address(insn))
+            retry_resolved = 1;
+        else {
             insn->opcode = MIR_OPAQUE;
             insn->immediate = AST_MEMBER;
         }
+    }
+    /* A member resolved only now gives the accesses through it, and the
+     * subscripts of an array member, their types and sizes. */
+    if (retry_resolved) {
+        mir_apply_resolved_member_metadata();
+        mir_infer_indirect_pointee_types();
+        mir_repair_pointer_offset_scaling();
     }
 
     for (i = 0; i < mir.count; ++i)

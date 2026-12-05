@@ -886,9 +886,19 @@ static int ast_integer_by_form(const struct AstNode *n)
     case AST_SIZEOF_EXPR:
     case AST_SIZEOF_TYPE:
         return 1;
-    case AST_IDENT:
-        return ast_ident_symbol(n) == NULL && !ast_block_decl_hides(n->sval) &&
-               find_enum_const(n->sval) >= 0;
+    case AST_IDENT: {
+        struct Sym *symbol = ast_ident_symbol(n);
+
+        if (ast_block_decl_hides(n->sval))
+            return 0;
+        if (symbol == NULL)
+            return find_enum_const(n->sval) >= 0;
+        return symbol->storage != SC_FUNC && !symbol->is_array &&
+               !symbol->is_const_value && symbol->type != 0 &&
+               type_ptr_depth(symbol->type) == 0 &&
+               !type_is_struct_object(symbol->type) &&
+               !type_is_float(symbol->type);
+    }
     case AST_CAST:
         return type_ptr_depth(n->type) == 0 && !type_is_struct_object(n->type) &&
                n->type != 0;
@@ -931,7 +941,8 @@ static int ast_reverse_subscript(struct AstNode *index, int lvalue)
          * a store through it is only lowered with the pointer as the base. */
         if (right->kind != AST_IDENT ||
             !(ast_block_decl_is_array(right->sval) ||
-              (lvalue && ast_block_decl_hides(right->sval))))
+              ((lvalue || ast_integer_by_form(left)) &&
+               ast_block_decl_hides(right->sval))))
             return 0;
     } else if (!lvalue && left->kind == AST_INT_LIT &&
                !type_is_struct_object(type_decay_ptr(pointer_type)) &&
