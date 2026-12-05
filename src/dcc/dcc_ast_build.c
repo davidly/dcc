@@ -417,6 +417,8 @@ static int ast_expr_is_array_row(const struct AstNode *n)
  */
 static int ast_expr_base_ident_unresolved(const struct AstNode *n)
 {
+    int deref_op = 0;
+
     while (n != NULL) {
         switch (n->kind) {
         case AST_INDEX:
@@ -433,7 +435,20 @@ static int ast_expr_base_ident_unresolved(const struct AstNode *n)
         case AST_UNARY:
             if (n->op != '*' && n->op != TOK_INC && n->op != TOK_DEC)
                 return 0;
+            deref_op = n->op == '*';
+            /* `*&x` reads x itself. */
+            if (n->op == '*' && n->a != NULL && n->a->kind == AST_UNARY &&
+                n->a->op == '&' && n->a->a != NULL &&
+                n->a->a->kind == AST_IDENT)
+                n = n->a;
             n = n->a;
+            if (deref_op && n != NULL && n->kind == AST_BINARY &&
+                (n->op == '+' || n->op == '-')) {
+                /* `*(p + k)` reads through the pointer or array base. */
+                if (ast_expr_base_ident_unresolved(n->a))
+                    return 1;
+                n = n->op == '+' ? n->b : NULL;
+            }
             break;
         case AST_IDENT:
             return ast_ident_symbol(n) == NULL && find_enum_const(n->sval) < 0;
@@ -871,6 +886,9 @@ static int ast_integer_by_form(const struct AstNode *n)
     case AST_SIZEOF_EXPR:
     case AST_SIZEOF_TYPE:
         return 1;
+    case AST_IDENT:
+        return ast_ident_symbol(n) == NULL && !ast_block_decl_hides(n->sval) &&
+               find_enum_const(n->sval) >= 0;
     case AST_CAST:
         return type_ptr_depth(n->type) == 0 && !type_is_struct_object(n->type) &&
                n->type != 0;

@@ -6298,6 +6298,30 @@ static int mir_phi_is_word_selfstore_source(int value)
            mir_value_is_selfstore_incdec_source(value);
 }
 
+/* A store the analysis calls dead still writes its home when it stores a
+ * bool that has a named home (see the MIR_STORE case); that write clobbers
+ * an older value reloaded from the same home. */
+static int mir_dead_bool_store_still_writes_home(int instruction)
+{
+    const struct MirInsn *store = &mir.insns[instruction];
+    const struct MirInsn *producer;
+    int bool_store_instruction;
+    int next;
+
+    if (store->opcode != MIR_STORE)
+        return 0;
+    producer = mir_definition(store->src1);
+    if (producer == NULL || !type_is_bool(producer->type) ||
+        !mir_bool_call_named_home(
+            store->src1, &bool_store_instruction, NULL) ||
+        bool_store_instruction != instruction)
+        return 0;
+    next = mir_forward_skip_target(instruction);
+    return !(next < mir.count && mir.insns[next].opcode == MIR_UNARY &&
+             mir.insns[next].src1 == store->src1 &&
+             mir_value_use_count(store->src1) == 2);
+}
+
 static int mir_phi_uses_scalar_object_home(int value)
 {
     const struct MirInsn *definition = mir_definition(value);
@@ -6350,7 +6374,8 @@ static int mir_phi_uses_scalar_object_home(int value)
                 insn->object == definition->object &&
                 insn->src1 != value &&
                 mir_value_live_out_of_instruction(value, instruction) &&
-                !mir_store_is_dead(instruction))
+                (!mir_store_is_dead(instruction) ||
+                 mir_dead_bool_store_still_writes_home(instruction)))
                 return 0;
             /* Another PHI of the object may be homed there too; its edge
              * copies overwrite the slot even when the source store is dead.

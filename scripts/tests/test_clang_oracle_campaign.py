@@ -168,6 +168,25 @@ class FrontendProbeTests(unittest.TestCase):
         small = generator.compound(flag, integer.mk_const(5, integer.I16), '+=')
         self.assertEqual(small.k[1].op, 'const')
 
+    def test_bool_sum_of_a_call_result_is_made_signed(self):
+        # Seed 1744 added a uint16_t call result to a _Bool local without the cast.
+        program = integer.generate(1744)
+        sums = [node for block in integer.all_blocks(program) for stmt in block.stmts
+                for expr in stmt.e if expr is not None for node in integer.nodes(expr)
+                if node.op == 'asg' and node.a == '+=' and integer.ty(node.k[0]) is integer.BOOL]
+        self.assertTrue(sums)
+        self.assertTrue(all(integer.ty(node.k[1]) is not integer.U16 for node in sums))
+
+    def test_vla_sizes_name_an_object_so_dcc_does_not_fold_them(self):
+        # A constant size such as `128 << 8` overflows dcc's 16-bit int and is
+        # an integer constant expression error there, where clang accepts it.
+        for seed in (1032, 2262, 2343, 2369, 2889):
+            with self.subTest(seed=seed):
+                program = integer.generate(seed)
+                sizes = [d.vla for b in integer.all_blocks(program)
+                         for d in b.decls if d.vla is not None]
+                self.assertTrue(all(not integer.is_constant(size) for size in sizes))
+
     def test_duffs_device_model_enters_at_the_remainder_and_then_runs_whole_passes(self):
         # case 0 adds 1, case 3 adds 2, case 2 adds 3, case 1 adds 4
         for count, total in ((1, 4), (2, 7), (3, 9), (4, 10), (5, 14), (8, 20), (9, 24)):

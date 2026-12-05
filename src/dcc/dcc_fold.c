@@ -776,11 +776,16 @@ int try_parse_const_expr_value(struct ConstVal *out)
 int try_parse_speculative_const_expr_value(struct ConstVal *out)
 {
     int parsed;
+    int diagnosed = g_diag_error_count;
 
+    /* A complaint such as sizeof of a whole VLA only means the value is not a
+     * constant: decline quietly so the caller compiles it for run time. */
     cf_speculative++;
+    asm_suppress_depth++;
     parsed = cf_parse_cond(out);
+    asm_suppress_depth--;
     cf_speculative--;
-    return parsed;
+    return parsed && g_diag_error_count == diagnosed;
 }
 
 int try_parse_integer_const_expr_value(struct ConstVal *out)

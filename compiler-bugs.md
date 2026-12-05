@@ -75,6 +75,19 @@ void f(void)
 | Integer seed 980 | Resolve a block-local pointer that hides a global union array before looking up the element type | [tfuzzscp.c](tests/tfuzzscp.c) |
 | Narrowing dependency | Do not byte-narrow a block-local array or scalar that is assigned from a parameter or global whose range the scan cannot see (`len[0] = n;` with `n == 300`); only an unsigned byte type bounds it. `tvla` and `tsvbmod` keep the full-width store and their cycle baselines moved | [tfuzzscp.c](tests/tfuzzscp.c) |
 | Integer seeds 940 and 952 | Generator: convert the unsigned 16-bit operand of a `_Bool +=` so a 32-bit host int and a 16-bit dcc int agree | [test_clang_oracle_campaign.py](scripts/tests/test_clang_oracle_campaign.py) |
+| Integer seed 1159 | Do not drop a `_Bool` post-decrement's byte store when a loop's dead-store pass owns the home slot | [tfuzzclo.c](tests/tfuzzclo.c) |
+| Integer seed 1060 | Truncate a store through a block-local `_Bool *` to 0 or 1 | [tfuzzclo.c](tests/tfuzzclo.c) |
+| Integer seeds 1071 and 1222 | Type `*&x` of a block-local or for-init object as `x` so the comparison is unsigned and 32-bit | [tfuzzclo.c](tests/tfuzzclo.c) |
+| Integer seeds 1198 and 2277 | Accept an enumerator before a block-local pointer subscript (`E0[p] = v`) instead of stopping without a diagnostic | [tfuzzclo.c](tests/tfuzzclo.c) |
+| Integer seed 1665 | Widen `0[p]` through a block-local `int8_t` pointer to the destination type | [tfuzzclo.c](tests/tfuzzclo.c) |
+| Integer seed 1927 | Do not bind a scalar that reuses a closed block's VLA name to the VLA's object | [tfuzzclo.c](tests/tfuzzclo.c) |
+| Integer seed 2161 | Resolve same-named member arrays of different structures under a block-local pointer to the right structure | [tfuzzclo.c](tests/tfuzzclo.c) |
+| Integer seed 1480 | Move a stale object offset that overlaps a closed sibling block's array before backend temporaries reuse the promoted slot | [tfuzzclo.c](tests/tfuzzclo.c) |
+| Integer seed 2971 | Retype `*(z + k)` of a block-local array so unsigned division and comparison use the element type | [tfuzzclo.c](tests/tfuzzclo.c) |
+| Integer seeds 2540, 2612, 2779 and 2840 | Retype elements of a two-dimensional block-local array (`z[i][j]`) so comparisons and arithmetic keep the element width (`torascop` and `tfuzzscp` now add at full 32-bit width, and their checked cycles moved up accordingly) | [tfuzzclo.c](tests/tfuzzclo.c) |
+| Integer seeds 1032, 2262, 2343, 2369 and 2889 | Generator: give a VLA a size that names an object, since a constant size overflows dcc's 16-bit `int` | [test_clang_oracle_campaign.py](scripts/tests/test_clang_oracle_campaign.py) |
+| Integer seed 1744 | Generator: cast a `uint16_t` call result added to a `_Bool` local, as for other `_Bool +=` operands, because the 32-bit host sum of 1 and 0xffff does not wrap | [test_clang_oracle_campaign.py](scripts/tests/test_clang_oracle_campaign.py) |
+| Integer seeds 2425 and 2468 | A `const` local initializer containing `sizeof` of a whole variable-length array printed a false `sizeof applied to a variable-length array is not supported` error from the speculative constant probe; the probe now declines silently and the initializer is computed at run time | [tfuzzclo.c](tests/tfuzzclo.c) |
 
 For BUG-096 through BUG-099, all reported seeds passed seven compiler
 configurations. The wider campaigns found zero mismatches across 602 seeds,

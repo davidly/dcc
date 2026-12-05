@@ -3222,7 +3222,16 @@ class Gen:
         n = r.choice((2, 3, 4, 8))
         inner = (r.choice((2, 3, 4)),) if self.on('vla2d') and r.random() < 0.3 else ()
         c.nosfx += 1
-        size = self.gen_expr(c, 1)
+        # A size naming no object is a constant expression to dcc, which
+        # rejects one that overflows its 16-bit int; clang's 32-bit int
+        # accepts it, so the program would not be valid for the target.
+        for _ in range(8):
+            size = self.gen_expr(c, 1)
+            if not is_constant(size):
+                break
+        else:
+            c.nosfx -= 1
+            return
         value = self.gen_expr(c, 1)
         c.nosfx -= 1
         d = Decl(c.name('z'), t, 'block', dims=(n,) + inner, cname=self.spelled(t))
@@ -3389,6 +3398,13 @@ class Gen:
             rhs = self.mk('cast', [rhs], t=ty(lv))
         b.stmts.append(S('expr', [self.mk('asg', [lv, rhs], '=')]))
 
+    def bool_sum_operand(self, lt, rhs, op):
+        """The right operand of `_Bool += x`: a 16-bit int sum of 1 and 0xffff
+        wraps to 0 and a 32-bit one does not, so a uint16_t operand is cast."""
+        if op == '+=' and lt is BOOL and ty(rhs) is U16:
+            return self.mk('cast', [rhs], t=I16)
+        return rhs
+
     def compound(self, lv, rhs, op):
         """lv op= rhs. A feature that is off names a form dcc is known to
         reject or miscompile (see KNOWN_BUGS); the operand is converted so the
@@ -3396,9 +3412,7 @@ class Gen:
         lt = ty(lv)
         if op == '=' and not self.on('blockwidecopy') and wide_block_store(lv, rhs):
             rhs = self.mk('cast', [rhs], t=lt)
-        if op == '+=' and lt is BOOL and ty(rhs) is U16:
-            # A 16-bit int sum of 1 and 0xffff wraps to 0; a 32-bit one does not.
-            rhs = self.mk('cast', [rhs], t=I16)
+        rhs = self.bool_sum_operand(lt, rhs, op)
         if op != '=' and is_int(lt):
             if not self.on('bfdivrhs') and op in ('/=', '%=') \
                     and is_bitfield(rhs) and not rhs.a.t.signed and 0 < rhs.a.bf < 16:
@@ -3944,8 +3958,9 @@ class Gen:
                 self.mk('var', a=dst), self.stored(call, dst.t, dst.storage)], '=')]))
         elif x < 0.7 and local:
             op = r.choice(('+=', '^=', '-=', '|='))
-            b.stmts.append(S('expr', [self.mk('asg', [self.mk('var', a=r.choice(local)),
-                                                     call], op)]))
+            lv = self.mk('var', a=r.choice(local))
+            b.stmts.append(S('expr', [self.mk('asg', [lv, self.bool_sum_operand(
+                ty(lv), call, op)], op)]))
         elif x < 0.9:
             other = self.mk('var', a=r.choice(local)) if local and r.random() < 0.5 \
                 else self.const()

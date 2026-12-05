@@ -1149,6 +1149,11 @@ static int mir_find_object(const char *name)
             declared_storage = mir.declared_storage[declaration];
             break;
         }
+    /* Arrays and variable-length arrays are never objects. Without this, the
+     * stem match below hands one the object of a later same-named scalar. */
+    if (declaration >= 0 &&
+        (mir.declared_is_vla[declaration] || mir.declared_is_array[declaration]))
+        return -1;
     /* The object lowering bound to this variable, even once its scope has
      * closed and a later block's variable has taken the object over. */
     for (object = 0; object < mir.block_binding_count; ++object)
@@ -2643,8 +2648,11 @@ static int mir_lower_lvalue_address(const struct AstNode *node)
         int element_type = node->type;
         int element_type_resolved;
         int dereferenced_pointer_array = 0;
-        if (node->a != NULL && node->a->kind == AST_INT_LIT &&
-            node->b != NULL) {
+        if (node->a != NULL && node->b != NULL &&
+            (node->a->kind == AST_INT_LIT ||
+             (node->a->kind == AST_IDENT && node->a->sval != NULL &&
+              mir_ident_symbol(node->a) == NULL &&
+              find_enum_const(node->a->sval) >= 0))) {
             const struct MirInsn *base_definition;
             const struct AstNode *consumer = mir_lowering_expr_parent;
             base = mir_lower_expr(node->b);
@@ -2668,7 +2676,13 @@ static int mir_lower_lvalue_address(const struct AstNode *node)
                 if (type_size(target_type) != 1 || type_is_bool(target_type) ||
                     node->a->ival < 0 || (unsigned long)node->a->ival >= node->b->uval)
                     element_type = type_decay_ptr(base_definition->type);
-            }
+            } else if (base_definition != NULL &&
+                       base_definition->opcode == MIR_LOAD &&
+                       base_definition->type == 0 &&
+                       node->b->kind == AST_IDENT &&
+                       mir_ident_symbol(node->b) == NULL)
+                /* As below: a nested-block pointer is retyped by repair. */
+                insn->deferred_operand_types = 1;
             insn->type = type_add_ptr(element_type);
             insn->immediate = base_definition != NULL &&
                               type_ptr_depth(base_definition->type) > 0
@@ -5675,6 +5689,22 @@ static void mir_repair_overlapping_probe_home(const struct Sym *symbol)
              other->offset < offset + size) ||
             (offset < other_offset + other_size &&
              other_offset < offset + size)) {
+            mir.objects[object].offset = symbol->offset;
+            return;
+        }
+    }
+    /* Arrays of closed sibling blocks leave locals[] but keep their frame
+     * bytes, and no MIR object tracks their accesses. */
+    for (local = 0; local < mir.declared_count; ++local) {
+        if (!mir.declared_is_array[local] ||
+            mir.declared_storage[local] != SC_LOCAL ||
+            mir.declared_sizes[local] <= 0 ||
+            strcmp(mir.declared_names[local], symbol->name) == 0 ||
+            strstr(mir.declared_names[local], "#b") == NULL ||
+            find_local(mir.declared_names[local]) != NULL)
+            continue;
+        if (offset < mir.declared_offsets[local] + mir.declared_sizes[local] &&
+            mir.declared_offsets[local] < offset + size) {
             mir.objects[object].offset = symbol->offset;
             return;
         }
@@ -10101,6 +10131,52 @@ static void mir_retarget_store_conversion(struct MirInsn *store,
     conversion->type = pointee_type;
 }
 
+/* A subscript lowered over an unresolved member took its element type and
+ * stride from a guess; once the member's field is known they follow from
+ * its array dimensions. */
+static void mir_repair_member_array_subscripts(int address_value,
+                                               const struct FieldDef *field)
+{
+    int level;
+    int element_size;
+    int dimension;
+    int stride;
+    int i;
+
+    if (!field->is_array || field->bit_width > 0)
+        return;
+    element_size = field->elem_size > 0 ? field->elem_size
+                                        : type_size(field->elem_type);
+    if (element_size <= 0)
+        return;
+    for (level = 1; level <= field->dim_count && address_value >= 0; ++level) {
+        int next = -1;
+        stride = element_size;
+        for (dimension = level; dimension < field->dim_count; ++dimension)
+            if (field->dims[dimension] > 0)
+                stride *= field->dims[dimension];
+        for (i = 0; i < mir.count; ++i) {
+            struct MirInsn *insn = &mir.insns[i];
+            const struct MirInsn *source;
+            if (insn->opcode != MIR_INDEX_ADDRESS || insn->src1 < 0)
+                continue;
+            /* The array's decay may still be a deferred load of the
+             * member address. */
+            source = mir_definition(insn->src1);
+            if (insn->src1 != address_value &&
+                (source == NULL || source->opcode != MIR_LOAD_INDIRECT ||
+                 source->src1 != address_value ||
+                 (source->memory_flags & 8) == 0))
+                continue;
+            insn->type = type_add_ptr(field->elem_type);
+            insn->memory_size = type_size(field->elem_type);
+            insn->immediate = stride;
+            next = insn->dst;
+        }
+        address_value = next;
+    }
+}
+
 /*
  * Try to resolve one deferred (memory_flags & 8) MIR_MEMBER_ADDRESS
  * instruction's field now: derive the base struct type either from a named
@@ -10145,6 +10221,7 @@ static int mir_try_resolve_deferred_member_address(struct MirInsn *insn)
     insn->immediate = field->offset;
     insn->type = type_add_ptr(field->type);
     mir_set_field_memory(insn, field);
+    mir_repair_member_array_subscripts(insn->dst, field);
     return 1;
 }
 
@@ -10801,9 +10878,24 @@ void mir_resolve_deferred_metadata(void)
                            source->immediate == '-'))) &&
                         source->src1 >= 0)
                         source = mir_mutable_definition(source->src1);
-                    if (source == NULL || type_ptr_depth(source->type) == 0 ||
-                        source->opcode != MIR_LOAD ||
-                        strstr(source->name, "#b") == NULL)
+                    /* `a[i][j]` nests one index address per dimension,
+                     * each row read through a subscript-value load. */
+                    while (source != NULL && source->src1 >= 0 &&
+                           (source->opcode == MIR_INDEX_ADDRESS ||
+                            (source->opcode == MIR_LOAD_INDIRECT &&
+                             (source->memory_flags &
+                              MIR_MEMORY_FLAG_SUBSCRIPT_VALUE) != 0)))
+                        source = mir_mutable_definition(source->src1);
+                    /* `*&x` reads the block local or for-init local
+                     * itself. */
+                    if (source == NULL || type_ptr_depth(source->type) == 0)
+                        continue;
+                    if (source->opcode == MIR_ADDRESS) {
+                        if (source->name[0] == 0 ||
+                            strchr(source->name + 1, '#') == NULL)
+                            continue;
+                    } else if (source->opcode != MIR_LOAD ||
+                               strstr(source->name, "#b") == NULL)
                         continue;
                     repaired_type = type_decay_ptr(source->type);
                     if (type_size(repaired_type) <= 0 ||
@@ -11609,7 +11701,8 @@ scoped_type_repair_done:
         if (insn->opcode == MIR_STORE_INDIRECT && insn->type != pointee_type) {
             mir_retarget_store_conversion(insn, pointee_type);
             /* So does the conversion owed to a source still untyped. */
-            if (insn->deferred_conversion_type != 0)
+            if (insn->deferred_conversion_type != 0 ||
+                type_is_bool(pointee_type))
                 insn->deferred_conversion_type = pointee_type;
         }
         insn->type = pointee_type;
@@ -11813,7 +11906,7 @@ scoped_type_repair_done:
         source_size = type_size(source->type);
         target_size = type_size(target_type);
         if (source->type == target_type ||
-            (store &&
+            (store && !type_is_bool(target_type) &&
              mir_spilled_argument_source_type_valid(source->type, target_type)) ||
             (!type_is_float(source->type) && !type_is_float(target_type) &&
              ((source_size == target_size &&

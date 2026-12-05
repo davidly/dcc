@@ -588,6 +588,10 @@ static int ast_assign_supported_uncached(const struct AstNode *n)
             if (!ast_int_elem_assign_rhs_ok(n))
                 return 0;
             base = find_sym(n->a->a->sval);
+            /* An enumerator in front of a block-local pointer (`E[p] = v`)
+             * names no object. */
+            if (base == NULL)
+                return 0;
             decayed = base->is_array ? type_add_ptr(base->type) : base->type;
             elem = type_decay_ptr(decayed);
             /* MIR lowering loads, computes, narrows, and stores a byte
