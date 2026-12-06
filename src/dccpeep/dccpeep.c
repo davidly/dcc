@@ -384,18 +384,30 @@ static int scan_ix_frame_addr(int i, long *lowest_offset)
     long lowest;
     int j;
     int saw_offset;
+    int indexed = 0;
 
     if (i + 1 >= nlines)
         return 0;
     strip_peep_comment_copy(cur, lines[i]);
     strip_peep_comment_copy(next, lines[i + 1]);
-    if (strcmp(cur, "push ix") != 0 || strcmp(next, "pop hl") != 0)
+    if (strcmp(cur, "push ix") != 0)
         return 0;
-
     offset = 0;
     lowest = 0;
     saw_offset = 0;
     j = i + 2;
+    if (strcmp(next, "pop de") == 0) {
+        /* The array-address passes reorder to "index + IX" with the frame
+         * offset added after. */
+        if (j >= nlines)
+            return 0;
+        strip_peep_comment_copy(cur, lines[j]);
+        if (strcmp(cur, "add hl,de") != 0)
+            return 0;
+        ++j;
+        indexed = 1;
+    } else if (strcmp(next, "pop hl") != 0)
+        return 0;
     while (j < nlines) {
         strip_peep_comment_copy(cur, lines[j]);
         if (j + 1 < nlines && strncmp(cur, "ld de,", 6) == 0) {
@@ -422,7 +434,7 @@ static int scan_ix_frame_addr(int i, long *lowest_offset)
         }
         break;
     }
-    if (!saw_offset)
+    if (!saw_offset && !indexed)
         return 0;
     *lowest_offset = lowest;
     return 1;

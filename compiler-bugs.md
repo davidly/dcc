@@ -105,6 +105,11 @@ void f(void)
 | Integer seeds 11480, 17464 and 19020 | Type a 32-bit read, arithmetic and compound assignment through a block-local `**pp`, `pp[0][0]` and `*pp[0]` from the pointer it starts at; the operation ran as 16-bit int and lost the high word | [tfuzzcl5.c](tests/tfuzzcl5.c) |
 | Generator `blockptr`/`ptrstep` batches | Accept `**(*&pp)` and `*((*&q) += n)` for block-local pointers instead of stopping with an unsupported-statement error | [tfuzzcl5.c](tests/tfuzzcl5.c) |
 | Generator `blockptr` batches (seeds 13085, 19026) | Accept `&(7)[a]` and `&3[a]` in static initializers | [tfuzzcl5.c](tests/tfuzzcl5.c) |
+| Integer seeds 20224, 20510, 21734, 22015, 23055, 23467, 23477, 24173, 24270, 24777, 25143, 25467, 25675, 26042, 26378 and 26421 | Type a used `++`/`--` through a block-local pointer from the pointer it starts at; a `uint8_t`/`uint16_t` result kept the int type and a `_Bool` result was 2 instead of 1 | [tfuzzcl6.c](tests/tfuzzcl6.c) |
+| Integer seeds 20181, 24861 and 26432 | Step a block-local `uint32_t **` pointer and read its 32-bit target at full width | [tfuzzcl6.c](tests/tfuzzcl6.c) |
+| Integer seeds 20536 and 20797 | Type `/=`, `%=` and comparisons through a block-local `uint32_t **` as 32-bit | [tfuzzcl6.c](tests/tfuzzcl6.c) |
+| Integer seeds 21129, 22221 and 25490 | Widen a comparison with a 32-bit member of a block-local aggregate, and a `_Bool` result of 32-bit arithmetic, instead of truncating the operand through an int or `uint16_t` conversion | [tfuzzcl6.c](tests/tfuzzcl6.c) |
+| Integer seed 25628 (peep only) | Keep the frame store of a parameter whose address is formed as `push ix / pop de / add hl,de` in dccpeep's dead-IX-store pass | [tfuzzcl6.c](tests/tfuzzcl6.c) |
 
 For BUG-096 through BUG-099, all reported seeds passed seven compiler
 configurations. The wider campaigns found zero mismatches across 602 seeds,

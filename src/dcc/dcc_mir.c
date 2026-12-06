@@ -3144,7 +3144,8 @@ static int mir_lower_incdec(const struct AstNode *operand, int operation,
         struct Sym *symbol = mir_ident_symbol(operand);
         if (symbol != NULL)
             operand_type = symbol->type;
-    } else if (mir_addressed_ident_deferred(operand)) {
+    } else if (mir_addressed_ident_deferred(operand) ||
+               mir_compound_pointer_lhs_deferred(operand)) {
         operand_type = 0;
     } else if (operand->kind == AST_MEMBER) {
         field = mir_member_field(operand);
@@ -10733,6 +10734,22 @@ static int mir_repair_operand_type(const struct MirInsn *operand)
     return TYPE_INT;
 }
 
+/* The type of an operand for a repaired operation: a word load through
+ * untyped block pointers (`**pp`) still has the int it was assumed to be,
+ * while its chain gives the four-byte type it really reads. */
+static int mir_repaired_wide_operand_type(const struct MirInsn *operand)
+{
+    int chain_type;
+
+    if (operand->opcode != MIR_LOAD_INDIRECT || operand->bit_width != 0 ||
+        operand->type != TYPE_INT)
+        return operand->type;
+    chain_type = mir_repair_operand_type(operand);
+    return type_size(chain_type) == 4 && !type_is_float(chain_type) &&
+                   type_ptr_depth(chain_type) == 0
+        ? chain_type : operand->type;
+}
+
 /* The value of a constant seen through plain conversions and unary + - ~,
  * each truncating to its type and extending by that type's signedness. */
 static int mir_converted_constant_value(const struct MirInsn *insn,
@@ -10894,6 +10911,63 @@ static void mir_infer_indirect_pointee_types(void)
         insn->type = pointee_type;
         insn->memory_size = type_size(pointee_type);
     }
+}
+
+/* Reads an operand of a deferred-type binary through the conversion lowering
+ * made to the assumed type. */
+static struct MirInsn *mir_deferred_binary_operand(int value,
+                                                   struct MirInsn **conversion)
+{
+    struct MirInsn *operand = mir_mutable_definition(value);
+
+    *conversion = NULL;
+    if (operand != NULL && operand->opcode == MIR_UNARY &&
+        operand->deferred_operand_types) {
+        *conversion = operand;
+        operand = mir_mutable_definition(operand->src1);
+    }
+    return operand;
+}
+
+/* Widens a deferred-type arithmetic binary that reads a 32-bit member
+ * resolved after it was lowered as int.  Only a consumer that needs the
+ * whole value calls this: a result narrowed straight back to int is the same
+ * at either width. */
+static void mir_widen_deferred_arithmetic(struct MirInsn *insn)
+{
+    struct MirInsn *left;
+    struct MirInsn *right;
+    struct MirInsn *left_conversion;
+    struct MirInsn *right_conversion;
+    int widened;
+
+    if (insn == NULL || insn->opcode != MIR_BINARY ||
+        !insn->deferred_operand_types ||
+        (insn->immediate != '+' && insn->immediate != '-' &&
+         insn->immediate != '*' && insn->immediate != '&' &&
+         insn->immediate != '|' && insn->immediate != '^') ||
+        type_ptr_depth(insn->type) > 0 || type_is_float(insn->type))
+        return;
+    left = mir_deferred_binary_operand(insn->src1, &left_conversion);
+    right = mir_deferred_binary_operand(insn->src2, &right_conversion);
+    if (left == NULL || right == NULL)
+        return;
+    mir_widen_deferred_arithmetic(left);
+    mir_widen_deferred_arithmetic(right);
+    if (type_ptr_depth(left->type) > 0 || type_ptr_depth(right->type) > 0 ||
+        type_is_float(left->type) || type_is_float(right->type) ||
+        (type_size(left->type) < 4 && type_size(right->type) < 4))
+        return;
+    widened = common_arith_type(mir_promoted_operand_type(left),
+                                mir_promoted_operand_type(right));
+    if (type_size(widened) <= type_size(insn->type))
+        return;
+    insn->type = widened;
+    insn->secondary_offset = widened;
+    if (left_conversion != NULL)
+        left_conversion->type = widened;
+    if (right_conversion != NULL)
+        right_conversion->type = widened;
 }
 
 /* Gives each deferred member load and store the metadata of its member
@@ -11559,8 +11633,11 @@ scoped_type_repair_done:
             type_ptr_depth(left->type) == 0 &&
             type_ptr_depth(right->type) == 0 &&
             !type_is_float(left->type) && !type_is_float(right->type))
-            insn->secondary_offset =
-                common_arith_type(left->type, right->type);
+            insn->secondary_offset = common_arith_type(
+                insn->deferred_operand_types
+                    ? mir_repaired_wide_operand_type(left) : left->type,
+                insn->deferred_operand_types
+                    ? mir_repaired_wide_operand_type(right) : right->type);
         /* Indirect updates can still have a provisional int type here.
          * Keep parsed float division until lvalue repair types its operands. */
         if (left != NULL && right != NULL &&
@@ -11570,7 +11647,10 @@ scoped_type_repair_done:
              type_is_float(left->type) || type_is_float(right->type)) &&
             type_ptr_depth(left->type) == 0 &&
             type_ptr_depth(right->type) == 0) {
-            insn->type = common_arith_type(left->type, right->type);
+            int left_type = insn->deferred_operand_types
+                ? mir_repaired_wide_operand_type(left) : left->type;
+
+            insn->type = common_arith_type(left_type, right->type);
             insn->secondary_offset = insn->type;
         }
         if (left != NULL && right != NULL &&
@@ -11983,6 +12063,57 @@ scoped_type_repair_done:
         mir_repair_pointer_offset_scaling();
         mir_refresh_unprototyped_argument_types(1);
     }
+    {
+        /* A comparison with a deferred member access was typed for an int
+         * member; a 32-bit member widens it. A bool result tests the whole
+         * value, so its arithmetic widens as well. */
+        for (i = 0; i < mir.count; ++i) {
+            struct MirInsn *insn = &mir.insns[i];
+            struct MirInsn *left;
+            struct MirInsn *right;
+            struct MirInsn *left_conversion;
+            struct MirInsn *right_conversion;
+            int widened;
+
+            if (insn->opcode == MIR_UNARY && insn->immediate == 0 &&
+                type_is_bool(insn->type) && insn->src1 >= 0) {
+                mir_widen_deferred_arithmetic(
+                    mir_mutable_definition(insn->src1));
+                continue;
+            }
+            if (insn->opcode != MIR_BINARY || !insn->deferred_operand_types ||
+                (insn->immediate != '<' && insn->immediate != '>' &&
+                 insn->immediate != TOK_LE && insn->immediate != TOK_GE &&
+                 insn->immediate != TOK_EQ && insn->immediate != TOK_NE))
+                continue;
+            if (type_ptr_depth(insn->type) > 0 ||
+                type_ptr_depth(insn->secondary_offset) > 0 ||
+                type_is_float(insn->type) ||
+                type_is_float(insn->secondary_offset))
+                continue;
+            left = mir_deferred_binary_operand(insn->src1, &left_conversion);
+            right = mir_deferred_binary_operand(insn->src2, &right_conversion);
+            if (left == NULL || right == NULL)
+                continue;
+            mir_widen_deferred_arithmetic(left);
+            mir_widen_deferred_arithmetic(right);
+            if (left == NULL || right == NULL ||
+                type_ptr_depth(left->type) > 0 ||
+                type_ptr_depth(right->type) > 0 ||
+                type_is_float(left->type) || type_is_float(right->type) ||
+                (type_size(left->type) < 4 && type_size(right->type) < 4))
+                continue;
+            widened = common_arith_type(mir_promoted_operand_type(left),
+                                        mir_promoted_operand_type(right));
+            if (type_size(widened) <= type_size(insn->secondary_offset))
+                continue;
+            insn->secondary_offset = widened;
+            if (left_conversion != NULL)
+                left_conversion->type = widened;
+            if (right_conversion != NULL)
+                right_conversion->type = widened;
+        }
+    }
 
     for (i = 0; i < mir.count; ++i)
         if (mir.insns[i].opcode == MIR_INDEX_ADDRESS &&
@@ -12138,6 +12269,26 @@ scoped_type_repair_done:
         if (type_is_float(old_value->type)) {
             one->opcode = MIR_FLOAT_CONST;
             one->immediate = 0x3f800000L;
+        }
+        /* A bool updates as int and its stored and used value is the
+         * normalized result, as for a bool of known type. */
+        if (type_is_bool(old_value->type)) {
+            int updated = insn->dst;
+            int normalized = mir_new_value();
+            int bool_type = old_value->type;
+            struct MirInsn *conversion;
+
+            insn->type = TYPE_INT;
+            insn->secondary_offset = TYPE_INT;
+            one->type = TYPE_INT;
+            mir_replace_value_uses(updated, normalized);
+            conversion = mir_insert_instruction_before(i + 1, MIR_UNARY);
+            if (conversion == NULL)
+                fatal("cannot insert deferred bool conversion");
+            conversion->dst = normalized;
+            conversion->src1 = updated;
+            conversion->type = bool_type;
+            ++i;
         }
     }
     mir_repair_deferred_float_types();
