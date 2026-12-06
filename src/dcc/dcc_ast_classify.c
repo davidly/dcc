@@ -1190,6 +1190,7 @@ int ast_pointer_expr_type(const struct AstNode *n, int *out_type,
                                  int *out_no_deref)
 {
     struct Sym *s;
+    const struct AstNode *lhs;
     int ptr_type;
     int no_deref;
     int base;
@@ -1430,13 +1431,32 @@ int ast_pointer_expr_type(const struct AstNode *n, int *out_type,
         return 1;
 
     case AST_ASSIGN:
-        if (n->op != '=' || n->a == NULL || n->a->kind != AST_IDENT)
+        /* `p += n` and `p -= n` also yield the stepped pointer. */
+        if ((n->op != '=' && n->op != TOK_ADDEQ && n->op != TOK_SUBEQ) ||
+            n->a == NULL)
             return 0;
-        s = find_sym(n->a->sval);
+        lhs = n->a;
+        /* `*&q` names q itself. */
+        if (lhs->kind == AST_UNARY && lhs->op == '*' && lhs->a != NULL &&
+            lhs->a->kind == AST_UNARY && lhs->a->op == '&')
+            lhs = lhs->a->a;
+        if (lhs == NULL || lhs->kind != AST_IDENT)
+            return 0;
+        s = find_sym(lhs->sval);
         if (s == NULL || s->is_const_value || s->storage == SC_FUNC ||
             s->is_array || type_ptr_depth(s->type) <= 0 || type_size(s->type) != 2)
             return 0;
-        if (!ast_expr_supported(n))
+        if (n->op != '=') {
+            /* Judge the step like the statement form so the answer does not
+             * depend on whether an enclosing ++/-- statement set the flag. */
+            int old_dead = expr_result_dead;
+            int supported;
+            expr_result_dead = 1;
+            supported = ast_expr_supported(n);
+            expr_result_dead = old_dead;
+            if (!supported)
+                return 0;
+        } else if (!ast_expr_supported(n))
             return 0;
         *out_type = s->type;
         *out_no_deref = 0;

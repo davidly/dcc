@@ -278,6 +278,77 @@ static int parse_global_symbol_member_address(char *label, int labelsz)
     return 1;
 }
 
+/* Parse `&1[a]` and `&(1 + 1)[a]`, the subscript written the other way round:
+ * the same symbol plus scaled-offset address constant as `&a[1]`. */
+static int parse_global_reversed_element_address(char *label, int labelsz)
+{
+    LexState saved;
+    struct Sym *ls;
+    const char *lname;
+    long index;
+    long offset;
+    int elem_size;
+    int depth;
+
+    saved = lex_save();
+    if (g_lex.tok.kind == TOK_NUM || g_lex.tok.kind == TOK_CHAR) {
+        next_token();
+    } else if (g_lex.tok.kind == '(') {
+        depth = 0;
+        do {
+            if (g_lex.tok.kind == '(')
+                ++depth;
+            else if (g_lex.tok.kind == ')')
+                --depth;
+            else if (g_lex.tok.kind == TOK_EOF || g_lex.tok.kind == ';')
+                break;
+            next_token();
+        } while (depth > 0);
+        if (depth != 0) {
+            lex_restore(&saved);
+            return 0;
+        }
+    } else {
+        return 0;
+    }
+    if (g_lex.tok.kind != '[') {
+        lex_restore(&saved);
+        return 0;
+    }
+    next_token();
+    if (g_lex.tok.kind != TOK_ID) {
+        lex_restore(&saved);
+        return 0;
+    }
+    next_token();
+    if (g_lex.tok.kind != ']') {
+        lex_restore(&saved);
+        return 0;
+    }
+    lex_restore(&saved);
+
+    index = parse_typed_const_long_expr();
+    expect('[');
+    ls = find_sym(g_lex.tok.text);
+    lname = ls ? sym_asm_name(ls) : g_lex.tok.text;
+    elem_size = 2;
+    if (ls != NULL)
+        elem_size = ls->is_array ? sym_array_index_elem_size(ls, 0)
+                                 : type_size(type_decay_ptr(ls->type));
+    if (elem_size <= 0)
+        elem_size = 2;
+    next_token();
+    expect(']');
+    offset = index * elem_size;
+    if (label != NULL && labelsz > 0) {
+        if (offset == 0)
+            snprintf(label, (size_t)labelsz, "%s", lname);
+        else
+            snprintf(label, (size_t)labelsz, "%s%+ld", asm_name_for(lname), offset);
+    }
+    return 1;
+}
+
 /* Parse the address of an element of a string literal, with optional grouping:
  *
  *     &"text"[1]
@@ -673,6 +744,8 @@ int parse_global_init_atom(long *val, char *label, int labelsz)
         if (parse_global_compound_literal_address(label, labelsz, 1))
             return 2;
         if (parse_global_string_element_address(label, labelsz))
+            return 2;
+        if (parse_global_reversed_element_address(label, labelsz))
             return 2;
         if (parse_global_grouped_symbol_member_address(label, labelsz))
             return 2;

@@ -138,6 +138,7 @@ search beyond the first generator, each with a feature name for `--off`.
 | `mixeddecl`, `forever`, `forcomma`, `gotoout` | Late declarations and further loop and `goto` forms |
 | `bytes`, `uplus` | Byte access through `(uint8_t *)&x`, unary plus |
 | `revindex`, `ptrspell`, `sizeofexpr`, `unbraced`, `elseif` | Other spellings of the same program |
+| `blockptr`, `ptrstep` | Arrays, pointers, pointers to pointers and structs declared in nested blocks, and nested blocks that step a pointer with `*++q`, `*q--`, `*(q += k)` or `**qq op= e` |
 
 The float generator has `fbool` and the features above that only change how
 a program is written (`SHARED`). The frontend generator's extended families

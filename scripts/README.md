@@ -233,7 +233,8 @@ a seed then names the program it named before they were added.
 | `enumconst`, `macro`, `charlit`, `charhigh`, `string` | Constants spelled as enumeration constants (also as case labels), object-like macros, character constants with escapes, hexadecimal and octal; negative character constants such as `'\377'`; string literals indexed, as array initialisers and through a pointer |
 | `mixeddecl`, `forever`, `forcomma`, `gotoout` | Declarations after statements, `for (;;)` and `while (1)` left by `break`, two loop counters joined by comma operators, and `goto` out of nested loops, switches and VLA scopes |
 | `bytes`, `uplus` | Reads and stores of one byte of a 16- or 32-bit object through `(uint8_t *)&x`, and unary plus |
-| `revindex`, `ptrspell`, `sizeofexpr`, `unbraced`, `elseif` | Other spellings of the same program: `i[a]`, `*(a + i)`, `(*p).m`, `(&s)->m`, `p[0]`, `*&x`, `sizeof x`, bodies without braces and `else if` chains |
+| `revindex`, `ptrspell`, `sizeofexpr`, `unbraced`, `elseif` | Other spellings of the same program: `i[a]`, `&(i)[a]`, `*(a + i)`, `(*p).m`, `(&s)->m`, `p[0]`, `*&x`, `sizeof x`, bodies without braces and `else if` chains |
+| `blockptr`, `ptrstep` | Block-scope arrays, pointers into them, pointers to pointers and structs, so their types are unknown when the block is lowered; and nested blocks that step a pointer with `*++q`, `*q--`, `*(q += k)`, `(*++q = e)`, `*++*qq` or `**qq op= e` |
 
 Each program gets a random subset of the extended constructs (about six in
 ten), chosen from the seed. A construct that dcc rejects then fails only the

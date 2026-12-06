@@ -170,7 +170,7 @@ class FrontendProbeTests(unittest.TestCase):
 
     def test_bool_sum_of_a_call_result_is_made_signed(self):
         # Seed 1744 added a uint16_t call result to a _Bool local without the cast.
-        program = integer.generate(1744)
+        program = integer.generate(1744, off={'blockptr', 'ptrstep'})
         sums = [node for block in integer.all_blocks(program) for stmt in block.stmts
                 for expr in stmt.e if expr is not None for node in integer.nodes(expr)
                 if node.op == 'asg' and node.a == '+=' and integer.ty(node.k[0]) is integer.BOOL]

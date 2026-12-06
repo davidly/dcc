@@ -1420,7 +1420,10 @@ class Renderer:
 
     def ex_addr(self, e):
         d, need = e.a
-        return '(&%s[%s])' % (d.name, self.index(e.k[0], d.dims[0] - need + 1))
+        index = self.index(e.k[0], d.dims[0] - need + 1)
+        if self.on('revindex') and self.pick(e, 6) == 0:
+            return '(&(%s)[%s])' % (index, d.name)
+        return '(&%s[%s])' % (d.name, index)
 
     def ex_aend(self, e):
         return '(%s + %d)' % (e.a.name, e.a.dims[0])
@@ -2359,7 +2362,7 @@ class Ctx:
         self.pure = pure
         self.ints, self.arrs, self.sarrs, self.svars = [], [], [], []
         self.ptrs, self.sptrs, self.walk = [], [], []
-        self.pptrs = []         # pointers to pointers; function scope only
+        self.pptrs = []         # pointers to pointers
         self.counters = []
         self.prot = set()
         self.used, self.banned = set(), set()
@@ -2376,11 +2379,11 @@ class Ctx:
 
     def mark(self):
         return [len(x) for x in (self.ints, self.arrs, self.sarrs, self.svars, self.ptrs,
-                                 self.sptrs, self.walk, self.counters)]
+                                 self.sptrs, self.walk, self.counters, self.pptrs)]
 
     def release(self, mark):
         for lst, n in zip((self.ints, self.arrs, self.sarrs, self.svars, self.ptrs,
-                           self.sptrs, self.walk, self.counters), mark):
+                           self.sptrs, self.walk, self.counters, self.pptrs), mark):
             del lst[n:]
 
     def can_write(self, d):
@@ -2429,7 +2432,11 @@ FEATURES = frozenset((
     'armfordecl', 'blockwidecopy', 'constdivzero', 'peepsum',
     'loopcallarg', 'loopcopy', 'wordarm', 'peepbyteself', 'blockwordinit', 'blockcassign',
     'initinterpret', 'bfunsignedshift', 'tabwideindex', 'ptrwideoffset', 'blockinitsfx',
-    'shadowtype'))
+    'shadowtype',
+    # objects and pointers declared in nested blocks, where dcc cannot type
+    # them until the block has been replayed, and pointers stepped inside an
+    # expression
+    'blockptr', 'ptrstep'))
 
 # What each later construct adds. All are on by default; `--off extended`
 # leaves every one of them out, and the programs are then the ones the seeds
@@ -2469,6 +2476,10 @@ EXTENDED = {
     'bytes': 'the bytes of a wider object through a cast pointer',
     'callback': 'functions passed as arguments and called through the parameter',
     'arrparam': 'pointer parameters declared as arrays, `a[]`, `a[4]`, `a[static 4]`',
+    'blockptr': 'arrays, structs, pointers into them, pointers to those pointers and '
+                'struct pointers declared in nested blocks',
+    'ptrstep': 'a block pointer stepped inside an expression: `*++q`, `*q++`, `*(q += n)`, '
+               '`*++*qq`, and the value of a store through it',
 }
 
 # The ones that only change how a program is written, which the float
@@ -3154,6 +3165,8 @@ class Gen:
         return b
 
     def block_decl(self, c, b, depth, unset=False):
+        if self.on('blockptr') and self.rng.random() < 0.4:
+            self.block_objects(c, b)
         t = self.obj_type()
         c.fresh()
         init, later = self.initialiser(c, t, self.gen_expr(c, min(depth, 2)), 'block')
@@ -3167,6 +3180,58 @@ class Gen:
         b.decls.append(d)
         self.assign_after(b, d, later)
         c.ints.append(d)
+
+    def block_objects(self, c, b):
+        """Declare, in the block b, an array of its own, a pointer into one
+        of the arrays in scope, a pointer to that pointer, a struct of its
+        own and a pointer to a struct in scope. Everything after them in the
+        block, and in the blocks inside it, can reach them like the function's
+        own objects."""
+        r = self.rng
+        if r.random() < 0.4:
+            t = self.int_type()
+            n = r.choice((2, 4, 8))
+            arr = Decl(c.name('bv'), t, 'block', dims=(n,), init=self.init_value(t, (n,)))
+            b.decls.append(arr)
+            c.arrs.append(arr)
+        arrs = [d for d in c.arrs if len(d.dims) == 1 and d.vla is None and is_int(d.t)
+                and c.can_write(d)]
+        if self.on('ptr') and arrs and r.random() < 0.8:
+            arr = r.choice(arrs)
+            n = arr.dims[0]
+            valid = r.choice((1, 2)) if n == 2 else r.choice((1, 2, 4))
+            p = Decl(c.name('bp'), PtrType(arr.t), 'block',
+                     init=self.mk('addr', [self.small(0, n - valid)], a=(arr, valid)))
+            p.valid, p.tgt_local = valid, arr.storage != 'global'
+            c.prot.add(p)
+            b.decls.append(p)
+            c.ptrs.append(p)
+            if self.on('ptrforms') and r.random() < 0.5:
+                pp = Decl(c.name('bpp'), PtrType(p.t), 'block', init=self.mk('addrof', a=p))
+                pp.tgt_local = p.tgt_local
+                p.addr_taken = True
+                c.prot.add(pp)
+                b.decls.append(pp)
+                c.pptrs.append(pp)
+        if not self.on('struct') or r.random() >= 0.5:
+            return
+        if r.random() < 0.5:
+            st = r.choice(self.prog.structs)
+            own = Decl(c.name('bs'), st, 'block', init=self.init_value(st, ()))
+            b.decls.append(own)
+            c.svars.append(own)
+        if not self.on('ptr'):
+            return
+        targets = [d for d in c.svars if not d.dims and c.can_write(d)]
+        if targets:
+            target = r.choice(targets)
+            sp = Decl(c.name('bsp'), PtrType(target.t), 'block',
+                      init=self.mk('addrof', a=target))
+            sp.tgt_local = target.storage != 'global'
+            target.addr_taken = True
+            c.prot.add(sp)
+            b.decls.append(sp)
+            c.sptrs.append(sp)
 
     def gen_stmt(self, c, depth, b):
         r = self.rng
@@ -3194,7 +3259,8 @@ class Gen:
             ('vla', w('vla', 4) if nest else 0), ('clitblk', w('clit', 3) if nest else 0),
             ('forever', w('forever', 3) if nest else 0),
             ('gotoout', w('gotoout', 3) if c.loop else 0),
-            ('decl', w('mixeddecl', 5) if not c.nodecl else 0), ('bytes', w('bytes', 3))])
+            ('decl', w('mixeddecl', 5) if not c.nodecl else 0), ('bytes', w('bytes', 3)),
+            ('ptrstep', w('ptrstep', 4) if nest and self.on('ptr') else 0)])
         getattr(self, 'st_' + kind)(c, depth, b)
         if outside and c.exit is not None:
             b.stmts.append(S('label', a=c.exit))
@@ -3865,6 +3931,87 @@ class Gen:
             blk.stmts.append(S('for', [None, test, step], [body]))
         b.stmts.append(S('block', b=[blk]))
 
+    def st_ptrstep(self, c, depth, b):
+        """A block with a pointer of its own into an array, stepped inside the
+        expressions that read or store through it: `*++q`, `*q--`, `*(q += n)`,
+        `*++*qq` and the value of `*++q = e`. The block tracks where the
+        pointer stands, so every access stays inside the first elements of the
+        array. A stepping lvalue is only ever assigned with `=`: a compound
+        assignment or repair may duplicate the lvalue and so its side effect."""
+        r = self.rng
+        arrs = [d for d in c.arrs if len(d.dims) == 1 and d.vla is None and is_int(d.t)
+                and d.dims[0] >= 4 and c.can_write(d)]
+        targets = [d for d in c.ints if c.can_write(d) and d.storage != 'global'
+                   and not d.addr_taken]
+        if not arrs or not targets:
+            return self.st_assign(c, depth, b)
+        arr = r.choice(arrs)
+        span = min(arr.dims[0], 8)
+        pos = r.randint(0, 1)
+        blk = Block()
+        q = Decl(c.name('sq'), PtrType(arr.t), 'block',
+                 init=self.mk('addr', [self.small(pos, pos)], a=(arr, arr.dims[0] - pos)))
+        q.valid, q.tgt_local = arr.dims[0] - pos, arr.storage != 'global'
+        c.prot.add(q)
+        blk.decls.append(q)
+        qq = None
+        if self.on('ptrforms') and r.random() < 0.5:
+            qq = Decl(c.name('sqq'), PtrType(q.t), 'block', init=self.mk('addrof', a=q))
+            qq.tgt_local = q.tgt_local
+            q.addr_taken = True
+            c.prot.add(qq)
+            blk.decls.append(qq)
+        var = lambda d: self.mk('var', a=d)
+        step = lambda lv, op, prefix: self.mk('incdec', [lv], a=(op, prefix))
+        for _ in range(r.randint(2, 5)):
+            c.fresh()
+            forms = ['store', 'pidx', 'bump']
+            if pos < span - 1:
+                forms += ['pre', 'post', 'plus', 'asgpre', 'asgplus']
+                if qq is not None:
+                    forms += ['qqpre', 'qqstore']
+            if pos > 0:
+                forms += ['pre-', 'post-', 'minus']
+            form = r.choice(forms)
+            acc = r.choice(targets)
+            c.used.add(acc)         # nothing in the statement may step it
+            value = self.gen_expr(c, min(depth, 2))
+            op = r.choice(('=', '+=', '^=', '-='))
+            if form == 'store':
+                x = self.mk('asg', [self.mk('deref', [var(q)]), value], op)
+            elif form == 'pidx':
+                x = self.mk('asg', [self.mk('pidx', [self.small(0, span - 1 - pos)], a=q),
+                                    value], op)
+            elif form == 'bump':
+                x = step(self.mk('deref', [var(q)]), r.choice(('++', '--')),
+                         r.random() < 0.6)
+            elif form in ('pre', 'post', 'pre-', 'post-'):
+                down = form.endswith('-')
+                x = self.mk('deref', [step(var(q), '--' if down else '++',
+                                           form.startswith('pre'))])
+                pos += -1 if down else 1
+            elif form in ('plus', 'minus'):
+                k = r.randint(1, span - 1 - pos) if form == 'plus' else r.randint(1, pos)
+                x = self.mk('deref', [self.mk('asg', [var(q), self.small(k, k)],
+                                              '+=' if form == 'plus' else '-=')])
+                pos += k if form == 'plus' else -k
+            elif form == 'asgpre':
+                x = self.mk('asg', [self.mk('deref', [step(var(q), '++', True)]), value], '=')
+                pos += 1
+            elif form == 'asgplus':
+                k = r.randint(1, span - 1 - pos)
+                x = self.mk('asg', [self.mk('deref', [self.mk('asg', [
+                    var(q), self.small(k, k)], '+=')]), value], '=')
+                pos += k
+            elif form == 'qqpre':
+                x = self.mk('deref', [step(self.mk('deref', [var(qq)]), '++', True)])
+                pos += 1
+            else:
+                x = self.mk('asg', [self.deref2(qq), value], op)
+            blk.stmts.append(S('expr', [self.compound(
+                var(acc), x, r.choice(('=', '=', '+=', '^=', '-=')))]))
+        b.stmts.append(S('block', b=[blk]))
+
     def st_ptr(self, c, depth, b):
         """Write through a pointer."""
         r = self.rng
@@ -4386,6 +4533,9 @@ class Gen:
         return self.prog
 
 
+LATE_EXTENDED = frozenset(('blockptr', 'ptrstep'))
+
+
 def swarm_off(seed, extended, off, keep=0.6):
     """The extended constructs this seed's program goes without. Each
     program gets a random subset of them (swarm testing): a construct that
@@ -4393,7 +4543,9 @@ def swarm_off(seed, extended, off, keep=0.6):
     still reach the rest of the compiler. The choice has its own random
     stream, so it does not change what the other features generate."""
     rng = random.Random('swarm:%d' % seed)
-    return frozenset(name for name in sorted(extended)
+    # constructs added later are drawn last, so earlier ones keep their choice
+    order = sorted(extended, key=lambda name: (name in LATE_EXTENDED, name))
+    return frozenset(name for name in order
                      if rng.random() >= keep and name not in off)
 
 

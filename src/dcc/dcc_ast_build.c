@@ -1128,7 +1128,8 @@ static struct AstNode *p_unary_operand(struct AstArena *ar)
             return NULL;
         if ((k == TOK_INC || k == TOK_DEC) && ast_reject_function_target(operand))
             return NULL;
-        if ((k == TOK_INC || k == TOK_DEC) &&
+        /* `&1[a]` addresses the element like the stores it parallels. */
+        if ((k == TOK_INC || k == TOK_DEC || k == '&') &&
             ast_lvalue_subscript_reversible(operand))
             ast_reverse_subscript(operand, 1);
         if (k == '&' && ast_reject_address_of_rvalue(operand))
@@ -1140,6 +1141,10 @@ static struct AstNode *p_unary_operand(struct AstArena *ar)
              * pointer levels. Cancel the pair before it loses a level. */
             if (symbol != NULL && !symbol->is_register &&
                 type_ptr_depth(symbol->type) == 2)
+                return operand->a;
+            /* A nested-block local is not in the table yet, so its depth is
+             * unknown; `*&x` is x whatever it is. */
+            if (symbol == NULL && find_enum_const(operand->a->sval) < 0)
                 return operand->a;
         }
         unary = ast_unary(ar, k, operand, 0);

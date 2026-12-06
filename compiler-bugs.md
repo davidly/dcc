@@ -100,6 +100,11 @@ void f(void)
 | Integer seed 12231 | Do not narrow a `register` scalar to a byte when `sizeof` names it | [tfuzzcl3.c](tests/tfuzzcl3.c) |
 | Integer seeds 17464 and 19511 | Keep one VLA restore point per forward `goto`, so a goto out of a block with no VLA no longer takes the restore meant for a later block that has one (the stack pointer came from an unset slot and the program hung) | [tfuzzcl3.c](tests/tfuzzcl3.c) |
 | Integer seed 14113 | Give a by-value struct argument `*p`, with `p` a block-local pointer, its struct type once the pointee is known; the call pushed the address, shifting every later K&R parameter | [tfuzzcl3.c](tests/tfuzzcl3.c) |
+| Shape matrix over block-local lvalues | Refresh K&R argument types after pointee inference (`**pp`, `s.m`, `*q` passed to an unprototyped function) | [tfuzzcl4.c](tests/tfuzzcl4.c) |
+| Shape matrix over block-local lvalues | Narrow a store through a member name two structs share when its value is used; step a used narrow prefix `++`/`--`; scale `&1[a]`; parse `*(q += n)` as an operand; narrow a used assignment through `**pp`, `*q++`, `*++q`, `*(1+q)` and member-array elements | [tfuzzcl4.c](tests/tfuzzcl4.c) |
+| Integer seeds 11480, 17464 and 19020 | Type a 32-bit read, arithmetic and compound assignment through a block-local `**pp`, `pp[0][0]` and `*pp[0]` from the pointer it starts at; the operation ran as 16-bit int and lost the high word | [tfuzzcl5.c](tests/tfuzzcl5.c) |
+| Generator `blockptr`/`ptrstep` batches | Accept `**(*&pp)` and `*((*&q) += n)` for block-local pointers instead of stopping with an unsupported-statement error | [tfuzzcl5.c](tests/tfuzzcl5.c) |
+| Generator `blockptr` batches (seeds 13085, 19026) | Accept `&(7)[a]` and `&3[a]` in static initializers | [tfuzzcl5.c](tests/tfuzzcl5.c) |
 
 For BUG-096 through BUG-099, all reported seeds passed seven compiler
 configurations. The wider campaigns found zero mismatches across 602 seeds,

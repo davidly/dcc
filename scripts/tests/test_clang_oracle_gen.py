@@ -516,6 +516,10 @@ def extended_traits(program):
             found.add('vla2d' if len(decl.dims) > 1 else 'vla')
         if isinstance(decl.t, gen.PtrType) and decl.form:
             found.add('arrparam')
+        if decl.storage == 'block' and re.match(r'(bp|bs|bv)\d', decl.name):
+            found.add('blockptr')
+        if decl.storage == 'block' and decl.name.startswith('sq'):
+            found.add('ptrstep')
         if isinstance(decl.init, gen.Str):
             found.add('string')
         if any(isinstance(v, gen.Desig) for v in initialisers(decl.init)):
