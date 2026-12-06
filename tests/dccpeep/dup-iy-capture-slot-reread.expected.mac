@@ -1,0 +1,46 @@
+; A duplicate iy capture is removed only when its slot has no reader other than the one rewired use.
+	cseg
+
+; static function single_use
+_single_use:
+	ld l,(iy-8)
+	ld h,(iy-7)
+	ld (ix+6),l
+	ld (ix+7),h
+	ld a,(_flag)
+	ld l,a
+	ld h,0
+	ld a,h
+	or l
+	ret z ; peep: cond_jp_to_cond_ret
+	ld l,(ix+6) ; peep: elim_dup_iy_field_capture
+	ld h,(ix+7)
+	ld (iy-4),l
+	ld (iy-3),h
+	ret
+
+; static function slot_reread
+_slot_reread:
+	ld l,(iy-8)
+	ld h,(iy-7)
+	ld (ix+6),l
+	ld (ix+7),h
+	ld l,(iy-8)
+	ld h,(iy-7)
+	ld (ix-2),l
+	ld (ix-1),h
+	ld a,(_flag)
+	ld l,a
+	ld h,0
+	ld a,h
+	or l
+	jp z,L2
+	ld l,(ix-2)
+	ld h,(ix-1)
+	ld (iy-4),l
+	ld (iy-3),h
+L2:
+	ld l,(ix-2)
+	ld h,(ix-1)
+	ld (_out),hl
+	ret

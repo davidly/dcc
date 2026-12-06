@@ -4649,8 +4649,7 @@ static int mir_lower_expr_impl(const struct AstNode *node)
                  * assumed target needed none (`return *&b = 0x107;`). */
                 else if (node != mir_discarded_expr &&
                          mir_compound_pointer_lhs_deferred(node->a) &&
-                         mir_definition(value) != NULL &&
-                         mir_definition(value)->type != 0) {
+                         mir_definition(value) != NULL) {
                     converted = mir_new_value();
                     insn = mir_emit(MIR_UNARY);
                     insn->dst = converted;
@@ -10741,10 +10740,20 @@ static int mir_repaired_wide_operand_type(const struct MirInsn *operand)
 {
     int chain_type;
 
-    if (operand->opcode != MIR_LOAD_INDIRECT || operand->bit_width != 0 ||
-        operand->type != TYPE_INT)
+    if (operand->opcode != MIR_LOAD_INDIRECT || operand->bit_width != 0)
         return operand->type;
     chain_type = mir_repair_operand_type(operand);
+    if (operand->type != TYPE_INT) {
+        /* A load through a block-local pointer plus a long offset was
+         * assumed long; its pointee may be narrower. */
+        return type_size(operand->type) == 4 &&
+                       !type_is_float(operand->type) &&
+                       type_ptr_depth(operand->type) == 0 &&
+                       type_size(chain_type) < 4 &&
+                       !type_is_float(chain_type) &&
+                       type_ptr_depth(chain_type) == 0
+            ? chain_type : operand->type;
+    }
     return type_size(chain_type) == 4 && !type_is_float(chain_type) &&
                    type_ptr_depth(chain_type) == 0
         ? chain_type : operand->type;
@@ -10945,7 +10954,8 @@ static void mir_widen_deferred_arithmetic(struct MirInsn *insn)
         !insn->deferred_operand_types ||
         (insn->immediate != '+' && insn->immediate != '-' &&
          insn->immediate != '*' && insn->immediate != '&' &&
-         insn->immediate != '|' && insn->immediate != '^') ||
+         insn->immediate != '|' && insn->immediate != '^' &&
+         insn->immediate != '/' && insn->immediate != '%') ||
         type_ptr_depth(insn->type) > 0 || type_is_float(insn->type))
         return;
     left = mir_deferred_binary_operand(insn->src1, &left_conversion);
@@ -11077,11 +11087,348 @@ static void mir_refresh_unprototyped_argument_types(int require_signature)
         }
 }
 
+/* A ?: typed at build as if a nested-block local were int: its type is the
+ * usual arithmetic conversion of the repaired arms, and both arm conversions
+ * follow. Returns whether the type changed. */
+static int mir_repair_deferred_conditional_phi(struct MirInsn *insn)
+{
+    struct MirInsn *left = mir_mutable_definition(insn->src1);
+    struct MirInsn *right = mir_mutable_definition(insn->src2);
+    struct MirInsn *left_source;
+    struct MirInsn *right_source;
+    int repaired_type;
+
+    if (left == NULL || right == NULL ||
+        left->opcode != MIR_UNARY || right->opcode != MIR_UNARY ||
+        !left->deferred_operand_types || !right->deferred_operand_types)
+        return 0;
+    left_source = mir_mutable_definition(left->src1);
+    right_source = mir_mutable_definition(right->src1);
+    if (left_source == NULL || right_source == NULL ||
+        type_ptr_depth(left_source->type) != 0 ||
+        type_ptr_depth(right_source->type) != 0)
+        return 0;
+    /* An && or || arm is an untyped 0/1 phi that the arm conversion may
+     * widen; give it its int type. */
+    if (left_source->opcode == MIR_PHI && left_source->type == 0)
+        left_source->type = TYPE_INT;
+    if (right_source->opcode == MIR_PHI && right_source->type == 0)
+        right_source->type = TYPE_INT;
+    repaired_type = common_arith_type(
+        left_source->type != 0
+            ? mir_promoted_operand_type(left_source) : TYPE_INT,
+        right_source->type != 0
+            ? mir_promoted_operand_type(right_source) : TYPE_INT);
+    if (insn->type == repaired_type)
+        return 0;
+    insn->type = repaired_type;
+    left->type = repaired_type;
+    right->type = repaired_type;
+    return 1;
+}
+
+/* Whether an arithmetic result is only read back through a conversion no
+ * wider than the operation, which keeps the low bits whatever the width. */
+static int mir_result_only_narrowed(const struct MirInsn *insn)
+{
+    const struct MirInsn *user;
+    int last;
+
+    if (insn->immediate != '+' && insn->immediate != '-' &&
+        insn->immediate != '*' && insn->immediate != '&' &&
+        insn->immediate != '|' && insn->immediate != '^')
+        return 0;
+    if (mir_value_use_count(insn->dst) != 1)
+        return 0;
+    last = mir_last_value_use(insn->dst);
+    if (last < 0)
+        return 0;
+    user = &mir.insns[last];
+    return user->opcode == MIR_UNARY && user->immediate == 0 &&
+           user->src1 == insn->dst && type_size(user->type) > 0 &&
+           type_size(user->type) <= type_size(insn->type);
+}
+
+/* Propagates the stable type of a repaired operand through ordinary unary
+ * expressions, conditional phis and the operations that consume them.  A
+ * late run follows member types resolved after the first; it leaves alone
+ * the arithmetic an earlier run already settled as narrow. */
+static void mir_repair_scoped_types(int late)
+{
+    int i;
+    int changed;
+
+    /* A C99 for-init local is deferred like a block local; an
+     * operation on it was typed as if it were int too. */
+    if (mir.alias_count <= 0)
+        return;
+    do {
+        changed = 0;
+        for (i = 0; i < mir.count; ++i) {
+            struct MirInsn *insn = &mir.insns[i];
+            struct MirInsn *source;
+            struct MirInsn *left;
+            struct MirInsn *right;
+            int repaired_type;
+            /* An operand's arrow member address resolves once its
+             * pointer has its type, before an operation reads the
+             * member's type from it. */
+            if (insn->opcode == MIR_MEMBER_ADDRESS &&
+                (insn->memory_flags & 8) != 0 &&
+                ((insn->memory_flags & 16) != 0 ||
+                 (insn->src1 >= 0 &&
+                  mir_member_address_feeds_index(i)))) {
+                if (mir_try_resolve_deferred_member_address(insn))
+                    changed = 1;
+                continue;
+            }
+            /* A block pointer's load has been bound above, but its
+             * dereference still has the AST's assumed int type. Infer
+             * that integer pointee before repairing binary consumers and
+             * their provisional conversions, not in the later memory pass. */
+            if (insn->opcode == MIR_LOAD_INDIRECT &&
+                (insn->type == 0 || insn->type == TYPE_INT) &&
+                insn->src1 >= 0 && insn->bit_width == 0 &&
+                (insn->memory_flags & 256) == 0) {
+                source = mir_mutable_definition(insn->src1);
+                /* An element of a member array takes its type from the
+                 * resolved index address, which a comparison or shift
+                 * reads before the memory pass types the load. */
+                if (source != NULL && source->opcode == MIR_INDEX_ADDRESS &&
+                    source->src1 >= 0 &&
+                    type_ptr_depth(source->type) == 1) {
+                    const struct MirInsn *member =
+                        mir_definition(source->src1);
+                    /* The array may still be a decay load of its
+                     * member address. */
+                    if (member != NULL &&
+                        member->opcode == MIR_LOAD_INDIRECT &&
+                        member->src1 >= 0)
+                        member = mir_definition(member->src1);
+                    repaired_type = type_decay_ptr(source->type);
+                    if (member != NULL &&
+                        member->opcode == MIR_MEMBER_ADDRESS &&
+                        type_size(repaired_type) > 0 &&
+                        !type_is_float(repaired_type) &&
+                        !type_is_struct_object(repaired_type)) {
+                        if (insn->type != repaired_type) {
+                            insn->type = repaired_type;
+                            insn->memory_size = type_size(repaired_type);
+                            changed = 1;
+                        }
+                        continue;
+                    }
+                }
+                /* `*(*&p)` reads through a word load of the block
+                 * pointer itself. */
+                if (source != NULL && type_ptr_depth(source->type) > 0 &&
+                    mir_block_pointer_word_load(source)) {
+                    repaired_type = type_decay_ptr(source->type);
+                    if (type_size(repaired_type) > 0 &&
+                        type_ptr_depth(repaired_type) == 0 &&
+                        !type_is_float(repaired_type) &&
+                        !type_is_struct_object(repaired_type) &&
+                        insn->type != repaired_type) {
+                        insn->type = repaired_type;
+                        insn->memory_size = type_size(repaired_type);
+                        changed = 1;
+                    }
+                    continue;
+                }
+                /* `p[i]` and `*(p + i)` read through an index address
+                 * or a sum whose base is that block pointer's load. */
+                if (source != NULL &&
+                    (source->opcode == MIR_INDEX_ADDRESS ||
+                     (source->opcode == MIR_BINARY &&
+                      (source->immediate == '+' ||
+                       source->immediate == '-'))) &&
+                    source->src1 >= 0)
+                    source = mir_mutable_definition(source->src1);
+                /* `a[i][j]` nests one index address per dimension,
+                 * each row read through a subscript-value load. */
+                while (source != NULL && source->src1 >= 0 &&
+                       (source->opcode == MIR_INDEX_ADDRESS ||
+                        (source->opcode == MIR_LOAD_INDIRECT &&
+                         (source->memory_flags &
+                          MIR_MEMORY_FLAG_SUBSCRIPT_VALUE) != 0)))
+                    source = mir_mutable_definition(source->src1);
+                /* `*&x` reads the block local or for-init local
+                 * itself. */
+                if (source == NULL || type_ptr_depth(source->type) == 0)
+                    continue;
+                if (source->opcode == MIR_ADDRESS) {
+                    if (source->name[0] == 0 ||
+                        strchr(source->name + 1, '#') == NULL)
+                        continue;
+                } else if (source->opcode != MIR_LOAD ||
+                           strstr(source->name, "#b") == NULL)
+                    continue;
+                repaired_type = type_decay_ptr(source->type);
+                if (type_size(repaired_type) <= 0 ||
+                    type_ptr_depth(repaired_type) != 0 ||
+                    type_is_float(repaired_type) ||
+                    type_is_struct_object(repaired_type))
+                    continue;
+                if (insn->type != repaired_type) {
+                    insn->type = repaired_type;
+                    insn->memory_size = type_size(repaired_type);
+                    changed = 1;
+                }
+            } else if (insn->opcode == MIR_LOAD_INDIRECT &&
+                       (insn->memory_flags & 256) != 0 &&
+                       type_ptr_depth(insn->type) == 0 && insn->src1 >= 0) {
+                source = mir_mutable_definition(insn->src1);
+                if (source != NULL && source->opcode == MIR_ADDRESS &&
+                    strstr(source->name, "#b") != NULL &&
+                    type_ptr_depth(source->type) == 2) {
+                    insn->type = type_decay_ptr(source->type);
+                    changed = 1;
+                }
+            } else if (insn->opcode == MIR_UNARY && insn->src1 >= 0 &&
+                (insn->immediate == '+' || insn->immediate == '-' ||
+                 insn->immediate == '~')) {
+                source = mir_mutable_definition(insn->src1);
+                if (source == NULL || type_ptr_depth(source->type) != 0 ||
+                    type_is_float(source->type))
+                    continue;
+                repaired_type = source->type != 0
+                    ? mir_repair_operand_type(source)
+                    : mir_promoted_operand_type(source);
+                if (insn->type != repaired_type) {
+                    insn->type = repaired_type;
+                    changed = 1;
+                }
+            } else if (insn->opcode == MIR_BINARY &&
+                       insn->deferred_operand_types &&
+                       insn->src1 >= 0 && insn->src2 >= 0) {
+                if (late && mir_result_only_narrowed(insn))
+                    continue;
+                /* Its AST typed the operation as int; derive it as C
+                 * does from the repaired operand types. */
+                int left_type;
+                int right_type;
+                int operand_type;
+                struct MirInsn *left_conversion = NULL;
+                struct MirInsn *right_conversion = NULL;
+                left = mir_mutable_definition(insn->src1);
+                right = mir_mutable_definition(insn->src2);
+                /* Read operands through the conversions lowering made to
+                 * the assumed type; they are retyped below. */
+                if (left != NULL && left->opcode == MIR_UNARY &&
+                    left->deferred_operand_types) {
+                    left_conversion = left;
+                    left = mir_mutable_definition(left->src1);
+                }
+                if (right != NULL && right->opcode == MIR_UNARY &&
+                    right->deferred_operand_types) {
+                    right_conversion = right;
+                    right = mir_mutable_definition(right->src1);
+                }
+                if (left == NULL || right == NULL ||
+                    type_ptr_depth(left->type) != 0 ||
+                    type_ptr_depth(right->type) != 0)
+                    continue;
+                /* An && or || operand is an untyped 0/1 phi; a later
+                 * conversion may widen it, so give it its int type. */
+                if (left->opcode == MIR_PHI && left->type == 0)
+                    left->type = TYPE_INT;
+                if (right->opcode == MIR_PHI && right->type == 0)
+                    right->type = TYPE_INT;
+                left_type = mir_repair_operand_type(left);
+                right_type = mir_repair_operand_type(right);
+                operand_type =
+                    insn->immediate == TOK_SHL || insn->immediate == TOK_SHR
+                        ? left_type
+                        : common_arith_type(left_type, right_type);
+                repaired_type =
+                    insn->immediate == '<' || insn->immediate == '>' ||
+                    insn->immediate == TOK_LE || insn->immediate == TOK_GE ||
+                    insn->immediate == TOK_EQ || insn->immediate == TOK_NE
+                        ? TYPE_INT : operand_type;
+                if (insn->type != repaired_type ||
+                    insn->secondary_offset != operand_type) {
+                    insn->type = repaired_type;
+                    insn->secondary_offset = operand_type;
+                    changed = 1;
+                }
+                /* A conversion's bits depend only on its width, but
+                 * later passes rederive an arithmetic operation's type
+                 * from its operands' types. Retype one only when its
+                 * width is wrong or it would steer that rederivation
+                 * elsewhere; other retypes would just defeat schedules
+                 * matching it. A shift's count is never converted. */
+                if (left_conversion != NULL &&
+                    left_conversion->type != operand_type &&
+                    (type_size(left_conversion->type) !=
+                         type_size(operand_type) ||
+                     (insn->immediate != TOK_SHL &&
+                      insn->immediate != TOK_SHR &&
+                      common_arith_type(
+                          left_conversion->type,
+                          right_conversion != NULL
+                              ? right_conversion->type : right->type) !=
+                          operand_type))) {
+                    left_conversion->type = operand_type;
+                    changed = 1;
+                }
+                if (right_conversion != NULL &&
+                    right_conversion->type != operand_type &&
+                    insn->immediate != TOK_SHL &&
+                    insn->immediate != TOK_SHR &&
+                    (type_size(right_conversion->type) !=
+                         type_size(operand_type) ||
+                     common_arith_type(
+                         left_conversion != NULL
+                             ? left_conversion->type : left->type,
+                         right_conversion->type) != operand_type)) {
+                    right_conversion->type = operand_type;
+                    changed = 1;
+                }
+                /* A constant's widening that lowering omitted as an
+                 * assumed identity (`(b = 933859954u) < l`, b a block
+                 * short) still follows its own type; emitted as is, the
+                 * short's bits 0x9272 would widen as 37490. */
+                if (insn->immediate != TOK_SHL &&
+                    insn->immediate != TOK_SHR) {
+                    /* Decide both before an insertion moves them. */
+                    int widen_left = left_conversion == NULL &&
+                        mir_narrow_constant_operand(left, operand_type);
+                    int widen_right = right_conversion == NULL &&
+                        mir_narrow_constant_operand(right, operand_type);
+
+                    if (widen_left)
+                        mir_insert_repair_widening(i++, 1, operand_type);
+                    if (widen_right)
+                        mir_insert_repair_widening(i++, 2, operand_type);
+                    if (widen_left || widen_right)
+                        changed = 1;
+                }
+            } else if (insn->opcode == MIR_PHI &&
+                       insn->deferred_operand_types &&
+                       insn->src1 >= 0 && insn->src2 >= 0) {
+                if (mir_repair_deferred_conditional_phi(insn))
+                    changed = 1;
+            } else if (insn->opcode == MIR_PHI && insn->src1 >= 0 &&
+                       insn->src2 >= 0) {
+                left = mir_mutable_definition(insn->src1);
+                right = mir_mutable_definition(insn->src2);
+                if (left != NULL && right != NULL &&
+                    left->type != 0 && left->type == right->type &&
+                    insn->type != left->type) {
+                    insn->type = left->type;
+                    changed = 1;
+                }
+            }
+        }
+    } while (changed);
+}
+
 void mir_resolve_deferred_metadata(void)
 {
 
     int i;
     int retry_resolved = 0;
+    int repaired_conditional;
     /* Same self-interleaved read/mutate hazard as
      * mir_value_number_global_field_loads (see its comment), found via
      * DCC_MIR_CACHE_VERIFY=1 on tests/tpromo.c: a mir_value_use_count
@@ -11224,305 +11571,7 @@ void mir_resolve_deferred_metadata(void)
      * with the parser's default int type.  Once named loads have been repaired
      * above, propagate that stable type through ordinary unary expressions and
      * conditional phis before repairing their consumers. */
-    {
-        /* A C99 for-init local is deferred like a block local; an
-         * operation on it was typed as if it were int too. */
-        int needs_scoped_type_repair = mir.alias_count > 0;
-        int changed;
-        if (!needs_scoped_type_repair)
-            goto scoped_type_repair_done;
-        do {
-            changed = 0;
-            for (i = 0; i < mir.count; ++i) {
-                struct MirInsn *insn = &mir.insns[i];
-                struct MirInsn *source;
-                struct MirInsn *left;
-                struct MirInsn *right;
-                int repaired_type;
-                /* An operand's arrow member address resolves once its
-                 * pointer has its type, before an operation reads the
-                 * member's type from it. */
-                if (insn->opcode == MIR_MEMBER_ADDRESS &&
-                    (insn->memory_flags & 8) != 0 &&
-                    ((insn->memory_flags & 16) != 0 ||
-                     (insn->src1 >= 0 &&
-                      mir_member_address_feeds_index(i)))) {
-                    if (mir_try_resolve_deferred_member_address(insn))
-                        changed = 1;
-                    continue;
-                }
-                /* A block pointer's load has been bound above, but its
-                 * dereference still has the AST's assumed int type. Infer
-                 * that integer pointee before repairing binary consumers and
-                 * their provisional conversions, not in the later memory pass. */
-                if (insn->opcode == MIR_LOAD_INDIRECT &&
-                    (insn->type == 0 || insn->type == TYPE_INT) &&
-                    insn->src1 >= 0 && insn->bit_width == 0 &&
-                    (insn->memory_flags & 256) == 0) {
-                    source = mir_mutable_definition(insn->src1);
-                    /* An element of a member array takes its type from the
-                     * resolved index address, which a comparison or shift
-                     * reads before the memory pass types the load. */
-                    if (source != NULL && source->opcode == MIR_INDEX_ADDRESS &&
-                        source->src1 >= 0 &&
-                        type_ptr_depth(source->type) == 1) {
-                        const struct MirInsn *member =
-                            mir_definition(source->src1);
-                        /* The array may still be a decay load of its
-                         * member address. */
-                        if (member != NULL &&
-                            member->opcode == MIR_LOAD_INDIRECT &&
-                            member->src1 >= 0)
-                            member = mir_definition(member->src1);
-                        repaired_type = type_decay_ptr(source->type);
-                        if (member != NULL &&
-                            member->opcode == MIR_MEMBER_ADDRESS &&
-                            type_size(repaired_type) > 0 &&
-                            !type_is_float(repaired_type) &&
-                            !type_is_struct_object(repaired_type)) {
-                            if (insn->type != repaired_type) {
-                                insn->type = repaired_type;
-                                insn->memory_size = type_size(repaired_type);
-                                changed = 1;
-                            }
-                            continue;
-                        }
-                    }
-                    /* `*(*&p)` reads through a word load of the block
-                     * pointer itself. */
-                    if (source != NULL && type_ptr_depth(source->type) > 0 &&
-                        mir_block_pointer_word_load(source)) {
-                        repaired_type = type_decay_ptr(source->type);
-                        if (type_size(repaired_type) > 0 &&
-                            type_ptr_depth(repaired_type) == 0 &&
-                            !type_is_float(repaired_type) &&
-                            !type_is_struct_object(repaired_type) &&
-                            insn->type != repaired_type) {
-                            insn->type = repaired_type;
-                            insn->memory_size = type_size(repaired_type);
-                            changed = 1;
-                        }
-                        continue;
-                    }
-                    /* `p[i]` and `*(p + i)` read through an index address
-                     * or a sum whose base is that block pointer's load. */
-                    if (source != NULL &&
-                        (source->opcode == MIR_INDEX_ADDRESS ||
-                         (source->opcode == MIR_BINARY &&
-                          (source->immediate == '+' ||
-                           source->immediate == '-'))) &&
-                        source->src1 >= 0)
-                        source = mir_mutable_definition(source->src1);
-                    /* `a[i][j]` nests one index address per dimension,
-                     * each row read through a subscript-value load. */
-                    while (source != NULL && source->src1 >= 0 &&
-                           (source->opcode == MIR_INDEX_ADDRESS ||
-                            (source->opcode == MIR_LOAD_INDIRECT &&
-                             (source->memory_flags &
-                              MIR_MEMORY_FLAG_SUBSCRIPT_VALUE) != 0)))
-                        source = mir_mutable_definition(source->src1);
-                    /* `*&x` reads the block local or for-init local
-                     * itself. */
-                    if (source == NULL || type_ptr_depth(source->type) == 0)
-                        continue;
-                    if (source->opcode == MIR_ADDRESS) {
-                        if (source->name[0] == 0 ||
-                            strchr(source->name + 1, '#') == NULL)
-                            continue;
-                    } else if (source->opcode != MIR_LOAD ||
-                               strstr(source->name, "#b") == NULL)
-                        continue;
-                    repaired_type = type_decay_ptr(source->type);
-                    if (type_size(repaired_type) <= 0 ||
-                        type_ptr_depth(repaired_type) != 0 ||
-                        type_is_float(repaired_type) ||
-                        type_is_struct_object(repaired_type))
-                        continue;
-                    if (insn->type != repaired_type) {
-                        insn->type = repaired_type;
-                        insn->memory_size = type_size(repaired_type);
-                        changed = 1;
-                    }
-                } else if (insn->opcode == MIR_LOAD_INDIRECT &&
-                           (insn->memory_flags & 256) != 0 &&
-                           type_ptr_depth(insn->type) == 0 && insn->src1 >= 0) {
-                    source = mir_mutable_definition(insn->src1);
-                    if (source != NULL && source->opcode == MIR_ADDRESS &&
-                        strstr(source->name, "#b") != NULL &&
-                        type_ptr_depth(source->type) == 2) {
-                        insn->type = type_decay_ptr(source->type);
-                        changed = 1;
-                    }
-                } else if (insn->opcode == MIR_UNARY && insn->src1 >= 0 &&
-                    (insn->immediate == '+' || insn->immediate == '-' ||
-                     insn->immediate == '~')) {
-                    source = mir_mutable_definition(insn->src1);
-                    if (source == NULL || type_ptr_depth(source->type) != 0 ||
-                        type_is_float(source->type))
-                        continue;
-                    repaired_type = mir_promoted_operand_type(source);
-                    if (insn->type != repaired_type) {
-                        insn->type = repaired_type;
-                        changed = 1;
-                    }
-                } else if (insn->opcode == MIR_BINARY &&
-                           insn->deferred_operand_types &&
-                           insn->src1 >= 0 && insn->src2 >= 0) {
-                    /* Its AST typed the operation as int; derive it as C
-                     * does from the repaired operand types. */
-                    int left_type;
-                    int right_type;
-                    int operand_type;
-                    struct MirInsn *left_conversion = NULL;
-                    struct MirInsn *right_conversion = NULL;
-                    left = mir_mutable_definition(insn->src1);
-                    right = mir_mutable_definition(insn->src2);
-                    /* Read operands through the conversions lowering made to
-                     * the assumed type; they are retyped below. */
-                    if (left != NULL && left->opcode == MIR_UNARY &&
-                        left->deferred_operand_types) {
-                        left_conversion = left;
-                        left = mir_mutable_definition(left->src1);
-                    }
-                    if (right != NULL && right->opcode == MIR_UNARY &&
-                        right->deferred_operand_types) {
-                        right_conversion = right;
-                        right = mir_mutable_definition(right->src1);
-                    }
-                    if (left == NULL || right == NULL ||
-                        type_ptr_depth(left->type) != 0 ||
-                        type_ptr_depth(right->type) != 0)
-                        continue;
-                    /* An && or || operand is an untyped 0/1 phi; a later
-                     * conversion may widen it, so give it its int type. */
-                    if (left->opcode == MIR_PHI && left->type == 0)
-                        left->type = TYPE_INT;
-                    if (right->opcode == MIR_PHI && right->type == 0)
-                        right->type = TYPE_INT;
-                    left_type = mir_repair_operand_type(left);
-                    right_type = mir_repair_operand_type(right);
-                    operand_type =
-                        insn->immediate == TOK_SHL || insn->immediate == TOK_SHR
-                            ? left_type
-                            : common_arith_type(left_type, right_type);
-                    repaired_type =
-                        insn->immediate == '<' || insn->immediate == '>' ||
-                        insn->immediate == TOK_LE || insn->immediate == TOK_GE ||
-                        insn->immediate == TOK_EQ || insn->immediate == TOK_NE
-                            ? TYPE_INT : operand_type;
-                    if (insn->type != repaired_type ||
-                        insn->secondary_offset != operand_type) {
-                        insn->type = repaired_type;
-                        insn->secondary_offset = operand_type;
-                        changed = 1;
-                    }
-                    /* A conversion's bits depend only on its width, but
-                     * later passes rederive an arithmetic operation's type
-                     * from its operands' types. Retype one only when its
-                     * width is wrong or it would steer that rederivation
-                     * elsewhere; other retypes would just defeat schedules
-                     * matching it. A shift's count is never converted. */
-                    if (left_conversion != NULL &&
-                        left_conversion->type != operand_type &&
-                        (type_size(left_conversion->type) !=
-                             type_size(operand_type) ||
-                         (insn->immediate != TOK_SHL &&
-                          insn->immediate != TOK_SHR &&
-                          common_arith_type(
-                              left_conversion->type,
-                              right_conversion != NULL
-                                  ? right_conversion->type : right->type) !=
-                              operand_type))) {
-                        left_conversion->type = operand_type;
-                        changed = 1;
-                    }
-                    if (right_conversion != NULL &&
-                        right_conversion->type != operand_type &&
-                        insn->immediate != TOK_SHL &&
-                        insn->immediate != TOK_SHR &&
-                        (type_size(right_conversion->type) !=
-                             type_size(operand_type) ||
-                         common_arith_type(
-                             left_conversion != NULL
-                                 ? left_conversion->type : left->type,
-                             right_conversion->type) != operand_type)) {
-                        right_conversion->type = operand_type;
-                        changed = 1;
-                    }
-                    /* A constant's widening that lowering omitted as an
-                     * assumed identity (`(b = 933859954u) < l`, b a block
-                     * short) still follows its own type; emitted as is, the
-                     * short's bits 0x9272 would widen as 37490. */
-                    if (insn->immediate != TOK_SHL &&
-                        insn->immediate != TOK_SHR) {
-                        /* Decide both before an insertion moves them. */
-                        int widen_left = left_conversion == NULL &&
-                            mir_narrow_constant_operand(left, operand_type);
-                        int widen_right = right_conversion == NULL &&
-                            mir_narrow_constant_operand(right, operand_type);
-
-                        if (widen_left)
-                            mir_insert_repair_widening(i++, 1, operand_type);
-                        if (widen_right)
-                            mir_insert_repair_widening(i++, 2, operand_type);
-                        if (widen_left || widen_right)
-                            changed = 1;
-                    }
-                } else if (insn->opcode == MIR_PHI &&
-                           insn->deferred_operand_types &&
-                           insn->src1 >= 0 && insn->src2 >= 0) {
-                    /* A ?: typed at build as if a nested-block local were
-                     * int: its type is the usual arithmetic conversion of
-                     * the repaired arms, and both arm conversions follow. */
-                    struct MirInsn *left_source;
-                    struct MirInsn *right_source;
-                    left = mir_mutable_definition(insn->src1);
-                    right = mir_mutable_definition(insn->src2);
-                    if (left == NULL || right == NULL ||
-                        left->opcode != MIR_UNARY ||
-                        right->opcode != MIR_UNARY ||
-                        !left->deferred_operand_types ||
-                        !right->deferred_operand_types)
-                        continue;
-                    left_source = mir_mutable_definition(left->src1);
-                    right_source = mir_mutable_definition(right->src1);
-                    if (left_source == NULL || right_source == NULL ||
-                        type_ptr_depth(left_source->type) != 0 ||
-                        type_ptr_depth(right_source->type) != 0)
-                        continue;
-                    /* An && or || arm is an untyped 0/1 phi that the arm
-                     * conversion may widen; give it its int type. */
-                    if (left_source->opcode == MIR_PHI && left_source->type == 0)
-                        left_source->type = TYPE_INT;
-                    if (right_source->opcode == MIR_PHI && right_source->type == 0)
-                        right_source->type = TYPE_INT;
-                    repaired_type = common_arith_type(
-                        left_source->type != 0
-                            ? mir_promoted_operand_type(left_source) : TYPE_INT,
-                        right_source->type != 0
-                            ? mir_promoted_operand_type(right_source) : TYPE_INT);
-                    if (insn->type != repaired_type) {
-                        insn->type = repaired_type;
-                        left->type = repaired_type;
-                        right->type = repaired_type;
-                        changed = 1;
-                    }
-                } else if (insn->opcode == MIR_PHI && insn->src1 >= 0 &&
-                           insn->src2 >= 0) {
-                    left = mir_mutable_definition(insn->src1);
-                    right = mir_mutable_definition(insn->src2);
-                    if (left != NULL && right != NULL &&
-                        left->type != 0 && left->type == right->type &&
-                        insn->type != left->type) {
-                        insn->type = left->type;
-                        changed = 1;
-                    }
-                }
-            }
-        } while (changed);
-scoped_type_repair_done:
-        ;
-    }
+    mir_repair_scoped_types(0);
 
     for (i = 0; i < mir.count; ++i) {
         struct MirInsn *call = &mir.insns[i];
@@ -11654,7 +11703,10 @@ scoped_type_repair_done:
             insn->secondary_offset = insn->type;
         }
         if (left != NULL && right != NULL &&
-            type_size(left->type) > type_size(insn->secondary_offset)) {
+            type_size(left->type) > type_size(insn->secondary_offset) &&
+            !(insn->deferred_operand_types &&
+              type_size(mir_repaired_wide_operand_type(left)) <=
+                  type_size(insn->secondary_offset))) {
             insn->secondary_offset = left->type;
             if (!comparison)
                 insn->type = left->type;
@@ -11664,7 +11716,10 @@ scoped_type_repair_done:
         if (right != NULL &&
             !(insn->deferred_operand_types &&
               (insn->immediate == TOK_SHL || insn->immediate == TOK_SHR)) &&
-            type_size(right->type) > type_size(insn->secondary_offset)) {
+            type_size(right->type) > type_size(insn->secondary_offset) &&
+            !(insn->deferred_operand_types &&
+              type_size(mir_repaired_wide_operand_type(right)) <=
+                  type_size(insn->secondary_offset))) {
             insn->secondary_offset = right->type;
             if (!comparison)
                 insn->type = right->type;
@@ -12063,6 +12118,18 @@ scoped_type_repair_done:
         mir_repair_pointer_offset_scaling();
         mir_refresh_unprototyped_argument_types(1);
     }
+    /* The operations on a member typed only now were typed for an int. */
+    mir_repair_scoped_types(1);
+    /* A ?: arm that reads a deferred member only now has its type. */
+    do {
+        repaired_conditional = 0;
+        for (i = 0; i < mir.count; ++i)
+            if (mir.insns[i].opcode == MIR_PHI &&
+                mir.insns[i].deferred_operand_types &&
+                mir.insns[i].src1 >= 0 && mir.insns[i].src2 >= 0 &&
+                mir_repair_deferred_conditional_phi(&mir.insns[i]))
+                repaired_conditional = 1;
+    } while (repaired_conditional);
     {
         /* A comparison with a deferred member access was typed for an int
          * member; a 32-bit member widens it. A bool result tests the whole
@@ -12079,6 +12146,22 @@ scoped_type_repair_done:
                 type_is_bool(insn->type) && insn->src1 >= 0) {
                 mir_widen_deferred_arithmetic(
                     mir_mutable_definition(insn->src1));
+                continue;
+            }
+            /* A quotient or remainder differs at the two widths whatever
+             * consumes it. */
+            if (insn->opcode == MIR_BINARY && insn->deferred_operand_types &&
+                (insn->immediate == '/' || insn->immediate == '%')) {
+                mir_widen_deferred_arithmetic(insn);
+                continue;
+            }
+            /* A four-byte store keeps the whole value. */
+            if ((insn->opcode == MIR_STORE_INDIRECT ||
+                 insn->opcode == MIR_STORE) && insn->memory_size == 4 &&
+                insn->memory_flags == 0 &&
+                (insn->opcode == MIR_STORE ? insn->src1 : insn->src2) >= 0) {
+                mir_widen_deferred_arithmetic(mir_mutable_definition(
+                    insn->opcode == MIR_STORE ? insn->src1 : insn->src2));
                 continue;
             }
             if (insn->opcode != MIR_BINARY || !insn->deferred_operand_types ||
@@ -12105,7 +12188,12 @@ scoped_type_repair_done:
                 continue;
             widened = common_arith_type(mir_promoted_operand_type(left),
                                         mir_promoted_operand_type(right));
-            if (type_size(widened) <= type_size(insn->secondary_offset))
+            /* A same-width result still differs in signedness when a
+             * member resolved only now is unsigned. */
+            if (type_size(widened) < type_size(insn->secondary_offset) ||
+                (type_size(widened) == type_size(insn->secondary_offset) &&
+                 (type_is_unsigned(insn->secondary_offset) ||
+                  !type_is_unsigned(widened))))
                 continue;
             insn->secondary_offset = widened;
             if (left_conversion != NULL)

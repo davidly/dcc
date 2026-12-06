@@ -32560,6 +32560,7 @@ static int mir_binary_is_selfstore_wide_increment(
     int found_store = -1;
     int last_use = index;
     int instruction;
+    int aliased;
 
     if (insn->opcode != MIR_BINARY || insn->immediate != '+' ||
         type_size(insn->secondary_offset) != 4)
@@ -32602,6 +32603,8 @@ static int mir_binary_is_selfstore_wide_increment(
          instruction < found_store; ++instruction)
         if (mir.insns[instruction].opcode != MIR_NOP)
             return 0;
+    aliased = left_definition->name[0] != 0 &&
+              local_name_address_taken_in_function(left_definition->name);
     for (instruction = found_store + 1;
          instruction <= last_use; ++instruction) {
         const struct MirInsn *candidate = &mir.insns[instruction];
@@ -32609,6 +32612,14 @@ static int mir_binary_is_selfstore_wide_increment(
         if (candidate->opcode == MIR_STORE &&
             mir_same_scalar_memory_location(
                 left_definition, candidate))
+            return 0;
+        /* Later readers of the result use the named home, which a store
+         * through a pointer to the variable would overwrite. */
+        if (aliased &&
+            (candidate->opcode == MIR_STORE_INDIRECT ||
+             candidate->opcode == MIR_COPY_AGGREGATE ||
+             candidate->opcode == MIR_CALL ||
+             candidate->opcode == MIR_CALL_AGGREGATE))
             return 0;
     }
     if (store_index != NULL)

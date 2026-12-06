@@ -13429,6 +13429,22 @@ static int ix_slot_mentioned_signed(int off, int line)
     return strstr(lines[line], pat_lo) != NULL || strstr(lines[line], pat_hi) != NULL;
 }
 
+/* Does the first mention of slot `off` in [start,end) read it, rather than
+ * begin with a fresh word store? */
+static int ix_slot_read_before_store(int off, int start, int end)
+{
+    int k, other;
+
+    for (k = start; k < end && k < nlines; k++) {
+        if (k + 1 < nlines && peep_parse_st_ix_pair(lines[k], lines[k + 1], &other) &&
+            other == off)
+            return 0;
+        if (ix_slot_mentioned_signed(off, k))
+            return 1;
+    }
+    return 0;
+}
+
 static int pass_elim_dup_iy_field_capture(void)
 {
     int i;
@@ -13485,6 +13501,17 @@ static int pass_elim_dup_iy_field_capture(void)
 
         if (ix_slot_written_signed(dst_off_a, i + 4, use_line))
             continue;
+
+        /* Deleting capture B drops its slot's value for every later reader,
+         * not just the one clean read this pass rewires. A temp slot is
+         * rewritten before it is read again; a named local is not. */
+        {
+            int func_start, func_end;
+
+            find_function_bounds_any(i, &func_start, &func_end);
+            if (ix_slot_read_before_store(dst_off_b, use_line + 2, func_end))
+                continue;
+        }
 
         delete_n(j, 4);
         use_line -= 4;

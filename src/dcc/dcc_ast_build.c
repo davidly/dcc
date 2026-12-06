@@ -421,8 +421,13 @@ static int ast_expr_base_ident_unresolved(const struct AstNode *n)
 
     while (n != NULL) {
         switch (n->kind) {
-        case AST_INDEX:
         case AST_MEMBER:
+            /* `(&x)->m` reads member m of x itself. */
+            if (n->a != NULL && n->a->kind == AST_UNARY && n->a->op == '&')
+                n = n->a;
+            n = n->a;
+            break;
+        case AST_INDEX:
         case AST_POSTFIX:
             n = n->a;
             break;
@@ -891,8 +896,11 @@ static int ast_integer_by_form(const struct AstNode *n)
 
         if (ast_block_decl_hides(n->sval))
             return 0;
+        /* Not hidden by a pending block declaration and not yet in the
+         * symbol table: a C99 for-init declaration, whose pointer type
+         * would make the subscript meaningless. */
         if (symbol == NULL)
-            return find_enum_const(n->sval) >= 0;
+            return 1;
         return symbol->storage != SC_FUNC && !symbol->is_array &&
                !symbol->is_const_value && symbol->type != 0 &&
                type_ptr_depth(symbol->type) == 0 &&

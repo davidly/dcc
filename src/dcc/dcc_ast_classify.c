@@ -1172,7 +1172,7 @@ int ast_index_scalar_pointer_elem_type(const struct AstNode *n, int *out_type)
         return 0;
     if (n->a->kind != AST_IDENT)
         return 0;
-    s = find_sym(n->a->sval);
+    s = ast_ident_symbol(n->a);
     if (s == NULL || s->is_const_value || s->storage == SC_FUNC || s->is_array)
         return 0;
     if (type_ptr_depth(s->type) < 2)        /* element must itself be a pointer */
@@ -1442,7 +1442,7 @@ int ast_pointer_expr_type(const struct AstNode *n, int *out_type,
             lhs = lhs->a->a;
         if (lhs == NULL || lhs->kind != AST_IDENT)
             return 0;
-        s = find_sym(lhs->sval);
+        s = ast_ident_symbol(lhs);
         if (s == NULL || s->is_const_value || s->storage == SC_FUNC ||
             s->is_array || type_ptr_depth(s->type) <= 0 || type_size(s->type) != 2)
             return 0;
