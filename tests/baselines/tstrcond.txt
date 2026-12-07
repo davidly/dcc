@@ -1,0 +1,13 @@
+nest 8 24 calls=1
+acc 218 calls=5 w=40
+take 46
+take2 18
+arr 5 40 calls=8
+init 11 40 12
+pick 40 40
+pickc 5 40 -1 calls=12
+cond kinds 40 2
+member 40
+member2 15
+block tag 4 5
+inner tag 1 2 8

@@ -74,9 +74,12 @@ class MirDiagnosticsTests(unittest.TestCase):
                                 env=environment, capture_output=True, text=True, timeout=30,
                             )
                             self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
-                            expected = ("DCC_MIR_REQUIRE_EMIT requires MIR emission"
-                                        if strict else "MIR emission is required")
-                            self.assertIn(expected, result.stderr)
                             if strict:
-                                self.assertIn("function third: no generated candidate (reason=selector)",
+                                # The va_arg builtin has no lowering, so strict
+                                # mode stops at the incomplete MIR before the
+                                # selector runs.
+                                self.assertIn("MIR completeness failed for function third",
                                               result.stderr)
+                                self.assertIn("incomplete MIR coverage", result.stderr)
+                            else:
+                                self.assertIn("MIR emission is required", result.stderr)

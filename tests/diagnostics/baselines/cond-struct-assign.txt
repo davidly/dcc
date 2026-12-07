@@ -1,0 +1,4 @@
+<source>:6: error DCC-E0001: expression is not assignable near ';'
+        (n ? a : b) = w;
+                       ^
+dcc: 1 error(s)

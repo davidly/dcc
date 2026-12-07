@@ -316,6 +316,9 @@ int ast_expr_type_for_sizeof(const struct AstNode *n)
     case AST_COND:
         lt = ast_expr_type_for_sizeof(n->b);
         rt = ast_expr_type_for_sizeof(n->c);
+        /* Two arms of one struct type: the conditional has that struct type. */
+        if (type_is_struct_object(lt) && same_struct_type(lt, rt))
+            return lt;
         if (type_is_float(lt) || type_is_float(rt))
             return TYPE_FLOAT;
         if (type_ptr_depth(lt) > 0)
@@ -858,6 +861,28 @@ static int ast_reject_function_target(const struct AstNode *n)
     return 1;
 }
 
+/* Whether n is a conditional, or a struct member selected with `.` from a
+ * conditional or a call. These are values, not objects, so they cannot be
+ * assigned, incremented or decremented. Without this, dcc stored into the
+ * temporary holding the value and reported success. */
+static int ast_reject_value_target(const struct AstNode *n)
+{
+    const struct AstNode *base = n;
+
+    while (base != NULL && base->kind == AST_MEMBER && base->op == '.')
+        base = base->a;
+    if (base == NULL || (base->kind != AST_COND && base->kind != AST_CALL) ||
+        (base == n && base->kind == AST_CALL))
+        return 0;
+    error_here("expression is not assignable");
+    return 1;
+}
+
+static int ast_reject_assignment_target(const struct AstNode *n)
+{
+    return ast_reject_function_target(n) || ast_reject_value_target(n);
+}
+
 /* Whether `&` is applied to an operand that cannot be an lvalue: a constant,
  * a call, or the result of an operator other than `*`, `[]`, `.` or `->`.
  * dcc reported `& &k` only as an unsupported expression, and under a cast
@@ -1076,7 +1101,7 @@ static struct AstNode *p_postfix_tail(struct AstArena *ar, struct AstNode *n)
         } else if (g_lex.tok.kind == TOK_INC || g_lex.tok.kind == TOK_DEC) {
             struct AstNode *m;
 
-            if (ast_reject_function_target(n))
+            if (ast_reject_assignment_target(n))
                 return NULL;
             if (ast_lvalue_subscript_reversible(n))
                 ast_reverse_subscript(n, 1);
@@ -1135,7 +1160,7 @@ static struct AstNode *p_unary_operand(struct AstArena *ar)
         operand = p_unary(ar);
         if (operand == NULL)
             return NULL;
-        if ((k == TOK_INC || k == TOK_DEC) && ast_reject_function_target(operand))
+        if ((k == TOK_INC || k == TOK_DEC) && ast_reject_assignment_target(operand))
             return NULL;
         /* `&1[a]` addresses the element like the stores it parallels. */
         if ((k == TOK_INC || k == TOK_DEC || k == '&') &&
@@ -1374,7 +1399,7 @@ static struct AstNode *p_assign(struct AstArena *ar)
         --depth;
         if (rhs == NULL)
             return NULL;
-        if (ast_reject_function_target(lhs))
+        if (ast_reject_assignment_target(lhs))
             return NULL;
         if (ast_lvalue_subscript_reversible(lhs))
             ast_reverse_subscript(lhs, 1);

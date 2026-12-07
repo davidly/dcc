@@ -1328,6 +1328,7 @@ static int mir_lower_conversion(int value, int target_type);
 static int mir_expr_ast_is_complete(const struct AstNode *node);
 static int mir_lower_aggregate_call_address(const struct AstNode *call,
                                             const struct Sym *temporary);
+static int mir_lower_struct_value_address(const struct AstNode *node);
 static void mir_emit_ident_store(const struct AstNode *ident, int value);
 static int mir_try_lower_inline_call_expr(const struct AstNode *call,
                                           struct Sym *fn_sym,
@@ -2782,6 +2783,8 @@ static int mir_lower_lvalue_address(const struct AstNode *node)
     if (node->op == '.' && node->a != NULL && node->a->kind == AST_CALL &&
         node->sym != NULL)
         base = mir_lower_aggregate_call_address(node->a, node->sym);
+    else if (node->op == '.' && node->a != NULL && node->a->kind == AST_COND)
+        base = mir_lower_struct_value_address(node->a);
     else if (node->op == TOK_ARROW && node->a != NULL &&
              node->a->kind == AST_UNARY && node->a->op == '*') {
         int pointer_address = mir_lower_lvalue_address(node->a);
@@ -3856,6 +3859,71 @@ static int mir_lower_discarded_aggregate_call(const struct AstNode *node)
     return 1;
 }
 
+/* Address of a struct value. A call result lands in a frame temporary
+ * reserved here; a conditional yields whichever arm's address ran. */
+static int mir_lower_struct_value_address(const struct AstNode *node)
+{
+    struct MirInsn *insn;
+    struct Sym temporary;
+    int then_exit;
+    int else_exit;
+    int false_label;
+    int end_label;
+    int condition;
+    int true_value;
+    int false_value;
+    int value;
+    int type;
+    int size;
+
+    if (node == NULL)
+        return -1;
+    if (node->kind == AST_COND) {
+        const struct MirInsn *definition;
+
+        false_label = mir_new_label();
+        end_label = mir_new_label();
+        condition = mir_lower_expr(node->a);
+        insn = mir_emit(MIR_BRANCH_FALSE);
+        insn->src1 = condition;
+        insn->label = false_label;
+        true_value = mir_lower_struct_value_address(node->b);
+        mir_emit_label(then_exit = mir_new_label());
+        mir_emit_jump(end_label);
+        mir_emit_label(false_label);
+        false_value = mir_lower_struct_value_address(node->c);
+        mir_emit_label(else_exit = mir_new_label());
+        mir_emit_label(end_label);
+        if (true_value < 0 || false_value < 0)
+            return -1;
+        definition = mir_definition(true_value);
+        value = mir_new_value();
+        insn = mir_emit(MIR_PHI);
+        insn->dst = value;
+        insn->src1 = true_value;
+        insn->src2 = false_value;
+        insn->phi_pred1 = then_exit;
+        insn->phi_pred2 = else_exit;
+        insn->type = definition != NULL ? definition->type
+                                        : type_add_ptr(node->type);
+        return value;
+    }
+    if (node->kind != AST_CALL)
+        return mir_lower_expr(node);
+    type = ast_expr_type_for_sizeof(node);
+    if (!type_is_struct_object(type))
+        return mir_lower_expr(node);
+    size = type_size(type);
+    memset(&temporary, 0, sizeof(temporary));
+    if ((size & 1) != 0)
+        ++size;
+    mir.aggregate_temp_bytes += size;
+    temporary.type = type;
+    temporary.offset = -mir.local_bytes - mir.aggregate_temp_bytes;
+    strcpy(temporary.name, "#miragg");
+    return mir_lower_aggregate_call_address(node, &temporary);
+}
+
 static int mir_lower_expr_impl(const struct AstNode *node)
 {
     struct MirInsn *insn;
@@ -4556,6 +4624,11 @@ static int mir_lower_expr_impl(const struct AstNode *node)
         int false_pointer_type;
         int no_deref;
         int deferred;
+        if (type_is_struct_object(conditional_type)) {
+            if (node->deferred_types)
+                break;
+            return mir_lower_struct_value_address(node);
+        }
         if (ast_pointer_expr_type(node->b, &true_pointer_type, &no_deref) &&
             ast_pointer_expr_type(node->c, &false_pointer_type, &no_deref) &&
             type_ptr_depth(true_pointer_type) > 0 &&

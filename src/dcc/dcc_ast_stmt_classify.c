@@ -41,7 +41,7 @@ int ast_return_stmt_supported(const struct AstNode *n)
         if (n->a == NULL)
             return 0;
         /* Matching struct-return calls can pass through the destination. */
-        if (n->a->kind == AST_CALL &&
+        if ((n->a->kind == AST_CALL || n->a->kind == AST_COND) &&
             ast_struct_return_call_assign_supported(rt, n->a))
             return 1;
         return ast_struct_addr_expr_supported(n->a, &src_type) &&

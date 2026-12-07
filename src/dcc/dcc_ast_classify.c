@@ -1637,6 +1637,11 @@ int ast_member_base_type(const struct AstNode *n, int *out_type)
             return 1;
         }
     }
+    if (n->op == '.' && n->a->kind == AST_COND &&
+        ast_struct_return_call_assign_supported(n->a->type, n->a)) {
+        *out_type = n->a->type;
+        return 1;
+    }
     if (n->op == TOK_ARROW && ast_pointer_expr_type(n->a, out_type, &no_deref))
         return !no_deref;
     if (n->op == '.' && n->a->kind == AST_MEMBER &&
@@ -2569,6 +2574,41 @@ int ast_const_plain_int_binary_supported(const struct AstNode *n)
            ast_value_is_plain_int(n->b);
 }
 
+static int ast_struct_cond_arm_supported(int type, const struct AstNode *arm);
+
+/* `c ? a : b` whose arms are struct values of `type`. The conditional's type
+ * was bound from its arms when the AST was built; an arm whose type was not
+ * yet known never reaches here, because it is declined rather than repaired. */
+static int ast_struct_cond_value_supported(int type, const struct AstNode *n)
+{
+    if (n == NULL || n->kind != AST_COND || n->deferred_types ||
+        !same_struct_type(type, n->type))
+        return 0;
+    if (!ast_expr_supported(n->a) ||
+        (!ast_value_is_plain_int(n->a) && !ast_value_is_float_word(n->a) &&
+         !ast_value_is_pointer_word(n->a) && !ast_value_is_long_word(n->a)))
+        return 0;
+    return ast_struct_cond_arm_supported(type, n->b) &&
+           ast_struct_cond_arm_supported(type, n->c);
+}
+
+static int ast_struct_cond_arm_supported(int type, const struct AstNode *arm)
+{
+    int arm_type;
+
+    if (arm == NULL)
+        return 0;
+    if (arm->kind == AST_COND)
+        return ast_struct_cond_value_supported(type, arm);
+    if (arm->kind == AST_CALL)
+        return ast_struct_return_call_assign_supported(type, arm);
+    return ast_struct_addr_expr_supported(arm, &arm_type) &&
+           same_struct_type(type, arm_type);
+}
+
+/* A struct value that can initialize, be assigned to, or be passed as an
+ * object of `lhs_type`: a call to a function returning that struct, or a
+ * conditional choosing between such values. */
 int ast_struct_return_call_assign_supported(int lhs_type,
                                                   const struct AstNode *rhs)
 {
@@ -2576,6 +2616,8 @@ int ast_struct_return_call_assign_supported(int lhs_type,
 
     if (!type_is_struct_object(lhs_type))
         return 0;
+    if (rhs != NULL && rhs->kind == AST_COND)
+        return ast_struct_cond_value_supported(lhs_type, rhs);
     if (rhs == NULL || rhs->kind != AST_CALL || rhs->a == NULL ||
         rhs->a->kind != AST_IDENT)
         return 0;

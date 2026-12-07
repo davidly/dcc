@@ -1189,7 +1189,7 @@ int ast_call_struct_arg_supported(int want_type, const struct AstNode *arg)
         return 0;
     if (ast_struct_addr_expr_supported(arg, &arg_type))
         return same_struct_type(want_type, arg_type);
-    if (arg->kind == AST_CALL)
+    if (arg->kind == AST_CALL || arg->kind == AST_COND)
         return ast_struct_return_call_assign_supported(want_type, arg);
     return 0;
 }
