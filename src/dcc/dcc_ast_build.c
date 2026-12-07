@@ -1122,6 +1122,8 @@ static struct AstNode *p_unary(struct AstArena *ar)
     return n;
 }
 
+static int ast_type_name_needs_replay(void);
+
 static struct AstNode *p_unary_operand(struct AstArena *ar)
 {
     int k = g_lex.tok.kind;
@@ -1167,7 +1169,29 @@ static struct AstNode *p_unary_operand(struct AstArena *ar)
             int ty;
             int sz;
             next_token();
-            parse_type_name_decl(&ty, &sz);
+            if (ast_type_name_needs_replay()) {
+                struct DeclSpanSave *at = ast_arena_alloc(ar, sizeof(*at));
+                int depth = 0;
+
+                at->posi = g_lex.posi;
+                at->tok_start_pos = g_lex.tok_start_pos;
+                at->line_no = g_lex.line_no;
+                at->tok_line = g_lex.tok_line;
+                at->tok = g_lex.tok;
+                n->aux = at;
+                /* Parsing here would enter a forward declaration of the tag
+                 * that hides the block's own definition once it is replayed. */
+                while (g_lex.tok.kind != TOK_EOF &&
+                       (g_lex.tok.kind != ')' || depth > 0)) {
+                    if (g_lex.tok.kind == '(')
+                        depth++;
+                    else if (g_lex.tok.kind == ')')
+                        depth--;
+                    next_token();
+                }
+                sz = 1;
+            } else
+                parse_type_name_decl(&ty, &sz);
             expect(')');
             n->ival = sz;
             n->type = ast_sizeof_result_type(n);
@@ -1864,6 +1888,8 @@ struct DeclSpan {
     int line_no;
     int tok_line;
     int unsupported_for_storage;
+    /* The declaration defines a struct, union or enum tag with a body. */
+    int defines_tag;
     struct Token tok;
     /* Name facts recorded while scanning, for range proofs that must know
      * whether a nested declaration can write or shadow a loop counter without
@@ -1941,6 +1967,7 @@ static struct AstNode *ast_build_decl_span(struct AstArena *ar)
     int parenthesized_declarator = 0;
     int recorded_declarator = 0;
     int previous_was_tag = 0;
+    int tag_state = 0;
     int previous_was_open_paren = 0;
     int identifier_candidate = 0;
     char identifier[sizeof(g_lex.tok.text)];
@@ -1952,6 +1979,7 @@ static struct AstNode *ast_build_decl_span(struct AstArena *ar)
     sp->line_no = g_lex.line_no;
     sp->tok_line = g_lex.tok_line;
     sp->unsupported_for_storage = 0;
+    sp->defines_tag = 0;
     sp->tok = g_lex.tok;
     sp->touched_count = 0;
     sp->declared_count = 0;
@@ -2007,6 +2035,15 @@ static struct AstNode *ast_build_decl_span(struct AstArena *ar)
         if (identifier_candidate)
             strcpy(identifier, g_lex.tok.text);
         previous_was_tag = kind == TOK_STRUCT || kind == TOK_UNION || kind == TOK_ENUM;
+        if (previous_was_tag)
+            tag_state = 1;
+        else if (tag_state == 1 && kind == TOK_ID)
+            tag_state = 2;
+        else {
+            if (tag_state != 0 && kind == '{')
+                sp->defines_tag = 1;
+            tag_state = 0;
+        }
         /* Name facts: an identifier is touched when it is written or has its
          * address taken anywhere in the span, and declared when it sits in
          * declarator position (followed by = ; , [ ) near depth zero). */
@@ -2322,6 +2359,27 @@ void ast_scan_decl_span(const struct AstNode *n)
     lex_restore(&saved);
 }
 
+/* Size of the type name a deferred AST_SIZEOF_TYPE captured, parsed again once
+ * the block declarations before it have been replayed. */
+int ast_sizeof_type_replayed(const struct AstNode *n)
+{
+    const struct DeclSpanSave *at = n->aux;
+    LexState saved = lex_save();
+    DeclState saved_decl = g_decl;
+    int type;
+    int size;
+
+    g_lex.posi = at->posi;
+    g_lex.tok_start_pos = at->tok_start_pos;
+    g_lex.line_no = at->line_no;
+    g_lex.tok_line = at->tok_line;
+    g_lex.tok = at->tok;
+    parse_type_name_decl(&type, &size);
+    g_decl = saved_decl;
+    lex_restore(&saved);
+    return size;
+}
+
 /* Block declarations being built, innermost last, and for each enum
  * constant a block declaration defined, how many of them were open then.
  * A reference to such a constant folds to its value while the AST is built:
@@ -2405,6 +2463,43 @@ static const struct DeclBinding *ast_block_decl_binding(const char *name)
                 return binding;
     }
     return NULL;
+}
+
+/* Whether the type name at the lexer names a struct, union or enum tag
+ * while a pending block declaration defines one: that declaration is not
+ * replayed yet, so the tag's size is only known during the metadata walk. */
+static int ast_type_name_needs_replay(void)
+{
+    LexState at;
+    int depth = 0;
+    int tagged = 0;
+    int pending = 0;
+    int i;
+
+    for (i = 0; i < ast_block_decl_count && !pending; ++i) {
+        const struct DeclSpan *sp = ast_block_decls[i]->aux;
+
+        pending = sp != NULL && sp->defines_tag;
+    }
+    if (!pending)
+        return 0;
+    at = lex_save();
+    while (g_lex.tok.kind != TOK_EOF) {
+        int kind = g_lex.tok.kind;
+
+        if (kind == '(')
+            depth++;
+        else if (kind == ')' && depth-- == 0)
+            break;
+        else if (kind == '{') {
+            tagged = 0;
+            break;
+        } else if (kind == TOK_STRUCT || kind == TOK_UNION || kind == TOK_ENUM)
+            tagged = 1;
+        next_token();
+    }
+    lex_restore(&at);
+    return tagged;
 }
 
 static int ast_block_decl_hides(const char *name)

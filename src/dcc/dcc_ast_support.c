@@ -2119,14 +2119,15 @@ static int ast_const_integer_fold(const struct AstNode *n, long *out)
         *out = n->ival;
         return 1;
     case AST_SIZEOF_TYPE:
+        if (n->aux != NULL)
+            return 0;
         *out = n->ival;
         return 1;
     case AST_IDENT:
-        for (ei = 0; ei < nenum_consts; ++ei) {
-            if (!strcmp(enum_const_names[ei], n->sval)) {
-                *out = (long)(int)enum_const_values[ei];
-                return 1;
-            }
+        ei = find_enum_const(n->sval);
+        if (ei >= 0) {
+            *out = (long)(int)enum_const_values[ei];
+            return 1;
         }
         s = find_sym(n->sval);
         if (s != NULL && s->is_const_value && !type_is_float(s->type)) {

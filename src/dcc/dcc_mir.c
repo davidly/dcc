@@ -1413,13 +1413,16 @@ static void mir_register_deferred_sizeof(struct MirInsn *insn,
 void mir_resolve_deferred_sizeof(const struct AstNode *node)
 {
     int i;
-    if (!mir.active || node == NULL || node->kind != AST_SIZEOF_EXPR)
+    if (!mir.active || node == NULL ||
+        (node->kind != AST_SIZEOF_EXPR &&
+         !(node->kind == AST_SIZEOF_TYPE && node->aux != NULL)))
         return;
     for (i = 0; i < mir.deferred_sizeof_count; ++i)
         if (mir.deferred_sizeof_nodes[i] == node) {
             mir.deferred_sizeof_nodes[i] = NULL;
-            mir.deferred_sizeof_values[i] =
-                ast_sizeof_expr_value_replayed(node->a);
+            mir.deferred_sizeof_values[i] = node->kind == AST_SIZEOF_TYPE
+                ? ast_sizeof_type_replayed(node)
+                : ast_sizeof_expr_value_replayed(node->a);
             return;
         }
 }
@@ -2941,10 +2944,14 @@ static int mir_compound_rhs_deferred(const struct AstNode *rhs)
 }
 
 /* Whether a difference operand's pointer-ness waits on a nested-block local:
- * the local itself, or the address of an element of it. */
+ * the local itself, the address of an element of it, or of one of its members. */
 static int mir_difference_operand_deferred(const struct AstNode *operand)
 {
     if (operand != NULL && operand->kind == AST_UNARY && operand->op == '&')
+        operand = operand->a;
+    /* A member of such a local is typed from its struct, which a shadowed
+     * tag leaves to the outer definition until the block is replayed. */
+    while (operand != NULL && operand->kind == AST_MEMBER)
         operand = operand->a;
     return mir_compound_rhs_deferred(operand);
 }
@@ -3909,10 +3916,18 @@ static int mir_lower_expr_impl(const struct AstNode *node)
         return value;
     case AST_SIZEOF_TYPE:
         value = mir_new_value();
-        insn = mir_emit(MIR_CONST);
+        if (node->aux != NULL) {
+            /* A tag defined in a block declaration not yet replayed. */
+            insn = mir_emit(MIR_VLA_SIZE);
+            insn->memory_flags |= 8;
+            insn->secondary_offset = node->ival;
+            mir_register_deferred_sizeof(insn, node);
+        } else {
+            insn = mir_emit(MIR_CONST);
+            insn->immediate = node->ival;
+        }
         insn->dst = value;
         insn->type = node->type;
-        insn->immediate = node->ival;
         return value;
     case AST_SIZEOF_EXPR:
         {

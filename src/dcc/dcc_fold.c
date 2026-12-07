@@ -282,14 +282,13 @@ int cf_parse_primary(struct ConstVal *out)
     }
 
     if (g_lex.tok.kind == TOK_ID) {
-        for (i = 0; i < nenum_consts; ++i) {
-            if (!strcmp(enum_const_names[i], g_lex.tok.text)) {
-                out->u = (unsigned long)enum_const_values[i];
-                out->type = TYPE_INT;
-                cf_cast_to_type(out, out->type);
-                next_token();
-                return 1;
-            }
+        i = find_enum_const(g_lex.tok.text);
+        if (i >= 0) {
+            out->u = (unsigned long)enum_const_values[i];
+            out->type = TYPE_INT;
+            cf_cast_to_type(out, out->type);
+            next_token();
+            return 1;
         }
     }
 
