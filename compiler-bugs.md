@@ -137,6 +137,7 @@ void f(void)
 | Found probing builtins and calls | A function declared in a block (or with extern) was skipped as text and never bound, so its calls were typed int: a 32-bit or float result was truncated and a struct or pointer result was declined. The declaration now declares the function symbol when the block is built | [tblkfdec.c](tests/tblkfdec.c) |
 | Found probing static locals | A static local function pointer, or array of them, was not parsed as a declarator (undeclared identifier, malformed statement, or no storage) | [tstfptr.c](tests/tstfptr.c) |
 | Found probing initializer forms | Omitted array dimensions are counted from designators, `T g[][2]` locals work, a local `char t[2][4] = {"ab","cd"}` is filled, a non-constant bit-field element is kept next to constant ones, and `.two = { [1].b = 8 }` parses | [tinitfrm.c](tests/tinitfrm.c) |
+| Found probing declarators | A pointer to array (`int32_t (*q)[3]`) lost its row: `sizeof *q` was the element size and a row difference (`row - c[0]`) or a function returning a pointer to array (`sizeof *f()`, `f()[i][j]`, `(*f())[j]`) was declined or mis-scaled. The AST node carries the row geometry now | [tptarow.c](tests/tptarow.c) |
 
 For BUG-096 through BUG-099, all reported seeds passed seven compiler
 configurations. The wider campaigns found zero mismatches across 602 seeds,

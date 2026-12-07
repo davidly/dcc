@@ -2694,6 +2694,8 @@ static int mir_index_stride(const struct AstNode *node)
     int stride;
     int dimension;
 
+    if (node != NULL && ast_row_stride(node->a) > 0)
+        return ast_row_stride(node->a);
     root = mir_index_root(node, &depth);
     while (base != NULL && base->kind == AST_INDEX)
         base = base->a;
@@ -2777,8 +2779,11 @@ static struct Sym *mir_pointer_array_root(const struct AstNode *node,
 static int mir_pointer_arithmetic_stride(const struct AstNode *node)
 {
     int dereference_depth = 0;
-    struct Sym *pointer_array = mir_pointer_array_root(
-        node, &dereference_depth);
+    struct Sym *pointer_array;
+
+    if (node != NULL && ast_row_stride(node) > 0)
+        return ast_row_stride(node);
+    pointer_array = mir_pointer_array_root(node, &dereference_depth);
     if (pointer_array != NULL) {
         int stride;
         if (pointer_array->is_array && dereference_depth == 0)
@@ -2815,6 +2820,8 @@ static int mir_index_result_is_array(const struct AstNode *node)
     int depth;
     int dereference_depth = 0;
 
+    if (ast_row_is_object(node))
+        return 1;
     root = mir_index_root(node, &depth);
     while (base != NULL && base->kind == AST_INDEX)
         base = base->a;
@@ -2985,7 +2992,8 @@ static int mir_lower_lvalue_address(const struct AstNode *node)
             struct Sym *pointer_array = mir_pointer_array_root(
                 node->a, &dereference_depth);
             dereferenced_pointer_array = pointer_array != NULL;
-            if ((ast_pointer_expr_type(node->a, &pointer_type, &no_deref) &&
+            if (ast_row_is_object(node->a) ||
+                (ast_pointer_expr_type(node->a, &pointer_type, &no_deref) &&
                  no_deref) ||
                 (pointer_array != NULL &&
                  mir_pointer_array_dim_count(pointer_array) >= dereference_depth))
@@ -3030,6 +3038,10 @@ static int mir_lower_lvalue_address(const struct AstNode *node)
         }
         insn->type = type_add_ptr(element_type);
         insn->immediate = mir_index_stride(node);
+        if (node->a != NULL &&
+            (node->a->kind == AST_CALL || node->a->kind == AST_UNARY) &&
+            ast_row_stride(node->a) > type_size(node->a->row_type))
+            insn->memory_flags |= MIR_MEMORY_FLAG_ROW_STRIDE;
         if (array_symbol != NULL &&
             array_symbol->runtime_stride_name[0] != 0) {
             mir_copy_name(insn->base_name,
@@ -4540,6 +4552,14 @@ static int mir_lower_expr_impl(const struct AstNode *node)
             int dereference_depth = 0;
             struct Sym *pointer_array = mir_pointer_array_root(
                 node->a, &dereference_depth);
+            if (ast_row_is_object(node) && node->a != NULL &&
+                node->a->row_ndims != 0 && !node->a->row_object) {
+                value = mir_lower_expr(node->a);
+                insn = mir_mutable_definition(value);
+                if (insn != NULL)
+                    insn->type = type_add_ptr(node->row_type);
+                return value;
+            }
             if (pointer_array != NULL &&
                 mir_pointer_array_dim_count(pointer_array) > dereference_depth) {
                 value = mir_lower_expr(node->a);
@@ -11348,7 +11368,8 @@ static void mir_infer_indirect_pointee_types(void)
                 type_ptr_depth(base->type) > 0) {
                 insn->type = base->type;
                 insn->memory_size = type_size(type_decay_ptr(base->type));
-                insn->immediate = type_index_elem_size(base->type);
+                if ((insn->memory_flags & MIR_MEMORY_FLAG_ROW_STRIDE) == 0)
+                    insn->immediate = type_index_elem_size(base->type);
             }
         }
         if ((insn->opcode != MIR_LOAD_INDIRECT &&
@@ -12563,7 +12584,9 @@ void mir_resolve_deferred_metadata(void)
                     stride = mir.insns[i].immediate;
                 if (stride <= 0 &&
                     !(named_base &&
-                      mir_declared_has_dynamic_stride(base->name)))
+                      mir_declared_has_dynamic_stride(base->name)) &&
+                    (mir.insns[i].memory_flags &
+                     MIR_MEMORY_FLAG_ROW_STRIDE) == 0)
                     stride = type_index_elem_size(base->type);
                 if (stride > 0)
                     mir.insns[i].immediate = stride;

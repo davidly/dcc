@@ -528,6 +528,8 @@ int ast_sizeof_expr_value(const struct AstNode *n)
 
     if (n == NULL)
         return 0;
+    if (ast_row_is_object(n) && ast_row_bytes(n) > 0)
+        return ast_row_bytes(n);
     switch (n->kind) {
     case AST_IDENT:
         s = ast_ident_symbol(n);
@@ -816,6 +818,7 @@ static struct AstNode *p_primary(struct AstArena *ar)
             n->hidden_sym = n->sym;
             n->sym = NULL;
         }
+        ast_row_bind_ident(n, n->sym);
         next_token();
         return n;
     case '(':
@@ -1012,6 +1015,7 @@ static struct AstNode *p_postfix_tail(struct AstArena *ar, struct AstNode *n)
                     struct AstNode *zero_index = ast_new(ar, AST_INDEX);
                     zero_index->a = n->a;
                     zero_index->b = ast_int_lit(ar, 0, TYPE_INT);
+                    ast_row_bind_deref(zero_index);
                     n = zero_index;
                     base_type = ast_expr_type_for_sizeof(n);
                 }
@@ -1044,6 +1048,7 @@ static struct AstNode *p_postfix_tail(struct AstArena *ar, struct AstNode *n)
             }
             expect(']');
             ast_note_height(m);
+            ast_row_bind_deref(m);
             n = m;
         } else if (g_lex.tok.kind == '(') {
             struct AstNode *call;
@@ -1082,6 +1087,8 @@ static struct AstNode *p_postfix_tail(struct AstArena *ar, struct AstNode *n)
                 else if (!n->sym->proto_variadic && call->list_len > n->sym->proto_nargs)
                     error_here("too many arguments to function call");
             }
+            if (n->kind == AST_IDENT)
+                ast_row_bind_call(call, n->sym);
             n = call;
         } else if (g_lex.tok.kind == '.' || g_lex.tok.kind == TOK_ARROW) {
             struct AstNode *m = ast_new(ar, AST_MEMBER);
@@ -1110,6 +1117,8 @@ static struct AstNode *p_postfix_tail(struct AstArena *ar, struct AstNode *n)
             m->a = n;
             next_token();
             ast_note_height(m);
+            if (n->row_ndims != 0 && !n->row_object)
+                ast_row_copy(m, n);
             n = m;
         } else {
             break;
@@ -1183,6 +1192,13 @@ static struct AstNode *p_unary_operand(struct AstArena *ar)
         }
         unary = ast_unary(ar, k, operand, 0);
         unary->type = ast_expr_type_for_sizeof(unary);
+        if (k == '*')
+            ast_row_bind_deref(unary);
+        else if (k == '&')
+            ast_row_bind_address(unary);
+        else if ((k == TOK_INC || k == TOK_DEC) && !operand->row_object &&
+                 operand->row_ndims != 0)
+            ast_row_copy(unary, operand);
         return unary;
     }
 
@@ -1327,6 +1343,7 @@ static struct AstNode *p_binary(struct AstArena *ar, int min_level)
                 lhs->operand_type = common_arith_type(left_type, right_type);
             lhs->deferred_types = ast_types_deferred(lhs->a) ||
                                   ast_types_deferred(lhs->b);
+            ast_row_bind_arith(lhs);
             if (k != '<' && k != '>' && k != TOK_LE && k != TOK_GE &&
                 k != TOK_EQ && k != TOK_NE &&
                 (ast_binary_operand_is_bitfield(lhs->a) ||
@@ -1367,6 +1384,8 @@ static struct AstNode *p_conditional(struct AstArena *ar)
             conditional->type = ast_expr_type_for_sizeof(conditional);
             conditional->deferred_types = ast_types_deferred(then_e) ||
                                           ast_types_deferred(else_e);
+            if (then_e->row_ndims != 0 && !then_e->row_object)
+                ast_row_copy(conditional, then_e);
             return conditional;
         }
     }
@@ -1407,6 +1426,8 @@ static struct AstNode *p_assign(struct AstArena *ar)
             !ast_expr_is_pointer_assignment_rhs(rhs))
             error_here("incompatible integer to pointer assignment");
         lhs = ast_assign(ar, op, lhs, rhs, 0);
+        if (lhs->a->row_ndims != 0 && !lhs->a->row_object)
+            ast_row_copy(lhs, lhs->a);
         return ast_expr_too_deep(lhs) ? NULL : lhs;
     }
     return lhs;
@@ -1422,6 +1443,8 @@ struct AstNode *ast_build_expr(struct AstArena *ar)
         if (rhs == NULL)
             return NULL;
         n = ast_binary(ar, AST_COMMA, ',', n, rhs, 0);
+        if (rhs->row_ndims != 0 && !rhs->row_object)
+            ast_row_copy(n, rhs);
         if (ast_expr_too_deep(n))
             return NULL;
     }

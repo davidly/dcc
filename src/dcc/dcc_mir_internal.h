@@ -122,6 +122,10 @@ enum MirCallFlag {
 
 enum MirMemoryFlag {
     MIR_MEMORY_FLAG_VOLATILE = 1,
+    /* MIR_INDEX_ADDRESS on a call result or a dereferenced pointer to an
+     * array: the stride is the row size taken from the base's row geometry,
+     * not the element size. */
+    MIR_MEMORY_FLAG_ROW_STRIDE = 4096,
     MIR_MEMORY_FLAG_DEREFERENCED_POINTER_ARRAY = 8192,
     MIR_MEMORY_FLAG_DEFERRED_WIDE_CONST = 16384,
     MIR_MEMORY_FLAG_SUBSCRIPT_VALUE = 32768

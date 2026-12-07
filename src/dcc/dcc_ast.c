@@ -4,7 +4,8 @@
  *
  * @par Role
  * Implements arena block allocation and reset, arena-owned string/memory
- * copies, AstNode constructors, child-list growth, and small tree/name
+ * copies, AstNode constructors, child-list growth, the array-row geometry
+ * setters the builder calls as each node is built, and small tree/name
  * queries. It contains no parser, MIR lowering, metadata walk, or target-code
  * selection.
  *
@@ -137,7 +138,184 @@ struct AstNode *ast_new(struct AstArena *ar, int kind)
     n->end_file = NULL;
     n->end_line = 0;
     n->height = 0;
+    n->row_type = 0;
+    n->row_ndims = 0;
+    n->row_object = 0;
+    memset(n->row_dims, 0, sizeof(n->row_dims));
     return n;
+}
+
+#if AST_ROW_DIMS_MAX != MAX_ARRAY_DIMS
+#error AST_ROW_DIMS_MAX must equal MAX_ARRAY_DIMS
+#endif
+
+/* Store the geometry in the node's narrow fields. An array with an unknown
+ * inner dimension, or one whose dimension exceeds 16 bits (no 16-bit target
+ * object does), carries no geometry. */
+static void ast_row_store(struct AstNode *n, int object, int type, int ndims,
+                          const int *dims)
+{
+    int i;
+
+    n->row_ndims = 0;
+    if (ndims <= 0 || ndims > AST_ROW_DIMS_MAX || type_size(type) <= 0)
+        return;
+    for (i = 0; i < ndims; ++i) {
+        if (dims[i] < 0 || dims[i] > 65535 || (i > 0 && dims[i] == 0))
+            return;
+        n->row_dims[i] = (unsigned short)dims[i];
+    }
+    n->row_type = type;
+    n->row_ndims = (unsigned char)ndims;
+    n->row_object = (unsigned char)(object != 0);
+}
+
+void ast_row_copy(struct AstNode *n, const struct AstNode *from)
+{
+    int i;
+
+    n->row_ndims = from->row_ndims;
+    n->row_object = from->row_object;
+    n->row_type = from->row_type;
+    for (i = 0; i < AST_ROW_DIMS_MAX; ++i)
+        n->row_dims[i] = from->row_dims[i];
+}
+
+/* A symbol that is an array object, or a pointer to an array (the declared
+ * `T (*p)[N]`, an array parameter `T p[M][N]`, or a function returning one,
+ * whose dimension table describes the pointed-to array). */
+static void ast_row_from_sym(struct AstNode *n, const struct Sym *s)
+{
+    int dims[AST_ROW_DIMS_MAX];
+    int i;
+    int type;
+
+    if (s == NULL || s->is_const_value || s->is_vla || s->dim_count <= 0 ||
+        s->dim_count > AST_ROW_DIMS_MAX || s->pointee_dim_count > 0 ||
+        s->runtime_stride_name[0] != 0)
+        return;
+    for (i = 0; i < s->dim_count; ++i)
+        dims[i] = s->dims[i];
+    if (s->is_array) {
+        ast_row_store(n, 1, s->type, s->dim_count, dims);
+        return;
+    }
+    if (type_ptr_depth(s->type) <= 0)
+        return;
+    type = type_decay_ptr(s->type);
+    if ((type & 15) == TYPE_VOID)
+        type = TYPE_CHAR;
+    for (i = 0; i < s->dim_count; ++i)
+        if (dims[i] <= 0)
+            return;
+    ast_row_store(n, 0, type, s->dim_count, dims);
+}
+
+void ast_row_bind_ident(struct AstNode *n, const struct Sym *s)
+{
+    if (s != NULL && s->storage != SC_FUNC)
+        ast_row_from_sym(n, s);
+}
+
+void ast_row_bind_call(struct AstNode *call, const struct Sym *callee)
+{
+    if (callee != NULL && callee->storage == SC_FUNC && !callee->is_array)
+        ast_row_from_sym(call, callee);
+}
+
+/* The array object a pointer-to-array designates when dereferenced, or the
+ * element row of an array object. */
+static int ast_row_element(struct AstNode *n, const struct AstNode *from)
+{
+    int dims[AST_ROW_DIMS_MAX];
+    int i;
+
+    if (from->row_ndims == 0)
+        return 0;
+    if (!from->row_object) {
+        ast_row_copy(n, from);
+        n->row_object = 1;
+        return 1;
+    }
+    if (from->row_ndims < 2)
+        return 0;
+    for (i = 1; i < from->row_ndims; ++i)
+        dims[i - 1] = from->row_dims[i];
+    ast_row_store(n, 1, from->row_type, from->row_ndims - 1, dims);
+    return 1;
+}
+
+void ast_row_bind_deref(struct AstNode *n)
+{
+    if (n->a != NULL)
+        ast_row_element(n, n->a);
+}
+
+void ast_row_bind_address(struct AstNode *n)
+{
+    if (n->a == NULL || n->a->row_ndims == 0 || !n->a->row_object)
+        return;
+    ast_row_copy(n, n->a);
+    n->row_object = 0;
+}
+
+/* The pointer an array object decays to: a pointer to its element row. */
+static int ast_row_decay(struct AstNode *n, const struct AstNode *from)
+{
+    if (from->row_ndims == 0)
+        return 0;
+    if (!from->row_object) {
+        ast_row_copy(n, from);
+        return 1;
+    }
+    if (ast_row_element(n, from)) {
+        n->row_object = 0;
+        return 1;
+    }
+    return 0;
+}
+
+void ast_row_bind_arith(struct AstNode *n)
+{
+    if ((n->op != '+' && n->op != '-') || n->a == NULL || n->b == NULL)
+        return;
+    if (n->a->row_ndims != 0 && n->b->row_ndims != 0)
+        return;
+    if (n->a->row_ndims != 0)
+        ast_row_decay(n, n->a);
+    else if (n->op == '+')
+        ast_row_decay(n, n->b);
+}
+
+int ast_row_is_object(const struct AstNode *n)
+{
+    return n != NULL && n->row_ndims != 0 && n->row_object;
+}
+
+int ast_row_bytes(const struct AstNode *n)
+{
+    int bytes;
+    int i;
+
+    if (n == NULL || n->row_ndims == 0)
+        return 0;
+    bytes = type_size(n->row_type);
+    for (i = 0; i < n->row_ndims; ++i)
+        bytes *= n->row_dims[i];
+    return bytes;
+}
+
+int ast_row_stride(const struct AstNode *n)
+{
+    int bytes;
+    int i;
+
+    if (n == NULL || n->row_ndims == 0)
+        return 0;
+    bytes = type_size(n->row_type);
+    for (i = n->row_object ? 1 : 0; i < n->row_ndims; ++i)
+        bytes *= n->row_dims[i];
+    return bytes;
 }
 
 /* Record how deep the expression tree under n is, from its a/b/c operands,

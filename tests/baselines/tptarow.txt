@@ -1,0 +1,19 @@
+sizeof *q 12 12 12
+sizeof elem 4
+sizeof *row 4 *r3 8 r3[0][1] 4
+sizeof *garr() 12 *grow() 12 *gplane() 8
+q[1][2] 6 (*q)[1] 2 (*(q + 1))[2] 6
+row[1][1] 8 r3[1][0][1] 6
+diff q 1 r3 1
+row-c[0] 2 row-c[1] 0 c[1]-row 0 c[1]-c[0] 2
+garr 30 20 10
+grow 8 8 8
+grow diff 2 -2
+gplane 7 4
+gplane diff 1
+sumrow 15 15
+at 6 7
+stores 99 77 55 8
+loop 0: 1 1
+loop 1: 5 5
+loop 2: 77 77

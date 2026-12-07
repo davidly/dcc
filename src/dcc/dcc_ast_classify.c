@@ -309,6 +309,25 @@ int ast_node_is_const(const struct AstNode *n)
  * expression, reversed pointer expression) and yields the element type.
  * Returns 1 and sets *out_elem on a match.  The bare-identifier and struct
  * member tails are intentionally left to each caller. */
+/* An element of a one-dimensional row produced by a pointer-to-array
+ * expression other than a bare name (`f()[i][j]`, `(*(q + 1))[j]`). */
+static int ast_index_row_elem_type(const struct AstNode *n, int *out_elem)
+{
+    int ptr_type;
+    int no_deref;
+
+    if (n == NULL || n->kind != AST_INDEX || n->row_ndims != 0 ||
+        n->a == NULL || n->b == NULL || n->a->kind == AST_IDENT ||
+        n->a->kind == AST_MEMBER || !n->a->row_object ||
+        n->a->row_ndims != 1)
+        return 0;
+    if (!ast_pointer_expr_type(n->a, &ptr_type, &no_deref) ||
+        !ast_index_subscript_supported(n->b))
+        return 0;
+    *out_elem = n->a->row_type;
+    return 1;
+}
+
 int ast_index_composite_elem_type(const struct AstNode *n, int *out_elem)
 {
     struct Sym *s;
@@ -321,6 +340,8 @@ int ast_index_composite_elem_type(const struct AstNode *n, int *out_elem)
     if (ast_index_pointer_expr_elem_type(n, out_elem))
         return 1;
     if (ast_index_reversed_pointer_expr_elem_type(n, out_elem))
+        return 1;
+    if (ast_index_row_elem_type(n, out_elem))
         return 1;
     return 0;
 }
@@ -1306,6 +1327,17 @@ int ast_pointer_expr_type(const struct AstNode *n, int *out_type,
         {
             int decay_type;
             int decay_stride;
+            /* The dereference of any pointer-to-array expression (`*(q + 1)`,
+             * `*f()`) designates the array: its value is the pointer to the
+             * first element, and a multi-dimensional row stays a row. */
+            if (n->row_object && n->row_ndims != 0 && n->a != NULL &&
+                n->a->row_ndims != 0 && !n->a->row_object &&
+                ast_pointer_expr_type(n->a, &ptr_type, &no_deref) &&
+                !no_deref) {
+                *out_type = type_add_ptr(n->row_type);
+                *out_no_deref = n->row_ndims > 1;
+                return 1;
+            }
             /* `*P` where P is a pointer-to-array (int (*P)[N]) decays, as an
              * rvalue, to a pointer to the array element (value == P). */
             if (ast_deref_pointer_array_decay(n, &decay_type, &decay_stride)) {
@@ -1347,11 +1379,8 @@ int ast_pointer_expr_type(const struct AstNode *n, int *out_type,
             return 0;
         *out_type = ptr_type;
         *out_no_deref = no_deref;
-        if (n->a->kind == AST_IDENT) {
-            s = find_sym(n->a->sval);
-            if (s != NULL && s->is_array && s->dim_count > 1)
-                *out_no_deref = 1;
-        }
+        if (ast_row_is_object(n->a) && n->a->row_ndims > 1)
+            *out_no_deref = 1;
         return 1;
 
     case AST_MEMBER:
@@ -1417,6 +1446,18 @@ int ast_pointer_expr_type(const struct AstNode *n, int *out_type,
                 type_ptr_depth(member_type) > 0 && type_size(member_type) == 2))))) {
             *out_type = member_type;
             *out_no_deref = 0;
+            return 1;
+        }
+        /* A row of a pointer-to-array expression other than a bare name
+         * (`f()[i]`, `(*(q + 1))[i]`) decays to the pointer to its first
+         * element. */
+        if (n->row_object && n->row_ndims != 0 && n->a != NULL &&
+            n->a->kind != AST_IDENT && n->a->kind != AST_MEMBER &&
+            n->a->row_ndims != 0 &&
+            ast_pointer_expr_type(n->a, &ptr_type, &no_deref) &&
+            ast_index_subscript_supported(n->b)) {
+            *out_type = type_add_ptr(n->row_type);
+            *out_no_deref = 1;
             return 1;
         }
         return 0;
@@ -2524,6 +2565,9 @@ int ast_pointer_diff_supported(const struct AstNode *n)
     if (!ast_pointer_expr_type(n->a, &lhs_type, &lhs_no_deref) ||
         !ast_pointer_expr_type(n->b, &rhs_type, &rhs_no_deref))
         return 0;
+    if (n->a->row_ndims != 0 && n->b->row_ndims != 0)
+        return ast_row_stride(n->a) > 0 &&
+               ast_row_stride(n->a) == ast_row_stride(n->b);
     if (lhs_no_deref || rhs_no_deref)
         return 0;
     return type_index_elem_size(lhs_type) >= 1 &&

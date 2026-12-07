@@ -13,7 +13,9 @@
  * @par Design
  * Nodes are arena-allocated and use fixed generic child slots plus optional
  * child lists. They carry resolved symbols, dcc type codes, operators, folded
- * literals, and source locations needed by MIR lowering and metadata replay.
+ * literals, the array geometry of a pointer-to-array or array-designating
+ * expression (row_*, set as the node is built), and source locations needed by
+ * MIR lowering and metadata replay.
  * Static float initializer expressions also use temporary trees for folding;
  * top-level declarations, types, structs, and preprocessing remain outside
  * this representation.
@@ -102,6 +104,9 @@ enum AstKind {
                         /* separately compute a%b and a/b to read instead.   */
 };
 
+/* Equals MAX_ARRAY_DIMS (dcc.h); dcc_ast.c checks it. */
+#define AST_ROW_DIMS_MAX 12
+
 /* ------------------------------------------------------------------------- *
  * Node.
  * ------------------------------------------------------------------------- */
@@ -144,6 +149,16 @@ struct AstNode {
     char *end_file;         /* AST_COMPOUND closing-brace source filename  */
     int end_line;           /* AST_COMPOUND closing-brace source line      */
     int height;             /* expression: longest operand chain below it  */
+
+    /* Array geometry of an expression whose value is a pointer to an array
+     * (row_object == 0) or that designates an array (row_object == 1), set
+     * when the node is built; row_ndims == 0 means none.  row_type is the
+     * scalar element type, row_dims the dimensions of the array in order
+     * (row_dims[0] may be 0 for an array object of unknown length). */
+    int row_type;
+    unsigned char row_ndims;
+    unsigned char row_object;
+    unsigned short row_dims[AST_ROW_DIMS_MAX];
 };
 
 #define AST_INT_UVAL_CHARLIT       1UL
@@ -177,6 +192,17 @@ void ast_arena_reset(struct AstArena *ar);   /* keep first block, drop rest */
 /* ---- node construction (all allocate from `ar`) ---- */
 void ast_note_height(struct AstNode *n);
 struct AstNode *ast_new(struct AstArena *ar, int kind);
+
+/* ---- array geometry (see AstNode.row_*), set as each node is built ---- */
+void ast_row_bind_ident(struct AstNode *n, const struct Sym *s);
+void ast_row_bind_call(struct AstNode *call, const struct Sym *callee);
+void ast_row_bind_deref(struct AstNode *n);     /* *a and a[i]: from n->a   */
+void ast_row_bind_address(struct AstNode *n);   /* &a: from n->a            */
+void ast_row_bind_arith(struct AstNode *n);     /* a + b, a - b             */
+void ast_row_copy(struct AstNode *n, const struct AstNode *from);
+int ast_row_bytes(const struct AstNode *n);     /* sizeof the array; 0: n/a */
+int ast_row_stride(const struct AstNode *n);    /* bytes per +1 on n's value */
+int ast_row_is_object(const struct AstNode *n); /* n designates an array     */
 
 /* Re-emit a captured local-declaration span through declaration codegen so the
  * local symbol table / frame offsets are rebuilt exactly as the frame-sizing

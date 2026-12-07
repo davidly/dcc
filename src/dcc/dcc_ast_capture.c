@@ -453,6 +453,7 @@ static struct AstNode *clone_inline_expr(struct AstArena *ar, struct Sym *fn,
             dst->type = src->type;
             dst->sval = ast_arena_strdup(ar, g_inline_local_temp_name);
             dst->line = src->line;
+            ast_row_copy(dst, src);
             return dst;
         }
         i = inline_param_index_for_call(fn, src->sval);
@@ -461,6 +462,7 @@ static struct AstNode *clone_inline_expr(struct AstArena *ar, struct Sym *fn,
             dst->type = src->type;
             dst->sval = ast_arena_strdup(ar, temp_names[i]);
             dst->line = src->line;
+            ast_row_copy(dst, src);
             return dst;
         }
         if (i >= 0 && i < call->list_len)
@@ -482,6 +484,7 @@ static struct AstNode *clone_inline_expr(struct AstArena *ar, struct Sym *fn,
         dst->sval = ast_arena_strdup(ar, src->sval);
     dst->peek_type = src->peek_type;
     dst->line = src->line;
+    ast_row_copy(dst, src);
 
     dst->a = clone_inline_expr(ar, fn, src->a, call, temp_names);
     dst->b = clone_inline_expr(ar, fn, src->b, call, temp_names);
