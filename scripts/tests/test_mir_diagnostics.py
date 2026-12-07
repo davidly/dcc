@@ -83,3 +83,28 @@ class MirDiagnosticsTests(unittest.TestCase):
                                 self.assertIn("incomplete MIR coverage", result.stderr)
                             else:
                                 self.assertIn("MIR emission is required", result.stderr)
+
+    def test_struct_va_arg_through_cursor_pointer_reports_required_failure(self):
+        fixture = ROOT / "tests/diagnostics/fixtures/va-arg-struct-cursor-pointer.c"
+        with tempfile.TemporaryDirectory(dir=ROOT / "build", prefix="mir-diagnostic-") as directory:
+            path = Path(directory)
+            for strict in (False, True):
+                environment = dict(os.environ)
+                for name in ("DCC_MIR_REQUIRE_COMPLETE", "DCC_MIR_REQUIRE_EMIT"):
+                    if strict:
+                        environment[name] = "1"
+                    else:
+                        environment.pop(name, None)
+                for options in ((), ("-O0",), ("-O2",), ("-fstack-check",), ("-gline",), ("-g",)):
+                    with self.subTest(strict=strict, options=options):
+                        result = subprocess.run(
+                            [str(ROOT / "dcc"), "-I", str(ROOT), *options,
+                             str(fixture), "-o", str(path / "PROBE.MAC")],
+                            env=environment, capture_output=True, text=True, timeout=30,
+                        )
+                        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+                        if strict:
+                            self.assertIn("MIR completeness failed for function f", result.stderr)
+                            self.assertIn("incomplete MIR coverage", result.stderr)
+                        else:
+                            self.assertIn("MIR emission is required", result.stderr)
