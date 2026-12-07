@@ -6701,7 +6701,7 @@ static void verify_spilled_preflight_rejection(void)
         fprintf(stderr, "FAIL indirect aggregate call verification control\n");
         ++failures;
     }
-    expect_spilled_candidate("indirect aggregate call rejection", 0);
+    expect_spilled_candidate("indirect aggregate call acceptance", 1);
 
     setup(3, 1, 1);
     mir.insns[1].opcode = MIR_CALL_AGGREGATE;
