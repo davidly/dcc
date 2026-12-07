@@ -1,0 +1,7 @@
+plain 11 8 9
+typedef 9 12 11
+table 25 15
+zeroed -1 3 3
+nested 16 15 14
+wide 100001
+struct 45

@@ -11978,12 +11978,13 @@ void mir_resolve_deferred_metadata(void)
                 if (scope_end < first)
                     continue;
                 last = scope_end;
-            } else if (strstr(mir.alias_internal_names[i], "#b") == NULL) {
+            } else if (strstr(mir.alias_internal_names[i], "#b") == NULL &&
+                       strstr(mir.alias_internal_names[i], "#__sl") == NULL) {
                 if (last < first || last > mir.count)
                     continue;
                 /* A for-init alias ends at its loop-exit branch.  General
-                 * block aliases use explicit scope labels and must span
-                 * conditional branches within the block. */
+                 * block and static-local aliases span conditional branches
+                 * within the block. */
                 for (instruction = first; instruction < last; ++instruction)
                     if (mir.insns[instruction].opcode == MIR_BRANCH_FALSE) {
                         int target =

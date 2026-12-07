@@ -1,0 +1,7 @@
+<source>:9: error DCC-E0804: conflicting types for 'f' near ')'
+            int f(int);
+                     ^
+<source>:13: error DCC-E0804: conflicting types for 'f' near ')'
+            long f(char *);
+                         ^
+dcc: 2 error(s)

@@ -1515,7 +1515,11 @@ void parse_local_decl_after_type(int base)
         if (g_lex.tok.kind == '(') {
             if (g_func_pass.for_decl_seq >= 0 && !direct_funcptr)
                 g_for_decl_saw_nonobject = 1;
-            skip_prototype_function_suffix();
+            if (direct_funcptr || parenthesized_array) {
+                error_here("invalid declarator");
+                break;
+            }
+            declare_block_function(name, type);
             if (!accept(','))
                 break;
             continue;

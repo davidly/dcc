@@ -1026,7 +1026,7 @@ void process_statement(void);
 int current_void_is_empty_param_list(void);
 void skip_prototype_array_suffixes(int *ptype);
 int adjust_parameter_declarator(int *type, int *direct_funcptr);
-void skip_prototype_function_suffix(void);
+void declare_block_function(const char *name, int type);
 void clear_parsed_prototype(void);
 void copy_parsed_prototype_to_sym(struct Sym *s);
 void validate_fastcall_prototype(struct Sym *s);

@@ -2289,14 +2289,14 @@ int ast_decl_span_defines_tag(const struct AstNode *n)
  * above, it never emits anything, so it can't share that function's
  * emitting declaration codegen path. struct DeclSpan itself stays private
  * to this file; only this seek/restore pair crosses the module boundary. */
-int ast_decl_span_seek(const struct AstNode *n, struct DeclSpanSave *save)
+static int ast_decl_span_seek_any(const struct AstNode *n, struct DeclSpanSave *save)
 {
     const struct DeclSpan *sp;
 
     if (n == NULL || n->kind != AST_DECL)
         return 0;
     sp = (const struct DeclSpan *)n->aux;
-    if (sp == NULL || sp->unsupported_for_storage)
+    if (sp == NULL)
         return 0;
 
     save->posi = g_lex.posi;
@@ -2311,6 +2311,16 @@ int ast_decl_span_seek(const struct AstNode *n, struct DeclSpanSave *save)
     g_lex.tok_line = sp->tok_line;
     g_lex.tok = sp->tok;
     return 1;
+}
+
+int ast_decl_span_seek(const struct AstNode *n, struct DeclSpanSave *save)
+{
+    const struct DeclSpan *sp = n != NULL && n->kind == AST_DECL
+        ? (const struct DeclSpan *)n->aux : NULL;
+
+    if (sp == NULL || sp->unsupported_for_storage)
+        return 0;
+    return ast_decl_span_seek_any(n, save);
 }
 
 void ast_decl_span_restore(const struct DeclSpanSave *save)
@@ -2470,6 +2480,72 @@ static void ast_decl_span_bind_tags(const struct AstNode *n)
         ast_block_enum_decl_depth[i] = ast_block_decl_count;
 }
 
+/* Declares the functions a block declaration names (`int f(int), x;`) while
+ * the AST is built, so the calls that follow in the block are typed by the
+ * prototype. Replay declares them again, finding the same symbols. Only
+ * declarators of the plain `name(` form are walked; objects and
+ * parenthesised declarators are skipped over. */
+static void ast_decl_span_bind_functions(const struct AstNode *n)
+{
+    struct DeclSpanSave save;
+    DeclState saved_decl = g_decl;
+    int base;
+    int is_volatile;
+    int pointee_is_volatile;
+    unsigned int volatile_mask;
+
+    if (!ast_decl_span_seek_any(n, &save))
+        return;
+    /* A span that defines a tag was already given its tags by
+     * ast_decl_span_bind_tags; parsing its base type again would define
+     * the enumerators twice. */
+    if (g_lex.tok.kind == TOK_STATIC_ASSERT || g_lex.tok.kind == TOK_TYPEDEF ||
+        g_lex.tok.kind == TOK_STATIC ||
+        ((const struct DeclSpan *)n->aux)->defines_tag)
+        goto done;
+    g_decl.is_extern = 0;
+    base = parse_base_type();
+    is_volatile = g_decl.is_volatile;
+    pointee_is_volatile = g_decl.pointee_is_volatile;
+    volatile_mask = g_decl.pointee_volatile_mask;
+    while (g_lex.tok.kind != ';' && g_lex.tok.kind != TOK_EOF) {
+        int type = base;
+        int depth = 0;
+
+        g_decl.is_volatile = is_volatile;
+        g_decl.pointee_is_volatile = pointee_is_volatile;
+        g_decl.pointee_volatile_mask = volatile_mask;
+        while (accept('*')) {
+            advance_pointer_qualifiers();
+            type = type_add_ptr(type);
+        }
+        if (g_lex.tok.kind == TOK_ID) {
+            char name[64];
+
+            strncpy(name, g_lex.tok.text, sizeof(name) - 1);
+            name[sizeof(name) - 1] = 0;
+            next_token();
+            if (g_lex.tok.kind == '(')
+                declare_block_function(name, type);
+        }
+        while (g_lex.tok.kind != TOK_EOF &&
+               (depth > 0 || (g_lex.tok.kind != ',' && g_lex.tok.kind != ';'))) {
+            if (g_lex.tok.kind == '(' || g_lex.tok.kind == '[' ||
+                g_lex.tok.kind == '{')
+                depth++;
+            else if (g_lex.tok.kind == ')' || g_lex.tok.kind == ']' ||
+                     g_lex.tok.kind == '}')
+                depth--;
+            next_token();
+        }
+        if (!accept(','))
+            break;
+    }
+done:
+    g_decl = saved_decl;
+    ast_decl_span_restore(&save);
+}
+
 /* The value of a block enum constant `name` names here, if it does. */
 static int ast_block_enum_value(const char *name, long *value)
 {
@@ -2552,8 +2628,10 @@ static struct AstNode *ast_build_compound_stmt(struct AstArena *ar)
                 DeclState saved_decl = g_decl;
                 ast_scan_decl_span(child);
                 g_decl = saved_decl;
-            } else
+            } else {
                 ast_decl_span_bind_tags(child);
+                ast_decl_span_bind_functions(child);
+            }
             ast_list_push(ar, n, child);
             continue;
         }

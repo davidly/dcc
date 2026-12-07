@@ -143,6 +143,7 @@ const char *dcc_diag_code_for_message(const char *msg)
     if (dcc_msg_has(msg, "parameter name expected")) return "DCC-E0802";
     if (dcc_msg_has(msg, "old-style parameter declaration does not match parameter list")) return "DCC-E0803";
     if (dcc_msg_has(msg, "redefinition of")) return "DCC-E0804";
+    if (dcc_msg_has(msg, "conflicting types for")) return "DCC-E0804";
     if (dcc_msg_has(msg, "too few arguments to function call")) return "DCC-E0805";
     if (dcc_msg_has(msg, "too many arguments to function call")) return "DCC-E0806";
     if (dcc_msg_has(msg, "non-void function must return a value")) return "DCC-E0807";

@@ -1508,36 +1508,6 @@ void skip_prototype_array_suffixes(int *ptype)
         g_ptr_array_dims[i] = dims[i + 1];
 }
 
-void skip_prototype_function_suffix(void)
-{
-    int depth;
-    LexState _ls;
-
-    if (!accept('('))
-        return;
-
-    depth = 1;
-    while (g_lex.tok.kind != TOK_EOF && depth > 0) {
-        if (g_lex.tok.kind == '(')
-            depth++;
-        else if (g_lex.tok.kind == ')')
-            depth--;
-        next_token();
-    }
-
-    while (g_lex.tok.kind == '(')
-        skip_prototype_function_suffix();
-
-    if (g_lex.tok.kind == ')') {
-        _ls = lex_save();
-        next_token();
-        if (g_lex.tok.kind != ',') {
-            lex_restore(&_ls);
-        }
-    }
-}
-
-
 void clear_parsed_prototype(void)
 {
     int i;
@@ -1741,6 +1711,57 @@ static void recompute_param_offsets(void)
     g_frame.param_offset = off;
 }
 
+/* Set while a block-scope prototype's parameter list is parsed: the types
+ * are recorded but the parameters are not registered as locals, so the
+ * enclosing function's frame and local table stay untouched. */
+static int g_prototype_params_only;
+
+/* The base-type typedef facts a declaration's later declarators read; the
+ * parameter types of a block-scope prototype overwrite them. */
+typedef struct TypedefParseState {
+    int array_len;
+    int array_dim_count;
+    int array_dims[MAX_ARRAY_DIMS];
+    int base_type;
+    int is_func;
+    int has_proto;
+    int funcptr_return_type;
+    struct Sym *funcptr_result_prototype;
+    int proto_nargs;
+    int proto_variadic;
+    int proto_types[MAX_PROTO_PARAMS];
+} TypedefParseState;
+
+static void typedef_parse_save(TypedefParseState *t)
+{
+    t->array_len = g_typedef_array_len;
+    t->array_dim_count = g_typedef_array_dim_count;
+    memcpy(t->array_dims, g_typedef_array_dims, sizeof(t->array_dims));
+    t->base_type = g_typedef_base_type;
+    t->is_func = g_typedef_is_func;
+    t->has_proto = g_typedef_has_proto;
+    t->funcptr_return_type = g_typedef_funcptr_return_type;
+    t->funcptr_result_prototype = g_typedef_funcptr_result_prototype;
+    t->proto_nargs = g_typedef_proto_nargs;
+    t->proto_variadic = g_typedef_proto_variadic;
+    memcpy(t->proto_types, g_typedef_proto_types, sizeof(t->proto_types));
+}
+
+static void typedef_parse_restore(const TypedefParseState *t)
+{
+    g_typedef_array_len = t->array_len;
+    g_typedef_array_dim_count = t->array_dim_count;
+    memcpy(g_typedef_array_dims, t->array_dims, sizeof(t->array_dims));
+    g_typedef_base_type = t->base_type;
+    g_typedef_is_func = t->is_func;
+    g_typedef_has_proto = t->has_proto;
+    g_typedef_funcptr_return_type = t->funcptr_return_type;
+    g_typedef_funcptr_result_prototype = t->funcptr_result_prototype;
+    g_typedef_proto_nargs = t->proto_nargs;
+    g_typedef_proto_variadic = t->proto_variadic;
+    memcpy(g_typedef_proto_types, t->proto_types, sizeof(t->proto_types));
+}
+
 void parse_old_style_param_id_list(void)
 {
     char name[64];
@@ -1753,7 +1774,8 @@ void parse_old_style_param_id_list(void)
         strncpy(name, g_lex.tok.text, sizeof(name) - 1);
         name[sizeof(name) - 1] = 0;
         next_token();
-        add_param_alloc(name, TYPE_INT);
+        if (!g_prototype_params_only)
+            add_param_alloc(name, TYPE_INT);
         if (!accept(','))
             break;
     }
@@ -1847,9 +1869,11 @@ void parse_param_list(void)
     int bank_base_const;
     int bank_function_parameter;
 
-    g_frame.nlocals = 0;
-    g_frame.local_size = 0;
-    g_frame.param_offset = frame_first_param_offset();
+    if (!g_prototype_params_only) {
+        g_frame.nlocals = 0;
+        g_frame.local_size = 0;
+        g_frame.param_offset = frame_first_param_offset();
+    }
     clear_parsed_prototype();
     param_vla_bound_count = 0;
 
@@ -1931,10 +1955,12 @@ void parse_param_list(void)
 
         remember_proto_param_type(type);
         {
-            struct Sym *ps;
+            struct Sym *ps = NULL;
             int pi;
-            add_param_alloc(name, type);
-            ps = find_local(name);
+            if (!g_prototype_params_only) {
+                add_param_alloc(name, type);
+                ps = find_local(name);
+            }
             if (ps != NULL) {
                 ps->bank_pointee_const = bank_base_const;
                 ps->bank_function_parameter = bank_function_parameter;
@@ -2815,7 +2841,11 @@ void scan_local_decl_after_type(int base)
         source_name[sizeof(source_name) - 1] = 0;
 
         if (g_lex.tok.kind == '(') {
-            skip_prototype_function_suffix();
+            if (direct_funcptr || parenthesized_array) {
+                error_here("invalid declarator");
+                break;
+            }
+            declare_block_function(name, type);
             if (!accept(','))
                 break;
             continue;
@@ -3063,6 +3093,7 @@ void scan_static_local_decl_after_type(int base)
     char name[64];
     char source_name[64];
     char backing_name[64];
+    int direct_funcptr;
     struct Sym *g;
     struct Sym *l;
 
@@ -3075,19 +3106,24 @@ void scan_static_local_decl_after_type(int base)
         g_decl.is_volatile = base_is_volatile;
         g_decl.pointee_is_volatile = base_pointee_is_volatile;
         g_decl.pointee_volatile_mask = base_volatile_mask;
+        direct_funcptr = 0;
 
         while (accept('*')) {
             advance_pointer_qualifiers();
             type = type_add_ptr(type);
         }
 
-        if (g_lex.tok.kind != TOK_ID) return;
+        if (parse_funcptr_declarator(&type, name, sizeof(name))) {
+            direct_funcptr = 1;
+        } else {
+            if (g_lex.tok.kind != TOK_ID) return;
 
-        strncpy(name, g_lex.tok.text, sizeof(name) - 1);
-        name[sizeof(name) - 1] = 0;
+            strncpy(name, g_lex.tok.text, sizeof(name) - 1);
+            name[sizeof(name) - 1] = 0;
+            next_token();
+        }
         strncpy(source_name, name, sizeof(source_name) - 1);
         source_name[sizeof(source_name) - 1] = 0;
-        next_token();
 
         arrlen = g_funcptr_decl_array_len;
         g_funcptr_decl_array_len = 0;
@@ -3159,6 +3195,7 @@ void scan_static_local_decl_after_type(int base)
         }
 
         g = add_global(backing_name, type, SC_GLOBAL);
+        copy_funcptr_prototype_to_sym(g, direct_funcptr);
         g->is_defined = 1;
         g->needs_extrn = 0;
         g->is_static = 1;
@@ -3176,6 +3213,7 @@ void scan_static_local_decl_after_type(int base)
 
         if (!l) {
             l = add_local_known(name, type, SC_GLOBAL, 0, bytes);
+            copy_funcptr_prototype_to_sym(l, direct_funcptr);
             l->is_volatile = g_decl.is_volatile;
             l->pointee_is_volatile = g_decl.pointee_is_volatile;
             l->pointee_volatile_mask = g_decl.pointee_volatile_mask;
@@ -3578,6 +3616,130 @@ static void check_global_symbol_kind(const char *name, int is_function)
     error_here(msg);
 }
 
+/* True when a prior declaration of function `prior` disagrees with the one
+ * just parsed (C99 6.7p4): result type, or, when both carry a prototype,
+ * parameter count, variadic-ness or parameter types. */
+static long g_conflict_reported_pos = -1;
+
+static int function_declaration_conflicts(const struct Sym *prior, int type)
+{
+    int i;
+
+    if (prior->type != type)
+        return 1;
+    if (!prior->has_proto || !g_proto_has)
+        return 0;
+    if (prior->proto_nargs != g_proto_nargs ||
+        prior->proto_variadic != g_proto_variadic)
+        return 1;
+    for (i = 0; i < g_proto_nargs && i < MAX_PROTO_PARAMS; ++i)
+        if (prior->proto_types[i] != g_proto_types[i])
+            return 1;
+    return 0;
+}
+
+/* Declares function `name` for a declarator whose '(' was just consumed (or
+ * whose function-returning-pointer declarator was already parsed) and parses
+ * its prototype through the closing ')'.  File scope and block scope share
+ * this routine, so a prototype inside a function body declares the same
+ * global symbol, with the same kind and type checks, as one outside it.
+ * `block_scope` keeps the enclosing function intact: parameters are not
+ * registered as its locals, the declaration state is preserved for the
+ * remaining declarators, and an earlier prototype is not downgraded by a
+ * later `T f();`. */
+static struct Sym *declare_function_declarator(const char *name, int type,
+                                               int is_funcret_funcptr_decl,
+                                               int pointee_is_volatile,
+                                               unsigned int volatile_mask,
+                                               int block_scope)
+{
+    struct Sym *s;
+    struct Sym *prior;
+    int prior_is_function;
+    int saved_prototype_only = g_prototype_params_only;
+    int saved_vla_bound_count = param_vla_bound_count;
+    DeclState saved_decl = g_decl;
+    TypedefParseState saved_typedef;
+
+    check_global_symbol_kind(name, 1);
+    prior = find_global(name);
+    prior_is_function = prior != NULL && prior->storage == SC_FUNC;
+    s = add_global(name, type, SC_FUNC);
+    s->pointee_is_volatile = pointee_is_volatile;
+    s->pointee_volatile_mask = volatile_mask;
+    s->funcptr_result_prototype = capture_funcptr_prototype(type, is_funcret_funcptr_decl);
+    /* Unlike is_inline (an optimization hint dcc tolerates picking up
+     * from any one declaration), a __fastcall mismatch between
+     * declarations is a real ABI disagreement between call sites
+     * compiled against each one - so it's checked, not OR'd in,
+     * once a prototype already exists for this symbol. */
+    if (s->has_proto && s->is_fastcall != g_decl.is_fastcall)
+        error_here("__fastcall specifier does not match previous declaration");
+    s->is_inline |= g_decl.is_inline;
+    s->is_noreturn |= g_decl.is_noreturn;
+    s->is_fastcall |= g_decl.is_fastcall;
+    if (!block_scope)
+        parse_function_return_type = type;
+    if (g_ptr_array_dim_count > 0) {
+        int pi;
+        s->elem_size = g_ptr_array_elem_size;
+        s->dim_count = g_ptr_array_dim_count;
+        for (pi = 0; pi < MAX_ARRAY_DIMS; ++pi)
+            s->dims[pi] = (pi < g_ptr_array_dim_count) ? g_ptr_array_dims[pi] : 0;
+        g_ptr_array_dim_count = 0;
+        g_ptr_array_elem_size = 0;
+    }
+    if (g_decl.is_static) {
+        s->is_static = 1;
+        s->needs_extrn = 0;
+    }
+    if (block_scope)
+        typedef_parse_save(&saved_typedef);
+    if (!is_funcret_funcptr_decl) {
+        g_prototype_params_only = block_scope;
+        parse_param_list();
+        g_prototype_params_only = saved_prototype_only;
+    }
+    if (block_scope && prior_is_function && !is_funcret_funcptr_decl &&
+        function_declaration_conflicts(prior, type)) {
+        char msg[96];
+
+        /* The same declaration is walked by the bind, replay and scan
+         * passes; report it once per source position. */
+        if (g_conflict_reported_pos != g_lex.tok_start_pos) {
+            g_conflict_reported_pos = g_lex.tok_start_pos;
+            snprintf(msg, sizeof(msg), "conflicting types for '%.60s'", name);
+            error_here(msg);
+        }
+    }
+    if (!block_scope || g_proto_has || !s->has_proto)
+        copy_parsed_prototype_to_sym(s);
+    /* A function declared without a body has external linkage whether or not
+     * it names `extern`; parse_function_or_global does the same for a file
+     * scope declaration. */
+    if (block_scope && !s->is_static && !s->is_defined)
+        s->needs_extrn = 1;
+    validate_fastcall_prototype(s);
+    if (!is_funcret_funcptr_decl)
+        expect(')');
+    if (block_scope) {
+        typedef_parse_restore(&saved_typedef);
+        g_decl = saved_decl;
+        param_vla_bound_count = saved_vla_bound_count;
+    }
+    return s;
+}
+
+/* Declares the function a block-scope declarator `name(...)` names; the
+ * current token is its '('. */
+void declare_block_function(const char *name, int type)
+{
+    if (!accept('('))
+        return;
+    (void)declare_function_declarator(name, type, 0, g_decl.pointee_is_volatile,
+                                      g_decl.pointee_volatile_mask, 1);
+}
+
 void parse_function_or_global(int base_type)
 {
     int done;
@@ -3705,41 +3867,8 @@ void parse_function_or_global(int base_type)
 
         /* Function declarator or definition. */
         if (is_funcret_funcptr_decl || (g_funcptr_decl_array_len == 0 && accept('('))) {
-            check_global_symbol_kind(name, 1);
-            s = add_global(name, type, SC_FUNC);
-            s->pointee_is_volatile = pointee_is_volatile;
-            s->pointee_volatile_mask = volatile_mask;
-            s->funcptr_result_prototype = capture_funcptr_prototype(type, is_funcret_funcptr_decl);
-            /* Unlike is_inline (an optimization hint dcc tolerates picking up
-             * from any one declaration), a __fastcall mismatch between
-             * declarations is a real ABI disagreement between call sites
-             * compiled against each one - so it's checked, not OR'd in,
-             * once a prototype already exists for this symbol. */
-            if (s->has_proto && s->is_fastcall != g_decl.is_fastcall)
-                error_here("__fastcall specifier does not match previous declaration");
-            s->is_inline |= g_decl.is_inline;
-            s->is_noreturn |= g_decl.is_noreturn;
-            s->is_fastcall |= g_decl.is_fastcall;
-            parse_function_return_type = type;
-            if (g_ptr_array_dim_count > 0) {
-                int pi;
-                s->elem_size = g_ptr_array_elem_size;
-                s->dim_count = g_ptr_array_dim_count;
-                for (pi = 0; pi < MAX_ARRAY_DIMS; ++pi)
-                    s->dims[pi] = (pi < g_ptr_array_dim_count) ? g_ptr_array_dims[pi] : 0;
-                g_ptr_array_dim_count = 0;
-                g_ptr_array_elem_size = 0;
-            }
-            if (g_decl.is_static) {
-                s->is_static = 1;
-                s->needs_extrn = 0;
-            }
-            if (!is_funcret_funcptr_decl)
-                parse_param_list();
-            copy_parsed_prototype_to_sym(s);
-            validate_fastcall_prototype(s);
-            if (!is_funcret_funcptr_decl)
-                expect(')');
+            s = declare_function_declarator(name, type, is_funcret_funcptr_decl,
+                                            pointee_is_volatile, volatile_mask, 0);
 
             /* Snapshot nlocals after prototype params are registered but before
              * K&R declarations: used to detect main() with no parameters. */

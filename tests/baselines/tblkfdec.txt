@@ -1,0 +1,16 @@
+mul32 300000
+big 4000000001
+half 45
+where 99 99
+mk 6 4 8
+low 69
+nested -210000 2
+inner 140000
+outer 80000
+if 4000000001
+while 7
+while 7
+for dcc
+for dcc
+level 500000 10 2
+list 30 5 5
