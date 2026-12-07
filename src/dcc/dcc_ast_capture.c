@@ -146,12 +146,11 @@ void ast_capture_struct_initializer(struct Sym *s)
     }
 }
 
-/* An element of an automatic struct or struct array that is itself a struct
- * value, as in `struct m a[2] = { v, { 7, 8 } };`, is copied whole. Without
- * braces the same tokens could instead begin a flat list of scalar members, so
- * the expression is built first and only a struct of the element's own type
- * is taken; anything else is rewound for the member-by-member reader. */
-int ast_capture_struct_value_element(struct Sym *s, int offset, int type)
+/* Build the element at the lexer as an expression and accept it only when it
+ * is a struct value of `type`. Returns the node (left live in the init arena,
+ * lexer after the expression) or NULL with the lexer, errors and literal
+ * suffix state restored. */
+static struct AstNode *struct_value_element_build(int type)
 {
     struct AstNode *n;
     LexState ls;
@@ -175,30 +174,56 @@ int ast_capture_struct_value_element(struct Sym *s, int offset, int type)
                   typedefs[find_typedef(g_lex.tok.text)].type)));
         lex_restore(&ls);
         if (!starts_struct_value)
-            return 0;
+            return NULL;
     } else if (g_lex.tok.kind != TOK_ID && g_lex.tok.kind != '*') {
-        return 0;
+        return NULL;
     }
     ++asm_suppress_depth;
     n = ast_build_assign_expr(&g_ast_init_arena);
     --asm_suppress_depth;
     if (n != NULL && errors == errors_before &&
         (g_lex.tok.kind == ',' || g_lex.tok.kind == '}') &&
-        ast_struct_value_expr_supported(type, n)) {
-        ast_validate_expr_symbols(n);
-        if (errors == errors_before) {
-            mir_capture_struct_element_copy(s, offset, type, n);
-            ast_process_expr_metadata(n);
-        }
-        ast_arena_reset(&g_ast_init_arena);
-        return 1;
-    }
+        ast_struct_value_expr_supported(type, n))
+        return n;
     ast_arena_reset(&g_ast_init_arena);
     errors = errors_before;
     g_tok_long_suffix = long_suffix;
     g_tok_unsigned_suffix = unsigned_suffix;
     lex_restore(&ls);
-    return 0;
+    return NULL;
+}
+
+/* An element of an automatic struct or struct array that is itself a struct
+ * value, as in `struct m a[2] = { v, { 7, 8 } };`, is copied whole. Without
+ * braces the same tokens could instead begin a flat list of scalar members, so
+ * the expression is built first and only a struct of the element's own type
+ * is taken; anything else is rewound for the member-by-member reader. */
+int ast_capture_struct_value_element(struct Sym *s, int offset, int type)
+{
+    struct AstNode *n;
+    int errors_before = errors;
+
+    n = struct_value_element_build(type);
+    if (n == NULL)
+        return 0;
+    ast_validate_expr_symbols(n);
+    if (errors == errors_before) {
+        mir_capture_struct_element_copy(s, offset, type, n);
+        ast_process_expr_metadata(n);
+    }
+    ast_arena_reset(&g_ast_init_arena);
+    return 1;
+}
+
+/* Same recognition as ast_capture_struct_value_element for callers that only
+ * need to step over the element (initializer extent counting): the lexer is
+ * left after the expression and nothing is captured. */
+int ast_skip_struct_value_element(int type)
+{
+    if (struct_value_element_build(type) == NULL)
+        return 0;
+    ast_arena_reset(&g_ast_init_arena);
+    return 1;
 }
 
 static int inline_arg_reusable(const struct AstNode *n)

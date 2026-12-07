@@ -136,6 +136,7 @@ void f(void)
 | Found probing capacity | Per-function tables for block declarations, scopes, renames and for statements no longer have fixed 1024/128/256 limits that silently dropped placeholders or aborted valid programs | [tcapblk.c](tests/tcapblk.c) |
 | Found probing builtins and calls | A function declared in a block (or with extern) was skipped as text and never bound, so its calls were typed int: a 32-bit or float result was truncated and a struct or pointer result was declined. The declaration now declares the function symbol when the block is built | [tblkfdec.c](tests/tblkfdec.c) |
 | Found probing static locals | A static local function pointer, or array of them, was not parsed as a declarator (undeclared identifier, malformed statement, or no storage) | [tstfptr.c](tests/tstfptr.c) |
+| Found probing initializer forms | Omitted array dimensions are counted from designators, `T g[][2]` locals work, a local `char t[2][4] = {"ab","cd"}` is filled, a non-constant bit-field element is kept next to constant ones, and `.two = { [1].b = 8 }` parses | [tinitfrm.c](tests/tinitfrm.c) |
 
 For BUG-096 through BUG-099, all reported seeds passed seven compiler
 configurations. The wider campaigns found zero mismatches across 602 seeds,

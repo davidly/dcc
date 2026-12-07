@@ -970,9 +970,7 @@ int parse_parenthesized_array_declarator(int base_type, char *name, int namesz,
                                          int *total_len, int *first_stride_bytes);
 int array_dim_has_runtime_identifier(void);
 void skip_array_dim_to_close(void);
-int count_initializer_atoms_level(void);
-int count_omitted_array_initializer_atoms(void);
-int count_omitted_array_initializer_top_elems(void);
+int initializer_array_extent(int elem_type, int inner);
 int find_or_alloc_user_label_index(const char *name);
 int define_user_label(const char *name);
 int find_or_alloc_user_label_index(const char *name);

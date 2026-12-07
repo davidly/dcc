@@ -412,6 +412,7 @@ void ast_capture_initializer_expr(void);
 void ast_capture_discarded_expr(void);
 void ast_capture_struct_initializer(struct Sym *s);
 int ast_capture_struct_value_element(struct Sym *s, int offset, int type);
+int ast_skip_struct_value_element(int type);
 
 /* Build the next statement for MIR capture and non-emitting metadata.
  * A declined statement is diagnosed by process_statement(). */

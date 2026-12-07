@@ -149,10 +149,8 @@ int target_size_multiply(int left, int right, int *result)
  * (only the first member is brace-initialized in C89).  Array fields multiply
  * by their element count.
  *
- * This is the divisor needed to turn a flattened atom count (from
- * count_initializer_atoms_level) back into a count of array ELEMENTS when the
- * element type is a struct, e.g. `Instr prog[] = {{..},{..}}` has 2 elements
- * but 4 flattened atoms.
+ * initializer_array_extent uses it as the number of atoms one struct element
+ * of an omitted-dimension array occupies when braces are elided.
  */
 int type_scalar_atom_count(int type)
 {

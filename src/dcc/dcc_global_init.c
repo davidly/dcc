@@ -1144,7 +1144,9 @@ static void parse_global_init_field_array_at(struct Sym *s, struct FieldDef *fd,
             next_token();
             n = parse_typed_designator_index_expr();
             expect(']');
-            expect('=');
+            if (g_lex.tok.kind != '.' || level + 1 != fd->dim_count ||
+                !type_is_struct_object(fd->elem_type))
+                expect('=');
         }
         if (n < 0 || n >= count) {
             error_here("array initializer designator out of range");

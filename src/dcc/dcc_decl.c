@@ -1143,7 +1143,13 @@ void parse_auto_struct_initializer(struct Sym *s, int baseoff, int type)
             asm_suppress_depth--;
             lex_restore(&trial_ls);
 
-            if (!g_bitfield_const_trial_failed) {
+            /* An earlier non-constant sibling already stored into this unit
+             * at run time; a packed constant store would overwrite it. */
+            seen = 0;
+            for (j = 0; j < bf_nunits; ++j)
+                if (bf_unit_offs[j] == fd->offset) { seen = 1; break; }
+
+            if (!g_bitfield_const_trial_failed && !seen) {
                 int unit_off, k, stop;
                 unsigned int unit;
 
@@ -1165,7 +1171,8 @@ void parse_auto_struct_initializer(struct Sym *s, int baseoff, int type)
             }
 
             /*
-             * Some field in this unit isn't constant: fall back to a
+             * Some field in this unit isn't constant (or an earlier one was
+             * stored at run time): fall back to a
              * per-field runtime read-modify-write store, zero-filling this
              * field's storage unit the first time it's reached (see
              * bf_unit_offs above) so an omitted sibling still defaults to 0
@@ -1174,9 +1181,6 @@ void parse_auto_struct_initializer(struct Sym *s, int baseoff, int type)
              * mir_capture_bitfield_init_expr instead of a bespoke
              * implementation.
              */
-            seen = 0;
-            for (j = 0; j < bf_nunits; ++j)
-                if (bf_unit_offs[j] == fd->offset) { seen = 1; break; }
             if (!seen) {
                 if (bf_nunits < (int)(sizeof(bf_unit_offs) / sizeof(bf_unit_offs[0])))
                     bf_unit_offs[bf_nunits++] = fd->offset;
@@ -1355,10 +1359,31 @@ void parse_auto_array_initializer_level(struct Sym *s, int elem_type, int *np, i
             memset(initialized, 1, (size_t)(maxn - start));
             memset(initialized + (maxn - start), 0, (size_t)(limit - maxn));
         }
-        if (g_lex.tok.kind == '{' && s->dim_count > 0 && level + 1 < s->dim_count)
+        if (g_lex.tok.kind == '{' && s->dim_count > 0 && level + 1 < s->dim_count) {
             parse_auto_array_initializer_level(s, elem_type, np, level + 1);
-        else
+        } else if (g_lex.tok.kind == TOK_STR && s->dim_count > 1 &&
+                   level + 1 == s->dim_count - 1 &&
+                   (elem_type & 15) == TYPE_CHAR && type_ptr_depth(elem_type) == 0) {
+            /* A string literal initializes one whole innermost row of a
+             * multi-dimensional char array (`char t[2][4] = {"ab", "cd"}`). */
+            char *lit;
+            int is_wide;
+            int litlen;
+            int row_len;
+
+            row_len = s->dims[s->dim_count - 1];
+            lit = read_adjacent_string_literals_ex(&is_wide, &litlen);
+            if (is_wide)
+                error_here("wide string cannot initialize char array");
+            else if (np[0] + row_len <= sym_array_total_elems(s))
+                capture_local_string_initializer(s, np[0], row_len, lit, litlen);
+            else
+                error_here("too many initializer elements");
+            free(lit);
+            np[0] += row_len;
+        } else {
             parse_auto_array_scalar_initializer(s, elem_type, np);
+        }
         if (initialized != NULL && first >= start && first < limit) {
             int end = np[0] < limit ? np[0] : limit;
 
@@ -1560,12 +1585,10 @@ void parse_local_decl_after_type(int base)
              *     char data[] = { 'a', 'b', 0 };
              */
             if (arrlen == 0 && g_last_array_dim_count > 0 && g_lex.tok.kind == '=') {
-                int atoms;
                 int inner;
                 int di;
-                int satoms;
+                int rows;
 
-                atoms = count_omitted_array_initializer_atoms();
                 inner = 1;
                 for (di = 1; di < g_last_array_dim_count; ++di) {
                     if (g_last_array_dims[di] > 0)
@@ -1573,28 +1596,12 @@ void parse_local_decl_after_type(int base)
                 }
                 if (inner <= 0) inner = 1;
 
-                /* count_initializer_atoms_level() flattens struct elements to
-                 * scalar atoms; divide by the element type's atom count to
-                 * recover the number of array elements (1 for scalar types). */
-                satoms = type_scalar_atom_count(type);
-                if (satoms <= 0) satoms = 1;
-
-                if (atoms > 0) {
-                    int elems;
-                    if (satoms > 1) {
-                        /* Struct elements are always braced; counting the
-                         * top-level groups gets the element count right even
-                         * for PARTIAL initializers like { {1}, {2}, {3} }
-                         * where atoms/satoms would truncate. */
-                        elems = count_omitted_array_initializer_top_elems();
-                        if (elems <= 0) elems = atoms / satoms;
-                    } else {
-                        elems = atoms;
-                    }
-                    if (elems <= 0) elems = atoms;
-                    total_elems = elems;
-                    arrlen = (elems + inner - 1) / inner;
-                    g_last_array_dims[0] = arrlen;
+                rows = initializer_array_extent(type, inner);
+                if (rows > 0) {
+                    if (!target_size_multiply(rows, inner, &arrlen))
+                        error_here("object size exceeds 16-bit address space");
+                    total_elems = arrlen;
+                    g_last_array_dims[0] = rows;
                 }
             }
 

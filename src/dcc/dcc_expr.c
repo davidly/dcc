@@ -4,15 +4,15 @@
  *
  * @par Role
  * Parses sizeof operands and named/abstract function-pointer/array declarators,
- * preserves nested callable return and argument signatures, counts
- * initializer shapes, tracks user labels, and supplies type lookahead and
- * callable/aggregate type queries.
+ * preserves nested callable return and argument signatures, sizes
+ * omitted-dimension arrays from their brace initializers, tracks user
+ * labels, and supplies type lookahead and callable/aggregate type queries.
  *
  * @par Key entry points
  * parse_sizeof_expr_operand(), parse_funcptr_declarator(),
  * parse_abstract_funcptr_declarator(), parse_funcptr_prototype_suffix(),
- * parse_array_declarator_dims(), peek_simple_unary_type(), and
- * define_user_label().
+ * parse_array_declarator_dims(), initializer_array_extent(),
+ * peek_simple_unary_type(), and define_user_label().
  *
  * @par Boundary
  * dcc_ast_build.c owns general expression grammar and dcc_types.c owns the
@@ -21,6 +21,7 @@
  */
 
 #include "dcc.h"
+#include "dcc_ast.h"
 
 int parse_sizeof_expr_operand(void)
 {
@@ -785,30 +786,26 @@ int parse_parenthesized_array_declarator(int base_type, char *name, int namesz,
 
 
 
-int count_initializer_atoms_level(void)
+/* Step over one initializer item (a braced list or an expression) up to the
+ * ',' or '}' that ends it; nothing is parsed or evaluated. */
+static void skip_initializer_item(void)
 {
-    int n;
     int depth;
-
-    n = 0;
 
     if (accept('{')) {
         while (g_lex.tok.kind != TOK_EOF && g_lex.tok.kind != '}') {
-            n += count_initializer_atoms_level();
-            if (!accept(','))
-                break;
-            if (g_lex.tok.kind == '}')
+            skip_initializer_item();
+            if (!accept(',') || g_lex.tok.kind == '}')
                 break;
         }
         expect('}');
-        return n;
+        return;
     }
 
     depth = 0;
     while (g_lex.tok.kind != TOK_EOF) {
         if (depth == 0 && (g_lex.tok.kind == ',' || g_lex.tok.kind == '}'))
             break;
-
         if (g_lex.tok.kind == '(' || g_lex.tok.kind == '[' || g_lex.tok.kind == '{') {
             depth++;
         } else if (g_lex.tok.kind == ')' || g_lex.tok.kind == ']' || g_lex.tok.kind == '}') {
@@ -817,67 +814,108 @@ int count_initializer_atoms_level(void)
             else
                 break;
         }
-
         next_token();
     }
-
-    return 1;
 }
 
-int count_omitted_array_initializer_atoms(void)
-{
-    LexState _ls;
-    int n;
-
-    _ls = lex_save();
-
-    n = 0;
-    if (accept('=') && g_lex.tok.kind == '{')
-        n = count_initializer_atoms_level();
-
-    lex_restore(&_ls);
-    return n;
-}
-
-/*
- * Count the TOP-LEVEL comma-separated elements inside the outer initializer
- * brace, regardless of how many scalar atoms each element spells.  For
- * { {1},{2},{3} } this returns 3 even though each braced group is a *partial*
- * struct that only initializes its first field.  count_initializer_atoms_level
- * is reused to skip over each element's contents.
+/**
+ * @brief Counts the outer elements an omitted-dimension array takes from its brace initializer.
+ *
+ * Walks the tokens of `[= ]{ ... }` (C99 6.7.8p22) without parsing values: the
+ * extent is the highest element index touched plus one, where an element is
+ * reached by position or by a `[k]` designator (a chained `[k].m` or `[k][j]`
+ * designator counts as filling element k).  A braced item fills one whole
+ * element; unbraced items are brace-elided and fill one scalar atom each, so
+ * `int a[][2] = {1,2,3}` has two rows.  A string literal fills a whole row of a
+ * character array with an inner dimension, and an unbraced item that is a
+ * struct value of `elem_type` (see ast_skip_struct_value_element) fills one
+ * struct element.  For arrays of structs with inner dimensions a designator,
+ * brace group or struct value stands for one leaf struct (dcc's flattened
+ * form), and the leaf count is rounded up to whole rows.
+ *
+ * The lexer is restored before returning, so the declarator copies in
+ * parse_local_decl_after_type and scan_local_decl_after_type (and later a
+ * `(T[]){...}` compound literal, with the lexer on the `{`) call it at the
+ * same position and agree.
+ *
+ * @param elem_type Type of the innermost element (after every dimension).
+ * @param inner     Product of the declared inner dimensions (1 for a 1-D array).
+ * @return Number of outer elements, or 0 when no brace initializer follows.
  */
-int count_initializer_top_elems_level(void)
+int initializer_array_extent(int elem_type, int inner)
 {
-    int n;
+    LexState ls;
+    long unit;
+    long pos;
+    long maxpos;
+    long rows;
+    int atoms;
+    int is_struct;
+    int is_char;
 
-    n = 0;
-    if (accept('{')) {
+    if (inner <= 0)
+        inner = 1;
+    is_struct = (elem_type & TYPE_STRUCT) && type_ptr_depth(elem_type) == 0;
+    is_char = (elem_type & 15) == TYPE_CHAR && type_ptr_depth(elem_type) == 0 &&
+              !(elem_type & TYPE_STRUCT);
+    atoms = is_struct ? type_scalar_atom_count(elem_type) : 1;
+    if (atoms <= 0)
+        atoms = 1;
+    /* Struct arrays use dcc's flattened form (see
+     * parse_auto_struct_array_initializer_list): a designator or brace group
+     * stands for one leaf struct, so rows are only counted at the end. */
+    unit = is_struct ? atoms : (long)inner;
+
+    ls = lex_save();
+    pos = 0;
+    maxpos = 0;
+    (void)accept('=');
+    if (g_lex.tok.kind == '{') {
+        next_token();
         while (g_lex.tok.kind != TOK_EOF && g_lex.tok.kind != '}') {
-            count_initializer_atoms_level();   /* skip one whole element */
-            n++;
-            if (!accept(','))
-                break;
-            if (g_lex.tok.kind == '}')
+            int chained;
+
+            chained = 0;
+            if (g_lex.tok.kind == '[') {
+                int idx;
+
+                next_token();
+                idx = parse_typed_designator_index_expr();
+                (void)accept(']');
+                pos = (long)(idx < 0 ? 0 : idx) * unit;
+                chained = g_lex.tok.kind != '=';
+                while (g_lex.tok.kind != TOK_EOF && g_lex.tok.kind != '=' &&
+                       g_lex.tok.kind != ',' && g_lex.tok.kind != '}')
+                    next_token();
+                (void)accept('=');
+            }
+
+            if (chained) {
+                skip_initializer_item();
+                pos = (pos / unit + 1) * unit;
+            } else if (g_lex.tok.kind == '{' ||
+                       (is_char && inner > 1 && g_lex.tok.kind == TOK_STR)) {
+                skip_initializer_item();
+                pos += pos % unit == 0 ? unit : 1;
+            } else if (is_struct && pos % unit == 0 &&
+                       ast_skip_struct_value_element(elem_type)) {
+                pos += unit;
+            } else {
+                skip_initializer_item();
+                pos += 1;
+            }
+            if (pos > maxpos)
+                maxpos = pos;
+            if (!accept(',') || g_lex.tok.kind == '}')
                 break;
         }
-        expect('}');
     }
-    return n;
-}
+    lex_restore(&ls);
 
-int count_omitted_array_initializer_top_elems(void)
-{
-    LexState _ls;
-    int n;
-
-    _ls = lex_save();
-
-    n = 0;
-    if (accept('=') && g_lex.tok.kind == '{')
-        n = count_initializer_top_elems_level();
-
-    lex_restore(&_ls);
-    return n;
+    rows = (maxpos + unit - 1) / unit;
+    if (is_struct)
+        rows = (rows + inner - 1) / inner;
+    return rows > 0x7fff ? 0x7fff : (int)rows;
 }
 
 void parse_typedef_decl(void);

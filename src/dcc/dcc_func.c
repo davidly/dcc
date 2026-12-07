@@ -2881,12 +2881,10 @@ void scan_local_decl_after_type(int base)
             arrlen = total_elems;
 
             if (arrlen == 0 && g_last_array_dim_count > 0 && g_lex.tok.kind == '=') {
-                int atoms;
                 int inner;
                 int di;
-                int satoms;
+                int rows;
 
-                atoms = count_omitted_array_initializer_atoms();
                 inner = 1;
                 for (di = 1; di < g_last_array_dim_count; ++di) {
                     if (g_last_array_dims[di] > 0)
@@ -2894,26 +2892,12 @@ void scan_local_decl_after_type(int base)
                 }
                 if (inner <= 0) inner = 1;
 
-                /* flattened atoms -> array elements: divide by the element
-                 * type's scalar-atom count (1 for non-struct element types). */
-                satoms = type_scalar_atom_count(type);
-                if (satoms <= 0) satoms = 1;
-
-                if (atoms > 0) {
-                    int elems;
-                    if (satoms > 1) {
-                        /* Struct elements are always braced; count top-level
-                         * groups so PARTIAL inits ({ {1},{2},{3} }) size
-                         * correctly instead of truncating via atoms/satoms. */
-                        elems = count_omitted_array_initializer_top_elems();
-                        if (elems <= 0) elems = atoms / satoms;
-                    } else {
-                        elems = atoms;
-                    }
-                    if (elems <= 0) elems = atoms;
-                    total_elems = elems;
-                    arrlen = (elems + inner - 1) / inner;
-                    g_last_array_dims[0] = arrlen;
+                rows = initializer_array_extent(type, inner);
+                if (rows > 0) {
+                    if (!target_size_multiply(rows, inner, &arrlen))
+                        error_here("object size exceeds 16-bit address space");
+                    total_elems = arrlen;
+                    g_last_array_dims[0] = rows;
                 }
             }
 
