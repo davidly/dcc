@@ -19,6 +19,10 @@ SPEC = importlib.util.spec_from_file_location(
 BRIDGE = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(BRIDGE)
 
+# The bridge starts in well under a second, but prepush runs this beside
+# heavy suites; on a loaded 4-core machine 5 seconds was not enough.
+TIMEOUT = 60
+
 
 class EndpointTests(unittest.TestCase):
     def test_publish_without_fchmod_replaces_endpoint(self):
@@ -85,7 +89,7 @@ class BridgeLifecycleTests(unittest.TestCase):
 
             def wait_for(marker):
                 for _ in range(4):
-                    line = lines.get(timeout=5)
+                    line = lines.get(timeout=TIMEOUT)
                     if marker in line:
                         return
                 self.fail("bridge did not report " + repr(marker))
@@ -94,7 +98,7 @@ class BridgeLifecycleTests(unittest.TestCase):
             try:
                 wait_for(b"DCC debug terminal ready")
                 address, port, token = endpoint.read_text(encoding="ascii").split()
-                client = socket.create_connection((address, int(port)), timeout=5)
+                client = socket.create_connection((address, int(port)), timeout=TIMEOUT)
                 client.sendall((token + "\n").encode("ascii"))
                 wait_for(b"DCC target terminal connected")
                 # Confirm the input path is running before closing the peer.
@@ -112,14 +116,14 @@ class BridgeLifecycleTests(unittest.TestCase):
                     process.stdin.flush()
                 elif reason == "eof":
                     process.stdin.close()
-                self.assertEqual(process.wait(timeout=5), 0)
+                self.assertEqual(process.wait(timeout=TIMEOUT), 0)
                 self.assertFalse(endpoint.exists(), "bridge left a stale endpoint")
             finally:
                 if client is not None:
                     client.close()
                 if process.poll() is None:
                     process.kill()
-                process.wait(timeout=5)
+                process.wait(timeout=TIMEOUT)
                 if process.stdin is not None and not process.stdin.closed:
                     try:
                         process.stdin.close()
@@ -127,7 +131,7 @@ class BridgeLifecycleTests(unittest.TestCase):
                         pass
                 if input_file is not None:
                     input_file.close()
-                reader.join(timeout=5)
+                reader.join(timeout=TIMEOUT)
                 process.stdout.close()
                 process.stderr.close()
 
