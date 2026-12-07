@@ -2119,8 +2119,6 @@ static int ast_const_integer_fold(const struct AstNode *n, long *out)
         *out = n->ival;
         return 1;
     case AST_SIZEOF_TYPE:
-        if (n->aux != NULL)
-            return 0;
         *out = n->ival;
         return 1;
     case AST_IDENT:

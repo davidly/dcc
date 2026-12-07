@@ -1,9 +1,11 @@
-/* Check sizeof, array dimensions and member typing for struct, union and enum
- * tags and enumerators that a nested block defines or shadows; the block is not replayed when the AST is built. */
+/* Check sizeof, offsetof, casts, array dimensions and member typing for
+ * struct, union and enum tags and enumerators that a nested block defines or
+ * shadows; the block is not replayed when the AST is built. */
+#include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
 
-struct a { int16_t m; };
+struct a { int16_t m; int16_t n; };
 union u { int16_t s; };
 enum { K = 3 };
 
@@ -94,6 +96,55 @@ static int32_t shadowed_enum(void)
     return r + K;
 }
 
+static int32_t tag_casts(int32_t x)
+{
+    int32_t r = 0;
+    {
+        struct a { int32_t p; int32_t q; int32_t z; };
+        struct a arr[3];
+        struct a *pp;
+        int i;
+
+        for (i = 0; i < 3; ++i) {
+            arr[i].p = i + x;
+            arr[i].q = i * 2;
+            arr[i].z = 7;
+        }
+        pp = arr;
+        r += ((struct a *)arr)->p + ((struct a *)arr)[1].q;
+        r += ((struct a *)pp + 1)->z;
+        r += (int32_t)sizeof(*(struct a *)arr);
+        r += (int32_t)((char *)((struct a *)arr + 2) - (char *)arr);
+        r += (int32_t)((struct a *)((char *)arr + 24) - (struct a *)arr);
+        r += *(int32_t *)&((struct a *)arr)[1].q;
+        r += (int32_t)offsetof(struct a, z);
+        {
+            struct a *q = &(struct a){ 4, 5, 6 };
+
+            r += q->z + (int32_t)sizeof(*q);
+        }
+    }
+    {
+        union u { int32_t l; int16_t h[2]; } w;
+
+        w.l = x * 70000L;
+        r += ((union u *)&w)->h[1] + (int32_t)sizeof(*(union u *)&w);
+    }
+    return r + (int32_t)offsetof(struct a, n) + (int32_t)sizeof(*(struct a *)0);
+}
+
+static int32_t block_only_cast(int32_t x)
+{
+    int32_t r = 0;
+    {
+        struct b { int32_t m; int32_t n; } v = { x, 3 };
+
+        r += ((struct b *)&v)->n + (int32_t)offsetof(struct b, n);
+        r += (int32_t)sizeof(*(struct b *)&v);
+    }
+    return r;
+}
+
 int main(void)
 {
     printf("%ld\n", (long)block_only_tag());
@@ -102,5 +153,7 @@ int main(void)
     printf("%ld\n", (long)nested_depth());
     printf("%ld\n", (long)array_dimension());
     printf("%ld\n", (long)shadowed_enum());
+    printf("%ld\n", (long)tag_casts(3));
+    printf("%ld\n", (long)block_only_cast(5));
     return 0;
 }

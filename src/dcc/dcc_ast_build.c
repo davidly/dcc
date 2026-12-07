@@ -1122,8 +1122,6 @@ static struct AstNode *p_unary(struct AstArena *ar)
     return n;
 }
 
-static int ast_type_name_needs_replay(void);
-
 static struct AstNode *p_unary_operand(struct AstArena *ar)
 {
     int k = g_lex.tok.kind;
@@ -1169,29 +1167,7 @@ static struct AstNode *p_unary_operand(struct AstArena *ar)
             int ty;
             int sz;
             next_token();
-            if (ast_type_name_needs_replay()) {
-                struct DeclSpanSave *at = ast_arena_alloc(ar, sizeof(*at));
-                int depth = 0;
-
-                at->posi = g_lex.posi;
-                at->tok_start_pos = g_lex.tok_start_pos;
-                at->line_no = g_lex.line_no;
-                at->tok_line = g_lex.tok_line;
-                at->tok = g_lex.tok;
-                n->aux = at;
-                /* Parsing here would enter a forward declaration of the tag
-                 * that hides the block's own definition once it is replayed. */
-                while (g_lex.tok.kind != TOK_EOF &&
-                       (g_lex.tok.kind != ')' || depth > 0)) {
-                    if (g_lex.tok.kind == '(')
-                        depth++;
-                    else if (g_lex.tok.kind == ')')
-                        depth--;
-                    next_token();
-                }
-                sz = 1;
-            } else
-                parse_type_name_decl(&ty, &sz);
+            parse_type_name_decl(&ty, &sz);
             expect(')');
             n->ival = sz;
             n->type = ast_sizeof_result_type(n);
@@ -2359,27 +2335,6 @@ void ast_scan_decl_span(const struct AstNode *n)
     lex_restore(&saved);
 }
 
-/* Size of the type name a deferred AST_SIZEOF_TYPE captured, parsed again once
- * the block declarations before it have been replayed. */
-int ast_sizeof_type_replayed(const struct AstNode *n)
-{
-    const struct DeclSpanSave *at = n->aux;
-    LexState saved = lex_save();
-    DeclState saved_decl = g_decl;
-    int type;
-    int size;
-
-    g_lex.posi = at->posi;
-    g_lex.tok_start_pos = at->tok_start_pos;
-    g_lex.line_no = at->line_no;
-    g_lex.tok_line = at->tok_line;
-    g_lex.tok = at->tok;
-    parse_type_name_decl(&type, &size);
-    g_decl = saved_decl;
-    lex_restore(&saved);
-    return size;
-}
-
 /* Block declarations being built, innermost last, and for each enum
  * constant a block declaration defined, how many of them were open then.
  * A reference to such a constant folds to its value while the AST is built:
@@ -2392,8 +2347,10 @@ static int ast_block_decl_count;
 static int ast_block_enum_floor = -1;
 static int ast_block_enum_decl_depth[MAX_ENUM_CONSTS];
 
-/* Registers the constants of every enum a block declaration defines. */
-static void ast_decl_span_register_enums(const struct AstNode *n)
+/* Binds the tags and enum constants a block declaration defines. Replay does
+ * so again later, finding each tag by its definition position, but type names
+ * and constant expressions built before then must already see them. */
+static void ast_decl_span_bind_tags(const struct AstNode *n)
 {
     struct DeclSpanSave save;
     int depth = 0;
@@ -2403,7 +2360,8 @@ static void ast_decl_span_register_enums(const struct AstNode *n)
     if (!ast_decl_span_seek(n, &save))
         return;
     while (g_lex.tok.kind != TOK_EOF) {
-        if (g_lex.tok.kind == TOK_ENUM) {
+        if (g_lex.tok.kind == TOK_ENUM || g_lex.tok.kind == TOK_STRUCT ||
+            g_lex.tok.kind == TOK_UNION) {
             LexState at = lex_save();
 
             next_token();
@@ -2465,43 +2423,6 @@ static const struct DeclBinding *ast_block_decl_binding(const char *name)
     return NULL;
 }
 
-/* Whether the type name at the lexer names a struct, union or enum tag
- * while a pending block declaration defines one: that declaration is not
- * replayed yet, so the tag's size is only known during the metadata walk. */
-static int ast_type_name_needs_replay(void)
-{
-    LexState at;
-    int depth = 0;
-    int tagged = 0;
-    int pending = 0;
-    int i;
-
-    for (i = 0; i < ast_block_decl_count && !pending; ++i) {
-        const struct DeclSpan *sp = ast_block_decls[i]->aux;
-
-        pending = sp != NULL && sp->defines_tag;
-    }
-    if (!pending)
-        return 0;
-    at = lex_save();
-    while (g_lex.tok.kind != TOK_EOF) {
-        int kind = g_lex.tok.kind;
-
-        if (kind == '(')
-            depth++;
-        else if (kind == ')' && depth-- == 0)
-            break;
-        else if (kind == '{') {
-            tagged = 0;
-            break;
-        } else if (kind == TOK_STRUCT || kind == TOK_UNION || kind == TOK_ENUM)
-            tagged = 1;
-        next_token();
-    }
-    lex_restore(&at);
-    return tagged;
-}
-
 static int ast_block_decl_hides(const char *name)
 {
     return ast_block_decl_binding(name) != NULL;
@@ -2531,6 +2452,7 @@ static struct AstNode *ast_build_compound_stmt(struct AstArena *ar)
     if (ast_block_enum_floor < 0)
         ast_block_enum_floor = nenum_consts;
     enum_scope_base = nenum_consts;
+    enter_tag_scope();
     next_token();                        /* consume '{' */
     n = ast_new(ar, AST_COMPOUND);
 
@@ -2554,7 +2476,7 @@ static struct AstNode *ast_build_compound_stmt(struct AstArena *ar)
                 ast_scan_decl_span(child);
                 g_decl = saved_decl;
             } else
-                ast_decl_span_register_enums(child);
+                ast_decl_span_bind_tags(child);
             ast_list_push(ar, n, child);
             continue;
         }
@@ -2571,6 +2493,7 @@ static struct AstNode *ast_build_compound_stmt(struct AstArena *ar)
                                    (input_name ? input_name : "<input>"));
     n->end_line = g_lex.tok_line;
     next_token();                        /* consume '}' */
+    leave_tag_scope();
     leave_typedef_scope(typedef_base);
     nenum_consts = enum_base;
     ast_block_decl_count = decl_base;
@@ -2579,6 +2502,7 @@ static struct AstNode *ast_build_compound_stmt(struct AstArena *ar)
     return n;
 
 fail:
+    leave_tag_scope();
     leave_typedef_scope(typedef_base);
     nenum_consts = enum_base;
     ast_block_decl_count = decl_base;

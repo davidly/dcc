@@ -371,6 +371,32 @@ int find_struct_def(const char *name)
     return 0;
 }
 
+static int g_ast_tag_scope_bias;
+
+/* Block depth tags are declared at: replay's scope depth, plus the blocks the
+ * AST build has entered, whose declarations are not replayed yet. */
+static int tag_scope_depth(void)
+{
+    return g_func_pass.scope_depth + g_ast_tag_scope_bias;
+}
+
+/* Opens a block whose tag definitions the AST build binds ahead of replay. */
+void enter_tag_scope(void)
+{
+    ++g_ast_tag_scope_bias;
+}
+
+/* Closes it: its tags leave scope, and replay binds them again by position. */
+void leave_tag_scope(void)
+{
+    int i;
+
+    for (i = nstruct_defs - 1; i >= 0; --i)
+        if (struct_defs[i].scope_depth == tag_scope_depth())
+            struct_defs[i].scope_depth = -1;
+    --g_ast_tag_scope_bias;
+}
+
 int add_struct_def(const char *name, int declares_tag, int anonymous)
 {
     int id;
@@ -378,18 +404,18 @@ int add_struct_def(const char *name, int declares_tag, int anonymous)
 
     /* Frame scanning, AST support checks, and declaration replay revisit
      * the same local definition. Keep its type ID stable across those passes. */
-    if (!anonymous && g_func_pass.scope_depth > 0 && g_lex.tok.kind == '{') {
+    if (!anonymous && tag_scope_depth() > 0 && g_lex.tok.kind == '{') {
         for (i = nstruct_defs - 1; i >= 0; --i)
             if (struct_defs[i].definition_generation == g_src_generation &&
                 struct_defs[i].definition_pos == g_lex.tok_start_pos) {
-                struct_defs[i].scope_depth = g_func_pass.scope_depth;
+                struct_defs[i].scope_depth = tag_scope_depth();
                 return i + 1;
             }
     }
 
     id = find_struct_def(name);
     if (id && (!declares_tag ||
-               struct_defs[id - 1].scope_depth == g_func_pass.scope_depth))
+               struct_defs[id - 1].scope_depth == tag_scope_depth()))
         return id;
 
     if (nstruct_defs >= MAX_STRUCTS)
@@ -399,7 +425,7 @@ int add_struct_def(const char *name, int declares_tag, int anonymous)
     memset(&struct_defs[id - 1], 0, sizeof(struct_defs[id - 1]));
     dcc_copy_str(struct_defs[id - 1].name, sizeof(struct_defs[id - 1].name), name);
     struct_defs[id - 1].first_field = nfield_defs;
-    struct_defs[id - 1].scope_depth = anonymous ? 0 : g_func_pass.scope_depth;
+    struct_defs[id - 1].scope_depth = anonymous ? 0 : tag_scope_depth();
     return id;
 }
 

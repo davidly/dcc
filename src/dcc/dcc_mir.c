@@ -1413,16 +1413,13 @@ static void mir_register_deferred_sizeof(struct MirInsn *insn,
 void mir_resolve_deferred_sizeof(const struct AstNode *node)
 {
     int i;
-    if (!mir.active || node == NULL ||
-        (node->kind != AST_SIZEOF_EXPR &&
-         !(node->kind == AST_SIZEOF_TYPE && node->aux != NULL)))
+    if (!mir.active || node == NULL || node->kind != AST_SIZEOF_EXPR)
         return;
     for (i = 0; i < mir.deferred_sizeof_count; ++i)
         if (mir.deferred_sizeof_nodes[i] == node) {
             mir.deferred_sizeof_nodes[i] = NULL;
-            mir.deferred_sizeof_values[i] = node->kind == AST_SIZEOF_TYPE
-                ? ast_sizeof_type_replayed(node)
-                : ast_sizeof_expr_value_replayed(node->a);
+            mir.deferred_sizeof_values[i] =
+                ast_sizeof_expr_value_replayed(node->a);
             return;
         }
 }
@@ -3916,18 +3913,10 @@ static int mir_lower_expr_impl(const struct AstNode *node)
         return value;
     case AST_SIZEOF_TYPE:
         value = mir_new_value();
-        if (node->aux != NULL) {
-            /* A tag defined in a block declaration not yet replayed. */
-            insn = mir_emit(MIR_VLA_SIZE);
-            insn->memory_flags |= 8;
-            insn->secondary_offset = node->ival;
-            mir_register_deferred_sizeof(insn, node);
-        } else {
-            insn = mir_emit(MIR_CONST);
-            insn->immediate = node->ival;
-        }
+        insn = mir_emit(MIR_CONST);
         insn->dst = value;
         insn->type = node->type;
+        insn->immediate = node->ival;
         return value;
     case AST_SIZEOF_EXPR:
         {

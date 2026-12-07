@@ -137,11 +137,9 @@ static int sz_sizeof_value(const struct AstNode *n, long *out)
 {
     long value;
 
-    if (n->kind == AST_SIZEOF_TYPE) {
-        if (n->aux != NULL)
-            return 0;
+    if (n->kind == AST_SIZEOF_TYPE)
         value = n->ival;
-    } else if (n->kind == AST_SIZEOF_EXPR) {
+    else if (n->kind == AST_SIZEOF_EXPR) {
         if (n->a == NULL || ast_sizeof_whole_vla_sym(n->a) != NULL)
             return 0;
         if (n->a->kind == AST_IDENT && n->a->sym == NULL &&

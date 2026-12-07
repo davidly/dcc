@@ -566,6 +566,8 @@ extern long src_len;
  * source_location_at's precomputed line table (dcc_diag_emit.c) detect that
  * it must rebuild rather than answer from stale text. */
 extern long g_src_generation;
+void enter_tag_scope(void);
+void leave_tag_scope(void);
 /* The live lexer cursor: current read position, current token's start
  * position, current line, the token's line, and the one-token lookahead.
  * Grouped into a single struct so the fields always travel together and a
