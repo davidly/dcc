@@ -131,6 +131,7 @@ void f(void)
 | Found probing struct arguments | A pointer conditional whose condition is a `long` or `float` (`(n ? &a : &b)->a` with `int32_t n`) was declined by the AST pointer-expression gate, which only accepted a plain-int or pointer-word condition | [tstrval.c](tests/tstrval.c) |
 | Found probing struct arguments | `va_arg(*q, struct T)` and other struct `va_arg` calls whose cursor is not a plain `va_list` variable were emitted as a call to an undefined `___va_arg` and failed at link time. The builtin is never lowered as a generic call now, so they report `MIR emission is required` (still unsupported) | [mir-required-after-reused-label.c](tests/diagnostics/fixtures/mir-required-after-reused-label.c) |
 | Found probing struct arguments | Assigning to, or incrementing, a conditional or a `.member` of a conditional or call result (`(n ? a : b).x = 1`, `make().x++`) was accepted and stored into a temporary. It is now rejected with `expression is not assignable` | [cond-member-assign.c](tests/diagnostics/cond-member-assign.c) |
+| Found probing for-init declarations | A tag or enum declared without an object in a for initializer is accepted, and a nested for may redefine its outer for's enumerators (the replay now scopes them like the build) | [tforinit.c](tests/tforinit.c) |
 
 For BUG-096 through BUG-099, all reported seeds passed seven compiler
 configurations. The wider campaigns found zero mismatches across 602 seeds,

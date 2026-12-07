@@ -2187,8 +2187,9 @@ static struct AstNode *ast_build_decl_span(struct AstArena *ar)
          * as automatic locals; `register` remains an allocation hint, exactly
          * as in block scope.  The
          * remaining explicit storage classes and function specifiers
-         * (static/extern/typedef/inline) are rejected here; direct function and
-         * type/tag-only declarations are caught separately during replay. */
+         * (static/extern/typedef/inline) are rejected here; direct function
+         * declarations are caught separately during replay. A declaration that
+         * only defines a tag or enum is accepted (see ast_stmt_supported). */
         if (depth == 0 &&
             (g_lex.tok.kind == TOK_EXTERN || g_lex.tok.kind == TOK_STATIC ||
              g_lex.tok.kind == TOK_TYPEDEF || g_lex.tok.kind == TOK_INLINE ||
@@ -2267,6 +2268,14 @@ int ast_for_decl_storage_supported(const struct AstNode *n)
         return 0;
     sp = (const struct DeclSpan *)n->aux;
     return sp != NULL && !sp->unsupported_for_storage;
+}
+
+int ast_decl_span_defines_tag(const struct AstNode *n)
+{
+    const struct DeclSpan *sp;
+
+    return n != NULL && n->kind == AST_DECL &&
+           (sp = (const struct DeclSpan *)n->aux) != NULL && sp->defines_tag;
 }
 
 /* Seeks the lexer to the start of the declaration span n captures, saving

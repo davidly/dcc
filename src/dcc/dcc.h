@@ -639,6 +639,7 @@ extern char g_for_rename_to[MAX_FOR_SCOPES][MAX_FOR_SCOPE_RENAMES][64];
 extern char g_forren_from[MAX_FORREN][64];
 extern char g_forren_to[MAX_FORREN][64];
 extern int g_for_decl_saw_nonobject;
+extern const char *g_for_init_reject;
 const char *resolve_local_rename(const char *name);
 void make_for_rename_name(char *dst, int dstsz, const char *from, int for_seq, int rename_index);
 void add_for_scope_rename(int for_seq, const char *from);

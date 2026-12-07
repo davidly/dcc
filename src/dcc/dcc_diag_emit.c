@@ -123,6 +123,7 @@ const char *dcc_diag_code_for_message(const char *msg)
     if (dcc_msg_has(msg, "multiple storage classes in declaration")) return "DCC-E0540";
     if (dcc_msg_has(msg, "has incomplete type")) return "DCC-E0541";
     if (dcc_msg_has(msg, "incomplete result type")) return "DCC-E0541";
+    if (dcc_msg_has(msg, "for-loop initial declaration")) return "DCC-E0542";
     if (dcc_msg_has(msg, "variable length arrays are not supported")) return "DCC-E0601";
     if (dcc_msg_has(msg, "variable inner dimensions in variable-length arrays are not supported")) return "DCC-E0601";
     if (dcc_msg_has(msg, "subscripted value is not an array or pointer")) return "DCC-E0602";

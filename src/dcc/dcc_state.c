@@ -125,6 +125,7 @@ char g_for_rename_to[MAX_FOR_SCOPES][MAX_FOR_SCOPE_RENAMES][64];
 char g_forren_from[MAX_FORREN][64];
 char g_forren_to[MAX_FORREN][64];
 int g_for_decl_saw_nonobject;
+const char *g_for_init_reject;
 
 /* General lexical block scope stack: the nlocals watermark saved at each open
  * { } block.  leave_scope truncates nlocals back so block-local names leave

@@ -193,6 +193,7 @@ and recursion, and worked examples — see
 | Extension | Status |
 | --- | --- |
 | `__attribute__((...))` in common declaration positions | Ignored |
+| A struct, union or enum defined without declaring an object in a `for` initial declaration, such as `for (enum { A, B }; ...)` (C99 6.8.5p3 permits only objects) | Accepted; the tag and its enumerators are scoped to the `for` statement. A function declaration, a typedef or a storage class other than `auto`/`register` there is still rejected (`DCC-E0542`) |
 
 ## Extensions not supported
 

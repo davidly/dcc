@@ -278,6 +278,7 @@ static void walk_for(const struct AstNode *node)
     int for_seq;
     int rename_count = 0;
     int enum_base = nenum_consts;
+    int enum_scope = enum_scope_base;
 
     for_seq = g_func_pass.for_seq++;
     if (for_seq >= MAX_FOR_SCOPES)
@@ -292,6 +293,7 @@ static void walk_for(const struct AstNode *node)
         g_func_pass.for_decl_seq = for_seq;
         g_func_pass.for_decl_rename_index = 0;
         g_func_pass.for_decl_recording = 1;
+        enum_scope_base = nenum_consts;
         enter_for_init_tags();
         replay_declaration(node->a);
         exit_for_init_tags(for_seq);
@@ -314,6 +316,7 @@ static void walk_for(const struct AstNode *node)
         pop_for_rename();
     leave_for_tags(for_seq);
     nenum_consts = enum_base;
+    enum_scope_base = enum_scope;
 }
 
 void ast_process_stmt_metadata(const struct AstNode *node)

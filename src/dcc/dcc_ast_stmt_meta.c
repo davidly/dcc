@@ -469,6 +469,8 @@ static const char *ast_unsupported_statement_message(const struct AstNode *n)
 {
     if (n == NULL)
         return "malformed statement";
+    if (g_for_init_reject != NULL)
+        return g_for_init_reject;
     /* `switch (x) continue;` is rejected for its continue, not its switch. */
     if (ast_has_stray_continue(n))
         return "continue statement outside loop";
@@ -549,6 +551,7 @@ int ast_process_statement(void)
     if (n != NULL)
         ast_support_cache_begin();
 
+    g_for_init_reject = NULL;
     if (n != NULL && ast_stmt_supported(n)) {
         g_func_pass.for_seq = sv_for_seq;
         g_func_pass.block_seq = sv_block_seq;

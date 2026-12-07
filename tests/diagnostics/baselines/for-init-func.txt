@@ -1,0 +1,4 @@
+<source>:5: error DCC-E0542: for-loop initial declaration cannot declare a function near 'for'
+        for (int function(void), object = 0; object < 2; object++)
+        ^
+dcc: 1 error(s)

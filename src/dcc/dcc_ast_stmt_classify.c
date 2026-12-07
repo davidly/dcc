@@ -1212,8 +1212,11 @@ int ast_stmt_supported(const struct AstNode *n)
             int decl_saw_nonobject;
             int s_scan_mode = scan_mode;
             int s_nenum = nenum_consts;
+            int s_enum_scope = enum_scope_base;
 
             ok = ast_for_decl_storage_supported(n->a);
+            if (!ok)
+                g_for_init_reject = "for-loop initial declaration cannot use a storage class other than auto or register";
             /* g_func_pass.for_decl_recording=1 (not 0): nothing pre-populates
             * g_for_rename_count[for_seq] any more (see ast_plan_for_metadata);
             * the hand-written frame-sizing scanner
@@ -1226,6 +1229,7 @@ int ast_stmt_supported(const struct AstNode *n)
             g_func_pass.for_decl_recording = 1;
             g_for_decl_saw_nonobject = 0;
             if (ok) {
+                enum_scope_base = nenum_consts;
                 enter_for_init_tags();
                 if (mir_is_active()) {
                     int checkpoint = mir_instruction_checkpoint();
@@ -1247,9 +1251,13 @@ int ast_stmt_supported(const struct AstNode *n)
             g_func_pass.for_decl_recording = s_decl_recording;
             g_for_decl_saw_nonobject = s_decl_nonobject;
 
-            if (ok && (decl_object_count == 0 || decl_saw_nonobject)) {
+            if (ok && decl_saw_nonobject) {
+                g_for_init_reject = "for-loop initial declaration cannot declare a function";
                 ok = 0;
             }
+            /* A tag or enum defined without an object is accepted. */
+            if (ok && decl_object_count == 0 && !ast_decl_span_defines_tag(n->a))
+                ok = 0;
             if (ok) {
                 ast_normalize_vla_row_dereferences(&g_ast_arena, n->b);
                 ast_normalize_vla_row_dereferences(&g_ast_arena, n->c);
@@ -1278,6 +1286,7 @@ int ast_stmt_supported(const struct AstNode *n)
             current_function_has_call = s_has_call;
             leave_for_tags(for_seq);
             nenum_consts = s_nenum;
+            enum_scope_base = s_enum_scope;
             return ok;
         }
 
