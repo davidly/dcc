@@ -2234,7 +2234,7 @@ static int ast_const_float_value(const struct AstNode *n, float *out, int depth)
                                  type_size(type) == 1 ? 0xffUL : 0xffffUL;
             *out = (float)((unsigned long)iv & mask);
         } else {
-            *out = (float)iv;
+            *out = (float)ast_const_apply_int_cast(iv, type);
         }
         return 1;
     }

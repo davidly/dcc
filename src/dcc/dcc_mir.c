@@ -12393,11 +12393,22 @@ void mir_resolve_deferred_metadata(void)
         int target_size;
         int converted_value;
 
-        if (target_type == 0)
+        if (target_type == 0 && !store)
             continue;
         source = mir_definition(source_value);
         if (source == NULL || source->type == 0)
             continue;
+        if (target_type == 0) {
+            /* A discarded compound assignment may have omitted its
+             * conversion back to the lvalue when the binary still looked
+             * like an identity. A repaired float result is not store-ready. */
+            if (consumer->type == 0 || source->opcode != MIR_BINARY ||
+                !source->deferred_operand_types || !type_is_float(source->type) ||
+                !type_is_arith(consumer->type) || type_is_float(consumer->type) ||
+                type_size(consumer->type) <= 0)
+                continue;
+            target_type = consumer->type;
+        }
         consumer->deferred_conversion_type = 0;
         source_size = type_size(source->type);
         target_size = type_size(target_type);
