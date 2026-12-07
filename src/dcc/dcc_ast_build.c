@@ -1744,7 +1744,9 @@ static struct AstNode *ast_build_default_stmt(struct AstArena *ar)
  * statement so snippet fast-path shapes still defer. */
 static struct AstNode *ast_build_decl_span(struct AstArena *ar);
 
-static struct AstNode *ast_build_for_stmt(struct AstArena *ar)
+static void ast_decl_span_bind_tags(const struct AstNode *n);
+
+static struct AstNode *ast_build_for_stmt_scoped(struct AstArena *ar)
 {
     struct AstNode *n;
     struct AstNode *init = NULL;
@@ -1764,6 +1766,7 @@ static struct AstNode *ast_build_for_stmt(struct AstArena *ar)
         init = ast_build_decl_span(ar);
         if (init == NULL)
             return NULL;
+        ast_decl_span_bind_tags(init);
     } else {
         if (g_lex.tok.kind != ';' && (init = ast_build_expr(ar)) == NULL)
             return NULL;
@@ -1804,6 +1807,23 @@ static struct AstNode *ast_build_for_stmt(struct AstArena *ar)
     if (ast_for_mod_fill_supported(n, NULL, NULL, NULL, NULL, NULL))
         n->sym = add_local_alloc("#modfill", TYPE_CHAR | TYPE_UNSIGNED, 1);
 
+    return n;
+}
+
+/* A for-init declaration scopes its tags and enumerators to the statement,
+ * so they are bound while the statement is built and dropped after it. */
+static struct AstNode *ast_build_for_stmt(struct AstArena *ar)
+{
+    struct AstNode *n;
+    int enum_base = nenum_consts;
+    int enum_scope = enum_scope_base;
+
+    enum_scope_base = nenum_consts;
+    enter_tag_scope();
+    n = ast_build_for_stmt_scoped(ar);
+    leave_tag_scope();
+    nenum_consts = enum_base;
+    enum_scope_base = enum_scope;
     return n;
 }
 

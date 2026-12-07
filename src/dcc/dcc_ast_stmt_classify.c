@@ -1211,6 +1211,7 @@ int ast_stmt_supported(const struct AstNode *n)
             int decl_object_count;
             int decl_saw_nonobject;
             int s_scan_mode = scan_mode;
+            int s_nenum = nenum_consts;
 
             ok = ast_for_decl_storage_supported(n->a);
             /* g_func_pass.for_decl_recording=1 (not 0): nothing pre-populates
@@ -1225,12 +1226,14 @@ int ast_stmt_supported(const struct AstNode *n)
             g_func_pass.for_decl_recording = 1;
             g_for_decl_saw_nonobject = 0;
             if (ok) {
+                enter_for_init_tags();
                 if (mir_is_active()) {
                     int checkpoint = mir_instruction_checkpoint();
                     ast_replay_decl_span(n->a);
                     mir_neutralize_decl_probe_since(checkpoint);
                 } else
                     ast_scan_decl_span(n->a);
+                exit_for_init_tags(for_seq);
             }
             decl_object_count = g_func_pass.for_decl_rename_index;
             decl_saw_nonobject = g_for_decl_saw_nonobject;
@@ -1273,6 +1276,8 @@ int ast_stmt_supported(const struct AstNode *n)
             g_func_pass.static_local_seq = s_static_seq;
             g_func_pass.scope_depth = s_scope_depth;
             current_function_has_call = s_has_call;
+            leave_for_tags(for_seq);
+            nenum_consts = s_nenum;
             return ok;
         }
 

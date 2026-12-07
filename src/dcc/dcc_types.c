@@ -397,6 +397,36 @@ void leave_tag_scope(void)
     --g_ast_tag_scope_bias;
 }
 
+/* Replay runs a for-init declaration at the enclosing block's depth. Filing
+ * its tags one level deeper, then under a depth of their own, keeps them
+ * visible through the loop body, nested blocks included, and lets the loop
+ * drop them without hiding the enclosing block's tags. */
+#define FOR_TAG_DEPTH_BASE 0x4000
+
+void enter_for_init_tags(void)
+{
+    ++g_ast_tag_scope_bias;
+}
+
+void exit_for_init_tags(int for_seq)
+{
+    int i;
+
+    for (i = nstruct_defs - 1; i >= 0; --i)
+        if (struct_defs[i].scope_depth == tag_scope_depth())
+            struct_defs[i].scope_depth = FOR_TAG_DEPTH_BASE + for_seq;
+    --g_ast_tag_scope_bias;
+}
+
+void leave_for_tags(int for_seq)
+{
+    int i;
+
+    for (i = nstruct_defs - 1; i >= 0; --i)
+        if (struct_defs[i].scope_depth == FOR_TAG_DEPTH_BASE + for_seq)
+            struct_defs[i].scope_depth = -1;
+}
+
 int add_struct_def(const char *name, int declares_tag, int anonymous)
 {
     int id;

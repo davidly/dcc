@@ -568,6 +568,9 @@ extern long src_len;
 extern long g_src_generation;
 void enter_tag_scope(void);
 void leave_tag_scope(void);
+void enter_for_init_tags(void);
+void exit_for_init_tags(int for_seq);
+void leave_for_tags(int for_seq);
 /* The live lexer cursor: current read position, current token's start
  * position, current line, the token's line, and the one-token lookahead.
  * Grouped into a single struct so the fields always travel together and a

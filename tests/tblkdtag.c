@@ -145,6 +145,36 @@ static int32_t block_only_cast(int32_t x)
     return r;
 }
 
+struct fi { int16_t a; };
+static int32_t fi_buf[64];
+
+/* A tag defined in a for-init belongs to the statement: the body sees it,
+ * nested blocks and loops may shadow it, and it is gone after the loop. */
+static int32_t for_init_tags(int32_t x)
+{
+    int32_t r = 0;
+    for (struct fi { int32_t a, b, c; } t = { x, 2, 3 }; t.a < x + 2; t.a++) {
+        struct fi u = t;
+
+        r += u.a + (int32_t)sizeof(struct fi);
+        r += (int32_t)((struct fi *)fi_buf + 2 - (struct fi *)fi_buf);
+        {
+            r += (int32_t)offsetof(struct fi, c);
+            for (struct fi { int8_t q; } z = { 1 }; z.q < 3; z.q++)
+                r += z.q + (int32_t)sizeof(struct fi);
+            r += (int32_t)sizeof(struct fi);
+        }
+    }
+    r += (int32_t)sizeof(struct fi);
+    for (union fu { int32_t i; int8_t c[4]; } v = { x }; v.i < x + 3; v.i++) {
+        union fu { int8_t c[8]; } *p = 0;
+
+        r += (int32_t)sizeof(union fu) + (int32_t)sizeof v;
+        (void)p;
+    }
+    return r;
+}
+
 int main(void)
 {
     printf("%ld\n", (long)block_only_tag());
@@ -155,5 +185,6 @@ int main(void)
     printf("%ld\n", (long)shadowed_enum());
     printf("%ld\n", (long)tag_casts(3));
     printf("%ld\n", (long)block_only_cast(5));
+    printf("%ld\n", (long)for_init_tags(4));
     return 0;
 }
