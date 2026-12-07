@@ -1,0 +1,103 @@
+size 1
+arg assign index 1
+arg assign 20 20
+arg comma 20 c 1
+arg mixed 14
+arg cond 20
+ret comma 20
+ret assign 1
+ret nested 1
+discard cond calls 1 c 0
+discard lvalue calls 0 x 20
+var call 2 3
+var cond 20 1
+var assign 1 20
+var comma 1 20
+var lvalue 20 1
+elems 1 5 20
+size 2
+arg assign index 9
+arg assign 161 161
+arg comma 161 c 2
+arg mixed 38
+arg cond 9
+ret comma 161
+ret assign 9
+ret nested 9
+discard cond calls 2 c 1
+discard lvalue calls 0 x 161
+var call 17 25
+var cond 9 161
+var assign 9 161
+var comma 9 161
+var lvalue 161 9
+elems 9 41 161
+size 3
+arg assign index 66
+arg assign 1149 1149
+arg comma 1149 c 1
+arg mixed 209
+arg cond 1149
+ret comma 1149
+ret assign 66
+ret nested 66
+discard cond calls 1 c 0
+discard lvalue calls 0 x 1149
+var call 123 180
+var cond 1149 66
+var assign 66 1149
+var comma 66 1149
+var lvalue 1149 66
+elems 66 294 1149
+size 4
+arg assign index 466
+arg assign 8066 8066
+arg comma 8066 c 2
+arg mixed 1409
+arg cond 466
+ret comma 8066
+ret assign 466
+ret nested 466
+discard cond calls 2 c 1
+discard lvalue calls 0 x 8066
+var call 866 1266
+var cond 466 8066
+var assign 466 8066
+var comma 466 8066
+var lvalue 8066 466
+elems 466 2066 8066
+size 6
+arg assign index 22875
+arg assign 395427 395427
+arg comma 395427 c 1
+arg mixed 68636
+arg cond 395427
+ret comma 395427
+ret assign 22875
+ret nested 22875
+discard cond calls 1 c 0
+discard lvalue calls 0 x 395427
+var call 42483 62091
+var cond 395427 22875
+var assign 22875 395427
+var comma 22875 395427
+var lvalue 395427 22875
+elems 22875 101307 395427
+size 8
+arg assign index 1120932
+arg assign 19376132 19376132
+arg comma 19376132 c 2
+arg mixed 3362807
+arg cond 1120932
+ret comma 19376132
+ret assign 1120932
+ret nested 1120932
+discard cond calls 2 c 1
+discard lvalue calls 0 x 19376132
+var call 2081732 3042532
+var cond 1120932 19376132
+var assign 1120932 19376132
+var comma 1120932 19376132
+var lvalue 19376132 1120932
+elems 1120932 4964132 19376132
+calls 39

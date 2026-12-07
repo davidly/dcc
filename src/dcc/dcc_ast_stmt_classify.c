@@ -36,17 +36,8 @@ int ast_return_stmt_supported(const struct AstNode *n)
 {
     int rt = current_return_type;
 
-    if (type_is_struct_object(rt)) {
-        int src_type;
-        if (n->a == NULL)
-            return 0;
-        /* Matching struct-return calls can pass through the destination. */
-        if ((n->a->kind == AST_CALL || n->a->kind == AST_COND) &&
-            ast_struct_return_call_assign_supported(rt, n->a))
-            return 1;
-        return ast_struct_addr_expr_supported(n->a, &src_type) &&
-               same_struct_type(rt, src_type);
-    }
+    if (type_is_struct_object(rt))
+        return n->a != NULL && ast_struct_value_expr_supported(rt, n->a);
     if (rt & (TYPE_PTR | TYPE_PTR2)) {
         int ptr_type;
         int no_deref;
@@ -988,6 +979,22 @@ int ast_deadincdec_addr_lvalue_type(const struct AstNode *e, int *out_type)
     return 1;
 }
 
+/* A discarded struct value, optionally cast to void, is never copied: only
+ * the address expression is evaluated, so the one struct-value predicate
+ * decides. A discarded call keeps its own gate. */
+static int ast_dead_struct_value_supported(const struct AstNode *e)
+{
+    int type;
+
+    if (e->kind == AST_CAST && (e->type & 15) == TYPE_VOID && e->a != NULL)
+        e = e->a;
+    if (e->kind == AST_CALL)
+        return 0;
+    type = ast_expr_type_for_sizeof(e);
+    return type_is_struct_object(type) &&
+           ast_struct_value_expr_supported(type, e);
+}
+
 int ast_dead_expr_supported(const struct AstNode *e)
 {
     int old_dead;
@@ -997,6 +1004,8 @@ int ast_dead_expr_supported(const struct AstNode *e)
     if (e->kind == AST_COMMA)
         return (ast_is_local_self_add_stmt(e->a) || ast_dead_expr_supported(e->a)) &&
                (ast_is_local_self_add_stmt(e->b) || ast_dead_expr_supported(e->b));
+    if (ast_dead_struct_value_supported(e))
+        return 1;
     if ((e->kind == AST_UNARY || e->kind == AST_POSTFIX) &&
         (e->op == TOK_INC || e->op == TOK_DEC)) {
         /* Dead-result ++/-- statement: mirror the sym-direct fast path

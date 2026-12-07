@@ -2581,8 +2581,6 @@ int ast_const_plain_int_binary_supported(const struct AstNode *n)
            ast_value_is_plain_int(n->b);
 }
 
-static int ast_struct_value_expr_supported(int type, const struct AstNode *n);
-
 /* `c ? a : b` whose arms are struct values of `type`. The conditional's type
  * was bound from its arms when the AST was built; an arm whose type was not
  * yet known never reaches here, because it is declined rather than repaired. */
@@ -2620,7 +2618,7 @@ static int ast_struct_call_value_supported(int type, const struct AstNode *call)
 
 /* An expression yielding the address of a struct of `type`: a plain lvalue, a
  * call, a conditional of such values, `(x, value)`, or `(lvalue = value)`. */
-static int ast_struct_value_expr_supported(int type, const struct AstNode *n)
+int ast_struct_value_expr_supported(int type, const struct AstNode *n)
 {
     int value_type;
 

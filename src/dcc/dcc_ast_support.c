@@ -1183,15 +1183,7 @@ int ast_call_arg_word_supported(const struct AstNode *arg)
 
 int ast_call_struct_arg_supported(int want_type, const struct AstNode *arg)
 {
-    int arg_type;
-
-    if (!type_is_struct_object(want_type) || arg == NULL)
-        return 0;
-    if (ast_struct_addr_expr_supported(arg, &arg_type))
-        return same_struct_type(want_type, arg_type);
-    if (arg->kind == AST_CALL || arg->kind == AST_COND)
-        return ast_struct_return_call_assign_supported(want_type, arg);
-    return 0;
+    return ast_struct_value_expr_supported(want_type, arg);
 }
 
 static int ast_update_lvalue_float_type(const struct AstNode *n, int *out_type)
@@ -1435,6 +1427,9 @@ int ast_call_arg_supported(struct Sym *fn_sym, int arg_index,
             return 1;
     }
     if (ast_struct_addr_expr_supported(arg, NULL))
+        return 1;
+    if (type_is_struct_object(ast_expr_type_for_sizeof(arg)) &&
+        ast_struct_value_expr_supported(ast_expr_type_for_sizeof(arg), arg))
         return 1;
     return ast_call_arg_word_supported(arg) || ast_value_is_long_word(arg) ||
            ast_value_is_float_word(arg);

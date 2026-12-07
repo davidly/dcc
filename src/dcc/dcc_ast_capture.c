@@ -156,7 +156,6 @@ int ast_capture_struct_value_element(struct Sym *s, int offset, int type)
     struct AstNode *n;
     LexState ls;
     int errors_before = errors;
-    int value_type;
     int long_suffix = g_tok_long_suffix;
     int unsigned_suffix = g_tok_unsigned_suffix;
 
@@ -185,9 +184,7 @@ int ast_capture_struct_value_element(struct Sym *s, int offset, int type)
     --asm_suppress_depth;
     if (n != NULL && errors == errors_before &&
         (g_lex.tok.kind == ',' || g_lex.tok.kind == '}') &&
-        ((ast_struct_addr_expr_supported(n, &value_type) &&
-          same_struct_type(value_type, type)) ||
-         ast_struct_return_call_assign_supported(type, n))) {
+        ast_struct_value_expr_supported(type, n)) {
         ast_validate_expr_symbols(n);
         if (errors == errors_before) {
             mir_capture_struct_element_copy(s, offset, type, n);

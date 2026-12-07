@@ -133,6 +133,7 @@ int ast_long_cmp_supported(const struct AstNode *n);
 int ast_long_arith_supported(const struct AstNode *n);
 int ast_mixed_long_rhs_arith_supported(const struct AstNode *n);
 int ast_const_plain_int_binary_supported(const struct AstNode *n);
+int ast_struct_value_expr_supported(int type, const struct AstNode *n);
 int ast_struct_return_call_assign_supported(int lhs_type,
                                                   const struct AstNode *rhs);
 int ast_struct_deref_copy_assign_supported(const struct AstNode *n);
