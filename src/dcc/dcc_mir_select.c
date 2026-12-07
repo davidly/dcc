@@ -4676,8 +4676,8 @@ void mir_end_function(void)
         int alternative_label_id = candidate_label_base;
         int original_count = mir.count;
         int *original_debug_points = NULL;
-        int original_declaration_points[1024];
-        int original_scope_ends[1024];
+        int *original_declaration_points = NULL;
+        int *original_scope_ends = NULL;
         int debug_count = mir.debug_event_count;
         int declaration_count = mir.declaration_count;
         int metadata_index;
@@ -4708,7 +4708,7 @@ void mir_end_function(void)
          * A declined normalization must restore both before the next candidate. */
         if (debug_count < 0 || debug_count > mir.debug_event_capacity)
             debug_count = 0;
-        if (declaration_count < 0 || declaration_count > 1024)
+        if (declaration_count < 0 || declaration_count > mir.declaration_capacity)
             declaration_count = 0;
         if (debug_count > 0) {
             original_debug_points = (int *)malloc((size_t)debug_count * sizeof(int));
@@ -4718,6 +4718,12 @@ void mir_end_function(void)
                 original_debug_points[metadata_index] = mir.debug_events[metadata_index].point;
         }
         if (declaration_count > 0) {
+            original_declaration_points = (int *)malloc(
+                (size_t)declaration_count * sizeof(int));
+            original_scope_ends = (int *)malloc(
+                (size_t)declaration_count * sizeof(int));
+            if (original_declaration_points == NULL || original_scope_ends == NULL)
+                fatal("out of memory saving MIR normalization metadata");
             memcpy(original_declaration_points, mir.declaration_placeholders,
                    (size_t)declaration_count * sizeof(int));
             memcpy(original_scope_ends, mir.declaration_scope_ends,
@@ -4844,6 +4850,8 @@ void mir_end_function(void)
             label_id = selected_label_id;
         }
         free(original_debug_points);
+        free(original_declaration_points);
+        free(original_scope_ends);
         free(original_insns);
     }
     if (failure_reason == NULL && generated != NULL && !opt_debug) {
@@ -4966,5 +4974,6 @@ finish:
     free(mir.live_out);
     mir.live_in = NULL;
     mir.live_out = NULL;
+    mir_free_function_tables();
     mir.active = 0;
 }

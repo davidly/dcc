@@ -1,0 +1,7 @@
+sibling 1030
+wide 25675
+nested 19105
+statics 9443
+fors 1500
+forinit 211
+sizeofs 3900

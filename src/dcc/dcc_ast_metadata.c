@@ -281,9 +281,7 @@ static void walk_for(const struct AstNode *node)
     int enum_scope = enum_scope_base;
 
     for_seq = g_func_pass.for_seq++;
-    if (for_seq >= MAX_FOR_SCOPES)
-        fatal("too many for statements");
-    g_for_rename_count[for_seq] = 0;
+    for_scope_rename_reset(for_seq);
 
     if (node->a != NULL && node->a->kind == AST_DECL) {
         int old_seq = g_func_pass.for_decl_seq;

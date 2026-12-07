@@ -243,6 +243,239 @@ static int mir_new_value(void)
     return mir.next_value++;
 }
 
+/* Grow a zero-filled per-function table so that index `needed` is valid. */
+static void *mir_grow_table(void *table, int *capacity, int needed,
+                            size_t element_size, const char *what)
+{
+    int old_capacity = *capacity;
+    int new_capacity = old_capacity > 0 ? old_capacity : 64;
+    void *grown;
+
+    if (needed < old_capacity)
+        return table;
+    while (new_capacity <= needed) {
+        if (new_capacity > 0x3fffffff) {
+            char message[96];
+
+            snprintf(message, sizeof(message),
+                     "limit: too many %s in one function", what);
+            fatal(message);
+        }
+        new_capacity *= 2;
+    }
+    grown = realloc(table, (size_t)new_capacity * element_size);
+    if (grown == NULL)
+        fatal("out of memory growing the MIR per-function tables");
+    memset((char *)grown + (size_t)old_capacity * element_size, 0,
+           (size_t)(new_capacity - old_capacity) * element_size);
+    *capacity = new_capacity;
+    return grown;
+}
+
+/* The capacity mir_grow_table reaches for `needed` starting from `capacity`. */
+static int column_capacity_after(int capacity, int needed)
+{
+    int grown = capacity > 0 ? capacity : 64;
+
+    while (grown <= needed)
+        grown *= 2;
+    return grown;
+}
+
+void mir_reserve_declaration(int index)
+{
+    int capacity = mir.declaration_capacity;
+    int c1 = capacity, c2 = capacity, c3 = capacity, c4 = capacity;
+
+    if (index < capacity)
+        return;
+    mir.declaration_placeholders = (int *)mir_grow_table(
+        mir.declaration_placeholders, &capacity, index, sizeof(int),
+        "block declarations");
+    mir.declaration_scope_ends = (int *)mir_grow_table(
+        mir.declaration_scope_ends, &c1, index, sizeof(int),
+        "block declarations");
+    mir.declaration_scope_labels = (int *)mir_grow_table(
+        mir.declaration_scope_labels, &c2, index, sizeof(int),
+        "block declarations");
+    mir.declaration_nodes = (const struct AstNode **)mir_grow_table(
+        (void *)mir.declaration_nodes, &c3, index,
+        sizeof(*mir.declaration_nodes), "block declarations");
+    mir.declaration_consumed = (unsigned char *)mir_grow_table(
+        mir.declaration_consumed, &c4, index, 1, "block declarations");
+    mir.declaration_capacity = capacity;
+}
+
+#define MIR_GROW_COLUMN(column) \
+    do { \
+        int column_capacity = capacity; \
+        (column) = mir_grow_table((void *)(column), &column_capacity, index, \
+                                  sizeof(*(column)), "local declarations"); \
+    } while (0)
+
+void mir_reserve_declared(int index)
+{
+    int capacity = mir.declared_capacity;
+
+    if (index < capacity)
+        return;
+    MIR_GROW_COLUMN(mir.declared_names);
+    MIR_GROW_COLUMN(mir.declared_types);
+    MIR_GROW_COLUMN(mir.declared_type_unstable);
+    MIR_GROW_COLUMN(mir.declared_storage);
+    MIR_GROW_COLUMN(mir.declared_offsets);
+    MIR_GROW_COLUMN(mir.declared_sizes);
+    MIR_GROW_COLUMN(mir.declared_dim_counts);
+    MIR_GROW_COLUMN(mir.declared_dims);
+    MIR_GROW_COLUMN(mir.declared_link_names);
+    MIR_GROW_COLUMN(mir.declared_elem_sizes);
+    MIR_GROW_COLUMN(mir.declared_vla_size_offsets);
+    MIR_GROW_COLUMN(mir.declared_is_vla);
+    MIR_GROW_COLUMN(mir.declared_is_array);
+    MIR_GROW_COLUMN(mir.declared_is_volatile);
+    MIR_GROW_COLUMN(mir.declared_pointee_is_volatile);
+    MIR_GROW_COLUMN(mir.declared_pointee_volatile_masks);
+    MIR_GROW_COLUMN(mir.declared_dynamic_strides);
+    MIR_GROW_COLUMN(mir.declared_runtime_stride_names);
+    MIR_GROW_COLUMN(mir.declared_is_const);
+    MIR_GROW_COLUMN(mir.declared_const_values);
+    MIR_GROW_COLUMN(mir.declared_is_funcptr);
+    MIR_GROW_COLUMN(mir.declared_funcptr_return_types);
+    MIR_GROW_COLUMN(mir.declared_has_proto);
+    MIR_GROW_COLUMN(mir.declared_proto_nargs);
+    MIR_GROW_COLUMN(mir.declared_proto_variadic);
+    MIR_GROW_COLUMN(mir.declared_proto_types);
+    mir.declared_capacity = column_capacity_after(capacity, index);
+}
+
+void mir_reserve_alias(int index)
+{
+    int capacity = mir.alias_capacity;
+
+    if (index < capacity)
+        return;
+    MIR_GROW_COLUMN(mir.alias_source_names);
+    MIR_GROW_COLUMN(mir.alias_internal_names);
+    MIR_GROW_COLUMN(mir.alias_declaration_indices);
+    mir.alias_capacity = column_capacity_after(capacity, index);
+}
+
+void mir_reserve_block_binding(int index)
+{
+    int capacity = mir.block_binding_capacity;
+
+    if (index < capacity)
+        return;
+    MIR_GROW_COLUMN(mir.block_binding_names);
+    MIR_GROW_COLUMN(mir.block_binding_objects);
+    mir.block_binding_capacity = column_capacity_after(capacity, index);
+}
+
+void mir_reserve_scope_point(int index)
+{
+    mir.scope_points = (int *)mir_grow_table(
+        mir.scope_points, &mir.scope_point_capacity, index, sizeof(int),
+        "block scopes");
+}
+
+void mir_reserve_flow_point(int index)
+{
+    mir.flow_points = (int *)mir_grow_table(
+        mir.flow_points, &mir.flow_point_capacity, index, sizeof(int),
+        "break, continue and goto statements");
+}
+
+void mir_free_function_tables(void)
+{
+    free(mir.declaration_placeholders);
+    free(mir.declaration_scope_ends);
+    free(mir.declaration_scope_labels);
+    free((void *)mir.declaration_nodes);
+    free(mir.declaration_consumed);
+    mir.declaration_placeholders = NULL;
+    mir.declaration_scope_ends = NULL;
+    mir.declaration_scope_labels = NULL;
+    mir.declaration_nodes = NULL;
+    mir.declaration_consumed = NULL;
+    mir.declaration_capacity = 0;
+    free((void *)mir.deferred_sizeof_nodes);
+    free(mir.deferred_sizeof_values);
+    mir.deferred_sizeof_nodes = NULL;
+    mir.deferred_sizeof_values = NULL;
+    mir.deferred_sizeof_capacity = 0;
+    free(mir.declared_names);
+    free(mir.declared_types);
+    free(mir.declared_type_unstable);
+    free(mir.declared_storage);
+    free(mir.declared_offsets);
+    free(mir.declared_sizes);
+    free(mir.declared_dim_counts);
+    free(mir.declared_dims);
+    free(mir.declared_link_names);
+    free(mir.declared_elem_sizes);
+    free(mir.declared_vla_size_offsets);
+    free(mir.declared_is_vla);
+    free(mir.declared_is_array);
+    free(mir.declared_is_volatile);
+    free(mir.declared_pointee_is_volatile);
+    free(mir.declared_pointee_volatile_masks);
+    free(mir.declared_dynamic_strides);
+    free(mir.declared_runtime_stride_names);
+    free(mir.declared_is_const);
+    free(mir.declared_const_values);
+    free(mir.declared_is_funcptr);
+    free(mir.declared_funcptr_return_types);
+    free(mir.declared_has_proto);
+    free(mir.declared_proto_nargs);
+    free(mir.declared_proto_variadic);
+    free(mir.declared_proto_types);
+    mir.declared_names = NULL;
+    mir.declared_types = NULL;
+    mir.declared_type_unstable = NULL;
+    mir.declared_storage = NULL;
+    mir.declared_offsets = NULL;
+    mir.declared_sizes = NULL;
+    mir.declared_dim_counts = NULL;
+    mir.declared_dims = NULL;
+    mir.declared_link_names = NULL;
+    mir.declared_elem_sizes = NULL;
+    mir.declared_vla_size_offsets = NULL;
+    mir.declared_is_vla = NULL;
+    mir.declared_is_array = NULL;
+    mir.declared_is_volatile = NULL;
+    mir.declared_pointee_is_volatile = NULL;
+    mir.declared_pointee_volatile_masks = NULL;
+    mir.declared_dynamic_strides = NULL;
+    mir.declared_runtime_stride_names = NULL;
+    mir.declared_is_const = NULL;
+    mir.declared_const_values = NULL;
+    mir.declared_is_funcptr = NULL;
+    mir.declared_funcptr_return_types = NULL;
+    mir.declared_has_proto = NULL;
+    mir.declared_proto_nargs = NULL;
+    mir.declared_proto_variadic = NULL;
+    mir.declared_proto_types = NULL;
+    mir.declared_capacity = 0;
+    free(mir.alias_source_names);
+    free(mir.alias_internal_names);
+    free(mir.alias_declaration_indices);
+    mir.alias_source_names = NULL;
+    mir.alias_internal_names = NULL;
+    mir.alias_declaration_indices = NULL;
+    mir.alias_capacity = 0;
+    free(mir.block_binding_names);
+    free(mir.block_binding_objects);
+    mir.block_binding_names = NULL;
+    mir.block_binding_objects = NULL;
+    mir.block_binding_capacity = 0;
+    free(mir.scope_points);
+    mir.scope_points = NULL;
+    mir.scope_point_capacity = 0;
+    free(mir.flow_points);
+    mir.flow_points = NULL;
+    mir.flow_point_capacity = 0;
+}
+
 void mir_record_call_signature(int call_id, const struct Sym *prototype)
 {
     struct MirCallSignature *signature;
@@ -1118,12 +1351,9 @@ static void mir_bind_block_object(int object, const char *name)
             mir.block_binding_objects[binding] = object;
             return;
         }
-    if (mir.block_binding_count <
-        (int)(sizeof(mir.block_binding_objects) /
-              sizeof(mir.block_binding_objects[0]))) {
-        mir_copy_name(mir.block_binding_names[mir.block_binding_count], name);
-        mir.block_binding_objects[mir.block_binding_count++] = object;
-    }
+    mir_reserve_block_binding(mir.block_binding_count);
+    mir_copy_name(mir.block_binding_names[mir.block_binding_count], name);
+    mir.block_binding_objects[mir.block_binding_count++] = object;
 }
 
 static int mir_find_object(const char *name)
@@ -1404,8 +1634,18 @@ static void mir_register_deferred_sizeof(struct MirInsn *insn,
                                          const struct AstNode *node)
 {
     int i = mir.deferred_sizeof_count;
-    if (i >= MAX_DEFERRED_SIZEOF)
-        return;
+    if (i >= mir.deferred_sizeof_capacity) {
+        int nodes_capacity = mir.deferred_sizeof_capacity;
+        int values_capacity = mir.deferred_sizeof_capacity;
+
+        mir.deferred_sizeof_nodes = (const struct AstNode **)mir_grow_table(
+            (void *)mir.deferred_sizeof_nodes, &nodes_capacity, i,
+            sizeof(*mir.deferred_sizeof_nodes), "pending sizeof");
+        mir.deferred_sizeof_values = (int *)mir_grow_table(
+            mir.deferred_sizeof_values, &values_capacity, i, sizeof(int),
+            "pending sizeof");
+        mir.deferred_sizeof_capacity = nodes_capacity;
+    }
     mir.deferred_sizeof_nodes[i] = node;
     mir.deferred_sizeof_values[i] = 0;
     mir.deferred_sizeof_count = i + 1;
@@ -5437,15 +5677,14 @@ static void mir_lower_stmt(const struct AstNode *node)
     case AST_DECL:
         ast_sizeof_note_decl(node);
         insn = mir_emit(MIR_DECL_PLACEHOLDER);
-        if (mir.declaration_count < 1024) {
-            mir.declaration_placeholders[mir.declaration_count] =
-                (int)(insn - mir.insns);
-            mir.declaration_scope_ends[mir.declaration_count] = -1;
-            mir.declaration_scope_labels[mir.declaration_count] = -1;
-            mir.declaration_nodes[mir.declaration_count] = node;
-            mir.declaration_consumed[mir.declaration_count] = 0;
-            ++mir.declaration_count;
-        }
+        mir_reserve_declaration(mir.declaration_count);
+        mir.declaration_placeholders[mir.declaration_count] =
+            (int)(insn - mir.insns);
+        mir.declaration_scope_ends[mir.declaration_count] = -1;
+        mir.declaration_scope_labels[mir.declaration_count] = -1;
+        mir.declaration_nodes[mir.declaration_count] = node;
+        mir.declaration_consumed[mir.declaration_count] = 0;
+        ++mir.declaration_count;
         return;
     case AST_COMPOUND:
         {
@@ -5456,8 +5695,8 @@ static void mir_lower_stmt(const struct AstNode *node)
         insn = mir_emit(MIR_VLA_RESTORE);
         insn->immediate = 0;
         insn->label = mir_new_label();
-        if (scope_slot < 1024)
-            mir.scope_points[scope_slot] = insn->label;
+        mir_reserve_scope_point(scope_slot);
+        mir.scope_points[scope_slot] = insn->label;
         for (i = first_declaration; i < mir.declaration_count; ++i)
             if (mir.declaration_scope_ends[i] < 0)
                 mir.declaration_scope_ends[i] = mir.count;
@@ -5699,8 +5938,8 @@ static void mir_lower_stmt(const struct AstNode *node)
             int flow_slot = mir.flow_count++;
             insn = mir_emit(MIR_VLA_RESTORE);
             insn->label = mir_new_label();
-            if (flow_slot < 1024)
-                mir.flow_points[flow_slot] = insn->label;
+            mir_reserve_flow_point(flow_slot);
+            mir.flow_points[flow_slot] = insn->label;
             mir_emit_jump(mir.break_labels[mir.flow_depth - 1]);
         } else
             (void)mir_emit(MIR_OPAQUE);
@@ -5711,8 +5950,8 @@ static void mir_lower_stmt(const struct AstNode *node)
             int flow_slot = mir.flow_count++;
             insn = mir_emit(MIR_VLA_RESTORE);
             insn->label = mir_new_label();
-            if (flow_slot < 1024)
-                mir.flow_points[flow_slot] = insn->label;
+            mir_reserve_flow_point(flow_slot);
+            mir.flow_points[flow_slot] = insn->label;
             mir_emit_jump(mir.continue_labels[mir.flow_depth - 1]);
         } else
             (void)mir_emit(MIR_OPAQUE);
@@ -5725,8 +5964,8 @@ static void mir_lower_stmt(const struct AstNode *node)
                 insn = mir_emit(MIR_VLA_RESTORE);
                 insn->label = mir_new_label();
                 mir_copy_name(insn->name, node->sval);
-                if (flow_slot < 1024)
-                    mir.flow_points[flow_slot] = insn->label;
+                mir_reserve_flow_point(flow_slot);
+                mir.flow_points[flow_slot] = insn->label;
                 mir_emit_jump(label);
                 return;
             }
@@ -5930,7 +6169,7 @@ static void mir_repair_overlapping_probe_home(const struct Sym *symbol)
         if (suffix != NULL && suffix != other->name) {
             int rename;
             for (rename = 0; rename < g_func_pass.forren_n; ++rename)
-                if (strcmp(g_forren_to[rename], other->name) == 0)
+                if (strcmp(for_active_rename_target(rename), other->name) == 0)
                     break;
             if (rename == g_func_pass.forren_n)
                 continue;
@@ -5978,8 +6217,7 @@ void mir_note_declared_symbol(struct Sym *symbol)
             break;
     is_new = i == mir.declared_count;
     if (is_new) {
-        if (mir.declared_count >= MAX_LOCALS)
-            return;
+        mir_reserve_declared(i);
         mir_copy_name(mir.declared_names[i], symbol->name);
         ++mir.declared_count;
         mir.declared_type_unstable[i] = 0;
@@ -6053,10 +6291,11 @@ void mir_note_narrowed_for_counter(void)
 void mir_note_declared_alias(const char *source_name, struct Sym *symbol)
 {
     if (!mir.active || source_name == NULL || symbol == NULL ||
-        strcmp(source_name, symbol->name) == 0 || mir.alias_count >= MAX_LOCALS)
+        strcmp(source_name, symbol->name) == 0)
         return;
     if (!mir.declaration_active && strchr(symbol->name, '#') != NULL)
         return;
+    mir_reserve_alias(mir.alias_count);
     mir_copy_name(mir.alias_source_names[mir.alias_count], source_name);
     mir_copy_name(mir.alias_internal_names[mir.alias_count], symbol->name);
     mir.alias_declaration_indices[mir.alias_count] =
@@ -9300,12 +9539,8 @@ static struct MirInsn *mir_insert_instruction_before(int index, int opcode)
     declaration_count = mir.declaration_count;
     if (declaration_count < 0)
         declaration_count = 0;
-    if (declaration_count >
-        (int)(sizeof(mir.declaration_placeholders) /
-              sizeof(mir.declaration_placeholders[0])))
-        declaration_count =
-            (int)(sizeof(mir.declaration_placeholders) /
-                  sizeof(mir.declaration_placeholders[0]));
+    if (declaration_count > mir.declaration_capacity)
+        declaration_count = mir.declaration_capacity;
     for (declaration = 0; declaration < declaration_count; ++declaration) {
         if (mir.declaration_placeholders[declaration] >= index &&
             mir.declaration_placeholders[declaration] < old_count)

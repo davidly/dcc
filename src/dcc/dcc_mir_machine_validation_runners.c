@@ -826,8 +826,8 @@ static int mir_long_index_semantic_payload(void)
     if (mir.object_count < 0 ||
         mir.object_count >
             (int)(sizeof(mir.objects) / sizeof(mir.objects[0])) ||
-        mir.declared_count < 0 || mir.declared_count > MAX_LOCALS ||
-        mir.alias_count < 0 || mir.alias_count > MAX_LOCALS)
+        mir.declared_count < 0 || mir.declared_count > mir.declared_capacity ||
+        mir.alias_count < 0 || mir.alias_count > mir.alias_capacity)
         return 0;
     /* The emitter replaces the complete function body. */
     for (instruction = 0; instruction < mir.count; ++instruction) {
@@ -1381,8 +1381,8 @@ static int mir_memory_runner_semantic_payload(void)
     if (mir.object_count < 0 ||
         mir.object_count >
             (int)(sizeof(mir.objects) / sizeof(mir.objects[0])) ||
-        mir.declared_count < 0 || mir.declared_count > MAX_LOCALS ||
-        mir.alias_count < 0 || mir.alias_count > MAX_LOCALS)
+        mir.declared_count < 0 || mir.declared_count > mir.declared_capacity ||
+        mir.alias_count < 0 || mir.alias_count > mir.alias_capacity)
         return 0;
     /*
      * This schedule replaces the complete routine. Preserve all numeric MIR,
@@ -12119,9 +12119,9 @@ static int mir_scope_block_payload(void)
     int object;
 
     if (mir.declared_count < 0 ||
-        mir.declared_count > MAX_LOCALS ||
+        mir.declared_count > mir.declared_capacity ||
         mir.alias_count < 0 ||
-        mir.alias_count > MAX_LOCALS)
+        mir.alias_count > mir.alias_capacity)
         goto mismatch;
     for (instruction = 0; instruction < mir.count; ++instruction) {
         const struct MirInsn *insn = &mir.insns[instruction];
@@ -13326,8 +13326,8 @@ static int mir_directory_semantic_payload(void)
     if (mir.object_count < 0 ||
         mir.object_count >
             (int)(sizeof(mir.objects) / sizeof(mir.objects[0])) ||
-        mir.declared_count < 0 || mir.declared_count > MAX_LOCALS ||
-        mir.alias_count < 0 || mir.alias_count > MAX_LOCALS)
+        mir.declared_count < 0 || mir.declared_count > mir.declared_capacity ||
+        mir.alias_count < 0 || mir.alias_count > mir.alias_capacity)
         return 0;
     /*
      * This emitter synthesizes the complete routine. Preserve every MIR,
@@ -14548,8 +14548,8 @@ static int mir_cast_log_semantic_payload(void)
     if (mir.object_count < 0 ||
         mir.object_count >
             (int)(sizeof(mir.objects) / sizeof(mir.objects[0])) ||
-        mir.declared_count < 0 || mir.declared_count > MAX_LOCALS ||
-        mir.alias_count < 0 || mir.alias_count > MAX_LOCALS)
+        mir.declared_count < 0 || mir.declared_count > mir.declared_capacity ||
+        mir.alias_count < 0 || mir.alias_count > mir.alias_capacity)
         return 0;
     /*
      * The emitter replaces the complete routine, so preserve every numeric

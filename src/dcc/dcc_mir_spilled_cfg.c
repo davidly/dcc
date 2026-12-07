@@ -33921,9 +33921,7 @@ static int mir_spilled_dimensions_valid(void)
         mir.object_count >
             (int)(sizeof(mir.objects) / sizeof(mir.objects[0])) ||
         mir.declared_count < 0 ||
-        mir.declared_count >
-            (int)(sizeof(mir.declared_names) /
-                  sizeof(mir.declared_names[0])) ||
+        mir.declared_count > mir.declared_capacity ||
         (mir.count > 0 && mir.insns == NULL) ||
         mir.next_value > mir.count ||
         mir.next_label > mir.count ||

@@ -27,6 +27,92 @@ static int block_enum_bases[MAX_SCOPE_DEPTH];
 static int block_enum_scope_bases[MAX_SCOPE_DEPTH];
 
 /*
+ * Rename tables grow on demand.  Every name is allocated on its own, so a
+ * pointer handed out by enter_*_rename or resolve_local_rename stays valid
+ * while the tables grow; slots are reused, never freed, within the compile.
+ */
+#define RENAME_NAME_SIZE 64
+
+struct RenameNameTable {
+    char **names;
+    int capacity;
+};
+
+struct ForScopeRenames {
+    int count;
+    struct RenameNameTable from;
+    struct RenameNameTable to;
+};
+
+static struct RenameNameTable block_rename_names[MAX_SCOPE_DEPTH];
+static struct RenameNameTable static_rename_names[MAX_SCOPE_DEPTH];
+static struct RenameNameTable forren_from_names;
+static struct RenameNameTable forren_to_names;
+static struct ForScopeRenames *for_scope_renames;
+static int for_scope_capacity;
+
+static char *rename_name_slot(struct RenameNameTable *table, int index)
+{
+    if (index >= table->capacity) {
+        int capacity = table->capacity > 0 ? table->capacity : 16;
+        char **grown;
+
+        while (capacity <= index)
+            capacity *= 2;
+        grown = (char **)realloc(table->names, (size_t)capacity * sizeof(*grown));
+        if (grown == NULL)
+            fatal("out of memory growing the rename tables");
+        memset(grown + table->capacity, 0,
+               (size_t)(capacity - table->capacity) * sizeof(*grown));
+        table->names = grown;
+        table->capacity = capacity;
+    }
+    if (table->names[index] == NULL) {
+        table->names[index] = (char *)calloc(1, RENAME_NAME_SIZE);
+        if (table->names[index] == NULL)
+            fatal("out of memory growing the rename tables");
+    }
+    return table->names[index];
+}
+
+static struct ForScopeRenames *for_scope_entry(int for_seq)
+{
+    if (for_seq < 0)
+        fatal("bad for-init scope");
+    if (for_seq >= for_scope_capacity) {
+        int capacity = for_scope_capacity > 0 ? for_scope_capacity : 64;
+        struct ForScopeRenames *grown;
+
+        while (capacity <= for_seq)
+            capacity *= 2;
+        grown = (struct ForScopeRenames *)realloc(
+            for_scope_renames, (size_t)capacity * sizeof(*grown));
+        if (grown == NULL)
+            fatal("out of memory growing the for-init rename table");
+        memset(grown + for_scope_capacity, 0,
+               (size_t)(capacity - for_scope_capacity) * sizeof(*grown));
+        for_scope_renames = grown;
+        for_scope_capacity = capacity;
+    }
+    return &for_scope_renames[for_seq];
+}
+
+void for_scope_rename_reset(int for_seq)
+{
+    for_scope_entry(for_seq)->count = 0;
+}
+
+int for_scope_rename_count(int for_seq)
+{
+    return for_scope_entry(for_seq)->count;
+}
+
+const char *for_active_rename_target(int index)
+{
+    return forren_to_names.names[index];
+}
+
+/*
  * C99 for-init renames.  While code generation (or the frame-sizing scan) is
  * inside a for-loop with init declarations, each declared source name is mapped
  * to a unique internal local name.  That gives the variable real C99 loop
@@ -39,8 +125,8 @@ const char *resolve_local_rename(const char *name)
 {
     int k;
     for (k = g_func_pass.forren_n - 1; k >= 0; --k) {
-        if (!strcmp(g_forren_from[k], name))
-            return g_forren_to[k];
+        if (!strcmp(forren_from_names.names[k], name))
+            return forren_to_names.names[k];
     }
     return name;
 }
@@ -66,24 +152,20 @@ void make_for_rename_name(char *dst, int dstsz, const char *from, int for_seq, i
 
 void add_for_scope_rename(int for_seq, const char *from)
 {
-    int n;
+    struct ForScopeRenames *scope = for_scope_entry(for_seq);
+    int n = scope->count;
+    char *from_slot = rename_name_slot(&scope->from, n);
+    char *to_slot = rename_name_slot(&scope->to, n);
 
-    if (for_seq >= MAX_FOR_SCOPES)
-        fatal("too many for statements");
-
-    n = g_for_rename_count[for_seq];
-    if (n >= MAX_FOR_SCOPE_RENAMES)
-        fatal("too many for-init declarators");
-
-    strncpy(g_for_rename_from[for_seq][n], from, 63);
-    g_for_rename_from[for_seq][n][63] = 0;
-    make_for_rename_name(g_for_rename_to[for_seq][n], 64,
-                         g_for_rename_from[for_seq][n], for_seq, n);
-    g_for_rename_count[for_seq] = n + 1;
+    strncpy(from_slot, from, RENAME_NAME_SIZE - 1);
+    from_slot[RENAME_NAME_SIZE - 1] = 0;
+    make_for_rename_name(to_slot, RENAME_NAME_SIZE, from_slot, for_seq, n);
+    scope->count = n + 1;
 }
 
 const char *enter_for_decl_rename(const char *name)
 {
+    struct ForScopeRenames *scope;
     int n;
 
     if (g_func_pass.for_decl_seq < 0)
@@ -92,22 +174,19 @@ const char *enter_for_decl_rename(const char *name)
     n = g_func_pass.for_decl_rename_index;
     if (g_func_pass.for_decl_recording) {
         add_for_scope_rename(g_func_pass.for_decl_seq, name);
-    } else {
-        if (g_func_pass.for_decl_seq >= MAX_FOR_SCOPES)
-            fatal("too many for statements");
-        if (n >= g_for_rename_count[g_func_pass.for_decl_seq])
-            fatal("for-init scope mismatch");
+    } else if (n >= for_scope_rename_count(g_func_pass.for_decl_seq)) {
+        fatal("for-init scope mismatch");
     }
 
-    push_for_rename(g_for_rename_from[g_func_pass.for_decl_seq][n],
-                    g_for_rename_to[g_func_pass.for_decl_seq][n]);
+    scope = for_scope_entry(g_func_pass.for_decl_seq);
+    push_for_rename(scope->from.names[n], scope->to.names[n]);
     g_func_pass.for_decl_rename_index = n + 1;
-    return g_for_rename_to[g_func_pass.for_decl_seq][n];
+    return scope->to.names[n];
 }
 
 const char *enter_block_decl_rename(const char *name)
 {
-    static char renamed[MAX_SCOPE_DEPTH][MAX_BLOCK_SCOPE_RENAMES][64];
+    char *renamed;
     int depth;
     int ordinal;
 
@@ -115,19 +194,18 @@ const char *enter_block_decl_rename(const char *name)
         return name;
     depth = g_func_pass.scope_depth - 1;
     ordinal = block_scope_rename_counts[depth];
-    if (ordinal >= MAX_BLOCK_SCOPE_RENAMES)
-        fatal("too many block-scope shadow declarations");
-    snprintf(renamed[depth][ordinal], sizeof(renamed[depth][ordinal]),
-             "%s#b%d#%d", name, block_scope_ids[depth], ordinal);
-    push_for_rename(name, renamed[depth][ordinal]);
+    renamed = rename_name_slot(&block_rename_names[depth], ordinal);
+    snprintf(renamed, RENAME_NAME_SIZE, "%s#b%d#%d", name,
+             block_scope_ids[depth], ordinal);
+    push_for_rename(name, renamed);
     block_scope_rename_counts[depth] = ordinal + 1;
-    return renamed[depth][ordinal];
+    return renamed;
 }
 
 const char *enter_static_local_rename(const char *name,
                                       const char *backing_name)
 {
-    static char renamed[MAX_SCOPE_DEPTH][MAX_BLOCK_SCOPE_RENAMES][64];
+    char *renamed;
     int depth;
     int ordinal;
 
@@ -135,23 +213,22 @@ const char *enter_static_local_rename(const char *name,
         return name;
     depth = g_func_pass.scope_depth - 1;
     ordinal = block_scope_rename_counts[depth];
-    if (ordinal >= MAX_BLOCK_SCOPE_RENAMES)
-        fatal("too many block-scope shadow declarations");
-    snprintf(renamed[depth][ordinal], sizeof(renamed[depth][ordinal]),
-             "%s#%s", name, backing_name);
-    push_for_rename(name, renamed[depth][ordinal]);
+    renamed = rename_name_slot(&static_rename_names[depth], ordinal);
+    snprintf(renamed, RENAME_NAME_SIZE, "%s#%s", name, backing_name);
+    push_for_rename(name, renamed);
     block_scope_rename_counts[depth] = ordinal + 1;
-    return renamed[depth][ordinal];
+    return renamed;
 }
 
 void push_for_rename(const char *from, const char *to)
 {
-    if (g_func_pass.forren_n >= MAX_FORREN)
-        fatal("too many nested for-init scopes");
-    strncpy(g_forren_from[g_func_pass.forren_n], from, 63);
-    g_forren_from[g_func_pass.forren_n][63] = 0;
-    strncpy(g_forren_to[g_func_pass.forren_n], to, 63);
-    g_forren_to[g_func_pass.forren_n][63] = 0;
+    char *from_slot = rename_name_slot(&forren_from_names, g_func_pass.forren_n);
+    char *to_slot = rename_name_slot(&forren_to_names, g_func_pass.forren_n);
+
+    strncpy(from_slot, from, RENAME_NAME_SIZE - 1);
+    from_slot[RENAME_NAME_SIZE - 1] = 0;
+    strncpy(to_slot, to, RENAME_NAME_SIZE - 1);
+    to_slot[RENAME_NAME_SIZE - 1] = 0;
     g_func_pass.forren_n++;
 }
 

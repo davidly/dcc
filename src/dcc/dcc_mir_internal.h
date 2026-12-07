@@ -65,7 +65,6 @@ extern int mir_oversized_frame_bytes;
 #define MIR_AGGREGATE_FORWARD_OFFSET (-32768L)
 #define MIR_AGGREGATE_VALUE_DEST_OFFSET (-32767L)
 #define MIR_AGGREGATE_GLOBAL_DEST_OFFSET (-32766L)
-#define MAX_DEFERRED_SIZEOF 256
 
 /* Internal binary operation, formed only after unsigned rotate proofs. */
 #define MIR_OP_ROTL32 65536
@@ -257,18 +256,21 @@ struct MirFunction {
     int user_label_count;
     struct MirSwitchContext switches[MAX_FLOW];
     int switch_depth;
-    int declaration_placeholders[1024];
-    int declaration_scope_ends[1024];
-    int declaration_scope_labels[1024];
-    const struct AstNode *declaration_nodes[1024];
-    unsigned char declaration_consumed[1024];
+    /* Per-function growable tables (mir_reserve_*); freed by mir_end_function. */
+    int *declaration_placeholders;
+    int *declaration_scope_ends;
+    int *declaration_scope_labels;
+    const struct AstNode **declaration_nodes;
+    unsigned char *declaration_consumed;
     int declaration_count;
+    int declaration_capacity;
     /* sizeof operands over not-yet-replayed nested-block locals: the node
      * is valid only until the owning statement's metadata walk, which
      * resolves the value; MIR_VLA_SIZE.bit_shift holds index + 1. */
-    const struct AstNode *deferred_sizeof_nodes[MAX_DEFERRED_SIZEOF];
-    int deferred_sizeof_values[MAX_DEFERRED_SIZEOF];
+    const struct AstNode **deferred_sizeof_nodes;
+    int *deferred_sizeof_values;
     int deferred_sizeof_count;
+    int deferred_sizeof_capacity;
     int declaration_cursor;
     int declaration_capture_start;
     int declaration_placeholder;
@@ -276,13 +278,15 @@ struct MirFunction {
     int declaration_active;
     int compound_capture_starts[MAX_FLOW];
     int compound_depth;
-    int scope_points[1024];
+    int *scope_points;
     int scope_count;
+    int scope_point_capacity;
     int scope_cursor;
     int scope_replay_points[MAX_FLOW];
     int scope_replay_depth;
-    int flow_points[1024];
+    int *flow_points;
     int flow_count;
+    int flow_point_capacity;
     int flow_cursor;
     int flow_replay_point;
     int flow_replay_active;
@@ -347,41 +351,44 @@ struct MirFunction {
     struct MirObject objects[256];
     int object_count;
     /* The object lowering chose for each nested-block local's name. */
-    char block_binding_names[256][64];
-    int block_binding_objects[256];
+    char (*block_binding_names)[64];
+    int *block_binding_objects;
     int block_binding_count;
+    int block_binding_capacity;
     int has_declared_register_object;
-    char declared_names[MAX_LOCALS][64];
-    int declared_types[MAX_LOCALS];
-    int declared_type_unstable[MAX_LOCALS];
-    int declared_storage[MAX_LOCALS];
-    int declared_offsets[MAX_LOCALS];
-    int declared_sizes[MAX_LOCALS];
-    int declared_dim_counts[MAX_LOCALS];
-    int declared_dims[MAX_LOCALS][MAX_ARRAY_DIMS];
-    char declared_link_names[MAX_LOCALS][64];
-    int declared_elem_sizes[MAX_LOCALS];
-    int declared_vla_size_offsets[MAX_LOCALS];
-    int declared_is_vla[MAX_LOCALS];
-    int declared_is_array[MAX_LOCALS];
-    int declared_is_volatile[MAX_LOCALS];
-    int declared_pointee_is_volatile[MAX_LOCALS];
-    unsigned int declared_pointee_volatile_masks[MAX_LOCALS];
-    int declared_dynamic_strides[MAX_LOCALS];
-    char declared_runtime_stride_names[MAX_LOCALS][64];
-    int declared_is_const[MAX_LOCALS];
-    unsigned long declared_const_values[MAX_LOCALS];
-    int declared_is_funcptr[MAX_LOCALS];
-    int declared_funcptr_return_types[MAX_LOCALS];
-    int declared_has_proto[MAX_LOCALS];
-    int declared_proto_nargs[MAX_LOCALS];
-    int declared_proto_variadic[MAX_LOCALS];
-    int declared_proto_types[MAX_LOCALS][MAX_PROTO_PARAMS];
+    char (*declared_names)[64];
+    int *declared_types;
+    int *declared_type_unstable;
+    int *declared_storage;
+    int *declared_offsets;
+    int *declared_sizes;
+    int *declared_dim_counts;
+    int (*declared_dims)[MAX_ARRAY_DIMS];
+    char (*declared_link_names)[64];
+    int *declared_elem_sizes;
+    int *declared_vla_size_offsets;
+    int *declared_is_vla;
+    int *declared_is_array;
+    int *declared_is_volatile;
+    int *declared_pointee_is_volatile;
+    unsigned int *declared_pointee_volatile_masks;
+    int *declared_dynamic_strides;
+    char (*declared_runtime_stride_names)[64];
+    int *declared_is_const;
+    unsigned long *declared_const_values;
+    int *declared_is_funcptr;
+    int *declared_funcptr_return_types;
+    int *declared_has_proto;
+    int *declared_proto_nargs;
+    int *declared_proto_variadic;
+    int (*declared_proto_types)[MAX_PROTO_PARAMS];
     int declared_count;
-    char alias_source_names[MAX_LOCALS][64];
-    char alias_internal_names[MAX_LOCALS][64];
-    int alias_declaration_indices[MAX_LOCALS];
+    int declared_capacity;
+    char (*alias_source_names)[64];
+    char (*alias_internal_names)[64];
+    int *alias_declaration_indices;
     int alias_count;
+    int alias_capacity;
     char debug_assembly_name[64];
     struct Sym *initializer_target;
     int initializer_capture_start;
@@ -629,6 +636,13 @@ int mir_try_emit_repeated_invariant_add_loop(MirStream *out);
 int mir_try_emit_z80(MirStream *out);
 int mir_select_report_enabled(void);
 void mir_clear_debug_events(void);
+void mir_reserve_declaration(int index);
+void mir_reserve_declared(int index);
+void mir_reserve_alias(int index);
+void mir_reserve_block_binding(int index);
+void mir_reserve_scope_point(int index);
+void mir_reserve_flow_point(int index);
+void mir_free_function_tables(void);
 void mir_invalidate_debug_event_index(void);
 void mir_emit_debug_events(MirStream *out, int point);
 void mir_emit_first_debug_location(MirStream *out);

@@ -5313,8 +5313,8 @@ static int mir_constant_do_while_semantic_payload(void)
     if (mir.object_count < 0 ||
         mir.object_count >
             (int)(sizeof(mir.objects) / sizeof(mir.objects[0])) ||
-        mir.declared_count < 0 || mir.declared_count > MAX_LOCALS ||
-        mir.alias_count < 0 || mir.alias_count > MAX_LOCALS)
+        mir.declared_count < 0 || mir.declared_count > mir.declared_capacity ||
+        mir.alias_count < 0 || mir.alias_count > mir.alias_capacity)
         return 0;
     /*
      * Source names and inactive branch immediates are normalized. The
@@ -12502,8 +12502,8 @@ static int mir_match_arrow_path_schedule(
     if (mir.object_count < 0 ||
         mir.object_count >
             (int)(sizeof(mir.objects) / sizeof(mir.objects[0])) ||
-        mir.declared_count < 0 || mir.declared_count > MAX_LOCALS ||
-        mir.alias_count < 0 || mir.alias_count > MAX_LOCALS)
+        mir.declared_count < 0 || mir.declared_count > mir.declared_capacity ||
+        mir.alias_count < 0 || mir.alias_count > mir.alias_capacity)
         return 0;
     for (instruction = 0; instruction < mir.count; ++instruction) {
         const struct MirInsn *insn = &mir.insns[instruction];

@@ -5236,8 +5236,8 @@ static int mir_nonlocal_semantic_payload(
     if (mir.object_count < 0 ||
         mir.object_count >
             (int)(sizeof(mir.objects) / sizeof(mir.objects[0])) ||
-        mir.declared_count < 0 || mir.declared_count > MAX_LOCALS ||
-        mir.alias_count < 0 || mir.alias_count > MAX_LOCALS)
+        mir.declared_count < 0 || mir.declared_count > mir.declared_capacity ||
+        mir.alias_count < 0 || mir.alias_count > mir.alias_capacity)
         return 0;
     /*
      * These schedules replace complete routines. Preserve every numeric MIR,

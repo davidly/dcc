@@ -115,15 +115,9 @@ int nflow;
  * mappings for each C99 for-init declaration; codegen replays them while
  * compiling the corresponding loop. */
 FunctionPassState g_func_pass;
-int g_for_rename_count[MAX_FOR_SCOPES];
-char g_for_rename_from[MAX_FOR_SCOPES][MAX_FOR_SCOPE_RENAMES][64];
-char g_for_rename_to[MAX_FOR_SCOPES][MAX_FOR_SCOPE_RENAMES][64];
 
-/* Active for-init renames: while inside a for-loop with C99 init declarations,
- * source names are mapped to unique internal names so the variables have real
- * loop scope.  A small stack supports nested for scopes. */
-char g_forren_from[MAX_FORREN][64];
-char g_forren_to[MAX_FORREN][64];
+/* The per-for rename tables and the active rename stack live in
+ * dcc_symbols.c and grow on demand. */
 int g_for_decl_saw_nonobject;
 const char *g_for_init_reject;
 

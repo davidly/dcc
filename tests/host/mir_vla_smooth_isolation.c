@@ -214,6 +214,7 @@ static void setup_vla_smooth_fixture(void)
     mir.aggregate_temp_bytes = 0;
     mir.has_vla = 0;
     mir.object_count = 10;
+    mir_reserve_declared(9);
     mir.declared_count = 10;
     for (instruction = 0; instruction < mir.count; ++instruction) {
         initialize_vla_instruction(&mir.insns[instruction]);
@@ -428,7 +429,10 @@ static void apply_vla_mutation(enum VlaMutation mutation)
     case VLA_DEAD_FRAME_SUFFIX: mir.dead_local_suffix_bytes = 2; break;
     case VLA_IMPLICIT_RETURN: mir.implicit_zero_return = 1; break;
     case VLA_EXTRA_OBJECT: mir.object_count = 11; break;
-    case VLA_EXTRA_DECLARATION: mir.declared_count = 11; break;
+    case VLA_EXTRA_DECLARATION:
+        mir_reserve_declared(10);
+        mir.declared_count = 11;
+        break;
     case VLA_OBJECT_REGISTER: mir.objects[7].is_register = 1; break;
     case VLA_OBJECT_ENTRY_VALUE: mir.objects[7].entry_value = 53; break;
     case VLA_INSN_OBJECT_NAME: strcpy(mir.insns[93].name, "changed"); break;

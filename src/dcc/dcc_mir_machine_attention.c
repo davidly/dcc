@@ -199,7 +199,7 @@ static int mir_match_matrix_product_parameter(
     const struct MirInsn *parameter = &mir.insns[instruction];
     int declared;
 
-    if (mir.declared_count < 0 || mir.declared_count > MAX_LOCALS ||
+    if (mir.declared_count < 0 || mir.declared_count > mir.declared_capacity ||
         memchr(parameter->name, 0, sizeof(parameter->name)) == NULL)
         return 0;
     for (declared = 0; declared < mir.declared_count; ++declared)
@@ -474,7 +474,7 @@ static int mir_match_matrix_product_store_metadata(void)
     if (mir.next_value != 91 || mir.next_label != 20 ||
         mir.next_call_id != 1 || mir.next_inline_temp_id != 1 ||
         mir.local_bytes != 38 || mir.object_count != 6 ||
-        mir.declared_count < 0 || mir.declared_count > MAX_LOCALS ||
+        mir.declared_count < 0 || mir.declared_count > mir.declared_capacity ||
         mir.alias_count != 0 ||
         mir.has_runtime_stride_param || mir.is_variadic_function ||
         mir.has_indirect_incdec || mir.has_pointer_difference ||

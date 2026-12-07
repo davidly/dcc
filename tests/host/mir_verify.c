@@ -3388,6 +3388,8 @@ static void setup_deferred_function_pointer_call(int malformed)
     later.offset = -4;
     mir_note_declared_symbol(&later);
 
+    mir_reserve_declaration(1);
+
     mir.declaration_count = 2;
     mir.declaration_placeholders[0] = 2;
     mir.declaration_scope_ends[0] = 8;
@@ -4094,6 +4096,7 @@ static void verify_deferred_metadata_coordinates(void)
     add_deferred_debug_event(5, ";@dcc-line \"x\" 2\n");
     add_deferred_debug_event(9, ";@dcc-line \"x\" 3\n");
     add_deferred_debug_event(INT_MAX, ";@dcc-line \"x\" 4\n");
+    mir_reserve_declaration(3);
     mir.declaration_count = 4;
     mir.declaration_placeholders[2] = 4;
     mir.declaration_scope_ends[2] = 5;
@@ -4162,10 +4165,12 @@ static void verify_deferred_metadata_alias_bounds(void)
     strcpy(mir.insns[3].name, "outer");
     mir.insns[4].opcode = MIR_LOAD;
     strcpy(mir.insns[4].name, "outer");
+    mir_reserve_declaration(0);
     mir.declaration_count = 1;
     mir.declaration_placeholders[0] = 2;
     mir.declaration_scope_ends[0] = 4;
     mir.declaration_scope_labels[0] = -1;
+    mir_reserve_alias(0);
     mir.alias_count = 1;
     strcpy(mir.alias_source_names[0], "outer");
     strcpy(mir.alias_internal_names[0], "outer#b0");
@@ -4182,10 +4187,12 @@ static void verify_deferred_metadata_alias_bounds(void)
     mir.insns[3].opcode = MIR_LOAD;
     mir.insns[3].dst = 1;
     strcpy(mir.insns[3].name, "outer");
+    mir_reserve_declaration(0);
     mir.declaration_count = 1;
     mir.declaration_placeholders[0] = -2;
     mir.declaration_scope_ends[0] = 4;
     mir.declaration_scope_labels[0] = -1;
+    mir_reserve_alias(0);
     mir.alias_count = 1;
     strcpy(mir.alias_source_names[0], "outer");
     strcpy(mir.alias_internal_names[0], "outer#b0");
@@ -4217,10 +4224,12 @@ static void verify_deferred_metadata_alias_bounds(void)
     mir.insns[5].label = 1;
     mir.insns[6].opcode = MIR_LOAD;
     strcpy(mir.insns[6].name, "outer");
+    mir_reserve_declaration(0);
     mir.declaration_count = 1;
     mir.declaration_placeholders[0] = 2;
     mir.declaration_scope_ends[0] = 7;
     mir.declaration_scope_labels[0] = 1;
+    mir_reserve_alias(0);
     mir.alias_count = 1;
     strcpy(mir.alias_source_names[0], "outer");
     strcpy(mir.alias_internal_names[0], "outer#b1#0");
@@ -4243,10 +4252,12 @@ static void verify_deferred_metadata_alias_bounds(void)
     strcpy(mir.insns[3].name, "outer");
     mir.insns[4].opcode = MIR_LOAD;
     strcpy(mir.insns[4].name, "outer");
+    mir_reserve_declaration(0);
     mir.declaration_count = 1;
     mir.declaration_placeholders[0] = 2;
     mir.declaration_scope_ends[0] = 6;
     mir.declaration_scope_labels[0] = 0;
+    mir_reserve_alias(0);
     mir.alias_count = 1;
     strcpy(mir.alias_source_names[0], "outer");
     strcpy(mir.alias_internal_names[0], "outer#b1#0");
@@ -4288,10 +4299,12 @@ static void verify_deferred_for_init_alias_window(void)
     mir.insns[8].opcode = MIR_LOAD;
     mir.insns[8].dst = 3;
     strcpy(mir.insns[8].name, "counter");
+    mir_reserve_declaration(0);
     mir.declaration_count = 1;
     mir.declaration_placeholders[0] = 2;
     mir.declaration_scope_ends[0] = 9;
     mir.declaration_scope_labels[0] = -1;
+    mir_reserve_alias(0);
     mir.alias_count = 1;
     strcpy(mir.alias_source_names[0], "counter");
     strcpy(mir.alias_internal_names[0], "counter#1#0");
@@ -4394,10 +4407,12 @@ static void verify_deferred_scoped_type_repair(void)
     mir.insns[6].type = TYPE_INT;
     mir.insns[6].immediate = '!';
     mir.insns[7].src1 = 4;
+    mir_reserve_declaration(0);
     mir.declaration_count = 1;
     mir.declaration_placeholders[0] = 2;
     mir.declaration_scope_ends[0] = 7;
     mir.declaration_scope_labels[0] = -1;
+    mir_reserve_alias(0);
     mir.alias_count = 1;
     strcpy(mir.alias_source_names[0], "shadow");
     strcpy(mir.alias_internal_names[0], "shadow#b1#0");
@@ -8098,11 +8113,12 @@ static void verify_spilled_declared_metadata_preflight(void)
     expect_spilled_candidate("declared metadata control", 1);
     control_label = label_id;
 
+    mir_reserve_declared(0);
     mir.declared_count = -1;
     expect_spilled_candidate_transaction_rejection(
         "negative declared count",
         control_label);
-    mir.declared_count = MAX_LOCALS + 1;
+    mir.declared_count = mir.declared_capacity + 1;
     expect_spilled_candidate_transaction_rejection(
         "oversized declared count",
         control_label);
@@ -8110,6 +8126,7 @@ static void verify_spilled_declared_metadata_preflight(void)
     expect_spilled_candidate_transaction_rejection(
         "extreme declared count",
         control_label);
+    mir_reserve_declared(0);
     mir.declared_count = 1;
     memset(mir.declared_names[0], 'n', sizeof(mir.declared_names[0]));
     expect_spilled_candidate_transaction_rejection(

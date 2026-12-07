@@ -10384,8 +10384,8 @@ static int mir_match_matrix_multiply_schedule(
         if (mir.object_count < 0 ||
             mir.object_count >
                 (int)(sizeof(mir.objects) / sizeof(mir.objects[0])) ||
-            mir.declared_count < 0 || mir.declared_count > MAX_LOCALS ||
-            mir.alias_count < 0 || mir.alias_count > MAX_LOCALS)
+            mir.declared_count < 0 || mir.declared_count > mir.declared_capacity ||
+            mir.alias_count < 0 || mir.alias_count > mir.alias_capacity)
             return 0;
         for (instruction = 0; instruction < mir.count; ++instruction) {
             const struct MirInsn *insn = &mir.insns[instruction];
@@ -13927,8 +13927,8 @@ static int mir_match_for_init_sum_schedule(
         if (mir.object_count < 0 ||
            mir.object_count >
                (int)(sizeof(mir.objects) / sizeof(mir.objects[0])) ||
-           mir.declared_count < 0 || mir.declared_count > MAX_LOCALS ||
-           mir.alias_count < 0 || mir.alias_count > MAX_LOCALS)
+           mir.declared_count < 0 || mir.declared_count > mir.declared_capacity ||
+           mir.alias_count < 0 || mir.alias_count > mir.alias_capacity)
            return 0;
         for (instruction = 0; instruction < mir.count; ++instruction) {
            const struct MirInsn *insn = &mir.insns[instruction];
@@ -14196,8 +14196,8 @@ static int mir_match_for_init_pointer_walk_schedule(
         if (mir.object_count < 0 ||
             mir.object_count >
                 (int)(sizeof(mir.objects) / sizeof(mir.objects[0])) ||
-            mir.declared_count < 0 || mir.declared_count > MAX_LOCALS ||
-            mir.alias_count < 0 || mir.alias_count > MAX_LOCALS)
+            mir.declared_count < 0 || mir.declared_count > mir.declared_capacity ||
+            mir.alias_count < 0 || mir.alias_count > mir.alias_capacity)
             return 0;
         for (instruction = 0; instruction < mir.count; ++instruction) {
             const struct MirInsn *insn = &mir.insns[instruction];
@@ -14765,8 +14765,8 @@ static int mir_match_pointer_cast_diff_schedule(
         if (mir.object_count < 0 ||
            mir.object_count >
                (int)(sizeof(mir.objects) / sizeof(mir.objects[0])) ||
-           mir.declared_count < 0 || mir.declared_count > MAX_LOCALS ||
-           mir.alias_count < 0 || mir.alias_count > MAX_LOCALS)
+           mir.declared_count < 0 || mir.declared_count > mir.declared_capacity ||
+           mir.alias_count < 0 || mir.alias_count > mir.alias_capacity)
            return 0;
         for (instruction = 0; instruction < mir.count; ++instruction) {
            const struct MirInsn *insn = &mir.insns[instruction];

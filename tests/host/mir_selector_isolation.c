@@ -235,6 +235,7 @@ static void setup_repeated_invariant_add(void)
     mir.next_label = 4;
     mir.object_count = 3;
     mir.return_type = TYPE_INT;
+    mir_reserve_declared(2);
     mir.declared_count = 3;
     memset(&mir.objects[0], 0, sizeof(mir.objects[0]));
     memset(&mir.objects[1], 0, sizeof(mir.objects[1]));
@@ -542,6 +543,7 @@ static void setup_comparison_branch(int right_offset)
     mir.next_label = 2;
     mir.object_count = 2;
     mir.return_type = TYPE_INT;
+    mir_reserve_declared(1);
     mir.declared_count = 2;
     if (mir.allocation_capacity < 6) {
         int *colors = (int *)realloc(
@@ -922,6 +924,7 @@ static void setup_truthiness_branch(int type)
     mir.next_label = 2;
     mir.object_count = 1;
     mir.return_type = TYPE_INT;
+    mir_reserve_declared(0);
     mir.declared_count = 1;
     if (mir.allocation_capacity < mir.next_value) {
         int *colors = (int *)realloc(

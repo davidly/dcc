@@ -6773,8 +6773,8 @@ static int mir_endgame_scope_payload(void)
     if (mir.object_count < 0 ||
         mir.object_count >
             (int)(sizeof(mir.objects) / sizeof(mir.objects[0])) ||
-        mir.declared_count < 0 || mir.declared_count > MAX_LOCALS ||
-        mir.alias_count < 0 || mir.alias_count > MAX_LOCALS)
+        mir.declared_count < 0 || mir.declared_count > mir.declared_capacity ||
+        mir.alias_count < 0 || mir.alias_count > mir.alias_capacity)
         return 0;
     /* The emitter synthesizes the result, so every semantic MIR field must
      * remain identical to the audited schedule. */
@@ -12345,8 +12345,8 @@ static int mir_promotion_check_payload(void)
     if (mir.object_count < 0 ||
         mir.object_count >
             (int)(sizeof(mir.objects) / sizeof(mir.objects[0])) ||
-        mir.declared_count < 0 || mir.declared_count > MAX_LOCALS ||
-        mir.alias_count < 0 || mir.alias_count > MAX_LOCALS)
+        mir.declared_count < 0 || mir.declared_count > mir.declared_capacity ||
+        mir.alias_count < 0 || mir.alias_count > mir.alias_capacity)
         return 0;
     /* The emitter replaces the whole computation, so retain every semantic
      * field. Source spellings are excluded; the proof below resolves each

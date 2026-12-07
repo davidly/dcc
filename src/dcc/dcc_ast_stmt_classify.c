@@ -1186,10 +1186,8 @@ int ast_stmt_supported(const struct AstNode *n)
          * probe restores it before real emission. */
         if (n->d == NULL)
             return 0;
-        if (g_func_pass.for_seq >= MAX_FOR_SCOPES)
-            return 0;
         for_seq = g_func_pass.for_seq++;
-        /* g_for_rename_count[] is indexed by for_seq, reused across
+        /* the for-init rename table (dcc_symbols.c) is indexed by for_seq, reused across
          * functions and across passes; nothing resets it on its own now
          * that dcc_func.c's old hand-written frame-sizing scanner (which
          * used to zero this slot for every for-loop it walked past) is
@@ -1202,8 +1200,8 @@ int ast_stmt_supported(const struct AstNode *n)
          * that follows for this same for_seq always resets and
          * re-records its own count independently regardless, so leaving
          * this slot at whatever this probe computed cannot affect it. */
-        g_for_rename_count[for_seq] = 0;
-        rename_count = g_for_rename_count[for_seq];
+        for_scope_rename_reset(for_seq);
+        rename_count = for_scope_rename_count(for_seq);
 
         if (n->a != NULL && n->a->kind == AST_DECL) {
             int s_nlocals = g_frame.nlocals;
@@ -1227,7 +1225,7 @@ int ast_stmt_supported(const struct AstNode *n)
             if (!ok)
                 g_for_init_reject = "for-loop initial declaration cannot use a storage class other than auto or register";
             /* g_func_pass.for_decl_recording=1 (not 0): nothing pre-populates
-            * g_for_rename_count[for_seq] any more (see ast_plan_for_metadata);
+            * the for_seq rename count any more (see ast_plan_for_metadata);
             * the hand-written frame-sizing scanner
              * that used to do that recording is gone), so this probe must
              * record its own fresh count from the just-reset slot rather

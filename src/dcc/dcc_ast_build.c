@@ -2402,11 +2402,28 @@ void ast_scan_decl_span(const struct AstNode *n)
  * lowering runs before the block's declarations are replayed, and the
  * constants leave scope with the block. A later block declaration of the
  * same name shadows the constant, so its references are left alone. */
-#define AST_BLOCK_DECL_MAX 256
-static const struct AstNode *ast_block_decls[AST_BLOCK_DECL_MAX];
+static const struct AstNode **ast_block_decls;
 static int ast_block_decl_count;
+static int ast_block_decl_capacity;
 static int ast_block_enum_floor = -1;
 static int ast_block_enum_decl_depth[MAX_ENUM_CONSTS];
+
+static void ast_block_decl_push(const struct AstNode *decl)
+{
+    if (ast_block_decl_count >= ast_block_decl_capacity) {
+        int capacity = ast_block_decl_capacity > 0 ?
+            ast_block_decl_capacity * 2 : 256;
+        const struct AstNode **grown;
+
+        grown = (const struct AstNode **)realloc(
+            (void *)ast_block_decls, (size_t)capacity * sizeof(*grown));
+        if (grown == NULL)
+            fatal("out of memory recording block declarations");
+        ast_block_decls = grown;
+        ast_block_decl_capacity = capacity;
+    }
+    ast_block_decls[ast_block_decl_count++] = decl;
+}
 
 /* Binds the tags and enum constants a block declaration defines. Replay does
  * so again later, finding each tag by its definition position, but type names
@@ -2528,8 +2545,7 @@ static struct AstNode *ast_build_compound_stmt(struct AstArena *ar)
             child = ast_build_decl_span(ar);
             if (child == NULL)
                 goto fail;
-            if (ast_block_decl_count < AST_BLOCK_DECL_MAX)
-                ast_block_decls[ast_block_decl_count++] = child;
+            ast_block_decl_push(child);
             if (is_typedef) {
                 /* Later expressions and declarations need the block's type
                  * names while the AST is built, before declaration replay. */

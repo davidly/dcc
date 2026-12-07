@@ -687,6 +687,7 @@ static void verify_homed_scalar_dag_preflight(void)
 
     label_id = first_label;
     setup_homed_scalar_dag();
+    mir_reserve_declared(0);
     mir.declared_count = 1;
     strcpy(mir.declared_names[0], "value");
     mir.declared_is_volatile[0] = 1;
@@ -695,6 +696,7 @@ static void verify_homed_scalar_dag_preflight(void)
 
     label_id = first_label;
     setup_homed_scalar_dag();
+    mir_reserve_declared(0);
     mir.declared_count = 1;
     strcpy(mir.declared_names[0], "value");
     mir.declared_storage[0] = SC_PARAM;
@@ -705,6 +707,7 @@ static void verify_homed_scalar_dag_preflight(void)
 
     label_id = first_label;
     setup_homed_scalar_dag();
+    mir_reserve_declared(1);
     mir.declared_count = 2;
     strcpy(mir.declared_names[0], "value");
     strcpy(mir.declared_names[1], "value");
@@ -720,6 +723,7 @@ static void verify_homed_scalar_dag_preflight(void)
 
     label_id = first_label;
     setup_homed_scalar_dag();
+    mir_reserve_declared(0);
     mir.declared_count = 1;
     memset(mir.declared_names[0], 'x', sizeof(mir.declared_names[0]));
     expect_declined_retry(

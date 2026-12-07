@@ -3638,7 +3638,7 @@ static int mir_homed_scalar_dag_preflight(int *uses_iy_out,
         mir.next_label != 1 ||
         mir.object_count < 0 ||
         mir.object_count > (int)(sizeof(mir.objects) / sizeof(mir.objects[0])) ||
-        mir.declared_count < 0 || mir.declared_count > MAX_LOCALS ||
+        mir.declared_count < 0 || mir.declared_count > mir.declared_capacity ||
         mir.allocation_spill_count != 0 ||
         mir.allocation_colors == NULL ||
         mir.aggregate_temp_bytes != 0)
