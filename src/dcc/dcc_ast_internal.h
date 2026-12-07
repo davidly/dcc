@@ -156,6 +156,8 @@ int ast_call_named_args_supported(const struct AstNode *n);
 const struct AstNode *ast_call_star_indirect_base(const struct AstNode *n);
 int ast_call_star_indirect_supported(const struct AstNode *n);
 int ast_call_indirect_supported(const struct AstNode *n);
+int ast_call_indirect_struct_value_supported(const struct AstNode *n,
+                                             int *out_type);
 struct Sym *ast_indirect_call_proto_sym(const struct AstNode *n);
 int ast_value_is_float_word(const struct AstNode *arg);
 int ast_value_is_pointer_word(const struct AstNode *n);

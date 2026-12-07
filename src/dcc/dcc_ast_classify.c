@@ -1490,7 +1490,8 @@ int ast_pointer_expr_type(const struct AstNode *n, int *out_type,
         int true_ptr;
         int false_ptr;
         if (n->a == NULL || !ast_expr_supported(n->a) ||
-            (!ast_value_is_plain_int(n->a) && !ast_value_is_pointer_word(n->a)))
+            (!ast_value_is_plain_int(n->a) && !ast_value_is_pointer_word(n->a) &&
+             !ast_value_is_long_word(n->a) && !ast_value_is_float_word(n->a)))
             return 0;
         true_ptr = ast_pointer_expr_type(n->b, &true_type, &true_no_deref);
         false_ptr = ast_pointer_expr_type(n->c, &false_type, &false_no_deref);
@@ -1637,10 +1638,16 @@ int ast_member_base_type(const struct AstNode *n, int *out_type)
             return 1;
         }
     }
-    if (n->op == '.' && n->a->kind == AST_COND &&
-        ast_struct_return_call_assign_supported(n->a->type, n->a)) {
-        *out_type = n->a->type;
-        return 1;
+    if (n->op == '.' &&
+        (n->a->kind == AST_COND || n->a->kind == AST_COMMA ||
+         n->a->kind == AST_ASSIGN || n->a->kind == AST_CALL)) {
+        int value_type = ast_expr_type_for_sizeof(n->a);
+
+        if (type_is_struct_object(value_type) &&
+            ast_struct_return_call_assign_supported(value_type, n->a)) {
+            *out_type = value_type;
+            return 1;
+        }
     }
     if (n->op == TOK_ARROW && ast_pointer_expr_type(n->a, out_type, &no_deref))
         return !no_deref;
@@ -2574,7 +2581,7 @@ int ast_const_plain_int_binary_supported(const struct AstNode *n)
            ast_value_is_plain_int(n->b);
 }
 
-static int ast_struct_cond_arm_supported(int type, const struct AstNode *arm);
+static int ast_struct_value_expr_supported(int type, const struct AstNode *n);
 
 /* `c ? a : b` whose arms are struct values of `type`. The conditional's type
  * was bound from its arms when the AST was built; an arm whose type was not
@@ -2588,45 +2595,71 @@ static int ast_struct_cond_value_supported(int type, const struct AstNode *n)
         (!ast_value_is_plain_int(n->a) && !ast_value_is_float_word(n->a) &&
          !ast_value_is_pointer_word(n->a) && !ast_value_is_long_word(n->a)))
         return 0;
-    return ast_struct_cond_arm_supported(type, n->b) &&
-           ast_struct_cond_arm_supported(type, n->c);
+    return ast_struct_value_expr_supported(type, n->b) &&
+           ast_struct_value_expr_supported(type, n->c);
 }
 
-static int ast_struct_cond_arm_supported(int type, const struct AstNode *arm)
+/* A call to a function returning `type`, by name or through a pointer. */
+static int ast_struct_call_value_supported(int type, const struct AstNode *call)
 {
-    int arm_type;
+    struct Sym *fn;
+    int call_type;
 
-    if (arm == NULL)
+    if (call == NULL || call->kind != AST_CALL || call->a == NULL)
         return 0;
-    if (arm->kind == AST_COND)
-        return ast_struct_cond_value_supported(type, arm);
-    if (arm->kind == AST_CALL)
-        return ast_struct_return_call_assign_supported(type, arm);
-    return ast_struct_addr_expr_supported(arm, &arm_type) &&
-           same_struct_type(type, arm_type);
+    if (call->a->kind == AST_IDENT) {
+        fn = find_global(call->a->sval);
+        if (fn != NULL && fn->storage == SC_FUNC) {
+            return same_struct_type(type, fn->type) &&
+                   ast_call_named_args_supported(call);
+        }
+    }
+    return ast_call_indirect_struct_value_supported(call, &call_type) &&
+           same_struct_type(type, call_type);
+}
+
+/* An expression yielding the address of a struct of `type`: a plain lvalue, a
+ * call, a conditional of such values, `(x, value)`, or `(lvalue = value)`. */
+static int ast_struct_value_expr_supported(int type, const struct AstNode *n)
+{
+    int value_type;
+
+    if (n == NULL || !type_is_struct_object(type))
+        return 0;
+    switch (n->kind) {
+    case AST_COND:
+        return ast_struct_cond_value_supported(type, n);
+    case AST_CALL:
+        return ast_struct_call_value_supported(type, n);
+    case AST_COMMA:
+        return n->deferred_types == 0 &&
+               (ast_is_local_self_add_stmt(n->a) ||
+                ast_dead_expr_supported(n->a)) &&
+               ast_struct_value_expr_supported(type, n->b);
+    case AST_ASSIGN:
+        return n->op == '=' && n->a != NULL &&
+               ast_struct_addr_expr_supported(n->a, &value_type) &&
+               same_struct_type(type, value_type) &&
+               ast_struct_value_expr_supported(type, n->b);
+    default:
+        return ast_struct_addr_expr_supported(n, &value_type) &&
+               same_struct_type(type, value_type);
+    }
 }
 
 /* A struct value that can initialize, be assigned to, or be passed as an
- * object of `lhs_type`: a call to a function returning that struct, or a
- * conditional choosing between such values. */
+ * object of `lhs_type` and is not itself a plain lvalue: a call to a function
+ * returning that struct, or a conditional, comma or assignment expression
+ * choosing, sequencing or copying such values. */
 int ast_struct_return_call_assign_supported(int lhs_type,
                                                   const struct AstNode *rhs)
 {
-    struct Sym *fn;
-
-    if (!type_is_struct_object(lhs_type))
+    if (!type_is_struct_object(lhs_type) || rhs == NULL)
         return 0;
-    if (rhs != NULL && rhs->kind == AST_COND)
-        return ast_struct_cond_value_supported(lhs_type, rhs);
-    if (rhs == NULL || rhs->kind != AST_CALL || rhs->a == NULL ||
-        rhs->a->kind != AST_IDENT)
+    if (rhs->kind != AST_COND && rhs->kind != AST_CALL &&
+        rhs->kind != AST_COMMA && rhs->kind != AST_ASSIGN)
         return 0;
-    fn = find_global(rhs->a->sval);
-    if (fn == NULL || fn->storage != SC_FUNC)
-        return 0;
-    if (!same_struct_type(lhs_type, fn->type))
-        return 0;
-    return ast_call_named_args_supported(rhs);
+    return ast_struct_value_expr_supported(lhs_type, rhs);
 }
 
 int ast_struct_deref_copy_assign_supported(const struct AstNode *n)

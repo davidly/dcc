@@ -1705,7 +1705,17 @@ struct Sym *ast_indirect_call_proto_sym(const struct AstNode *n)
         ? prototype : NULL;
 }
 
-int ast_call_star_indirect_supported(const struct AstNode *n)
+/* A call through a function pointer whose result is a struct hands the callee
+ * a hidden result pointer like a direct struct call, so it is only an
+ * expression statement (result discarded) or a struct value consumed by one of
+ * the struct-value contexts. */
+static int ast_indirect_call_struct_result(const struct AstNode *n)
+{
+    return type_is_struct_object(ast_call_result_type(n));
+}
+
+static int ast_call_star_indirect_supported_as(const struct AstNode *n,
+                                               int as_struct_value)
 {
     const struct AstNode *base;
     struct Sym *s;
@@ -1749,10 +1759,18 @@ int ast_call_star_indirect_supported(const struct AstNode *n)
         if (!ast_call_arg_supported(proto, i, n->list[i]))
             return 0;
     }
+    if (ast_indirect_call_struct_result(n))
+        return as_struct_value || expr_result_dead;
     return 1;
 }
 
-int ast_call_indirect_supported(const struct AstNode *n)
+int ast_call_star_indirect_supported(const struct AstNode *n)
+{
+    return ast_call_star_indirect_supported_as(n, 0);
+}
+
+static int ast_call_indirect_supported_as(const struct AstNode *n,
+                                          int as_struct_value)
 {
     struct Sym *callee_sym;
     int callee_type;
@@ -1773,7 +1791,8 @@ int ast_call_indirect_supported(const struct AstNode *n)
         return 0;
     if (type_ptr_depth(callee_type) <= 0 || type_size(callee_type) != 2)
         return 0;
-    if (type_is_struct_object(type_decay_ptr(callee_type)))
+    if (type_is_struct_object(type_decay_ptr(callee_type)) &&
+        !ast_indirect_call_struct_result(n))
         return 0;
     prototype_status = ast_indirect_call_prototype(n, &proto);
     if (prototype_status < 0)
@@ -1788,6 +1807,39 @@ int ast_call_indirect_supported(const struct AstNode *n)
         if (!ast_call_arg_supported(proto, i, n->list[i]))
             return 0;
     }
+    if (ast_indirect_call_struct_result(n))
+        return as_struct_value || expr_result_dead;
+    return 1;
+}
+
+int ast_call_indirect_supported(const struct AstNode *n)
+{
+    return ast_call_indirect_supported_as(n, 0);
+}
+
+/* A struct-returning call through a function pointer, usable wherever a
+ * struct value is consumed. */
+int ast_call_indirect_struct_value_supported(const struct AstNode *n,
+                                             int *out_type)
+{
+    int type;
+
+    if (n == NULL || n->kind != AST_CALL || n->a == NULL)
+        return 0;
+    if (n->a->kind == AST_IDENT) {
+        const struct Sym *callee = find_sym(n->a->sval);
+
+        if (callee == NULL || callee->storage == SC_FUNC)
+            return 0;
+    }
+    type = ast_call_result_type(n);
+    if (!type_is_struct_object(type))
+        return 0;
+    if (!ast_call_star_indirect_supported_as(n, 1) &&
+        !ast_call_indirect_supported_as(n, 1))
+        return 0;
+    if (out_type != NULL)
+        *out_type = type;
     return 1;
 }
 

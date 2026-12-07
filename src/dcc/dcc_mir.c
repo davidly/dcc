@@ -1329,6 +1329,7 @@ static int mir_expr_ast_is_complete(const struct AstNode *node);
 static int mir_lower_aggregate_call_address(const struct AstNode *call,
                                             const struct Sym *temporary);
 static int mir_lower_struct_value_address(const struct AstNode *node);
+static const struct AstNode *mir_call_callee_base(const struct AstNode *callee);
 static void mir_emit_ident_store(const struct AstNode *ident, int value);
 static int mir_try_lower_inline_call_expr(const struct AstNode *call,
                                           struct Sym *fn_sym,
@@ -2179,17 +2180,43 @@ static int mir_lower_aggregate_call_address_impl(const struct AstNode *call,
     int call_id;
     int value;
     int i;
+    int callee_value = -1;
+    int indirect = 0;
+    int result_type;
     struct Sym *function_symbol;
+    const struct Sym *prototype;
+    const struct Sym *callee_identifier;
 
-    if (call == NULL || call->kind != AST_CALL)
+    if (call == NULL || call->kind != AST_CALL || call->a == NULL)
         return -1;
-    function_symbol = call->a != NULL && call->a->kind == AST_IDENT
+    callee_identifier = call->a->kind == AST_IDENT
+        ? mir_ident_symbol(call->a) : NULL;
+    function_symbol = call->a->kind == AST_IDENT
         ? (call->a->sym != NULL && call->a->sym->storage == SC_FUNC
             ? call->a->sym : find_global(call->a->sval))
         : NULL;
+    /* A call through a function pointer passes the same hidden result pointer
+     * as a direct call; the callee value is evaluated before the arguments. */
+    prototype = function_symbol;
+    if ((function_symbol == NULL || function_symbol->storage != SC_FUNC) &&
+        (call->a->kind != AST_IDENT ||
+         (callee_identifier != NULL && callee_identifier->is_funcptr))) {
+        const struct AstNode *callee = mir_call_callee_base(call->a);
+
+        function_symbol = NULL;
+        prototype = ast_indirect_call_proto_sym(call);
+        callee_value = mir_lower_expr(callee);
+        if (callee_value < 0)
+            return -1;
+        indirect = 1;
+    }
+    result_type = function_symbol != NULL ? function_symbol->type
+                  : indirect ? ast_call_result_type(call) : call->type;
     if (function_symbol != NULL && !mir_inline_substitutable(function_symbol))
         function_symbol->deferred_body_needed = 1;
     call_id = mir.next_call_id++;
+    if (indirect)
+        mir_record_call_signature(call_id, prototype);
     for (i = 0; i < call->list_len; ++i) {
         int argument_type = ast_expr_type_for_sizeof(call->list[i]);
         const struct Sym *argument_symbol =
@@ -2197,9 +2224,9 @@ static int mir_lower_aggregate_call_address_impl(const struct AstNode *call,
                 ? mir_ident_symbol(call->list[i])
                 : NULL;
         struct Sym nested_temporary;
-        if (function_symbol != NULL && function_symbol->has_proto &&
-            i < function_symbol->proto_nargs) {
-            argument_type = function_symbol->proto_types[i];
+        if (prototype != NULL && prototype->has_proto &&
+            i < prototype->proto_nargs) {
+            argument_type = prototype->proto_types[i];
         } else if (argument_symbol != NULL && argument_symbol->is_array) {
             argument_type = type_add_ptr(argument_symbol->type);
         } else if (argument_symbol != NULL &&
@@ -2241,18 +2268,17 @@ static int mir_lower_aggregate_call_address_impl(const struct AstNode *call,
     value = mir_new_value();
     insn = mir_emit(MIR_CALL_AGGREGATE);
     insn->dst = value;
-    insn->type = type_add_ptr(function_symbol != NULL
-                              ? function_symbol->type : call->type);
+    insn->type = type_add_ptr(result_type);
     insn->immediate = temporary != NULL
         ? ((temporary->storage == SC_GLOBAL || temporary->storage == SC_EXTERN)
             ? MIR_AGGREGATE_GLOBAL_DEST_OFFSET : temporary->offset)
         : MIR_AGGREGATE_FORWARD_OFFSET;
-    insn->memory_size = type_size(function_symbol != NULL
-                                  ? function_symbol->type : call->type);
+    insn->memory_size = type_size(result_type);
+    insn->src1 = callee_value;
     insn->secondary_offset = call_id;
     if (temporary != NULL)
         mir_copy_name(insn->base_name, temporary->name);
-    if (call->a != NULL && call->a->kind == AST_IDENT)
+    if (!indirect && call->a->kind == AST_IDENT)
         mir_copy_name(insn->name, call->a->sval);
     else
         mir_copy_name(insn->name, "<indirect>");
@@ -2783,7 +2809,9 @@ static int mir_lower_lvalue_address(const struct AstNode *node)
     if (node->op == '.' && node->a != NULL && node->a->kind == AST_CALL &&
         node->sym != NULL)
         base = mir_lower_aggregate_call_address(node->a, node->sym);
-    else if (node->op == '.' && node->a != NULL && node->a->kind == AST_COND)
+    else if (node->op == '.' && node->a != NULL &&
+             (node->a->kind == AST_COND || node->a->kind == AST_COMMA ||
+              node->a->kind == AST_ASSIGN || node->a->kind == AST_CALL))
         base = mir_lower_struct_value_address(node->a);
     else if (node->op == TOK_ARROW && node->a != NULL &&
              node->a->kind == AST_UNARY && node->a->op == '*') {
@@ -3908,6 +3936,11 @@ static int mir_lower_struct_value_address(const struct AstNode *node)
                                         : type_add_ptr(node->type);
         return value;
     }
+    if (node->kind == AST_COMMA) {
+        if (!mir_lower_discarded_aggregate_call(node->a))
+            (void)mir_lower_expr(node->a);
+        return mir_lower_struct_value_address(node->b);
+    }
     if (node->kind != AST_CALL)
         return mir_lower_expr(node);
     type = ast_expr_type_for_sizeof(node);
@@ -4903,6 +4936,13 @@ static int mir_lower_expr_impl(const struct AstNode *node)
 
         if (!mir_call_ast_is_complete(node))
             break;
+        /* A struct result needs the hidden result pointer; a call through a
+         * function pointer cannot use the direct-call rewrite that gives it. */
+        if (type_is_struct_object(ast_call_result_type(node)) &&
+            (node->a->kind != AST_IDENT ||
+             (mir_ident_symbol(node->a) != NULL &&
+              mir_ident_symbol(node->a)->storage != SC_FUNC)))
+            return mir_lower_struct_value_address(node);
         /* __va_arg is a builtin with no runtime symbol; shapes the va_arg
          * lowering above does not recognize must not become a call. */
         if (node->a->kind == AST_IDENT && !strcmp(node->a->sval, "__va_arg"))
@@ -5116,6 +5156,8 @@ static int mir_lower_expr_impl(const struct AstNode *node)
         return value;
         }
     case AST_COMMA:
+        if (type_is_struct_object(ast_expr_type_for_sizeof(node)))
+            return mir_lower_struct_value_address(node);
         if (!mir_lower_discarded_aggregate_call(node->a))
             (void)mir_lower_expr(node->a);
         return mir_lower_expr(node->b);

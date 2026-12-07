@@ -1,0 +1,36 @@
+fp.a 3
+fp.c 12
+(*fp).a 5
+calls 3
+assign 6 18
+elems 7 8
+take 45
+take2 18
+discard 2
+init 11 12
+arrow 10
+arrow c 6
+float 20
+long 2
+arrow 20
+arrow c 6
+float 10
+long 5
+comma 4
+comma lv 8
+comma nest 5
+calls 18
+comma v 5 w 6 18
+assign a 1
+assign c 40
+v 100 20
+assign a 100
+assign c 40
+v 100 20
+chain 9 9 6
+chain call 13 13
+nest 2
+nest2 3
+nest 7
+nest2 7
+calls 28

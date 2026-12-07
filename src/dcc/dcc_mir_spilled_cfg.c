@@ -34050,7 +34050,8 @@ static int mir_spilled_value_operands_valid(int *invalid_instruction)
             break;
         case MIR_CALL_AGGREGATE:
             require_src1 =
-                insn->immediate == MIR_AGGREGATE_VALUE_DEST_OFFSET;
+                insn->immediate == MIR_AGGREGATE_VALUE_DEST_OFFSET ||
+                strcmp(insn->name, "<indirect>") == 0;
             require_dst = 1;
             break;
         case MIR_RETURN:
@@ -35305,7 +35306,7 @@ static int mir_emit_spilled_scalar_cfg_candidate(MirStream *out)
             return mir_scalar_cfg_preflight_reject("call-abi", i);
         if (insn->opcode == MIR_CALL_AGGREGATE &&
             (insn->name[0] == '\0' ||
-             strcmp(insn->name, "<indirect>") == 0 ||
+             (strcmp(insn->name, "<indirect>") == 0 && insn->src1 < 0) ||
              insn->memory_size <= 0))
             return mir_scalar_cfg_preflight_reject("aggregate-call-abi", i);
         if (insn->opcode == MIR_VA_ARG &&
@@ -39352,7 +39353,9 @@ static int mir_emit_spilled_scalar_cfg_candidate(MirStream *out)
             break;
         case MIR_CALL_AGGREGATE:
             {
-                struct Sym *callee = find_global(insn->name);
+                int is_indirect = strcmp(insn->name, "<indirect>") == 0;
+                struct Sym *callee = is_indirect ? NULL
+                                                 : find_global(insn->name);
                 const char *assembly_name = asm_name_for(
                     callee != NULL ? sym_asm_name(callee) : insn->name);
                 int call_arg_count = 0;
@@ -39441,10 +39444,17 @@ static int mir_emit_spilled_scalar_cfg_candidate(MirStream *out)
                     insn->immediate != MIR_AGGREGATE_GLOBAL_DEST_OFFSET)
                     mir_emit_hl_offset_from_ix(out, (int)insn->immediate);
                 mir_stream_puts("\tpush hl\n", out);
-                if ((callee == NULL || callee->needs_extrn) &&
-                    mir_extrn_should_emit_name(assembly_name))
-                    mir_stream_printf(out, "\textrn %s\n", assembly_name);
-                mir_stream_printf(out, "\tcall %s\n", assembly_name);
+                if (is_indirect) {
+                    if (!mir_emit_rematerialized_argument(out, insn->src1, 2))
+                        mir_emit_virtual_load(out, insn->src1);
+                    mir_emit_runtime_call(out, "__call_hl");
+                    mir_emit_restore_virtual_iy(out);
+                } else {
+                    if ((callee == NULL || callee->needs_extrn) &&
+                        mir_extrn_should_emit_name(assembly_name))
+                        mir_stream_printf(out, "\textrn %s\n", assembly_name);
+                    mir_stream_printf(out, "\tcall %s\n", assembly_name);
+                }
                 mir_stream_printf(out, "\tld hl,%d\n\tadd hl,sp\n\tld sp,hl\n",
                         argument_bytes + 2);
                 if (insn->immediate == MIR_AGGREGATE_GLOBAL_DEST_OFFSET) {
