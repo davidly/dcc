@@ -1642,6 +1642,8 @@ int ast_member_base_type(const struct AstNode *n, int *out_type)
     if (n->op == '.' && n->a->kind == AST_MEMBER &&
         ast_member_lvalue_type(n->a, out_type))
         return type_is_struct_object(*out_type);
+    if (n->op == '.' && ast_va_arg_struct_type(n->a, out_type))
+        return 1;
     if (n->op == '.' && n->a->kind == AST_UNARY && n->a->op == '*' &&
         ast_pointer_expr_type(n->a->a, out_type, &no_deref)) {
         if (no_deref)
@@ -2011,6 +2013,24 @@ int ast_va_arg_deref_type(const struct AstNode *n, int *out_type)
         val_type = call->list[1]->ival > 2 ? TYPE_LONG : TYPE_INT;
     if (out_type != NULL)
         *out_type = val_type;
+    return 1;
+}
+
+/* `va_arg(ap, struct T)`: the dereference of the builtin's result, read in
+ * place as an aggregate. The struct type comes from the cast, which the AST
+ * build has already resolved. */
+int ast_va_arg_struct_type(const struct AstNode *n, int *out_type)
+{
+    struct Sym *ap;
+    int type;
+
+    if (!ast_va_arg_deref_type(n, &type) || !type_is_struct_object(type))
+        return 0;
+    ap = find_sym(n->a->a->list[0]->sval);
+    if (ap == NULL || ap->is_array || type_ptr_depth(ap->type) != 1)
+        return 0;
+    if (out_type != NULL)
+        *out_type = type;
     return 1;
 }
 
@@ -2626,6 +2646,18 @@ int ast_struct_addr_expr_supported(const struct AstNode *n, int *out_type)
             *out_type = t;
         return 1;
     case AST_UNARY:
+        if (ast_va_arg_struct_type(n, &t)) {
+            if (out_type)
+                *out_type = t;
+            return 1;
+        }
+        /* A struct va_arg whose cursor is not a plain va_list variable has
+         * no lowering; it must not pass as an ordinary pointer dereference. */
+        if (n->op == '*' && n->a != NULL && n->a->kind == AST_CAST &&
+            n->a->a != NULL && n->a->a->kind == AST_CALL &&
+            n->a->a->a != NULL && n->a->a->a->kind == AST_IDENT &&
+            !strcmp(n->a->a->a->sval, "__va_arg"))
+            return 0;
         if (n->op != '*' || !ast_deref_lvalue_type(n, &t) ||
             !type_is_struct_object(t))
             return 0;

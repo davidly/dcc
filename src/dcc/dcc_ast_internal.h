@@ -106,6 +106,7 @@ int ast_member_lvalue_type(const struct AstNode *n, int *out_type);
 struct FieldDef *ast_unique_field_by_name(const char *name);
 int ast_deref_plain_int_read(const struct AstNode *n);
 int ast_va_arg_deref_type(const struct AstNode *n, int *out_type);
+int ast_va_arg_struct_type(const struct AstNode *n, int *out_type);
 int ast_long_va_arg_self_assign_supported(const struct AstNode *n,
                                                  const struct AstNode **out_va);
 int ast_deref_pointer_word_read(const struct AstNode *n);

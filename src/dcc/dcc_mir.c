@@ -4118,13 +4118,48 @@ static int mir_lower_expr_impl(const struct AstNode *node)
                 return value;
             }
         }
+        if (node->kind == AST_CAST && node->a != NULL &&
+            node->a->kind == AST_CALL && node->a->a != NULL &&
+            node->a->a->kind == AST_IDENT && node->a->list_len == 2 &&
+            !strcmp(node->a->a->sval, "__va_arg") &&
+            type_ptr_depth(node->type) == 1 &&
+            type_is_struct_object(type_decay_ptr(node->type)) &&
+            node->a->list[0]->kind == AST_IDENT) {
+            /* A struct argument is read in place: the value is the cursor,
+             * which then moves past the argument. */
+            const struct AstNode *cursor_node = node->a->list[0];
+            struct Sym *ap = find_sym(cursor_node->sval);
+            int size = type_size(type_decay_ptr(node->type));
+
+            if (ap != NULL) {
+                int cursor = mir_lower_expr(cursor_node);
+                int step = mir_new_value();
+                int next = mir_new_value();
+
+                insn = mir_emit(MIR_CONST);
+                insn->dst = step;
+                insn->type = ap->type;
+                /* The caller pushes a struct byte-exact, padded to a word
+                 * only when it is a single byte. */
+                insn->immediate = size < 2 ? 2 : size;
+                insn = mir_emit(MIR_BINARY);
+                insn->dst = next;
+                insn->src1 = cursor;
+                insn->src2 = step;
+                insn->type = ap->type;
+                insn->secondary_offset = ap->type;
+                insn->immediate = '+';
+                mir_emit_ident_store(cursor_node, next);
+                return cursor;
+            }
+        }
         if (node->kind == AST_UNARY && node->op == '*') {
             int argument_type;
             if (ast_va_arg_deref_type(node, &argument_type)) {
                 const struct AstNode *call = node->a->a;
                 struct Sym *ap = find_sym(call->list[0]->sval);
                 int size = type_size(argument_type);
-                if (ap != NULL) {
+                if (ap != NULL && !type_is_struct_object(argument_type)) {
                     if (size < 2)
                         size = 2;
                     value = mir_new_value();
@@ -4794,6 +4829,10 @@ static int mir_lower_expr_impl(const struct AstNode *node)
         struct Sym *call_prototype;
 
         if (!mir_call_ast_is_complete(node))
+            break;
+        /* __va_arg is a builtin with no runtime symbol; shapes the va_arg
+         * lowering above does not recognize must not become a call. */
+        if (node->a->kind == AST_IDENT && !strcmp(node->a->sval, "__va_arg"))
             break;
         call_id = mir.next_call_id++;
         syntactic_name = node->a->kind == AST_IDENT
@@ -6015,6 +6054,19 @@ void mir_neutralize_decl_probe_since(int checkpoint)
                 break;
             if (insn->opcode == MIR_COMPOUND_ADDRESS)
                 break;
+            /* A struct initializer copies from its source expression, so a
+             * probe whose source writes memory, as `*p++` does to p, must not
+             * run again at function entry. */
+            if (insn->opcode == MIR_COPY_AGGREGATE) {
+                int effect;
+
+                for (effect = checkpoint; effect < i; ++effect)
+                    if (mir.insns[effect].opcode == MIR_STORE ||
+                        mir.insns[effect].opcode == MIR_STORE_INDIRECT)
+                        break;
+                if (effect < i)
+                    break;
+            }
             /* Replay can identify a scalar probe by its promoted object even
              * if the block number changed. Without one, remove a probe whose
              * initializer writes memory, such as `volatile long t = s++`. */
@@ -6593,6 +6645,47 @@ void mir_capture_struct_initializer(struct Sym *target,
     insn->src2 = source;
     insn->type = target->type;
     insn->memory_size = type_size(target->type);
+}
+
+/* Copy a struct value into the element or member of an automatic aggregate
+ * that begins `offset` bytes into target. */
+void mir_capture_struct_element_copy(struct Sym *target, int offset, int type,
+                                     const struct AstNode *expr)
+{
+    struct MirInsn *insn;
+    int destination;
+    int source;
+
+    if (!mir.active || target == NULL || expr == NULL)
+        return;
+    destination = mir_new_value();
+    insn = mir_emit(MIR_ADDRESS);
+    insn->dst = destination;
+    insn->type = type_add_ptr(target->type);
+    insn->object = mir_get_object(target, target->name);
+    mir_copy_name(insn->name, target->name);
+    if (offset != 0) {
+        int member = mir_new_value();
+
+        insn = mir_emit(MIR_MEMBER_ADDRESS);
+        insn->dst = member;
+        insn->src1 = destination;
+        insn->type = type_add_ptr(type);
+        insn->immediate = offset;
+        mir_copy_name(insn->base_name, target->name);
+        destination = member;
+    }
+    source = mir_lower_expr(expr);
+    if (source < 0) {
+        insn = mir_emit(MIR_OPAQUE);
+        insn->immediate = AST_DECL;
+        return;
+    }
+    insn = mir_emit(MIR_COPY_AGGREGATE);
+    insn->src1 = destination;
+    insn->src2 = source;
+    insn->type = type;
+    insn->memory_size = type_size(type);
 }
 
 /*

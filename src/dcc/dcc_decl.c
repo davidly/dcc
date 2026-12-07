@@ -984,6 +984,8 @@ void parse_auto_struct_initializer(struct Sym *s, int baseoff, int type)
     if (g_lex.tok.kind == '{') {
         next_token();
         had_brace = 1;
+    } else if (ast_capture_struct_value_element(s, baseoff, type)) {
+        return;
     }
 
     if (is_union) {

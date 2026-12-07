@@ -39,6 +39,8 @@ void mir_capture_initializer(const struct AstNode *expr);
 void mir_capture_discarded_expr(const struct AstNode *expr);
 void mir_capture_struct_initializer(struct Sym *target,
 									const struct AstNode *expr);
+void mir_capture_struct_element_copy(struct Sym *target, int offset, int type,
+									 const struct AstNode *expr);
 void mir_capture_bitfield_init_expr(struct Sym *symbol, int offset,
 									const struct FieldDef *field,
 									const struct AstNode *expr);

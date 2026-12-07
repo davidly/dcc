@@ -1,2 +1,2 @@
 labels 1 2
-third 7
+third 1

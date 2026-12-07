@@ -146,6 +146,64 @@ void ast_capture_struct_initializer(struct Sym *s)
     }
 }
 
+/* An element of an automatic struct or struct array that is itself a struct
+ * value, as in `struct m a[2] = { v, { 7, 8 } };`, is copied whole. Without
+ * braces the same tokens could instead begin a flat list of scalar members, so
+ * the expression is built first and only a struct of the element's own type
+ * is taken; anything else is rewound for the member-by-member reader. */
+int ast_capture_struct_value_element(struct Sym *s, int offset, int type)
+{
+    struct AstNode *n;
+    LexState ls;
+    int errors_before = errors;
+    int value_type;
+    int long_suffix = g_tok_long_suffix;
+    int unsigned_suffix = g_tok_unsigned_suffix;
+
+    ls = lex_save();
+    if (g_lex.tok.kind == '(') {
+        int starts_struct_value;
+
+        /* A parenthesised element is a struct value only as a grouped
+         * expression or a struct/union compound literal; casts and scalar
+         * compound literals are left to the member reader unparsed. */
+        next_token();
+        starts_struct_value = g_lex.tok.kind == '(' || g_lex.tok.kind == '*' ||
+            g_lex.tok.kind == TOK_STRUCT || g_lex.tok.kind == TOK_UNION ||
+            (g_lex.tok.kind == TOK_ID &&
+             (find_typedef(g_lex.tok.text) < 0 ||
+              type_is_struct_object(
+                  typedefs[find_typedef(g_lex.tok.text)].type)));
+        lex_restore(&ls);
+        if (!starts_struct_value)
+            return 0;
+    } else if (g_lex.tok.kind != TOK_ID && g_lex.tok.kind != '*') {
+        return 0;
+    }
+    ++asm_suppress_depth;
+    n = ast_build_assign_expr(&g_ast_init_arena);
+    --asm_suppress_depth;
+    if (n != NULL && errors == errors_before &&
+        (g_lex.tok.kind == ',' || g_lex.tok.kind == '}') &&
+        ((ast_struct_addr_expr_supported(n, &value_type) &&
+          same_struct_type(value_type, type)) ||
+         ast_struct_return_call_assign_supported(type, n))) {
+        ast_validate_expr_symbols(n);
+        if (errors == errors_before) {
+            mir_capture_struct_element_copy(s, offset, type, n);
+            ast_process_expr_metadata(n);
+        }
+        ast_arena_reset(&g_ast_init_arena);
+        return 1;
+    }
+    ast_arena_reset(&g_ast_init_arena);
+    errors = errors_before;
+    g_tok_long_suffix = long_suffix;
+    g_tok_unsigned_suffix = unsigned_suffix;
+    lex_restore(&ls);
+    return 0;
+}
+
 static int inline_arg_reusable(const struct AstNode *n)
 {
     if (n == NULL)

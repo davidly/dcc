@@ -113,6 +113,7 @@ struct FieldDef *ast_member_field_for_sizeof(const struct AstNode *n)
 static int ast_index_root_and_count(const struct AstNode *n,
                                     const struct AstNode **root);
 static int ast_block_enum_value(const char *name, long *value);
+static int ast_block_enum_floor;
 static int ast_block_decl_hides(const char *name);
 static int ast_block_decl_is_array(const char *name);
 static int ast_expr_is_array_row(const struct AstNode *n);
@@ -1817,13 +1818,19 @@ static struct AstNode *ast_build_for_stmt(struct AstArena *ar)
     struct AstNode *n;
     int enum_base = nenum_consts;
     int enum_scope = enum_scope_base;
+    int enum_floor = ast_block_enum_floor;
 
+    /* Enumerators the init declares fold to their values as the statement is
+     * built, as a block's do, even when the for is not inside a built block. */
+    if (ast_block_enum_floor < 0)
+        ast_block_enum_floor = nenum_consts;
     enum_scope_base = nenum_consts;
     enter_tag_scope();
     n = ast_build_for_stmt_scoped(ar);
     leave_tag_scope();
     nenum_consts = enum_base;
     enum_scope_base = enum_scope;
+    ast_block_enum_floor = enum_floor;
     return n;
 }
 

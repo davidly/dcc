@@ -273,6 +273,7 @@ int ast_sizeof_expr_value(const struct AstNode *n);
 int ast_sizeof_expr_value_replayed(const struct AstNode *n);
 struct FieldDef *ast_unique_field_by_name(const char *name);
 int ast_va_arg_deref_type(const struct AstNode *n, int *out_type);
+int ast_va_arg_struct_type(const struct AstNode *n, int *out_type);
 int ast_index_composite_elem_type(const struct AstNode *n, int *out_elem);
 int ast_pointer_expr_type(const struct AstNode *n, int *out_type,
                           int *out_no_deref);
@@ -410,6 +411,7 @@ void ast_support_cache_begin(void);
 void ast_capture_initializer_expr(void);
 void ast_capture_discarded_expr(void);
 void ast_capture_struct_initializer(struct Sym *s);
+int ast_capture_struct_value_element(struct Sym *s, int offset, int type);
 
 /* Build the next statement for MIR capture and non-emitting metadata.
  * A declined statement is diagnosed by process_statement(). */
