@@ -275,6 +275,34 @@ Run repository Python tool tests with:
 python3 -m unittest discover -s scripts/tests -p 'test_*.py'
 ```
 
+## Bind at AST build, never defer
+
+Frontend name, type, constant, and struct-value problems are fixed where the
+AST is built (`dcc_ast_build.c`), not repaired later. The AST build must bind
+every identifier, block-scope tag, enumerator, type, and constant to its
+symbol at the point the source is parsed.
+
+- Do not add or extend deferred-binding mechanisms: guessing a name or type
+  during the build and correcting it in a later pass (gate, classifier, MIR
+  lowering, or the function walker), re-resolving identifiers by name
+  afterwards, or re-deriving a type a node should already carry.
+- A later pass may only read what the build bound. If the build cannot type or
+  bind a node, mark it unresolved (`deferred_types`, `hidden_sym`, or an
+  unresolved-ident check) so the support gate *declines* it with a loud
+  "MIR emission is required"-style error. Declining is correct; guessing and
+  repairing later is not.
+- Fix a missing shape in the build, then widen the gate in
+  `dcc_ast_classify.c` / `dcc_ast_support.c` / `dcc_ast_stmt_classify.c`, then
+  lower it in `dcc_mir.c`. Gate and lowering must agree: anything the gate
+  accepts, MIR must lower completely, never leave as `MIR_OPAQUE`.
+- Keep parallel scans in sync when the build reserves frame temporaries (for
+  example `ast_add_struct_return_member_temp` and
+  `scan_reserve_struct_return_member_temp` in `dcc_func.c`); otherwise create
+  the temporary at MIR time.
+- Verify with a clang-oracle probe in both peep and nopeep, a new unit test
+  with a clang baseline, and zero perf-baseline change. Never update
+  baselines to accept a regression.
+
 ## Change discipline
 
 - Preserve unrelated dirty files and user worktrees.
