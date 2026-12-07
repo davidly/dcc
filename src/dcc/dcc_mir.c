@@ -2122,6 +2122,14 @@ static int mir_deferred_conversion_type(int value, int target_type)
         ? target_type : 0;
 }
 
+/* A block local passed to a _Bool parameter is untyped until repair; the
+ * conversion to bool must still normalize it, as a byte read would not. */
+static int mir_deferred_bool_argument_type(int value, int target_type)
+{
+    return type_is_bool(target_type)
+        ? mir_deferred_conversion_type(value, target_type) : 0;
+}
+
 static int mir_lower_ident_assignment_conversion(
     int value, const struct AstNode *ident)
 {
@@ -2226,6 +2234,8 @@ static int mir_lower_aggregate_call_address_impl(const struct AstNode *call,
         insn->type = argument_type;
         insn->immediate = i;
         insn->secondary_offset = call_id;
+        insn->deferred_conversion_type =
+            mir_deferred_bool_argument_type(argument, argument_type);
     }
     value = mir_new_value();
     insn = mir_emit(MIR_CALL_AGGREGATE);
@@ -3814,6 +3824,34 @@ static int mir_fold_new_scalar_constant(const struct AstNode *node, long *out)
             type_is_float(ast_expr_type_for_sizeof(operand->b)));
 }
 
+/* The callee still writes an aggregate result through a hidden pointer, so a
+ * discarded call, optionally cast to void, needs scratch storage to write to. */
+static int mir_lower_discarded_aggregate_call(const struct AstNode *node)
+{
+    struct Sym scratch;
+    int type;
+    int size;
+
+    if (node != NULL && node->kind == AST_CAST && node->type == TYPE_VOID &&
+        node->a != NULL && node->a->kind == AST_CALL)
+        node = node->a;
+    if (node == NULL || node->kind != AST_CALL)
+        return 0;
+    type = ast_expr_type_for_sizeof(node);
+    if (!type_is_struct_object(type))
+        return 0;
+    size = type_size(type);
+    memset(&scratch, 0, sizeof(scratch));
+    if ((size & 1) != 0)
+        ++size;
+    mir.aggregate_temp_bytes += size;
+    scratch.type = type;
+    scratch.offset = -mir.local_bytes - mir.aggregate_temp_bytes;
+    strcpy(scratch.name, "#miragg");
+    (void)mir_lower_aggregate_call_address(node, &scratch);
+    return 1;
+}
+
 static int mir_lower_expr_impl(const struct AstNode *node)
 {
     struct MirInsn *insn;
@@ -4895,6 +4933,8 @@ static int mir_lower_expr_impl(const struct AstNode *node)
                 insn->type = argument_type;
                 insn->immediate = argument_index;
                 insn->secondary_offset = call_id;
+                insn->deferred_conversion_type =
+                    mir_deferred_bool_argument_type(left, argument_type);
             }
         }
         if (reverse_conditional_arguments) {
@@ -4902,6 +4942,9 @@ static int mir_lower_expr_impl(const struct AstNode *node)
                 insn = mir_emit(MIR_ARG);
                 insn->src1 = argument_values[i];
                 insn->type = argument_types[i];
+                insn->deferred_conversion_type =
+                    mir_deferred_bool_argument_type(argument_values[i],
+                                                    argument_types[i]);
                 insn->immediate = i;
                 insn->secondary_offset = call_id;
             }
@@ -4957,7 +5000,8 @@ static int mir_lower_expr_impl(const struct AstNode *node)
         return value;
         }
     case AST_COMMA:
-        (void)mir_lower_expr(node->a);
+        if (!mir_lower_discarded_aggregate_call(node->a))
+            (void)mir_lower_expr(node->a);
         return mir_lower_expr(node->b);
     default:
         break;
@@ -4974,7 +5018,8 @@ static void mir_lower_discarded_expr(const struct AstNode *node)
     const struct AstNode *saved = mir_discarded_expr;
 
     mir_discarded_expr = node;
-    (void)mir_lower_expr(node);
+    if (!mir_lower_discarded_aggregate_call(node))
+        (void)mir_lower_expr(node);
     mir_discarded_expr = saved;
 }
 
@@ -10696,7 +10741,9 @@ static int mir_repair_operand_type(const struct MirInsn *operand)
             pointer->src1 >= 0)
             pointer = mir_definition(pointer->src1);
         if (pointer != NULL &&
-            (pointer->opcode == MIR_LOAD || pointer->opcode == MIR_UNARY) &&
+            (pointer->opcode == MIR_LOAD || pointer->opcode == MIR_UNARY ||
+             (pointer->opcode == MIR_ADDRESS && pointer->name[0] != 0 &&
+              strchr(pointer->name + 1, '#') != NULL)) &&
             type_ptr_depth(pointer->type) == 1 &&
             type_ptr_depth(operand->type) == 0 &&
             !type_is_float(type_decay_ptr(pointer->type)) &&
@@ -11127,6 +11174,23 @@ static int mir_repair_deferred_conditional_phi(struct MirInsn *insn)
     return 1;
 }
 
+/* Whether an operand is a constant or conversion typed wider than the
+ * operation, which a narrow operation cannot consume; loads are truncated by
+ * the selector. */
+static int mir_operand_wider_than(int value, int type)
+{
+    const struct MirInsn *operand = mir_definition(value);
+
+    return operand != NULL &&
+           (operand->opcode == MIR_CONST || operand->opcode == MIR_UNARY ||
+            (operand->opcode == MIR_LOAD && operand->name[0] != 0 &&
+             strchr(operand->name + 1, '#') != NULL)) &&
+           operand->type != 0 &&
+           type_ptr_depth(operand->type) == 0 &&
+           !type_is_float(operand->type) &&
+           type_size(operand->type) > type_size(type);
+}
+
 /* Whether an arithmetic result is only read back through a conversion no
  * wider than the operation, which keeps the low bits whatever the width. */
 static int mir_result_only_narrowed(const struct MirInsn *insn)
@@ -11301,7 +11365,11 @@ static void mir_repair_scoped_types(int late)
             } else if (insn->opcode == MIR_BINARY &&
                        insn->deferred_operand_types &&
                        insn->src1 >= 0 && insn->src2 >= 0) {
-                if (late && mir_result_only_narrowed(insn))
+                /* An operand typed wider only after the first repair still
+                 * needs the operation widened to match it. */
+                if (late && mir_result_only_narrowed(insn) &&
+                    !mir_operand_wider_than(insn->src1, insn->type) &&
+                    !mir_operand_wider_than(insn->src2, insn->type))
                     continue;
                 /* Its AST typed the operation as int; derive it as C
                  * does from the repaired operand types. */
@@ -12120,6 +12188,9 @@ void mir_resolve_deferred_metadata(void)
     }
     /* The operations on a member typed only now were typed for an int. */
     mir_repair_scoped_types(1);
+    /* An argument beyond the fixed parameters passes that operation's
+     * repaired type, not the int it was lowered with. */
+    mir_refresh_unprototyped_argument_types(1);
     /* A ?: arm that reads a deferred member only now has its type. */
     do {
         repaired_conditional = 0;

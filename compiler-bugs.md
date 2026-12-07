@@ -112,6 +112,12 @@ void f(void)
 | Integer seeds 20536 and 20797 | Type `/=`, `%=` and comparisons through a block-local `uint32_t **` as 32-bit | [tfuzzcl6.c](tests/tfuzzcl6.c) |
 | Integer seeds 21129, 22221 and 25490 | Widen a comparison with a 32-bit member of a block-local aggregate, and a `_Bool` result of 32-bit arithmetic, instead of truncating the operand through an int or `uint16_t` conversion | [tfuzzcl6.c](tests/tfuzzcl6.c) |
 | Integer seed 25628 (peep only) | Keep the frame store of a parameter whose address is formed as `push ix / pop de / add hl,de` in dccpeep's dead-IX-store pass | [tfuzzcl6.c](tests/tfuzzcl6.c) |
+| Found while reducing seed 69981 | Pass a scratch result pointer when a call returning a struct or union is discarded, including as a `(void)` cast or the left of a comma | [tdiscagg.c](tests/tdiscagg.c) |
+| Integer seed 53984 | Refresh variadic argument types again after block-local member types are repaired, so `~h0->m1` is not narrowed to int | [tblkdefr.c](tests/tblkdefr.c) |
+| Integer seed 69981 | Normalize a deferred-typed block-local to bool when passing it to a `_Bool` parameter | [tblkdefr.c](tests/tblkdefr.c) |
+| Integer seed 67067 | Type `*(blockarray + i)` operands by the array element during `?:` repair, so a negative comparison stays signed | [tblkdefr.c](tests/tblkdefr.c) |
+| Integer seeds 58672 and 66456 | Widen a narrowed binary whose operand is repaired to a wider constant or conversion, so it does not read past the frame | [tblkdefr.c](tests/tblkdefr.c) |
+| Integer seeds 59094, 59524, 60437, 60451 and 62430 | Generator fault: `_Bool += uint16_t` differs from clang's 32-bit int, so `st_ptrstep` and `st_walk` cast the operand as `bool_sum_operand` does elsewhere | [clang_oracle_gen.py](scripts/clang_oracle_gen.py) |
 
 For BUG-096 through BUG-099, all reported seeds passed seven compiler
 configurations. The wider campaigns found zero mismatches across 602 seeds,

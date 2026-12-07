@@ -3917,8 +3917,10 @@ class Gen:
                            a=('--', True) if back else ('++', False))
             op = r.choice(('+=', '^=', '|=', '-='))
             body = Block()
+            elem = self.mk('deref', [bump])
             body.stmts.append(S('expr', [self.mk('asg', [
-                self.mk('var', a=acc), self.mk('deref', [bump])], op)]))
+                self.mk('var', a=acc), self.bool_sum_operand(acc.t, elem, op)],
+                op)]))
             blk.stmts.append(S('while', [test], [body]))
         else:
             mark = c.mark()
@@ -3977,6 +3979,7 @@ class Gen:
             c.used.add(acc)         # nothing in the statement may step it
             value = self.gen_expr(c, min(depth, 2))
             op = r.choice(('=', '+=', '^=', '-='))
+            value = self.bool_sum_operand(arr.t, value, op)
             if form == 'store':
                 x = self.mk('asg', [self.mk('deref', [var(q)]), value], op)
             elif form == 'pidx':
