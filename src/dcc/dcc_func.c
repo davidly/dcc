@@ -2794,7 +2794,6 @@ int try_narrow_for_counter(const char *name, int type, int arrlen, int total_ele
 void scan_local_decl_after_type(int base)
 {
     int type, bytes, arrlen;
-    int total_elems;
     int direct_funcptr;
     int narrowed_as_counter;
     char name[64];
@@ -2805,7 +2804,7 @@ void scan_local_decl_after_type(int base)
 
     decl_base_capture(&decl_base, base);
     for (;;) {
-        enum DeclResolveStatus status = decl_parse_declarator(&decl_base, DECL_MODE_SCAN, &decl);
+        enum DeclResolveStatus status = decl_resolve_declarator(&decl_base, DECL_MODE_SCAN, &decl);
 
         if (status == DECL_RESOLVE_ABORT)
             return;
@@ -2819,52 +2818,11 @@ void scan_local_decl_after_type(int base)
         type = decl.type;
         direct_funcptr = decl.direct_funcptr;
         arrlen = decl.arrlen;
-        total_elems = decl.total_elems;
+        bytes = decl.bytes;
+        narrowed_as_counter = decl.narrowed_as_counter;
+        s = decl.existing;
         strcpy(name, decl.name);
         strcpy(source_name, decl.source_name);
-
-        narrowed_as_counter = 0;
-        if (!g_decl.is_extern && !g_decl.is_volatile &&
-            try_narrow_local_int_array(source_name, type, arrlen, total_elems)) {
-            type = (type & ~15) | TYPE_CHAR | TYPE_UNSIGNED;
-            /* first_stride_bytes (see parse_array_declarator_dims) was
-             * computed from the pre-narrowing int element size and is still
-             * sitting in current_field_array_elem_size; a single-dimension
-             * array (guaranteed by the g_last_array_dim_count > 1 eligibility
-             * check above) has no real per-row stride distinct from the
-             * element size, so clearing it makes the Sym.elem_size ternary
-             * below fall through to type_size(type), matching the narrowed
-             * type instead of silently keeping the stale, too-wide stride. */
-            current_field_array_elem_size = 0;
-        } else if (!g_decl.is_extern && !g_decl.is_volatile &&
-                   try_narrow_register_scalar(source_name, type, g_decl.is_register,
-                                              arrlen, total_elems)) {
-            type = (type & ~15) | TYPE_CHAR | TYPE_UNSIGNED;
-        } else if (!g_decl.is_extern && !g_decl.is_volatile &&
-                   try_narrow_for_counter(name, type, arrlen, total_elems)) {
-            type = (type & ~15) | TYPE_CHAR | TYPE_UNSIGNED;
-            narrowed_as_counter = 1;
-        }
-
-        bytes = type_size(type);
-        if (total_elems > 0) bytes *= total_elems;
-        if (g_vla_pending) bytes = 2;   /* VLA: reserve only a pointer slot */
-
-        /* A name already present in the innermost open block is a redefinition.
-         * find_local_decl() only searches the current scope (and ignores
-         * for-init renames), so a match here is a genuine same-scope duplicate,
-         * which C89 6.1.2.2 makes a constraint violation.  dcc historically
-         * swallowed this and silently kept the first declaration's type; report
-         * it instead, then reuse the existing symbol for error recovery. */
-        s = find_local_decl(name);
-        if (s && !scan_mode) {
-            char redef_msg[96];
-            sprintf(redef_msg, "redefinition of '%s'", source_name);
-            error_here(redef_msg);
-        }
-        if (!s)
-            s = try_const_fold_local(name, source_name, type,
-                                     arrlen != 0 || g_last_array_dim_count != 0);
 
         {
         int freshly_allocated = 0;
@@ -2968,38 +2926,16 @@ void scan_static_local_decl_after_type(int base)
     decl_base_capture(&decl_base, base);
 
     for (;;) {
-        if (decl_parse_static_declarator(&decl_base, &decl) == DECL_RESOLVE_ABORT)
+        if (decl_resolve_static_declarator(&decl_base, &decl) == DECL_RESOLVE_ABORT)
             return;
         type = decl.type;
         direct_funcptr = decl.direct_funcptr;
         arrlen = decl.arrlen;
+        bytes = decl.bytes;
+        l = decl.existing;
         strcpy(name, decl.name);
         strcpy(source_name, decl.source_name);
-
-        bytes = type_size(type);
-        if (arrlen > 0)
-            bytes = object_array_size(type, arrlen);
-        else if (g_last_array_dim_count > 0)
-            bytes = 0;
-        else if (arrlen < 0)
-            bytes = 0;
-
-        l = find_local_decl(name);
-        if (l && l->link_name[0]) {
-            strncpy(backing_name, l->link_name, sizeof(backing_name) - 1);
-            backing_name[sizeof(backing_name) - 1] = 0;
-        } else {
-            sprintf(backing_name, "__sl%d_%d", g_func_pass.static_local_func_index,
-                    g_func_pass.static_local_seq++);
-        }
-
-        {
-            const char *renamed = enter_static_local_rename(
-                source_name, backing_name);
-            strncpy(name, renamed, sizeof(name) - 1);
-            name[sizeof(name) - 1] = 0;
-            l = find_local_decl(name);
-        }
+        strcpy(backing_name, decl.backing_name);
 
         g = add_global(backing_name, type, SC_GLOBAL);
         copy_funcptr_prototype_to_sym(g, direct_funcptr);

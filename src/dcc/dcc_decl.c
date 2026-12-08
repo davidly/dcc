@@ -1484,7 +1484,6 @@ static void capture_vla_alloc(struct Sym *s)
 void parse_local_decl_after_type(int base)
 {
     int type, bytes, arrlen;
-    int total_elems;
     int direct_funcptr;
     char name[64];
     char source_name[64];
@@ -1498,7 +1497,7 @@ void parse_local_decl_after_type(int base)
     decl_base_capture(&decl_base, base);
 
     for (;;) {
-        enum DeclResolveStatus status = decl_parse_declarator(&decl_base, mode, &decl);
+        enum DeclResolveStatus status = decl_resolve_declarator(&decl_base, mode, &decl);
 
         if (status == DECL_RESOLVE_ABORT)
             return;
@@ -1512,47 +1511,14 @@ void parse_local_decl_after_type(int base)
         type = decl.type;
         direct_funcptr = decl.direct_funcptr;
         arrlen = decl.arrlen;
-        total_elems = decl.total_elems;
+        bytes = decl.bytes;
+        narrowed_as_counter = decl.narrowed_as_counter;
+        s = decl.existing;
         strcpy(name, decl.name);
         strcpy(source_name, decl.source_name);
 
-        /* Must reach the identical conclusion scan_local_decl_after_type
-         * already reached for this same declarator during the earlier
-         * frame-sizing pass - both independently re-run the same
-         * speculative parse over the same source text, so they agree. */
-        narrowed_as_counter = 0;
-        if (!g_decl.is_extern && !g_decl.is_volatile &&
-            try_narrow_local_int_array(source_name, type, arrlen, total_elems)) {
-            type = (type & ~15) | TYPE_CHAR | TYPE_UNSIGNED;
-            /* See the identical comment in scan_local_decl_after_type
-             * (dcc_func.c): first_stride_bytes was computed from the
-             * pre-narrowing int element size, so it must be invalidated
-             * here too or Sym.elem_size below keeps the stale, too-wide
-             * stride even though Sym.type is now correctly narrowed. */
-            current_field_array_elem_size = 0;
-        } else if (!g_decl.is_extern && !g_decl.is_volatile &&
-                   try_narrow_register_scalar(source_name, type, g_decl.is_register,
-                                              arrlen, total_elems)) {
-            type = (type & ~15) | TYPE_CHAR | TYPE_UNSIGNED;
-        } else if (!g_decl.is_extern && !g_decl.is_volatile &&
-                   try_narrow_for_counter(name, type, arrlen, total_elems)) {
-            type = (type & ~15) | TYPE_CHAR | TYPE_UNSIGNED;
-            narrowed_as_counter = 1;
-        }
-
-        s = find_local_decl(name);
-        if (!s)
-            s = try_const_fold_local(name, source_name, type,
-                                     total_elems > 0 || g_last_array_dim_count > 0);
         freshly_allocated = 0;
         if (!s) {
-            check_local_object_complete(source_name, type);
-            bytes = type_size(type);
-            if (g_vla_pending)
-                bytes = 2;              /* VLA: reserve only a pointer slot */
-            else if (total_elems > 0)
-                bytes = object_array_size(type, total_elems);
-
             s = g_decl.is_extern
                 ? add_block_extern_alias(name, source_name, type, bytes)
                 : add_local_alloc(name, type, bytes);

@@ -1064,6 +1064,10 @@ struct LocalDeclResult {
     int direct_funcptr;
     int arrlen;
     int total_elems;
+    int bytes;                  /* frame bytes (static: storage bytes); 0 when existing != NULL in EMIT */
+    int narrowed_as_counter;
+    char backing_name[64];      /* static only: global backing the local alias */
+    struct Sym *existing;       /* same-scope duplicate, folded const, or (static) alias; NULL = allocate */
 };
 
 void decl_base_capture(struct DeclBase *base, int type);
@@ -1072,6 +1076,11 @@ enum DeclResolveStatus decl_parse_declarator(const struct DeclBase *base,
                                              struct LocalDeclResult *r);
 enum DeclResolveStatus decl_parse_static_declarator(const struct DeclBase *base,
                                                     struct LocalDeclResult *r);
+enum DeclResolveStatus decl_resolve_declarator(const struct DeclBase *base,
+                                               enum DeclMode mode,
+                                               struct LocalDeclResult *r);
+enum DeclResolveStatus decl_resolve_static_declarator(const struct DeclBase *base,
+                                                      struct LocalDeclResult *r);
 
 /* ---- stmt ---- */
 void process_compound(void);

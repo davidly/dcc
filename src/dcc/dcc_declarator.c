@@ -229,3 +229,127 @@ enum DeclResolveStatus decl_parse_static_declarator(const struct DeclBase *base,
     r->total_elems = total_elems;
     return DECL_RESOLVE_OBJECT;
 }
+
+/* Decide the declarator's final type and whether it needs a new frame slot.
+ * Effects on top of decl_parse_declarator: the three try_narrow_* look-aheads
+ * (speculative AST builds that restore the lexer and the SpecParseState
+ * counters), find_local_decl, the SCAN-only redefinition diagnostic, and
+ * try_const_fold_local, which may add a known local and consume the
+ * initializer. EMIT sizes the object only when nothing exists yet (and checks
+ * completeness); SCAN sizes it before the lookup. */
+enum DeclResolveStatus decl_resolve_declarator(const struct DeclBase *base,
+                                               enum DeclMode mode,
+                                               struct LocalDeclResult *r)
+{
+    enum DeclResolveStatus status;
+    int emit = mode != DECL_MODE_SCAN;
+    int type;
+    int bytes = 0;
+    struct Sym *s;
+
+    memset(r, 0, sizeof(*r));
+    status = decl_parse_declarator(base, mode, r);
+    if (status != DECL_RESOLVE_OBJECT)
+        return status;
+    type = r->type;
+
+    /* Scan and emit must reach the same conclusion for the same declarator:
+     * both re-run the same speculative parse over the same source text. */
+    if (!g_decl.is_extern && !g_decl.is_volatile &&
+        try_narrow_local_int_array(r->source_name, type, r->arrlen, r->total_elems)) {
+        type = (type & ~15) | TYPE_CHAR | TYPE_UNSIGNED;
+        /* The first stride was computed from the pre-narrowing int element
+         * size; clear it so Sym.elem_size follows the narrowed type. */
+        current_field_array_elem_size = 0;
+    } else if (!g_decl.is_extern && !g_decl.is_volatile &&
+               try_narrow_register_scalar(r->source_name, type, g_decl.is_register,
+                                          r->arrlen, r->total_elems)) {
+        type = (type & ~15) | TYPE_CHAR | TYPE_UNSIGNED;
+    } else if (!g_decl.is_extern && !g_decl.is_volatile &&
+               try_narrow_for_counter(r->name, type, r->arrlen, r->total_elems)) {
+        type = (type & ~15) | TYPE_CHAR | TYPE_UNSIGNED;
+        r->narrowed_as_counter = 1;
+    }
+    r->type = type;
+
+    if (!emit) {
+        bytes = type_size(type);
+        if (r->total_elems > 0) bytes *= r->total_elems;
+        if (g_vla_pending) bytes = 2;   /* VLA: reserve only a pointer slot */
+
+        /* A name already present in the innermost open block is a redefinition
+         * (C89 6.1.2.2); find_local_decl() ignores for-init renames. Report it
+         * once, at the top-level scan, then reuse the symbol for recovery. */
+        s = find_local_decl(r->name);
+        if (s && !scan_mode) {
+            char redef_msg[96];
+            sprintf(redef_msg, "redefinition of '%s'", r->source_name);
+            error_here(redef_msg);
+        }
+        if (!s)
+            s = try_const_fold_local(r->name, r->source_name, type,
+                                     r->arrlen != 0 || g_last_array_dim_count != 0);
+    } else {
+        s = find_local_decl(r->name);
+        if (!s)
+            s = try_const_fold_local(r->name, r->source_name, type,
+                                     r->total_elems > 0 || g_last_array_dim_count > 0);
+        if (!s) {
+            check_local_object_complete(r->source_name, type);
+            bytes = type_size(type);
+            if (g_vla_pending)
+                bytes = 2;              /* VLA: reserve only a pointer slot */
+            else if (r->total_elems > 0)
+                bytes = object_array_size(type, r->total_elems);
+        }
+    }
+    r->bytes = bytes;
+    r->existing = s;
+    return DECL_RESOLVE_OBJECT;
+}
+
+/* Function-scope static: size the storage, find an existing alias, pick the
+ * backing global's name (consumes static_local_seq unless the alias already has
+ * one) and rename. enter_static_local_rename pushes the rename stack and may
+ * fatal. */
+enum DeclResolveStatus decl_resolve_static_declarator(const struct DeclBase *base,
+                                                      struct LocalDeclResult *r)
+{
+    enum DeclResolveStatus status;
+    const char *renamed;
+    struct Sym *l;
+    int type;
+    int arrlen;
+    int bytes;
+
+    memset(r, 0, sizeof(*r));
+    status = decl_parse_static_declarator(base, r);
+    if (status != DECL_RESOLVE_OBJECT)
+        return status;
+    type = r->type;
+    arrlen = r->arrlen;
+
+    bytes = type_size(type);
+    if (arrlen > 0)
+        bytes = object_array_size(type, arrlen);
+    else if (g_last_array_dim_count > 0)
+        bytes = 0;
+    else if (arrlen < 0)
+        bytes = 0;
+    r->bytes = bytes;
+
+    l = find_local_decl(r->name);
+    if (l && l->link_name[0]) {
+        strncpy(r->backing_name, l->link_name, sizeof(r->backing_name) - 1);
+        r->backing_name[sizeof(r->backing_name) - 1] = 0;
+    } else {
+        sprintf(r->backing_name, "__sl%d_%d", g_func_pass.static_local_func_index,
+                g_func_pass.static_local_seq++);
+    }
+
+    renamed = enter_static_local_rename(r->source_name, r->backing_name);
+    strncpy(r->name, renamed, sizeof(r->name) - 1);
+    r->name[sizeof(r->name) - 1] = 0;
+    r->existing = find_local_decl(r->name);
+    return DECL_RESOLVE_OBJECT;
+}
