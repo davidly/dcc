@@ -43,7 +43,7 @@ int ast_is_plain_int_type(int t);
 int ast_promoted_operand_type(const struct AstNode *n);
 int ast_types_deferred(const struct AstNode *n);
 struct FieldDef *ast_member_field_for_sizeof(const struct AstNode *n);
-int ast_ident_is_const(const char *name);
+int ast_ident_is_const(const struct AstNode *n);
 int ast_value_is_plain_int(const struct AstNode *n);
 int ast_value_class_cached(const struct AstNode *n, int which,
                            int (*classify)(const struct AstNode *));

@@ -283,6 +283,9 @@ int cf_parse_primary(struct ConstVal *out)
 
     if (g_lex.tok.kind == TOK_ID) {
         i = find_enum_const(g_lex.tok.text);
+        /* A local or parameter of the spelling hides a file-scope constant. */
+        if (i >= 0 && i < enum_file_count && find_local(g_lex.tok.text) != NULL)
+            i = -1;
         if (i >= 0) {
             out->u = (unsigned long)enum_const_values[i];
             out->type = TYPE_INT;

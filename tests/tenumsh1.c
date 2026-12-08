@@ -1,7 +1,7 @@
-/* BUG-191: a local declared in a nested block or a for-init, with the name of
- * a file-scope enumeration constant, is read as the constant: `n` is 6 in
- * c_blk_if, c_blk_expr and c_for_expr instead of the local's value. The same
- * declaration at function scope is correct (c_if, c_while). */
+/* BUG-191: regression test. A local declared in a nested block or a for-init,
+ * with the name of a file-scope enumeration constant, hides the constant:
+ * `n` is the local's value in c_blk_if, c_blk_expr and c_for_expr, as it is in
+ * c_if and c_while (function scope). */
 #include <stdio.h>
 
 enum { n = 6 };

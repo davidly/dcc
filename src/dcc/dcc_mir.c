@@ -1692,7 +1692,7 @@ static int mir_sizeof_operand_unreplayed(const struct AstNode *node)
         return 0;
     if (node->kind == AST_IDENT)
         return node->sval != NULL && mir_ident_symbol(node) == NULL &&
-               find_enum_const(node->sval) < 0;
+               ast_ident_enum_index(node) < 0;
     if (node->kind == AST_SIZEOF_TYPE || node->kind == AST_CAST)
         return 0;
     if (node->kind == AST_CALL ||
@@ -1833,7 +1833,7 @@ static int mir_inline_arg_is_body_independent(const struct AstNode *node)
     case AST_SIZEOF_TYPE:
         return 1;
     case AST_IDENT:
-        if (find_enum_const(node->sval) >= 0)
+        if (ast_ident_enum_index(node) >= 0)
             return 1;
         symbol = find_local(node->sval);
         return symbol != NULL && !symbol->is_static && !symbol->is_volatile &&
@@ -3021,7 +3021,7 @@ static int mir_lower_lvalue_address(const struct AstNode *node)
             (node->a->kind == AST_INT_LIT ||
              (node->a->kind == AST_IDENT && node->a->sval != NULL &&
               mir_ident_symbol(node->a) == NULL &&
-              find_enum_const(node->a->sval) >= 0))) {
+              ast_ident_enum_index(node->a) >= 0))) {
             const struct MirInsn *base_definition;
             const struct AstNode *consumer = mir_lowering_expr_parent;
             base = mir_lower_expr(node->b);
@@ -4619,7 +4619,7 @@ static int mir_lower_expr_impl(const struct AstNode *node)
                 : !strcmp(name, "stdout") ? 1 : 2;
             return value;
         }
-        enum_index = node->sval != NULL ? find_enum_const(name) : -1;
+        enum_index = node->sval != NULL ? ast_ident_enum_index(node) : -1;
         if (symbol == NULL && enum_index >= 0) {
             value = mir_new_value();
             insn = mir_emit(MIR_CONST);

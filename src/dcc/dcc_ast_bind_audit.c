@@ -37,6 +37,11 @@
  * A pointer that hides a symbol the build still sees (a function-scope static
  * hidden by a for-init pointer) is not stamped and stays on M1: the frozen
  * symbol would give its type to the pointer's slot.
+ * An identifier that no symbol resolves yet but that spells an enumeration
+ * constant is marked AstNode::hides_enum when the innermost visible record of
+ * the spelling is a nested declaration of any kind (ast_bind_declares_ident()),
+ * so no later pass reads the constant for it; that test sees the innermost
+ * record whatever its kind, the pointer rule above only withholds the id.
  *
  * @par Key entry points
  * ast_build_stmt_bound(), ast_bind_begin()/ast_bind_end(), ast_bind_record_new(),
@@ -297,28 +302,40 @@ static int bind_id_eligible(const struct AstBoundDecl *rec)
  * the spelling is the declaration the identifier names, slice or not: an
  * excluded one must not let an outer slice declaration answer, and a barrier
  * means the nesting is not fully known. */
-int ast_bind_lookup_ident(const char *name, const struct Sym *visible)
+static const struct AstBoundDecl *bind_innermost(const char *name, int mark)
 {
     int i;
 
     if (s_busy)
-        return 0;
-    for (i = s_overlay_n - 1; i >= 0; --i) {
+        return NULL;
+    for (i = s_overlay_n - 1; i >= mark; --i) {
         const struct AstBoundDecl *rec = s_overlay[i];
 
         if (rec->barrier)
-            return 0;
-        if (!strcmp(rec->r.source_name, name)) {
-            /* A pointer that hides a symbol the build still sees (a
-             * function-scope static, say) keeps the name-keyed path: the
-             * frozen symbol would give opcode and type of the hidden one to
-             * the pointer's slot. */
-            if (visible != NULL && !bind_slice_eligible(rec))
-                return 0;
-            return bind_id_eligible(rec) ? rec->decl_id : 0;
-        }
+            return NULL;
+        if (!strcmp(rec->r.source_name, name))
+            return rec;
     }
-    return 0;
+    return NULL;
+}
+
+int ast_bind_lookup_ident(const char *name, const struct Sym *visible)
+{
+    const struct AstBoundDecl *rec = bind_innermost(name, 0);
+
+    if (rec == NULL)
+        return 0;
+    /* A pointer that hides a symbol the build still sees (a function-scope
+     * static, say) keeps the name-keyed path: the frozen symbol would give
+     * opcode and type of the hidden one to the pointer's slot. */
+    if (visible != NULL && !bind_slice_eligible(rec))
+        return 0;
+    return bind_id_eligible(rec) ? rec->decl_id : 0;
+}
+
+int ast_bind_declares_ident(const char *name, int mark)
+{
+    return bind_innermost(name, mark) != NULL;
 }
 
 int ast_bind_replay_census(void)

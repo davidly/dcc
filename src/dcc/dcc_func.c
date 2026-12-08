@@ -3656,6 +3656,7 @@ void parse_function_or_global(int base_type)
                  * allocates. */
                 strncpy(g_current_compiling_func, name, sizeof(g_current_compiling_func) - 1);
                 g_current_compiling_func[sizeof(g_current_compiling_func) - 1] = 0;
+                enum_file_count = nenum_consts;
                 dcc_copy_str(g_current_compiling_func_file,
                              sizeof(g_current_compiling_func_file),
                              g_lex.tok.file[0] ? g_lex.tok.file
@@ -3782,6 +3783,7 @@ void parse_function_or_global(int base_type)
                                            type_ptr_depth(type) == 0);
                 }
                 nenum_consts = saved_nenum_consts;
+                enum_file_count = 0;
 
                 /* Emit the __mrun shim that start: dispatches to.  When main has
                  * no args the shim omits any reference to __build_argv/__argc/argv

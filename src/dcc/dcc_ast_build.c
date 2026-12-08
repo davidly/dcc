@@ -129,6 +129,11 @@ struct Sym *ast_ident_symbol(const struct AstNode *n)
     return symbol == n->hidden_sym ? NULL : symbol;
 }
 
+int ast_ident_enum_index(const struct AstNode *n)
+{
+    return n->hides_enum ? -1 : find_enum_const(n->sval);
+}
+
 int ast_call_result_type(const struct AstNode *n)
 {
     const struct Sym *prototype = ast_indirect_call_proto_sym(n);
@@ -467,7 +472,7 @@ static int ast_expr_base_ident_unresolved(const struct AstNode *n)
             }
             break;
         case AST_IDENT:
-            if (ast_ident_symbol(n) == NULL && find_enum_const(n->sval) < 0) {
+            if (ast_ident_symbol(n) == NULL && ast_ident_enum_index(n) < 0) {
                 bind_stat("A2.base_unresolved");
                 return 1;
             }
@@ -891,8 +896,7 @@ static struct AstNode *p_primary(struct AstArena *ar)
         {
             long enum_value;
 
-            if (find_sym(g_lex.tok.text) == NULL &&
-                ast_block_enum_value(g_lex.tok.text, &enum_value)) {
+            if (ast_block_enum_value(g_lex.tok.text, &enum_value)) {
                 bind_stat("A10.block_enum_value");
                 next_token();
                 return ast_int_lit(ar, enum_value, TYPE_INT);
@@ -909,8 +913,11 @@ static struct AstNode *p_primary(struct AstArena *ar)
             n->sym = NULL;
         }
         ast_row_bind_ident(n, n->sym);
-        if (ast_bind_building(ar))
+        if (ast_bind_building(ar)) {
             n->decl_id = ast_bind_lookup_ident(n->sval, n->sym);
+            n->hides_enum = n->sym == NULL && find_enum_const(n->sval) >= 0 &&
+                            ast_bind_declares_ident(n->sval, 0);
+        }
         next_token();
         return n;
     case '(':
@@ -1289,7 +1296,7 @@ static struct AstNode *p_unary_operand(struct AstArena *ar)
                 return operand->a;
             /* A nested-block local is not in the table yet, so its depth is
              * unknown; `*&x` is x whatever it is. */
-            if (symbol == NULL && find_enum_const(operand->a->sval) < 0)
+            if (symbol == NULL && ast_ident_enum_index(operand->a) < 0)
                 return operand->a;
         }
         unary = ast_unary(ar, k, operand, 0);
@@ -2577,6 +2584,7 @@ static int ast_block_decl_count;
 static int ast_block_decl_capacity;
 static int ast_block_enum_floor = -1;
 static int ast_block_enum_decl_depth[MAX_ENUM_CONSTS];
+static int ast_block_enum_bind_mark[MAX_ENUM_CONSTS];
 
 static void ast_block_decl_push(const struct AstNode *decl)
 {
@@ -2636,8 +2644,10 @@ static void ast_decl_span_bind_tags(const struct AstNode *n)
         next_token();
     }
     ast_decl_span_restore(&save);
-    for (i = first; i < nenum_consts; ++i)
+    for (i = first; i < nenum_consts; ++i) {
         ast_block_enum_decl_depth[i] = ast_block_decl_count;
+        ast_block_enum_bind_mark[i] = ast_bind_scope_mark();
+    }
 }
 
 /* Declares the functions a block declaration names (`int f(int), x;`) while
@@ -2832,6 +2842,10 @@ static int ast_block_enum_value(const char *name, long *value)
             return 0;
         }
     *value = enum_const_values[index];
+    if (ast_bind_declares_ident(name, ast_block_enum_bind_mark[index])) {
+        bind_stat("A10.block_enum_shadowed");
+        return 0;
+    }
     return 1;
 }
 

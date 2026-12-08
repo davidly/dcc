@@ -283,7 +283,7 @@ static int inline_arg_is_body_independent(const struct AstNode *n)
     case AST_SIZEOF_TYPE:
         return 1;
     case AST_IDENT:
-        if (find_enum_const(n->sval) >= 0)
+        if (ast_ident_enum_index(n) >= 0)
             return 1;
         s = find_local(n->sval);
         return s != NULL && !s->is_static && !s->is_volatile &&

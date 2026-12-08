@@ -131,6 +131,7 @@ struct AstNode {
     int bound_global;       /* synthesized inline IDENT keeps callee binding */
     struct Sym *hidden_sym; /* IDENT: outer symbol hidden by a deferred declaration */
     int decl_id;            /* IDENT: id of the bound declaration it names, 0 if none */
+    int hides_enum;         /* IDENT: names a nested declaration, not the enum constant of its spelling */
     struct Sym *sym;        /* resolved symbol for IDENT/DECL/CALL/GOTO     */
     char *sval;             /* identifier / string / member-name text       */
 
@@ -297,6 +298,9 @@ int ast_expr_yields_bool01(const struct AstNode *n);
  * deciding whether a multiply subexpression is float-valued for fusion). */
 int ast_expr_type_for_sizeof(const struct AstNode *n);
 struct Sym *ast_ident_symbol(const struct AstNode *n);
+/* The enum_const_values index an identifier names, -1 when it names none or a
+ * nested declaration hides the constant. */
+int ast_ident_enum_index(const struct AstNode *n);
 int ast_call_result_type(const struct AstNode *n);
 struct Sym *ast_indirect_call_proto_sym(const struct AstNode *n);
 

@@ -2146,7 +2146,7 @@ static int ast_const_integer_fold(const struct AstNode *n, long *out)
         *out = n->ival;
         return 1;
     case AST_IDENT:
-        ei = find_enum_const(n->sval);
+        ei = ast_ident_enum_index(n);
         if (ei >= 0) {
             *out = (long)(int)enum_const_values[ei];
             return 1;

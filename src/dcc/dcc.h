@@ -716,6 +716,7 @@ extern char enum_const_names[MAX_ENUM_CONSTS][64];
 extern int  enum_const_values[MAX_ENUM_CONSTS];
 extern int  nenum_consts;
 extern int  enum_scope_base;
+extern int  enum_file_count;
 
 /* communicates array length from array-typedef through parse_base_type */
 extern int g_typedef_array_len;
@@ -1264,6 +1265,12 @@ const struct AstBoundDecl *ast_bind_decl(int decl_id);
  * bind_ptr_eligible); 0 otherwise. `visible` is the symbol the build froze for
  * the identifier: a pointer record that hides one is not stamped. */
 int ast_bind_lookup_ident(const char *name, const struct Sym *visible);
+/* Whether the innermost declaration of `name` visible while a statement is
+ * built is an open block's or a for-init's own declaration (of any kind),
+ * which hides every enumeration constant of that spelling declared further
+ * out. With a mark (ast_bind_scope_mark()), only the declarations bound at
+ * or after it count: those newer than a point of the build. */
+int ast_bind_declares_ident(const char *name, int mark);
 /* Census only (DCC_BIND_STATS): what the bind knows of the declarator the real
  * replay is about to install, as AST_BIND_CENSUS_* bits (0: no bound record). */
 #define AST_BIND_CENSUS_BOUND 1

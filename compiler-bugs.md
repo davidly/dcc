@@ -159,6 +159,9 @@ void f(void)
 | Found auditing the bound declarations (BUG-181) | A tag a block defined after naming it elsewhere in the same scope (`struct Ta *(*f)(struct Tc *); struct Ta {int a;} x; struct Ta y;`), or a tag a for-init declaration named first and its body then defined (`for (struct Tc *v = 0;;) { struct Tc {int a;} o; struct Tc *p = &o; p->a; }`), resolved later `struct Tc` mentions to the incomplete forward entry instead of the definition, so `p->a` was rejected with "unsupported for statement". Looking a tag up now prefers the definition over a for-init entry, and rebinding a definition by position retires the earlier mentions of its scope | [test_bind_audit.py](scripts/tests/test_bind_audit.py) |
 | Found reviewing the for-init identity (BUG-190) | The legacy M1 range rewrite of a function- or block-scope `static` (internal name `#__sl`) ran to the end of its function, so a later for-init variable of the same name (`static int i = 1; ... for (unsigned short i = 0; ...) ...; return r + i;`), and the loops nested in it, were rewritten to the static's storage: the loop counted in the static (`11 3` instead of `13 13`) and the static's value changed between calls. For-init integer scalars now carry a declaration id, so the identity pass resolves them to their own slot before M1 runs | [tfisttc.c](tests/tfisttc.c) |
 
+| Found reviewing the for-init identity (BUG-191) | A local declared in a nested block or a `for` initializer with the name of a file-scope or outer enumeration constant (`enum { n = 6 };` then `{ int n = 1; if (n < 4) r = 1; }`, `for (int n = 1; n < 2; n++)`, also unsigned char, long, pointer, array, struct, float, `static` and typedef locals) was read as the constant, so the test folded and the loop never ran. The identifier is bound when it is built: a nested declaration of its spelling hides the constant for every later pass. An enumerator declared in a block nearer than a function-scope variable also hides it now, a for-init declaration hides such an enumerator in turn, and a `const` initializer naming a parameter or local reads it rather than a same-spelled file-scope enumerator | [tenumshd.c](tests/tenumshd.c), [tenumsh1.c](tests/tenumsh1.c) |
+| Found reviewing the for-init identity (BUG-192) | The `f31075` form of BUG-191: an inner `for (unsigned int n = 1; n < 4; ++n)` with `enum { n = 6 };` in scope never ran | [tenumsh2.c](tests/tenumsh2.c) |
+
 For BUG-096 through BUG-099, all reported seeds passed seven compiler
 configurations. The wider campaigns found zero mismatches across 602 seeds,
 and both strict regression suites passed with no performance regressions.
@@ -282,30 +285,6 @@ garbage. The same declarations at function scope are correct. Reproducer:
 }
 ```
 
-## BUG-191
-
-A local declared in a nested block or a `for` initializer with the name of a
-file-scope enumeration constant is read as the constant: with `enum { n = 6 };`
-`{ int n = 1; if (n < 4) r = 1; }` leaves `r` at 0 and `r = (n < 4) + n` is 6,
-and `for (int n = 1; n < 2; n++)` never runs. The same declaration at function
-scope is correct. The existing and the new compiler agree (the output does not
-depend on the for-init identity pass). Found by the S2e1 review in the
-clang-oracle programs `f31729` (host 2, dcc 0) and `f31075` (host 18, dcc 2),
-which reduce to this; renaming the enumerator makes both correct. Reproducer:
-[bug191.c](tests/known-bugs/bug191.c).
-
-```c
-enum { n = 6 };
-{ int n = 1; r = (unsigned)(n < 4) + (unsigned)n; }   /* 6, expected 2 */
-```
-
-## BUG-192
-
-The `f31075` form of [BUG-191](#bug-191): an inner `for (unsigned int n = 1;
-n < 4; ++n)` with `enum { n = 6 };` in scope never runs, so `body` returns 2
-instead of 18. Kept as its own reproducer for the clang-oracle program it was
-reduced from. Reproducer: [bug192.c](tests/known-bugs/bug192.c).
-
 ## BUG-197
 
 A local array that is only stored element by element and read through a
@@ -362,6 +341,36 @@ for (int *r = b + 3; r < b + 5; r++)
     cnt += *r;               /* wrong */
 ```
 
+## BUG-200
+
+A variable length array whose bound names a parameter or local that hides a
+file-scope enumeration constant (`enum { n = 3 };` then `int a[n]` in a function
+with a parameter `n`) is rejected with DCC-E0401 "constant integer expression
+expected". The compiler before the BUG-191 fix sized the array
+silently from the enumerator and miscompiled it at run time (3 elements for a
+bound of 7). Found reviewing the enumeration-hiding fix. Reproducer:
+[bug200.c](tests/known-bugs/bug200.c).
+
+```c
+enum { n = 3 };
+static int t(int n) { int a[n]; ... }   /* DCC-E0401 */
+```
+
+## BUG-201
+
+An enumerator declared in a block does not hide a parameter of the same
+spelling in the declaration initializer of a nested block: `int y = m;` reads
+the parameter, while `y = m;` after the declaration reads the enumerator. The
+program prints 12 instead of 15. The same on the compiler before the
+BUG-191 fix. Found reviewing the enumeration-hiding fix.
+Reproducer: [bug201.c](tests/known-bugs/bug201.c).
+
+```c
+static unsigned f0(int m) {
+    { enum { m = 6 }; { int y = m; r += y; } }   /* y is 3, expected 6 */
+}
+```
+
 ## Tracking new bugs
 
 Use the [known-bug workflow](tests/known-bugs/README.md) to park a reproducer
@@ -380,9 +389,9 @@ the bug ID to its section and use `—` for an issue number that has yet to be a
 | [BUG-170](#bug-170) | — | wrong result | The dereference of a multi-dimensional array member is not its first row |
 | [BUG-176](#bug-176) | — | compile error | A parenthesised pointer sum over a pointer-to-array local in a nested block is rejected |
 | [BUG-177](#bug-177) | — | wrong result | A pointer-to-array local declared in a nested block indexes the wrong storage |
-| [BUG-191](#bug-191) | — | wrong result | A nested-block or for-init local named like a file-scope enumeration constant is read as the constant |
-| [BUG-192](#bug-192) | — | wrong result | A for-init variable named like a file-scope enumeration constant never runs its loop (the f31075 form of BUG-191) |
 | [BUG-197](#bug-197) | — | wrong result | A local array read through a pointer local of a nested block is stored as bytes while the pointer reads words |
 | [BUG-198](#bug-198) | — | compile error | A local declared through a typedef of a pointer-to-array type is rejected (nested block or function scope) |
 | [BUG-199](#bug-199) | — | wrong result | A row pointer advanced with `rp++` reads the wrong element through `(*rp)[2]` |
+| [BUG-200](#bug-200) | — | compile error | A VLA bound naming a parameter or local that hides a file-scope enumeration constant is rejected with DCC-E0401 |
+| [BUG-201](#bug-201) | — | wrong result | A block enumerator does not hide a same-named parameter in the declaration initializer of a nested block |
 | [BUG-205](#bug-205) | — | wrong result | A function-scope static hidden by a for-init data pointer of the same name is read through the wrong object |

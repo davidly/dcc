@@ -1,8 +1,7 @@
-/* BUG-192: a for-init variable named like a file-scope enumeration constant
- * (`for (unsigned int n = 1; n < 4; ++n)` with `enum { n = 6 }`) tests and
- * steps the constant, so the loop never runs and the printed value is 2
- * instead of 18. Same trigger as BUG-191; renaming the loop variable gives
- * 18. */
+/* BUG-192: regression test. A for-init variable named like a file-scope
+ * enumeration constant (`for (unsigned int n = 1; n < 4; ++n)` with
+ * `enum { n = 6 }`) tests and steps its own value, so the loop runs and the
+ * printed value is 18 (a clang-oracle program reduced for BUG-191). */
 #include <stdio.h>
 
 enum { n = 6 };

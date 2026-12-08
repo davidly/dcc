@@ -91,14 +91,12 @@ int ast_is_plain_int_type(int t)
 
 /* An enum constant or a const-folded scalar: the AST path may fold a
  * whole-constant expression built from these, so they count as constants. */
-int ast_ident_is_const(const char *name)
+int ast_ident_is_const(const struct AstNode *n)
 {
-    int ei;
     struct Sym *s;
-    for (ei = 0; ei < nenum_consts; ++ei)
-        if (!strcmp(enum_const_names[ei], name))
-            return 1;
-    s = find_sym(name);
+    if (ast_ident_enum_index(n) >= 0)
+        return 1;
+    s = find_sym(n->sval);
     if (s != NULL && s->is_const_value)
         return 1;
     return 0;
@@ -162,7 +160,6 @@ int ast_value_is_plain_int(const struct AstNode *n)
 static int ast_value_is_plain_int_uncached(const struct AstNode *n)
 {
     struct Sym *s;
-    int ei;
     if (n == NULL)
         return 0;
     switch (n->kind) {
@@ -180,9 +177,8 @@ static int ast_value_is_plain_int_uncached(const struct AstNode *n)
             return 1;                       /* emitted as TYPE_INT */
         s = find_sym(n->sval);
         if (s == NULL) {
-            for (ei = 0; ei < nenum_consts; ++ei)
-                if (!strcmp(enum_const_names[ei], n->sval))
-                    return 1;               /* enum constant -> int */
+            if (ast_ident_enum_index(n) >= 0)
+                return 1;               /* enum constant -> int */
             return 0;
         }
         if (s->is_array || s->storage == SC_FUNC)
@@ -278,7 +274,7 @@ int ast_node_is_const(const struct AstNode *n)
     case AST_SIZEOF_TYPE:
         return 1;
     case AST_IDENT:
-        return ast_ident_is_const(n->sval);
+        return ast_ident_is_const(n);
     case AST_UNARY:
         if (n->op == '-' || n->op == '+' || n->op == '~' || n->op == '!')
             return ast_node_is_const(n->a);
@@ -627,7 +623,7 @@ int ast_index_subscript_supported(const struct AstNode *idx)
         return ast_value_is_plain_int(idx);
     if (idx->kind == AST_SIZEOF_EXPR || idx->kind == AST_SIZEOF_TYPE)
         return ast_value_is_plain_int(idx);
-    if (idx->kind == AST_IDENT && ast_ident_is_const(idx->sval) &&
+    if (idx->kind == AST_IDENT && ast_ident_is_const(idx) &&
         ast_value_is_plain_int(idx))
         return 1;
     if (ast_index_subscript_binary_literal(idx))
