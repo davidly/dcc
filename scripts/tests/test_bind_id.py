@@ -260,6 +260,100 @@ int main(int argc, char **argv)
 FOR_INIT_PROGRAMS = (("shadow", FOR_INIT_SHADOW), ("exprs", FOR_INIT_EXPRS),
                      ("types", FOR_INIT_TYPES), ("contexts", FOR_INIT_CONTEXTS),
                      ("mixed", FOR_INIT_MIXED))
+SIZEOF_HIDE = """\
+int g;
+int arr[5];
+int *ptr;
+int sc;
+long big;
+int f(int argc)
+{
+    int r = 0;
+    int vla[argc + 2];
+    int *p = arr;
+    char buf[7];
+    {
+        int arr = argc;
+        int ptr = 2;
+        long vla = 4;
+        int p = 3;
+        char buf = 1;
+        r += sizeof(arr) + sizeof ptr + sizeof(vla) + sizeof p + sizeof buf;
+        r += arr + ptr + (int)vla + p + buf;
+    }
+    for (int sc = 0; sc < 2; sc++) { r += sizeof(sc) + sizeof sc; }
+    for (long big = 0; big < 2; big++) { long sc = big; r += sizeof(big) + sizeof(sc); }
+    { char arr = 1; { short arr = 2; r += sizeof(arr); } r += sizeof(arr); }
+    { char arr = 3; r += sizeof arr; }
+    r += sizeof(arr) + sizeof arr[0] + sizeof(vla) + sizeof(p) + sizeof(buf) + sizeof buf[1];
+    return r + (sizeof(ptr) == 2) + g;
+}
+int main(int argc, char **argv)
+{
+    int r = f(argc);
+    { int g = 1; r += sizeof(g) + sizeof g; }
+    return r + sizeof(sc) + sizeof(big);
+}
+"""
+
+MEMBER_BASE = """\
+struct S { int a; int b; };
+struct S gs;
+int h(struct S *p) { return p->a + p->b; }
+int main(int argc, char **argv)
+{
+    struct S s;
+    struct S *p = &s;
+    int r = 0;
+    s.a = argc;
+    s.b = 2;
+    {
+        int s = 5;
+        int p = 6;
+        r += s + p;
+    }
+    for (int k = 0; k < 2; k++) { int a = k; r += a + p->a + s.b; }
+    { struct S t; struct S *q = &t; t.a = 1; q->b = 2; { int q = 4; r += q + t.a; } r += q->b; }
+    { int t = 9; r += t; }
+    gs.a = 3;
+    { int gs = 1; r += gs; }
+    r += gs.a + h(&s) + h(p);
+    return r;
+}
+"""
+
+CALLEE_HIDE = """\
+struct S { int a; int b; };
+struct S mk(int v) { struct S s; s.a = v; s.b = v + 1; return s; }
+int main(int argc, char **argv)
+{
+    int r = 0;
+    { int mk = argc; r += mk; }
+    { struct S s = mk(argc); r += s.a + s.b; }
+    for (int k = 0; k < 2; k++) { struct S s = mk(k); r += s.b; }
+    { int mk2 = 3; r += mk2; }
+    r += mk(r).b;
+    return r;
+}
+"""
+
+SIZEOF_INIT = """\
+int g;
+int f(int argc)
+{
+    int r = 0;
+    for (unsigned i9 = 3; i9 < 5; ++i9) { int f5 = (unsigned short)(0 - sizeof(i9)); r += f5; }
+    { int x = argc; int y = (int)sizeof(x); { char x = 1; int z = (int)sizeof x; r += z; } r += x + y; }
+    return r;
+}
+int main(int argc, char **argv)
+{
+    return f(argc) + g;
+}
+"""
+
+SIZEOF_PROGRAMS = (("sizeof", SIZEOF_HIDE), ("member_base", MEMBER_BASE),
+                   ("callee", CALLEE_HIDE), ("initializer", SIZEOF_INIT))
 PARENT = ROOT / "build" / "dcc-parent"
 
 
@@ -431,6 +525,44 @@ class BindIdTests(unittest.TestCase):
                 self.assertEqual(counter(done, "S2c2.ids"),
                                  counter(done, "S2c2.published") +
                                  counter(done, "S2c2.unpublished_at_function_end"))
+
+    def test_sizeof_operands_carry_identity_and_agree_with_m1(self):
+        for flags in FLAGS:
+            done = compile_source(SIZEOF_HIDE, flags, audit=True)
+            self.assertEqual(done.returncode, 0, done.stderr)
+            self.assertNotIn("internal error", done.stderr)
+            self.assertGreater(counter(done, "S2e2.id_sizeof"), 0, flags)
+            self.assertEqual(counter(done, "M1.rewrite_site.slice.vlasize.name"), 0, flags)
+            self.assertEqual(counter(done, "M1.rewrite_site.for_init.vlasize.name"), 0, flags)
+            self.assertEqual(counter(done, "S2c2.id_unpublished_live"), 0)
+            self.assertEqual(counter(done, "S2c2.id_m1_agree"),
+                             counter(done, "S2c2.id_insns"), flags)
+
+    def test_member_base_and_callee_spellings_stay_unconfused(self):
+        for name, source in (("member_base", MEMBER_BASE), ("callee", CALLEE_HIDE)):
+            with self.subTest(name):
+                for flags in FLAGS:
+                    done = compile_source(source, flags, audit=True)
+                    self.assertEqual(done.returncode, 0, done.stderr)
+                    self.assertNotIn("internal error", done.stderr)
+                    self.assertEqual(counter(done, "S2c2.id_unpublished_live"), 0)
+                    self.assertEqual(counter(done, "S2c2.id_m1_agree"),
+                                     counter(done, "S2c2.id_insns"), flags)
+
+    def test_sizeof_output_is_independent_of_the_audit(self):
+        for name, source in SIZEOF_PROGRAMS:
+            with self.subTest(name):
+                self.identical(source)
+
+    @unittest.skipUnless(PARENT.exists(), "build/dcc-parent not present")
+    def test_sizeof_output_matches_the_parent_compiler(self):
+        for name, source in SIZEOF_PROGRAMS:
+            with self.subTest(name):
+                for flags in FLAGS:
+                    old = compile_source(source, flags, compiler=PARENT)
+                    new = compile_source(source, flags)
+                    self.assertEqual(new.returncode, old.returncode, new.stderr)
+                    self.assertEqual(new.mac, old.mac, flags)
 
 
 if __name__ == "__main__":

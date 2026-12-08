@@ -28,7 +28,8 @@
  * for-init gets the
  * record's id in AstNode::decl_id (ast_bind_lookup_ident(): innermost record
  * first, so an excluded declaration or a span the bind gave up on shadows an
- * outer slice declaration), lowering names the instruction `#d<id>`, and the
+ * outer slice declaration), lowering names the instruction `#d<id>` (a load,
+ * store, address, `sizeof` operand, member base or aggregate callee, S2e2), and the
  * publish hands the internal name to mir_publish_decl(). Lookup shares the
  * overlay with find_local, which only sees the visible records; function
  * declarators, pruned declarators and give-up barriers ride along invisible.

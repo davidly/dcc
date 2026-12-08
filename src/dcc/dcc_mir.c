@@ -2601,7 +2601,7 @@ static int mir_lower_aggregate_call_address_impl(const struct AstNode *call,
     if (temporary != NULL)
         mir_copy_name(insn->base_name, temporary->name);
     if (!indirect && call->a->kind == AST_IDENT)
-        mir_copy_name(insn->name, call->a->sval);
+        mir_copy_ident_name(insn->name, call->a, call->a->sval);
     else
         mir_copy_name(insn->name, "<indirect>");
     return value;
@@ -3169,7 +3169,7 @@ static int mir_lower_lvalue_address(const struct AstNode *node)
     insn->immediate = field != NULL ? field->offset : 0;
     mir_copy_name(insn->name, node->sval);
     if (node->a != NULL && node->a->kind == AST_IDENT)
-        mir_copy_name(insn->base_name, node->a->sval);
+        mir_copy_ident_name(insn->base_name, node->a, node->a->sval);
     if (node->op == TOK_ARROW)
         insn->memory_flags |= 16;
     if (field != NULL)
@@ -4570,7 +4570,7 @@ static int mir_lower_expr_impl(const struct AstNode *node)
                 if (mir_ident_symbol(node->a) == NULL)
                     insn->memory_flags |= 16;
                 insn->secondary_offset = ast_sizeof_expr_value(node->a);
-                mir_copy_name(insn->name, node->a->sval);
+                mir_copy_ident_name(insn->name, node->a, node->a->sval);
             } else if (node->a != NULL && node->a->kind == AST_INDEX) {
                 int depth = 0;
                 struct Sym *root = mir_index_root(node->a, &depth);
@@ -4584,7 +4584,8 @@ static int mir_lower_expr_impl(const struct AstNode *node)
                 if (root != NULL)
                     mir_copy_name(insn->name, root->name);
                 else if (base != NULL && base->kind == AST_IDENT)
-                    mir_copy_name(insn->name, mir_ident_name(base));
+                    mir_copy_ident_name(insn->name, base,
+                                        mir_ident_name(base));
             } else if (unreplayed) {
                 /* The operand derives from an unreplayed nested-block local
                  * (member, dereference, ...): its type is unknown until the
@@ -12553,6 +12554,13 @@ static void mir_resolve_decl_ids(void)
             bind_stat("S2c2.id_insns");
             if (for_init)
                 bind_stat("S2e1.id_insns_for_init");
+            if (slot != NULL && insn->opcode == MIR_VLA_SIZE)
+                bind_stat("S2e2.id_sizeof");
+            if (base_slot != NULL && insn->opcode == MIR_MEMBER_ADDRESS)
+                bind_stat("S2e2.id_member_base");
+            if (slot != NULL && (insn->opcode == MIR_CALL ||
+                                 insn->opcode == MIR_CALL_AGGREGATE))
+                bind_stat("S2e2.id_callee");
         }
     }
 }
