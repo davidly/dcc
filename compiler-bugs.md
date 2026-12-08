@@ -306,6 +306,62 @@ n < 4; ++n)` with `enum { n = 6 };` in scope never runs, so `body` returns 2
 instead of 18. Kept as its own reproducer for the clang-oracle program it was
 reduced from. Reproducer: [bug192.c](tests/known-bugs/bug192.c).
 
+## BUG-197
+
+A local array that is only stored element by element and read through a
+pointer local of a nested block (`int *p = arr; p[1]`) is stored as bytes
+(stride 1) while the pointer reads with stride 2, so the read returns the wrong
+element. The same code at function scope is correct, and the result depends on
+the order of the locals. Reproducer: [bug197.c](tests/known-bugs/bug197.c).
+
+```c
+int r = 0;
+int arr[3];
+arr[0] = 1; arr[1] = 2; arr[2] = 3;
+{ int *p = arr; r += p[1]; }   /* wrong value */
+```
+
+## BUG-198
+
+A local declared through a typedef of a pointer-to-array type
+(`typedef int16_t (*row3)[3]; { row3 tr = m; }`) is rejected with
+DCC-E1002 "unsupported AST statement" in a nested block, and with DCC-E1002
+"unsupported expression statement" at the first use (`r += tr[0][1];`) at
+function scope. The direct declarator `int16_t (*tr)[3]` in a block compiles.
+Reproducer: [bug198.c](tests/known-bugs/bug198.c).
+
+```c
+typedef int16_t (*row3)[3];
+{ row3 tr = m; r += tr[0][1]; }   /* DCC-E1002 */
+```
+
+## BUG-199
+
+A row pointer advanced with `rp++` reads the wrong element through
+`(*rp)[2]`, even at function scope ([BUG-177](#bug-177) is the nested-block
+form). Reproducer: [bug199.c](tests/known-bugs/bug199.c).
+
+```c
+int16_t (*rp)[3] = m;
+rp++;
+r += (*rp)[2];   /* wrong value */
+```
+
+## BUG-205
+
+A function-scope `static` hidden by a for-init data pointer of the same name
+(`static int r = 9; for (int *r = b + 3; r < b + 5; r++) cnt += *r;`) is
+miscompiled: the loop reads the wrong object and the program prints garbage
+instead of `9 9`. Static arrays and structs hidden by a for-init pointer are
+affected too, and whether the result is right depends on the layout. Found
+reviewing S2e3. Reproducer: [bug205.c](tests/known-bugs/bug205.c).
+
+```c
+static int r = 9;
+for (int *r = b + 3; r < b + 5; r++)
+    cnt += *r;               /* wrong */
+```
+
 ## Tracking new bugs
 
 Use the [known-bug workflow](tests/known-bugs/README.md) to park a reproducer
@@ -326,3 +382,7 @@ the bug ID to its section and use `—` for an issue number that has yet to be a
 | [BUG-177](#bug-177) | — | wrong result | A pointer-to-array local declared in a nested block indexes the wrong storage |
 | [BUG-191](#bug-191) | — | wrong result | A nested-block or for-init local named like a file-scope enumeration constant is read as the constant |
 | [BUG-192](#bug-192) | — | wrong result | A for-init variable named like a file-scope enumeration constant never runs its loop (the f31075 form of BUG-191) |
+| [BUG-197](#bug-197) | — | wrong result | A local array read through a pointer local of a nested block is stored as bytes while the pointer reads words |
+| [BUG-198](#bug-198) | — | compile error | A local declared through a typedef of a pointer-to-array type is rejected (nested block or function scope) |
+| [BUG-199](#bug-199) | — | wrong result | A row pointer advanced with `rp++` reads the wrong element through `(*rp)[2]` |
+| [BUG-205](#bug-205) | — | wrong result | A function-scope static hidden by a for-init data pointer of the same name is read through the wrong object |

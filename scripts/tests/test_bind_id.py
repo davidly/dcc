@@ -126,7 +126,6 @@ int main(int argc, char **argv)
     int r = 0;
     { static int s = 1; s += argc; r += s; }
     { int arr[3]; arr[0] = argc; r += arr[0]; }
-    { int *p = &r; *p += 1; }
     { volatile int v = argc; r += v; }
     { const int c = 4; r += c; }
     { struct { int a; int b; } st; st.a = argc; r += st.a; }
@@ -322,6 +321,156 @@ int main(int argc, char **argv)
 }
 """
 
+POINTER_HIDE = """\
+struct pt { int x; int y; };
+union uu { int i; char c; };
+int pr(int v);
+int g = 7;
+int ga[4] = {1, 2, 3, 4};
+int hide(int *q, int s)
+{
+    int r = 0;
+    int a[3];
+    struct pt st;
+    a[0] = 1; a[1] = 2; a[2] = 3;
+    st.x = 5; st.y = 6;
+    { int *s2 = &r; *s2 += s; }
+    { int *a2 = ga; r += a2[1]; a2++; r += *a2; }
+    { int *q2 = &g; r += *q2; q2 = q; r += *q2; }
+    { struct pt *st2 = &st; r += st2->x + st2->y; st2->x = 9; }
+    { int *q = ga; r += q[2]; q++; r += *q; }
+    { int *s = &r; *s += 1; }
+    { int *a = ga + 3; r += *a; }
+    r += a[0] + a[2];
+    { int **pp = &q; r += **pp; }
+    { struct pt *sp = &st; struct pt **spp = &sp; r += (*spp)->y; }
+    { union uu u; union uu *up = &u; up->i = 3; r += up->i; }
+    return r + st.x + s;
+}
+int main(void) { int arr[4]; arr[0] = 10; return pr(hide(arr, 2)); }
+"""
+
+POINTER_FORMS = """\
+int pr(int v);
+int sink(int *p) { return *p; }
+int lists(int n)
+{
+    int r = 0, buf[4], i;
+    for (i = 0; i < 4; i++) buf[i] = i + n;
+    { int *p = buf, *q = buf + 2, k = 1; r += *p + *q + k; p++; q--; r += *p + *q; }
+    { int *p = buf, v = 3; *p++ = v; *p++ = v + 1; r += buf[0] + buf[1] + (int)(p - buf); }
+    for (int *p = buf; p < buf + 4; p++) r += *p;
+    for (int *p = buf, *e = buf + 4; p != e; ++p) { *p += 1; }
+    for (int *p = buf; p < buf + 4 && *p < 100; p += 2) r += p[1];
+    return r;
+}
+int calls(int *base, int n)
+{
+    int r = 0;
+    { int *p = base; r += sink(p); r += sink(p + 1); }
+    { int *p = &n; r += sizeof(*p) == sizeof(int); return r + sink(p); }
+}
+int main(void) { int arr[4]; arr[0] = 1; return pr(lists(1)) + pr(calls(arr, 3)); }
+"""
+
+POINTER_FLOW = """\
+int pr(int v);
+int flow(int *v, int n)
+{
+    int r = 0;
+    switch (n) {
+    case 1: { int *p = v; r += *p; } break;
+    case 2: { int *p = v + 1; r += *p; p++; r += *p; } /* fall through */
+    default: { int *p = v + 2; r += *p; }
+    }
+    { int *p = v; if (n > 5) goto out; r += *p; }
+    { int *p = v + 3; r += *p; }
+out:
+    { int *p = v; r += *p; }
+    return r;
+}
+int sibling(int *v)
+{
+    int r = 0;
+    { int *p = v; { int p2 = 5; int *p3 = &p2; r += *p3; } r += *p; }
+    { int *p = v + 1; { int p = 8; r += p; } r += *p; }
+    { int p = 4; { int *p = v + 2; r += *p; } r += p; }
+    { int *p = v; { int *p = v + 3; r += *p; { int *p = v + 1; r += *p; } } r += *p; }
+    return r;
+}
+int params(int *v, int k)
+{
+    int r = 0;
+    { int *v = &k; r += *v; }
+    { int v = 3; r += v; { int *v = &k; r += *v; } }
+    { int *k = v; r += *k; }
+    { struct pt *v = 0; r += v == 0; }
+    return r + *v + k;
+}
+int tail(int n)
+{
+    typedef struct pt PT;
+    int r = 0;
+    { PT s; PT *p = &s; p->x = n; p->y = n + 1; r += p->x + p->y; }
+    { struct qq { int a; } q; struct qq *p = &q; p->a = 2; r += p->a; }
+    { int *p = &n; typedef int I; I *p2 = p; r += *p2; }
+    return r;
+}
+int main(void)
+{
+    int arr[4];
+    arr[0] = 1;
+    return pr(flow(arr, 1)) + pr(flow(arr, 9)) + pr(sibling(arr)) + pr(params(arr, 4)) + pr(tail(3));
+}
+"""
+POINTER_FLOW = "struct pt { int x; int y; };\n" + POINTER_FLOW
+
+POINTER_STATIC_HIDE = """\
+struct S { int a; int b; };
+int b[8] = { 1, 2, 3, 4, 5, 6, 7, 8 };
+struct S sv[3] = { {1, 2}, {3, 4}, {5, 6} };
+char cb[4] = { 'a', 'b', 'c', 'd' };
+int f(int argc)
+{
+    int cnt = argc;
+    static int r = 9;
+    static int sa[3] = { 1, 2, 3 };
+    static struct S ss = { 4, 5 };
+    for (int *r = b + 3; r < b + 5; r++) cnt += *r;
+    for (int *sa = b + 1; sa < b + 3; sa++) cnt += *sa;
+    for (struct S *ss = sv; ss < sv + 2; ss++) cnt += ss->b;
+    return cnt + r + sa[1] + ss.a;
+}
+int g(int argc)
+{
+    static struct S r = { 11, 12 };
+    int cnt = argc;
+    for (char *r = cb + 1, q = 0; q < 2; q++) { cnt += (int)(r - cb); }
+    { char *r = cb; cnt += *r; }
+    return cnt + r.b;
+}
+int main(int argc, char **argv) { return f(argc) + g(argc); }
+"""
+
+POINTER_EXCLUDED = """\
+int g = 3;
+int sink(int *p) { return *p; }
+int main(void)
+{
+    int m[2][3];
+    int r = 0, v0 = 5, k;
+    for (k = 0; k < 3; k++) { m[0][k] = k + 1; m[1][k] = k + 4; }
+    { int (*p)[3] = m; r += (*p)[1]; }
+    { volatile int *vp = &v0; r += *vp; }
+    { int *volatile pv = &v0; r += *pv; }
+    { int (*fp)(int *) = sink; r += fp(&v0); }
+    { int *a[2]; a[0] = &g; a[1] = &v0; r += *a[0] + *a[1]; }
+    { typedef struct tg { int z; } TG; int *p = &g; r += *p; }
+    { int *p = &g; r += *p; }
+    return r;
+}
+"""
+
 CALLEE_HIDE = """\
 struct S { int a; int b; };
 struct S mk(int v) { struct S s; s.a = v; s.b = v + 1; return s; }
@@ -354,6 +503,8 @@ int main(int argc, char **argv)
 
 SIZEOF_PROGRAMS = (("sizeof", SIZEOF_HIDE), ("member_base", MEMBER_BASE),
                    ("callee", CALLEE_HIDE), ("initializer", SIZEOF_INIT))
+POINTER_PROGRAMS = (("hide", POINTER_HIDE), ("forms", POINTER_FORMS),
+                    ("flow", POINTER_FLOW))
 PARENT = ROOT / "build" / "dcc-parent"
 
 
@@ -499,7 +650,7 @@ class BindIdTests(unittest.TestCase):
             self.assertGreater(counter(done, "M1.alias_noted." + kind), 0, kind)
         self.assertGreater(counter(done, "M1.alias_noted.for_init"), 0)
         self.assertGreater(counter(done, "M1.alias_noted.slice"), 0)
-        self.assertGreater(counter(done, "M1.rewrite.pointer"), 0)
+        self.assertEqual(counter(done, "M1.rewrite.pointer"), 0)
         self.assertGreater(counter(done, "M1.rewrite.volatile"), 0)
 
     def test_excluded_declarations_carry_no_identity(self):
@@ -508,6 +659,85 @@ class BindIdTests(unittest.TestCase):
         self.assertNotIn("internal error", done.stderr)
         self.assertEqual(counter(done, "S2c2.id_insns"), 0)
         self.assertEqual(counter(done, "S2c2.id_unpublished_live"), 0)
+
+    def test_pointer_locals_carry_identity_and_agree_with_m1(self):
+        for name, source in POINTER_PROGRAMS:
+            with self.subTest(name):
+                for flags in FLAGS:
+                    done = compile_source(source, flags, audit=True)
+                    self.assertEqual(done.returncode, 0, done.stderr)
+                    self.assertNotIn("internal error", done.stderr)
+                    self.assertNotIn("identity pass and M1", done.stderr)
+                    self.assertGreater(counter(done, "S2e3.id_insns_ptr"), 0, flags)
+                    self.assertEqual(counter(done, "S2c2.id_unpublished_live"), 0)
+                    self.assertEqual(counter(done, "S2c2.double_publish"), 0)
+                    self.assertEqual(counter(done, "S2c2.id_m1_agree"),
+                                     counter(done, "S2c2.id_insns"), flags)
+                    for site in ("load.name", "store.name", "unary.name"):
+                        self.assertEqual(
+                            counter(done, "M1.rewrite_site.pointer." + site), 0, (site, flags))
+
+    def test_pointer_member_bases_resolve_by_identity(self):
+        for name, source in (("hide", POINTER_HIDE), ("flow", POINTER_FLOW)):
+            with self.subTest(name):
+                for flags in FLAGS:
+                    done = compile_source(source, flags, audit=True)
+                    self.assertEqual(done.returncode, 0, done.stderr)
+                    self.assertNotIn("identity pass and M1", done.stderr)
+                    self.assertGreater(counter(done, "S2e2.id_member_base"), 0, flags)
+                    self.assertEqual(counter(
+                        done, "M1.rewrite_site.pointer.memberaddr.base_name"), 0, flags)
+
+    def test_pointer_output_is_independent_of_the_audit(self):
+        for name, source in POINTER_PROGRAMS:
+            with self.subTest(name):
+                self.identical(source)
+
+    @unittest.skipUnless(PARENT.exists(), "build/dcc-parent not present")
+    def test_pointer_output_matches_the_parent_compiler(self):
+        for name, source in POINTER_PROGRAMS + (("excluded", POINTER_EXCLUDED),
+                                                ("static_hide", POINTER_STATIC_HIDE)):
+            with self.subTest(name):
+                for flags in FLAGS:
+                    old = compile_source(source, flags, compiler=PARENT)
+                    new = compile_source(source, flags)
+                    self.assertEqual(new.returncode, old.returncode, new.stderr)
+                    self.assertEqual(new.mac, old.mac, flags)
+                    audited = compile_source(source, flags, audit=True)
+                    self.assertEqual(audited.mac, old.mac, flags)
+
+    def test_pointer_hiding_a_visible_symbol_stays_name_keyed(self):
+        # The build still sees the hidden static, so the frozen symbol would
+        # give its type to the pointer's slot: no identity, M1 renames it.
+        for flags in FLAGS:
+            done = compile_source(POINTER_STATIC_HIDE, flags, audit=True)
+            self.assertEqual(done.returncode, 0, done.stderr)
+            self.assertNotIn("identity pass and M1", done.stderr)
+            self.assertEqual(counter(done, "S2e3.id_insns_ptr"), 1, flags)   # the nested block only
+            self.assertGreater(counter(done, "S2e3.id_ptr_decls"), 0, flags)
+
+    def test_excluded_pointer_families_stay_name_keyed(self):
+        for flags in FLAGS:
+            done = compile_source(POINTER_EXCLUDED, flags, audit=True)
+            self.assertEqual(done.returncode, 0, done.stderr)
+            self.assertNotIn("identity pass and M1", done.stderr)
+            self.assertEqual(counter(done, "S2e3.id_ptr_decls"), 2, flags)
+            for key in ("M1.rewrite.pointer.row", "M1.rewrite.pointer.funcptr",
+                        "M1.rewrite.pointer.pointee_volatile", "M1.rewrite.volatile",
+                        "M1.rewrite.array.array_of"):
+                self.assertGreater(counter(done, key), 0, (key, flags))
+            self.assertEqual(counter(done, "M1.rewrite.pointer.data"), 0, flags)
+            self.assertEqual(counter(done, "M1.rewrite.pointer.struct"), 0, flags)
+
+    def test_pointer_census_splits_the_residue_by_family(self):
+        done = compile_source(POINTER_EXCLUDED)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        total = counter(done, "M1.rewrite.pointer")
+        parts = sum(counter(done, "M1.rewrite.pointer." + sub)
+                    for sub in ("data", "struct", "funcptr", "row", "vlastride",
+                                "pointee_volatile"))
+        self.assertGreater(total, 0)
+        self.assertEqual(total, parts)
 
     def test_block_scope_fixtures_publish_everything_they_replay(self):
         for name in ("tblkshd.c", "tblkhide.c", "tblkbind.c", "tblkstor.c"):

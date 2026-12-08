@@ -24,8 +24,8 @@
  * and S2c2.double_publish.
  *
  * The first consumer is the identity pass of MIR (S2c2b). An identifier that
- * names an integer-scalar local of a nested compound-block declaration or of a
- * for-init gets the
+ * names an integer-scalar or data-pointer local of a nested compound-block
+ * declaration or of a for-init gets the
  * record's id in AstNode::decl_id (ast_bind_lookup_ident(): innermost record
  * first, so an excluded declaration or a span the bind gave up on shadows an
  * outer slice declaration), lowering names the instruction `#d<id>` (a load,
@@ -34,6 +34,9 @@
  * overlay with find_local, which only sees the visible records; function
  * declarators, pruned declarators and give-up barriers ride along invisible.
  * DCC_BIND_AUDIT=1 also checks the identity pass against the legacy M1 pass.
+ * A pointer that hides a symbol the build still sees (a function-scope static
+ * hidden by a for-init pointer) is not stamped and stays on M1: the frozen
+ * symbol would give its type to the pointer's slot.
  *
  * @par Key entry points
  * ast_build_stmt_bound(), ast_bind_begin()/ast_bind_end(), ast_bind_record_new(),
@@ -266,13 +269,35 @@ static int bind_slice_eligible(const struct AstBoundDecl *rec)
            type_size(v->type) <= 4;
 }
 
+/* The data pointers of the same declarations: a pointer object (any depth,
+ * any pointee but a function) with no array, row (`T (*p)[N]` sets dim_count
+ * on the pointer, a retained pointee row sets pointee_dim_count), runtime
+ * stride or volatile qualification of the pointer or of what it points to. */
+static int bind_ptr_eligible(const struct AstBoundDecl *rec)
+{
+    const struct Sym *v = &rec->view;
+
+    return rec->visible && rec->is_object && !rec->is_static &&
+           v->storage == SC_LOCAL && !v->is_const_value && !v->is_array &&
+           !v->is_vla && !v->is_volatile && !v->is_funcptr &&
+           type_ptr_depth(v->type) > 0 && v->dim_count == 0 &&
+           v->pointee_dim_count == 0 && v->runtime_stride_name[0] == 0 &&
+           !v->pointee_is_volatile && v->pointee_volatile_mask == 0 &&
+           !type_is_struct_object(v->type);
+}
+
+static int bind_id_eligible(const struct AstBoundDecl *rec)
+{
+    return bind_slice_eligible(rec) || bind_ptr_eligible(rec);
+}
+
 /* Innermost first, as find_local resolves under the overlay. The overlay
  * array also holds what find_local never sees (function declarators, pruned
  * declarators, barriers for spans the bind gave up on), so the first record of
  * the spelling is the declaration the identifier names, slice or not: an
  * excluded one must not let an outer slice declaration answer, and a barrier
  * means the nesting is not fully known. */
-int ast_bind_lookup_ident(const char *name)
+int ast_bind_lookup_ident(const char *name, const struct Sym *visible)
 {
     int i;
 
@@ -283,8 +308,15 @@ int ast_bind_lookup_ident(const char *name)
 
         if (rec->barrier)
             return 0;
-        if (!strcmp(rec->r.source_name, name))
-            return bind_slice_eligible(rec) ? rec->decl_id : 0;
+        if (!strcmp(rec->r.source_name, name)) {
+            /* A pointer that hides a symbol the build still sees (a
+             * function-scope static, say) keeps the name-keyed path: the
+             * frozen symbol would give opcode and type of the hidden one to
+             * the pointer's slot. */
+            if (visible != NULL && !bind_slice_eligible(rec))
+                return 0;
+            return bind_id_eligible(rec) ? rec->decl_id : 0;
+        }
     }
     return 0;
 }
@@ -301,6 +333,8 @@ int ast_bind_replay_census(void)
         bits |= AST_BIND_CENSUS_FOR_INIT;
     if (bind_slice_eligible(rec))
         bits |= AST_BIND_CENSUS_SLICE;
+    if (bind_ptr_eligible(rec))
+        bits |= AST_BIND_CENSUS_POINTER;
     return bits;
 }
 
@@ -733,7 +767,7 @@ static void bind_publish(struct AstBoundDecl *rec, const struct LocalDeclResult 
     rec->published = 1;
     bind_stat("S2c2.published");
     mir_publish_decl(rec->decl_id, rec->r.source_name, rec->internal_name,
-                     rec->for_init);
+                     rec->for_init, bind_ptr_eligible(rec));
 }
 
 static void audit_fail(const char *source, const char *field, long bound, long live)

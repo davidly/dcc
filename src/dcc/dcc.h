@@ -1260,13 +1260,16 @@ struct Sym *ast_bind_overlay_find(const char *name);
 const struct AstBoundDecl *ast_bind_decl(int decl_id);
 /* The declaration id an identifier spelled `name` denotes while a statement is
  * built, when that declaration is in the identity-keyed slice (a nested-block
- * integer scalar local, see bind_slice_eligible); 0 otherwise. */
-int ast_bind_lookup_ident(const char *name);
+ * integer scalar or data pointer local, see bind_slice_eligible and
+ * bind_ptr_eligible); 0 otherwise. `visible` is the symbol the build froze for
+ * the identifier: a pointer record that hides one is not stamped. */
+int ast_bind_lookup_ident(const char *name, const struct Sym *visible);
 /* Census only (DCC_BIND_STATS): what the bind knows of the declarator the real
  * replay is about to install, as AST_BIND_CENSUS_* bits (0: no bound record). */
 #define AST_BIND_CENSUS_BOUND 1
 #define AST_BIND_CENSUS_FOR_INIT 2
 #define AST_BIND_CENSUS_SLICE 4
+#define AST_BIND_CENSUS_POINTER 8
 int ast_bind_replay_census(void);
 /* Marks that a span of the current block could not be bound (see the audit). */
 void ast_bind_barrier(void);

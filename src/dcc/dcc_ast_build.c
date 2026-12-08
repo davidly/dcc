@@ -910,7 +910,7 @@ static struct AstNode *p_primary(struct AstArena *ar)
         }
         ast_row_bind_ident(n, n->sym);
         if (ast_bind_building(ar))
-            n->decl_id = ast_bind_lookup_ident(n->sval);
+            n->decl_id = ast_bind_lookup_ident(n->sval, n->sym);
         next_token();
         return n;
     case '(':
