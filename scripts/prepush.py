@@ -6,7 +6,8 @@ tools and use their own build directories, so they then run concurrently,
 up to --parallel steps at a time, longest first. Each step's output goes to its
 own log file; a failing step's log tail is printed. After a failure no new
 steps are started unless --keep-going is given. A timing summary is printed at
-the end and written to timings.json in the output directory.
+the end. Successful runs remove their output directory. Failed or interrupted
+runs keep their output, including logs and any available timings.json.
 
 Step times measured in parallel include contention with the other steps; use
 --parallel 1 to time each step on its own.
@@ -50,7 +51,8 @@ def parse_args(argv=None):
     p.add_argument('--timeout', type=positive, default=60, help='per-test run timeout in seconds (default 60)')
     p.add_argument('--build-timeout', type=positive, default=120,
                    help='timeout in seconds for each integer oracle build in the Python tests (default 120)')
-    p.add_argument('--output-directory', help='where logs, CMake builds and timings go (default build/prepush-<time>)')
+    p.add_argument('--output-directory',
+                   help='new directory for logs and builds (default build/prepush-<time>); removed on success')
     p.add_argument('--only', help='comma-separated step names to run')
     p.add_argument('--skip', help='comma-separated step names to leave out')
     p.add_argument('--keep-going', '-k', action='store_true', help='keep starting steps after a failure')
@@ -330,12 +332,18 @@ def main(argv=None):
         for item in chosen:
             print('{:<24} {}'.format(item['name'], item['label']))
         return 0
+    try:
+        out.mkdir(parents=True)
+    except FileExistsError:
+        print('prepush: output directory already exists: {}'.format(out), file=sys.stderr)
+        return 1
     logs = out / 'logs'
-    logs.mkdir(parents=True, exist_ok=True)
+    logs.mkdir()
     print('prepush: {} step(s), {} at a time, {} jobs for the build and {} for each other step, logs in {}'.format(
         len(chosen), args.parallel, build_jobs(args), step_jobs(args), logs), flush=True)
     runner = Runner(clean_environment(os.environ), logs, len(chosen))
     results = []
+    interrupted = False
     started = time.monotonic()
     try:
         rest = [s for s in chosen if s['name'] != 'build']
@@ -344,19 +352,30 @@ def main(argv=None):
         if all(r['status'] == 'pass' for r in results) or args.keep_going:
             results += run_parallel(runner, rest, len(results) + 1, args.parallel, args.keep_going)
     except KeyboardInterrupt:
+        interrupted = True
         runner.stop()
         print('\ninterrupted', flush=True)
     wall = time.monotonic() - started
     if results:
         summary(results, wall)
-        (out / 'timings.json').write_text(json.dumps({
-            'startedAt': stamp, 'wallSeconds': round(wall, 1), 'buildJobs': build_jobs(args), 'stepJobs': step_jobs(args), 'parallel': args.parallel,
-            'timeout': args.timeout,
-            'steps': [{k: v for k, v in r.items() if k != 'elapsed'} for r in results]}, indent=2) + '\n')
     failed = [r['name'] for r in results if r['status'] not in ('pass', 'SKIP')]
     not_run = len(chosen) - len(results)
-    if failed or not_run:
-        print('\nFailed: ' + (', '.join(failed) or 'none') + (' ({} step(s) not run)'.format(not_run) if not_run else ''))
+    if interrupted or failed or not_run:
+        if results:
+            (out / 'timings.json').write_text(json.dumps({
+                'startedAt': stamp, 'wallSeconds': round(wall, 1), 'buildJobs': build_jobs(args),
+                'stepJobs': step_jobs(args), 'parallel': args.parallel, 'timeout': args.timeout,
+                'steps': [{k: v for k, v in r.items() if k != 'elapsed'} for r in results],
+            }, indent=2) + '\n')
+        if failed or not_run:
+            print('\nFailed: ' + (', '.join(failed) or 'none') +
+                  (' ({} step(s) not run)'.format(not_run) if not_run else ''))
+        print('prepush: logs retained in {}'.format(logs))
+        return 1
+    try:
+        shutil.rmtree(out)
+    except OSError as error:
+        print('prepush: could not remove output directory {}: {}'.format(out, error), file=sys.stderr)
         return 1
     skipped = sum(r['status'] == 'SKIP' for r in results)
     if skipped:
