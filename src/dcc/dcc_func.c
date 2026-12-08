@@ -2572,10 +2572,21 @@ static struct AstNode *narrow_build_speculative_scope(struct AstArena *ar)
  * Snapshot of the per-function speculative-parse state that the narrow-analysis
  * probes below must leave unchanged. Each probe runs a throwaway forward parse
  * (narrow_build_speculative_scope -> ast_build_stmt) that mutates for-scope
- * sequencing, label, block-scope-depth, compound-literal/LICM sequence, and
- * declaration-qualifier state; capturing and restoring them as one unit keeps
- * every field in lockstep so a newly added piece of speculative state cannot be
- * forgotten at one of the (identical) restore sites. The lexer cursor is a
+ * sequencing, label, block-scope-depth, compound-literal/LICM sequence,
+ * declaration-qualifier state and the declarator parser globals (array
+ * geometry, function-pointer declarator flags, VLA bound); capturing and restoring
+ * them as one unit keeps every field in lockstep so a newly added piece of
+ * speculative state cannot be forgotten at one of the (identical) restore
+ * sites. INTENTIONALLY left clobbered, as before, for output parity (g_decl
+ * and g_ptr_array_* are verified to change the output when restored; the
+ * prototype globals are left alone on the same principle): g_decl beyond the three volatile
+ * fields (is_register, is_const, is_extern, ... are reset by the probe's
+ * base-type parses; restoring them would make the second declarator of
+ * `register int i, j;` narrow too, tests/mm.c; gap s2ax1), the typedef and
+ * direct function-pointer prototype globals (g_typedef_*proto*, g_funcptr_*proto*,
+ * g_funcptr_return_type; gap s2ax3), and g_ptr_array_* (a nested
+ * `int (*pa)[4];` leaves stale dims that a following scalar picks up in -g
+ * metadata; gap s2ax3). The lexer cursor is a
  * separate concern captured by lex_save()/lex_restore().
  */
 typedef struct SpecParseState {
@@ -2587,11 +2598,21 @@ typedef struct SpecParseState {
     int for_decl_recording;
     int scope_depth;
     int block_seq;
+    int static_local_seq;
     int compound_literal_seq;
     int licm_seq;
     int decl_is_volatile;
     int decl_pointee_is_volatile;
     unsigned int decl_volatile_mask;
+    int for_decl_saw_nonobject;
+    int current_field_array_elem_size;
+    int last_array_dim_count;
+    int last_array_dims[MAX_ARRAY_DIMS];
+    int funcptr_decl_array_len;
+    int funcptr_decl_is_array;
+    int funcptr_is_funcret_decl;
+    int vla_pending;
+    struct VlaBoundSnapshot vla_bound;
 } SpecParseState;
 
 static SpecParseState spec_parse_save(void)
@@ -2605,11 +2626,25 @@ static SpecParseState spec_parse_save(void)
     s.for_decl_recording = g_func_pass.for_decl_recording;
     s.scope_depth = g_func_pass.scope_depth;
     s.block_seq = g_func_pass.block_seq;
+    s.static_local_seq = g_func_pass.static_local_seq;
     s.compound_literal_seq = g_func_pass.compound_literal_seq;
     s.licm_seq = g_func_pass.licm_seq;
     s.decl_is_volatile = g_decl.is_volatile;
     s.decl_pointee_is_volatile = g_decl.pointee_is_volatile;
     s.decl_volatile_mask = g_decl.pointee_volatile_mask;
+    s.for_decl_saw_nonobject = g_for_decl_saw_nonobject;
+    s.current_field_array_elem_size = current_field_array_elem_size;
+    s.last_array_dim_count = g_last_array_dim_count;
+    memcpy(s.last_array_dims, g_last_array_dims, sizeof(s.last_array_dims));
+    s.funcptr_decl_array_len = g_funcptr_decl_array_len;
+    s.funcptr_decl_is_array = g_funcptr_decl_is_array;
+    s.funcptr_is_funcret_decl = g_funcptr_is_funcret_decl;
+    s.vla_pending = g_vla_pending;
+    s.vla_bound.posi = g_vla_dim_posi;
+    s.vla_bound.tok_start_pos = g_vla_dim_tok_start;
+    s.vla_bound.line_no = g_vla_dim_line;
+    s.vla_bound.tok_line = g_vla_dim_tok_line;
+    s.vla_bound.tok = g_vla_dim_tok;
     return s;
 }
 
@@ -2623,11 +2658,25 @@ static void spec_parse_restore(const SpecParseState *s)
     g_func_pass.for_decl_recording = s->for_decl_recording;
     g_func_pass.scope_depth = s->scope_depth;
     g_func_pass.block_seq = s->block_seq;
+    g_func_pass.static_local_seq = s->static_local_seq;
     g_func_pass.compound_literal_seq = s->compound_literal_seq;
     g_func_pass.licm_seq = s->licm_seq;
     g_decl.is_volatile = s->decl_is_volatile;
     g_decl.pointee_is_volatile = s->decl_pointee_is_volatile;
     g_decl.pointee_volatile_mask = s->decl_volatile_mask;
+    g_for_decl_saw_nonobject = s->for_decl_saw_nonobject;
+    current_field_array_elem_size = s->current_field_array_elem_size;
+    g_last_array_dim_count = s->last_array_dim_count;
+    memcpy(g_last_array_dims, s->last_array_dims, sizeof(g_last_array_dims));
+    g_funcptr_decl_array_len = s->funcptr_decl_array_len;
+    g_funcptr_decl_is_array = s->funcptr_decl_is_array;
+    g_funcptr_is_funcret_decl = s->funcptr_is_funcret_decl;
+    g_vla_pending = s->vla_pending;
+    g_vla_dim_posi = s->vla_bound.posi;
+    g_vla_dim_tok_start = s->vla_bound.tok_start_pos;
+    g_vla_dim_line = s->vla_bound.line_no;
+    g_vla_dim_tok_line = s->vla_bound.tok_line;
+    g_vla_dim_tok = s->vla_bound.tok;
 }
 
 /* Speculatively parses the rest of the enclosing block (from the current
@@ -2828,7 +2877,7 @@ void scan_local_decl_after_type(int base)
 
     decl_base_capture(&decl_base, base);
     for (;;) {
-        enum DeclResolveStatus status = decl_resolve_declarator(&decl_base, DECL_MODE_SCAN, &decl);
+        enum DeclResolveStatus status = decl_resolve_declarator(&DECL_ENV_LIVE, &decl_base, DECL_MODE_SCAN, &decl);
 
         if (status == DECL_RESOLVE_ABORT)
             return;
@@ -2844,7 +2893,7 @@ void scan_local_decl_after_type(int base)
         if (s && !s->is_const_value && accept('='))
             scan_initializer_or_decl_tail(0);
         else
-            decl_prune_unreferenced_local(&decl, DECL_MODE_SCAN);
+            decl_prune_unreferenced_local(&decl);
 
         if (!accept(',')) break;
     }
@@ -2868,7 +2917,7 @@ void scan_static_local_decl_after_type(int base)
     decl_base_capture(&decl_base, base);
 
     for (;;) {
-        if (decl_resolve_static_declarator(&decl_base, &decl) == DECL_RESOLVE_ABORT)
+        if (decl_resolve_static_declarator(&DECL_ENV_LIVE, &decl_base, &decl) == DECL_RESOLVE_ABORT)
             return;
         decl_install_static(&decl);
         parse_global_init_list(decl.global);

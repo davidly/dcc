@@ -1006,8 +1006,8 @@ int peek_simple_unary_type(void);
 int parse_float_init_literal(unsigned long *bits);
 int type_is_const_scalar_candidate(int type);
 int try_parse_local_const_initializer(int type, unsigned long *valuep);
-struct Sym *try_const_fold_local(const char *store_name, const char *src_name,
-                                 int type, int has_array);
+int decide_const_fold_local(const char *src_name, int type, int has_array,
+                            unsigned long *valuep);
 int try_parse_auto_const_init_value(int type, long *valuep);
 void capture_local_array_init_constant(struct Sym *s, int elem_type, int index, long v);
 void capture_local_init_constant(struct Sym *s, int off, int type, long v);
@@ -1092,14 +1092,52 @@ struct VlaBoundSnapshot {
     struct Token tok;
 };
 
+/* The operations that read or write function-replay state during resolve:
+ * local lookup, the rename stack and ordinals, the const-fold decision, the
+ * narrowing look-aheads and the block function declaration. A caller outside
+ * the replay can supply its own table; DECL_ENV_LIVE is the replay environment.
+ * Resolve still depends directly on: the lexer, the parser globals listed on
+ * LocalDeclResult (array geometry, function-pointer prototype, VLA bound),
+ * g_decl, g_func_pass.for_decl_seq and g_for_decl_saw_nonobject (for-init
+ * detection), scan_mode (redefinition diagnostics), error_here and
+ * check_local_object_complete (diagnostics), local_name_used_ahead (prune
+ * decision) and, for statics, decl_parse_static_declarator, which takes no
+ * environment. */
+struct DeclEnv {
+    /* Innermost-scope lookup of an internal name (find_local_decl). */
+    struct Sym *(*find_local)(const char *name);
+    /* Internal name for an object declarator: the for-init rename inside a
+     * for-init, else the block rename. The live version consumes ordinals,
+     * pushes the rename stack and may fatal. */
+    const char *(*rename_local)(const char *name);
+    /* Internal name of a function-scope static (live: pushes the rename stack). */
+    const char *(*rename_static)(const char *name, const char *backing_name);
+    /* Next unused name of a static's backing global (live: consumes static_local_seq). */
+    void (*static_backing_name)(char *buf, size_t size);
+    /* Decide whether a const scalar folds to a constant (decide_const_fold_local).
+     * Installs nothing; the install creates the folded local. */
+    int (*const_fold)(const char *src_name, int type, int has_array, unsigned long *valuep);
+    /* Narrowing look-aheads (speculative AST builds over the rest of the block). */
+    int (*narrow_int_array)(const char *name, int type, int arrlen, int total_elems);
+    int (*narrow_register_scalar)(const char *name, int type, int is_register,
+                                  int arrlen, int total_elems);
+    int (*narrow_for_counter)(const char *name, int type, int arrlen, int total_elems);
+    /* A block-scope function declarator (declare_block_function). */
+    void (*declare_function)(const char *name, int type, int is_funcret);
+};
+
+extern const struct DeclEnv DECL_ENV_LIVE;
+
 /* One resolved declarator. Parsing and resolving are NOT read-only: they
- * consume tokens and run, in this order, parse_block_funcptr_declarator
- * (writes g_decl and g_funcptr_*), the block/for/static rename (consumes
- * ordinals, pushes the rename stack, may fatal), parse_array_declarator_dims
- * (writes g_last_array_*, g_vla_*, current_field_array_elem_size),
- * declare_block_function (function declarators, including those returning a
- * pointer to function), the try_narrow_* look-aheads, find_local_decl and
- * try_const_fold_local (may add a known local and consume the initializer). */
+ * consume tokens and write the parser globals, in this order:
+ * parse_block_funcptr_declarator (g_decl, g_funcptr_*), the rename
+ * (env->rename_local / env->rename_static), parse_array_declarator_dims
+ * (g_last_array_*, g_vla_*, current_field_array_elem_size),
+ * env->declare_function, the env->narrow_* look-aheads, env->find_local and
+ * env->const_fold (which consumes the initializer on success). Everything
+ * else that mutates replay state is an environment call; the install
+ * (decl_install_local / decl_install_static) is the only writer of the frame
+ * and locals table. */
 struct LocalDeclResult {
     char source_name[64];
     char name[64];              /* internal name, after the rename decision */
@@ -1111,7 +1149,10 @@ struct LocalDeclResult {
     int bytes;                  /* frame bytes (static: storage bytes); 0 when existing != NULL in EMIT */
     int narrowed_as_counter;
     char backing_name[64];      /* static only: global backing the local alias */
-    struct Sym *existing;       /* same-scope duplicate, folded const, or (static) alias; NULL = allocate */
+    struct Sym *existing;       /* same-scope duplicate or (static) alias; NULL = allocate */
+    int is_const_folded;        /* the declarator folds to const_value; the install adds the zero-storage local */
+    unsigned long const_value;  /* the folded value, as Sym.const_value */
+    int pruned;                 /* no initializer, fresh slot and never referenced again: the caller may pop it */
 
     /* Parser globals the install reads, copied at the end of resolve (where the
      * installers read them live). */
@@ -1124,26 +1165,27 @@ struct LocalDeclResult {
     int vla_pending;            /* g_vla_pending */
     struct VlaBoundSnapshot vla_bound;  /* g_vla_dim_* */
     struct FuncptrProtoSnapshot funcptr;    /* g_funcptr_* and g_typedef_*proto */
-    int is_extern;              /* g_decl.is_extern/is_register/volatile*; try_const_fold_local reads g_decl.is_const live */
+    int is_extern;              /* g_decl.is_extern/is_register/volatile*; decide_const_fold_local reads g_decl.is_const live */
     int is_register;
     int is_volatile;
     int pointee_is_volatile;
     unsigned int pointee_volatile_mask;
 
     /* Set by the install. */
-    struct Sym *sym;            /* local only: the installed symbol */
     struct Sym *global;         /* static only: the backing global */
     int freshly_allocated;
 };
 
 void decl_base_capture(struct DeclBase *base, int type);
-enum DeclResolveStatus decl_resolve_declarator(const struct DeclBase *base,
+enum DeclResolveStatus decl_resolve_declarator(const struct DeclEnv *env,
+                                               const struct DeclBase *base,
                                                enum DeclMode mode,
                                                struct LocalDeclResult *r);
-enum DeclResolveStatus decl_resolve_static_declarator(const struct DeclBase *base,
+enum DeclResolveStatus decl_resolve_static_declarator(const struct DeclEnv *env,
+                                                      const struct DeclBase *base,
                                                       struct LocalDeclResult *r);
 struct Sym *decl_install_local(struct LocalDeclResult *r, enum DeclMode mode);
-void decl_prune_unreferenced_local(const struct LocalDeclResult *r, enum DeclMode mode);
+void decl_prune_unreferenced_local(const struct LocalDeclResult *r);
 void decl_install_static(struct LocalDeclResult *r);
 void decl_finish_static(const struct LocalDeclResult *r);
 void scan_vla_bound_temporaries(const struct VlaBoundSnapshot *bound);

@@ -20,7 +20,7 @@ legacy register-allocation retries do not exist.
 | Surface | Location |
 | --- | --- |
 | Driver, parser, symbols | `src/dcc/dcc.c`, `dcc_func.c`, `dcc_symbols.c` |
-| Local declarations | `dcc_decl.c` (initializers), `dcc_declarator.c` (one declarator front end: resolve + install for scan, emit, classify probe, statics) |
+| Local declarations | `dcc_decl.c` (initializers), `dcc_declarator.c` (one declarator front end: resolve through an explicit `DeclEnv` (`DECL_ENV_LIVE`) + install for scan, emit, classify probe, statics) |
 | Preprocessor | `src/dcc/dcc_preproc.c`, `dcc_pp_expr.c` |
 | Function-local AST | `dcc_ast.c`, `dcc_ast.h`, `dcc_ast_build.c` |
 | AST classifiers and capture | `dcc_ast_classify.c`, `dcc_ast_support.c`, `dcc_ast_stmt_classify.c`, `dcc_ast_capture.c`, `dcc_ast_internal.h` |

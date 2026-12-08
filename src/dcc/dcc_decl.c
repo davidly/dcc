@@ -9,7 +9,7 @@
  * declaration replay consistent with frame sizing and MIR capture.
  *
  * @par Key entry points
- * parse_local_decl_after_type(), try_const_fold_local(),
+ * parse_local_decl_after_type(), decide_const_fold_local(),
  * parse_auto_struct_initializer_list(), parse_auto_array_initializer_list(), and
  * capture_local_init_zero_bytes().
  *
@@ -281,26 +281,25 @@ int try_parse_local_const_initializer(int type, unsigned long *valuep)
  * the frame-sizing scan and codegen so they allocate identically.  A
  * `const`-qualified scalar with a compile-time-constant initializer whose
  * address is never taken needs no stack storage: it folds to its value.  On
- * success the symbol is created with zero storage (is_const_value set) and the
- * initializer tokens are consumed.  On any miss the lexer is left exactly at
- * the '=' so the caller can allocate real storage and capture/parse the
- * initializer normally.  store_name is the (possibly for-init-renamed) table
- * name; src_name is the original spelling used for the address-taken probe.
+ * success the initializer tokens are consumed and *valuep holds the value; the
+ * caller creates the zero-storage symbol (is_const_value set) when it installs
+ * the declarator.  On any miss the lexer is left exactly at the '=' so the
+ * caller can allocate real storage and capture/parse the initializer
+ * normally.  src_name is the original spelling used for the address-taken
+ * probe.
  */
-struct Sym *try_const_fold_local(const char *store_name, const char *src_name,
-                                 int type, int has_array)
+int decide_const_fold_local(const char *src_name, int type, int has_array,
+                            unsigned long *valuep)
 {
     LexState _ls;
     int save_errors;
     int save_long_suffix;
     int save_unsigned_suffix;
-    unsigned long const_value;
-    struct Sym *s;
 
     if (!g_decl.is_const || g_decl.is_volatile || has_array ||
         !type_is_const_scalar_candidate(type) || g_lex.tok.kind != '=' ||
         local_name_address_taken_ahead(src_name))
-        return NULL;
+        return 0;
 
     _ls = lex_save();
     save_errors = errors;
@@ -308,19 +307,15 @@ struct Sym *try_const_fold_local(const char *store_name, const char *src_name,
     save_unsigned_suffix = g_tok_unsigned_suffix;
 
     next_token();   /* consume '=' */
-    if (try_parse_local_const_initializer(type, &const_value)) {
-        s = add_local_known(store_name, type, SC_LOCAL, 0, 0);
-        s->is_const_value = 1;
-        s->const_value = const_value;
-        return s;
-    }
+    if (try_parse_local_const_initializer(type, valuep))
+        return 1;
 
     /* Not a compile-time constant: rewind to the '=' for the caller. */
     lex_restore(&_ls);
     errors = save_errors;
     g_tok_long_suffix = save_long_suffix;
     g_tok_unsigned_suffix = save_unsigned_suffix;
-    return NULL;
+    return 0;
 }
 
 int parse_global_init_atom(long *val, char *label, int labelsz);
@@ -1502,7 +1497,7 @@ void parse_local_decl_after_type(int base)
     decl_base_capture(&decl_base, base);
 
     for (;;) {
-        enum DeclResolveStatus status = decl_resolve_declarator(&decl_base, DECL_MODE_CAPTURE, &decl);
+        enum DeclResolveStatus status = decl_resolve_declarator(&DECL_ENV_LIVE, &decl_base, DECL_MODE_CAPTURE, &decl);
 
         if (status == DECL_RESOLVE_ABORT)
             return;
@@ -1561,7 +1556,7 @@ void parse_local_decl_after_type(int base)
                 ast_capture_initializer_expr();
             }
         } else {
-            decl_prune_unreferenced_local(&decl, DECL_MODE_CAPTURE);
+            decl_prune_unreferenced_local(&decl);
         }
 
         if (!accept(',')) break;

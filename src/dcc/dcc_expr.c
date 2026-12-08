@@ -978,7 +978,6 @@ int sizeof_parse_type_operand(int *typep)
 
 void parse_typedef_decl(void);
 void parse_global_init_list(struct Sym *s);
-void scan_static_local_decl_after_type(int base);
 char *copy_range(long a, long b);
 
 /* Look up or pre-allocate a user label ID (for goto / label: targets).

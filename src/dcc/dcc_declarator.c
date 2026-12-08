@@ -13,14 +13,24 @@
  * @par Key entry points
  * decl_base_capture(), decl_resolve_declarator(), decl_resolve_static_declarator(),
  * decl_install_local(), decl_prune_unreferenced_local(), decl_install_static()
- * and decl_finish_static().
+ * and decl_finish_static(). DECL_ENV_LIVE is the environment every current
+ * caller passes.
  *
  * @par Boundary
  * dcc_decl.c and dcc_func.c own the declarator-list loops and the initializer
  * handling; dcc_expr.c parses array dimensions and dcc_types.c parses base
- * types. Resolving consumes tokens and runs the rename, narrowing and
- * const-fold decisions in the order the three former per-mode bodies did, so frame layout,
- * rename ordinals and MIR stay byte-identical.
+ * types. Resolve is not read-only: it consumes tokens and writes the parser
+ * globals (array geometry, function-pointer prototype, VLA bound). The replay
+ * operations (local lookup, rename stack and counters, const-fold decision,
+ * narrowing look-aheads, block function declaration, static backing name) go
+ * through a struct DeclEnv, whose live implementation is today's replay
+ * behaviour. It still depends directly on g_decl, g_func_pass.for_decl_seq and
+ * g_for_decl_saw_nonobject (for-init detection), scan_mode, error_here and
+ * check_local_object_complete (diagnostics), local_name_used_ahead (prune
+ * decision), and decl_parse_static_declarator takes no environment. Only the
+ * install creates frame slots and locals (including a folded const) and only
+ * the caller pops a pruned one, so frame layout, rename ordinals and MIR stay
+ * byte-identical.
  */
 
 #include "dcc.h"
@@ -104,11 +114,36 @@ static void decl_compose_typedef_array(int type, int *arrlen, int *total_elems)
     }
 }
 
+static const char *decl_live_rename_local(const char *name)
+{
+    return g_func_pass.for_decl_seq >= 0 ? enter_for_decl_rename(name)
+                                         : enter_block_decl_rename(name);
+}
+
+static void decl_live_static_backing_name(char *buf, size_t size)
+{
+    snprintf(buf, size, "__sl%d_%d", g_func_pass.static_local_func_index,
+             g_func_pass.static_local_seq++);
+}
+
+const struct DeclEnv DECL_ENV_LIVE = {
+    find_local_decl,
+    decl_live_rename_local,
+    enter_static_local_rename,
+    decl_live_static_backing_name,
+    decide_const_fold_local,
+    try_narrow_local_int_array,
+    try_narrow_register_scalar,
+    try_narrow_for_counter,
+    declare_block_function
+};
+
 /* Parse one declarator of a local declaration up to and including the array
  * shape and the typedef composition. Effects: see struct LocalDeclResult. The
  * block/for rename is taken before the dimensions are parsed (a dimension
  * expression can look names up). */
-static enum DeclResolveStatus decl_parse_declarator(const struct DeclBase *base,
+static enum DeclResolveStatus decl_parse_declarator(const struct DeclEnv *env,
+                                                    const struct DeclBase *base,
                                                     enum DeclMode mode,
                                                     struct LocalDeclResult *r)
 {
@@ -132,7 +167,7 @@ static enum DeclResolveStatus decl_parse_declarator(const struct DeclBase *base,
     if (r->funcret) {
         if (capturing && g_func_pass.for_decl_seq >= 0)
             g_for_decl_saw_nonobject = 1;
-        declare_block_function(r->name, r->type, 1);
+        env->declare_function(r->name, r->type, 1);
         return DECL_RESOLVE_FUNCTION;
     }
 
@@ -143,14 +178,11 @@ static enum DeclResolveStatus decl_parse_declarator(const struct DeclBase *base,
             error_here("invalid declarator");
             return DECL_RESOLVE_STOP;
         }
-        declare_block_function(r->name, r->type, 0);
+        env->declare_function(r->name, r->type, 0);
         return DECL_RESOLVE_FUNCTION;
     }
 
-    if (g_func_pass.for_decl_seq >= 0)
-        rn = enter_for_decl_rename(r->name);
-    else
-        rn = enter_block_decl_rename(r->name);
+    rn = env->rename_local(r->name);
     if (rn != r->name)
         strncpy(r->name, rn, sizeof(r->name) - 1);
     r->name[sizeof(r->name) - 1] = 0;
@@ -265,13 +297,17 @@ static void decl_snapshot_globals(struct LocalDeclResult *r)
 }
 
 /* Decide the declarator's final type and whether it needs a new frame slot.
- * Effects on top of decl_parse_declarator: the three try_narrow_* look-aheads
- * (speculative AST builds that restore the lexer and the SpecParseState
- * counters), find_local_decl, the SCAN-only redefinition diagnostic, and
- * try_const_fold_local, which may add a known local and consume the
- * initializer. CAPTURE sizes the object only when nothing exists yet (and checks
- * completeness); SCAN sizes it before the lookup. */
-enum DeclResolveStatus decl_resolve_declarator(const struct DeclBase *base,
+ * Effects on top of decl_parse_declarator, all through env except the lexer:
+ * the three narrowing look-aheads (speculative AST builds that restore the
+ * lexer and the SpecParseState globals), the local lookup, the SCAN-only
+ * redefinition diagnostic, and the const-fold decision, which consumes the
+ * initializer when it folds. The folded local, the frame slot and the prune
+ * are the install's and the caller's: r->is_const_folded/const_value and
+ * r->pruned only record the decisions. CAPTURE sizes the object only when
+ * nothing exists yet (and checks completeness); SCAN sizes it before the
+ * lookup. */
+enum DeclResolveStatus decl_resolve_declarator(const struct DeclEnv *env,
+                                               const struct DeclBase *base,
                                                enum DeclMode mode,
                                                struct LocalDeclResult *r)
 {
@@ -279,10 +315,11 @@ enum DeclResolveStatus decl_resolve_declarator(const struct DeclBase *base,
     int capturing = mode == DECL_MODE_CAPTURE;
     int type;
     int bytes = 0;
+    int has_array;
     struct Sym *s;
 
     memset(r, 0, sizeof(*r));
-    status = decl_parse_declarator(base, mode, r);
+    status = decl_parse_declarator(env, base, mode, r);
     if (status != DECL_RESOLVE_OBJECT)
         return status;
     type = r->type;
@@ -290,17 +327,17 @@ enum DeclResolveStatus decl_resolve_declarator(const struct DeclBase *base,
     /* Scan and capture must reach the same conclusion for the same declarator:
      * both re-run the same speculative parse over the same source text. */
     if (!g_decl.is_extern && !g_decl.is_volatile &&
-        try_narrow_local_int_array(r->source_name, type, r->arrlen, r->total_elems)) {
+        env->narrow_int_array(r->source_name, type, r->arrlen, r->total_elems)) {
         type = (type & ~15) | TYPE_CHAR | TYPE_UNSIGNED;
         /* The first stride was computed from the pre-narrowing int element
          * size; clear it so Sym.elem_size follows the narrowed type. */
         current_field_array_elem_size = 0;
     } else if (!g_decl.is_extern && !g_decl.is_volatile &&
-               try_narrow_register_scalar(r->source_name, type, g_decl.is_register,
-                                          r->arrlen, r->total_elems)) {
+               env->narrow_register_scalar(r->source_name, type, g_decl.is_register,
+                                           r->arrlen, r->total_elems)) {
         type = (type & ~15) | TYPE_CHAR | TYPE_UNSIGNED;
     } else if (!g_decl.is_extern && !g_decl.is_volatile &&
-               try_narrow_for_counter(r->name, type, r->arrlen, r->total_elems)) {
+               env->narrow_for_counter(r->name, type, r->arrlen, r->total_elems)) {
         type = (type & ~15) | TYPE_CHAR | TYPE_UNSIGNED;
         r->narrowed_as_counter = 1;
     }
@@ -314,40 +351,48 @@ enum DeclResolveStatus decl_resolve_declarator(const struct DeclBase *base,
         /* A name already present in the innermost open block is a redefinition
          * (C89 6.1.2.2); find_local_decl() ignores for-init renames. Report it
          * once, at the top-level scan, then reuse the symbol for recovery. */
-        s = find_local_decl(r->name);
+        s = env->find_local(r->name);
         if (s && !scan_mode) {
             char redef_msg[96];
             sprintf(redef_msg, "redefinition of '%s'", r->source_name);
             error_here(redef_msg);
         }
-        if (!s)
-            s = try_const_fold_local(r->name, r->source_name, type,
-                                     r->arrlen != 0 || g_last_array_dim_count != 0);
+        has_array = r->arrlen != 0 || g_last_array_dim_count != 0;
     } else {
-        s = find_local_decl(r->name);
-        if (!s)
-            s = try_const_fold_local(r->name, r->source_name, type,
-                                     r->total_elems > 0 || g_last_array_dim_count > 0);
-        if (!s) {
-            check_local_object_complete(r->source_name, type);
-            bytes = type_size(type);
-            if (g_vla_pending)
-                bytes = 2;              /* VLA: reserve only a pointer slot */
-            else if (r->total_elems > 0)
-                bytes = object_array_size(type, r->total_elems);
-        }
+        s = env->find_local(r->name);
+        has_array = r->total_elems > 0 || g_last_array_dim_count > 0;
+    }
+    if (!s)
+        r->is_const_folded = env->const_fold(r->source_name, type, has_array, &r->const_value);
+    if (capturing && !s && !r->is_const_folded) {
+        check_local_object_complete(r->source_name, type);
+        bytes = type_size(type);
+        if (g_vla_pending)
+            bytes = 2;              /* VLA: reserve only a pointer slot */
+        else if (r->total_elems > 0)
+            bytes = object_array_size(type, r->total_elems);
     }
     r->bytes = bytes;
     r->existing = s;
     decl_snapshot_globals(r);
+
+    /* Pruning is decided here, at the position the caller reaches it from: no
+     * initializer follows, so nothing has consumed tokens since. */
+    if (!s && !r->is_const_folded && g_lex.tok.kind != '=') {
+        int is_vla = capturing ? (r->vla_pending && (r->arrlen > 0 || r->dim_count > 0))
+                               : r->vla_pending;
+
+        r->pruned = !is_vla && !local_name_used_ahead(r->source_name);
+    }
     return DECL_RESOLVE_OBJECT;
 }
 
 /* Function-scope static: size the storage, find an existing alias, pick the
- * backing global's name (consumes static_local_seq unless the alias already has
- * one) and rename. enter_static_local_rename pushes the rename stack and may
- * fatal. */
-enum DeclResolveStatus decl_resolve_static_declarator(const struct DeclBase *base,
+ * backing global's name (env->static_backing_name, unless the alias already
+ * has one) and rename (env->rename_static). Live, the backing name consumes
+ * static_local_seq and the rename pushes the rename stack and may fatal. */
+enum DeclResolveStatus decl_resolve_static_declarator(const struct DeclEnv *env,
+                                                      const struct DeclBase *base,
                                                       struct LocalDeclResult *r)
 {
     enum DeclResolveStatus status;
@@ -373,19 +418,18 @@ enum DeclResolveStatus decl_resolve_static_declarator(const struct DeclBase *bas
         bytes = 0;
     r->bytes = bytes;
 
-    l = find_local_decl(r->name);
+    l = env->find_local(r->name);
     if (l && l->link_name[0]) {
         strncpy(r->backing_name, l->link_name, sizeof(r->backing_name) - 1);
         r->backing_name[sizeof(r->backing_name) - 1] = 0;
     } else {
-        sprintf(r->backing_name, "__sl%d_%d", g_func_pass.static_local_func_index,
-                g_func_pass.static_local_seq++);
+        env->static_backing_name(r->backing_name, sizeof(r->backing_name));
     }
 
-    renamed = enter_static_local_rename(r->source_name, r->backing_name);
+    renamed = env->rename_static(r->source_name, r->backing_name);
     strncpy(r->name, renamed, sizeof(r->name) - 1);
     r->name[sizeof(r->name) - 1] = 0;
-    r->existing = find_local_decl(r->name);
+    r->existing = env->find_local(r->name);
     decl_snapshot_globals(r);
     return DECL_RESOLVE_OBJECT;
 }
@@ -430,7 +474,8 @@ static void capture_vla_alloc(struct Sym *s, const struct VlaBoundSnapshot *boun
 }
 
 /* Allocate (or reuse) the symbol for a resolved local declarator. Effects, in
- * order: the frame slot (add_local_alloc / add_block_extern_alias), function
+ * order: a folded const gets its zero-storage local; otherwise the frame slot
+ * (add_local_alloc / add_block_extern_alias), function
  * pointer prototype, qualifiers, array and VLA geometry, `#vlasz`, the scope's
  * `#vlasp` save slot, the VLA bound temporaries (SCAN) or save-SP capture (CAPTURE),
  * `#addrcache`; then CAPTURE notes the symbol in MIR and emit debug
@@ -443,6 +488,11 @@ struct Sym *decl_install_local(struct LocalDeclResult *r, enum DeclMode mode)
     struct Sym *s = r->existing;
 
     r->freshly_allocated = 0;
+    if (s == NULL && r->is_const_folded) {
+        s = add_local_known(r->name, r->type, SC_LOCAL, 0, 0);
+        s->is_const_value = 1;
+        s->const_value = r->const_value;
+    }
     if (s == NULL) {
         s = r->is_extern
             ? add_block_extern_alias(r->name, r->source_name, r->type, r->bytes)
@@ -503,7 +553,6 @@ struct Sym *decl_install_local(struct LocalDeclResult *r, enum DeclMode mode)
                 s->dims[pi] = (pi < r->ptr_dim_count) ? r->ptr_dims[pi] : 0;
         }
     }
-    r->sym = s;
 
     if (capturing) {
         if (r->freshly_allocated || (opt_debug_lines && s && s->is_const_value)) {
@@ -532,18 +581,16 @@ struct Sym *decl_install_local(struct LocalDeclResult *r, enum DeclMode mode)
     return s;
 }
 
-/* No initializer and never referenced again in this scope: the symbol was just
- * appended as the last local, so pop it and its frame space. Only a freshly
- * allocated symbol qualifies (an existing one, from the redefinition recovery
- * path, is unrelated to `bytes`/nlocals). A VLA is never pruned (side-effecting
- * stack allocation, hidden slots recorded in MIR). CAPTURE tests the installed
- * symbol, because it already cleared g_vla_pending; SCAN still has it set. A
- * block-scope extern reserved no frame space. */
-void decl_prune_unreferenced_local(const struct LocalDeclResult *r, enum DeclMode mode)
+/* No initializer and never referenced again in this scope (r->pruned, decided
+ * by resolve): the symbol was just appended as the last local, so pop it and
+ * its frame space. Only a freshly allocated symbol is ever marked (an existing
+ * one, from the redefinition recovery path, is unrelated to `bytes`/nlocals;
+ * a folded const has no slot). A VLA is never pruned (side-effecting stack
+ * allocation, hidden slots recorded in MIR). A block-scope extern reserved no
+ * frame space. */
+void decl_prune_unreferenced_local(const struct LocalDeclResult *r)
 {
-    int is_vla = mode == DECL_MODE_SCAN ? g_vla_pending : r->sym->is_vla;
-
-    if (!r->freshly_allocated || is_vla || local_name_used_ahead(r->source_name))
+    if (!r->pruned)
         return;
     g_frame.nlocals--;
     if (!r->is_extern)

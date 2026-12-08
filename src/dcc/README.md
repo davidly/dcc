@@ -197,7 +197,7 @@ The arrows above show the dominant direction, not a hard layering restriction.
 | [`dcc_ast_metadata.c`](dcc_ast_metadata.c), [`dcc_ast_stmt_meta.c`](dcc_ast_stmt_meta.c) | Non-emitting declaration, scope/VLA, inline, string, label, diagnostic, debug, and frame-sizing metadata walks. |
 | [`dcc_expr.c`](dcc_expr.c) | Declarator/sizeof parsing, initializer-shape counting, user labels, callable/aggregate queries, and type lookahead. |
 | [`dcc_decl.c`](dcc_decl.c) | Local declaration parsing, constant folding, and scalar/array/aggregate/bitfield/VLA initializer MIR capture; no non-MIR instruction fallback. |
-| [`dcc_declarator.c`](dcc_declarator.c) | The one front end for function-scope declarators (scan, emit, classify probe, statics): parses and resolves a declarator, then installs the local or static symbol, frame bytes, VLA bookkeeping, and debug/MIR notes. |
+| [`dcc_declarator.c`](dcc_declarator.c) | The one front end for function-scope declarators (scan, emit, classify probe, statics): parses and resolves a declarator (all replay-state reads and writes go through an explicit `DeclEnv`, `DECL_ENV_LIVE` today), then installs the local or static symbol, frame bytes, VLA bookkeeping, and debug/MIR notes. |
 | [`dcc_stmt.c`](dcc_stmt.c) | Compound-block parser and statement-to-MIR/metadata dispatcher. |
 | [`dcc_func.c`](dcc_func.c) | Function and top-level declaration parsing, frame sizing, MIR lifecycle, typedef declarations, and file-scope object parsing/emission. |
 | [`dcc_mir.c`](dcc_mir.c), [`dcc_mir_verify.c`](dcc_mir_verify.c) | Function lowering, metadata repair, CFG/dataflow/allocation, and independent dominance verification. |
