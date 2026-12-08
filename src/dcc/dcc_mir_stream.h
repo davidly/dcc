@@ -53,4 +53,7 @@ void mir_stream_copy(MirStream *source, MirStream *destination);
  * MirStream meets the real output file (fed by g_emit_sink.stream). */
 unsigned long mir_stream_copy_to_file(MirStream *source, FILE *destination);
 
+/* FNV-1a hash of the stream's full content; the read position is untouched. */
+unsigned long mir_stream_content_hash(const MirStream *stream);
+
 #endif

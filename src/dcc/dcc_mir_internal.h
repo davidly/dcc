@@ -200,6 +200,12 @@ struct MirDebugEvent {
     char *text;
 };
 
+/* Point-independent -gline facts about one declaration. */
+struct MirDebugDecl {
+    int object;     /* mir_find_object() of the declared name */
+    char *prefix;   /* ";@dcc-loc "<function>" "<name>" ", or NULL */
+};
+
 struct MirCallSignature {
     int present;
     int has_proto;
@@ -351,6 +357,8 @@ struct MirFunction {
     int *debug_object_in;
     int *debug_object_out;
     int debug_object_state_count;
+    struct MirDebugDecl *debug_decls;
+    int debug_decl_count;
     unsigned char debug_object_fully_promoted[256];
     struct MirObject objects[256];
     int object_count;
@@ -651,6 +659,7 @@ void mir_invalidate_debug_event_index(void);
 void mir_emit_debug_events(MirStream *out, int point);
 void mir_emit_first_debug_location(MirStream *out);
 void mir_prepare_debug_object_states(void);
+void mir_release_debug_object_states(void);
 void mir_emit_debug_locations(MirStream *out, int point, int allow_registers);
 void mir_emit_home_epilogue(MirStream *out, int uses_iy);
 void mir_emit_home_prologue(MirStream *out, int uses_iy);

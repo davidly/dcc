@@ -707,6 +707,27 @@ void mir_emit_first_debug_location(MirStream *out)
         }
 }
 
+static void mir_release_debug_decls(void)
+{
+    int declaration;
+
+    for (declaration = 0; declaration < mir.debug_decl_count; ++declaration)
+        free(mir.debug_decls[declaration].prefix);
+    free(mir.debug_decls);
+    mir.debug_decls = NULL;
+    mir.debug_decl_count = 0;
+}
+
+void mir_release_debug_object_states(void)
+{
+    mir_release_debug_decls();
+    free(mir.debug_object_in);
+    free(mir.debug_object_out);
+    mir.debug_object_in = NULL;
+    mir.debug_object_out = NULL;
+    mir.debug_object_state_count = 0;
+}
+
 void mir_prepare_debug_object_states(void)
 {
     size_t state_count;
@@ -718,11 +739,7 @@ void mir_prepare_debug_object_states(void)
     int instruction;
     int object;
 
-    free(mir.debug_object_in);
-    free(mir.debug_object_out);
-    mir.debug_object_in = NULL;
-    mir.debug_object_out = NULL;
-    mir.debug_object_state_count = 0;
+    mir_release_debug_object_states();
     if (!opt_debug_lines || mir.count <= 0 || mir.object_count <= 0)
         return;
     /* Index incoming CFG edges once. Scanning every instruction for each
@@ -864,18 +881,55 @@ static void mir_debug_declared_name(int declaration, char *name,
     name[length] = 0;
 }
 
+/* Every debug event re-emits a location for every declaration, so what does
+ * not depend on the program point (the object lookup and the formatted
+ * name) is resolved once per function instead of once per event. The frame
+ * offset is not cached: candidates adjust it. */
+static const struct MirDebugDecl *mir_debug_decl(int declaration)
+{
+    if (mir.debug_decls == NULL || mir.debug_decl_count != mir.declared_count) {
+        int index;
+
+        mir_release_debug_decls();
+        mir.debug_decls = (struct MirDebugDecl *)calloc(
+            (size_t)mir.declared_count + 1, sizeof(*mir.debug_decls));
+        if (mir.debug_decls == NULL)
+            fatal("out of memory resolving debug object locations");
+        mir.debug_decl_count = mir.declared_count;
+        for (index = 0; index < mir.declared_count; ++index) {
+            struct MirDebugDecl *entry = &mir.debug_decls[index];
+            char name[64];
+            char prefix[192];
+
+            entry->object = mir_find_object(mir.declared_names[index]);
+            mir_debug_declared_name(index, name, sizeof(name));
+            if (!name[0] || name[0] == '#')
+                continue;
+            snprintf(prefix, sizeof(prefix), ";@dcc-loc \"%s\" \"%s\" ",
+                     mir.debug_assembly_name, name);
+            entry->prefix = (char *)malloc(strlen(prefix) + 1);
+            if (entry->prefix == NULL)
+                fatal("out of memory resolving debug object locations");
+            strcpy(entry->prefix, prefix);
+        }
+    }
+    return &mir.debug_decls[declaration];
+}
+
 static void mir_debug_emit_location(MirStream *out, int declaration,
                                     const char *kind, long detail)
 {
-    char name[64];
+    const char *prefix = mir_debug_decl(declaration)->prefix;
 
-    mir_debug_declared_name(declaration, name, sizeof(name));
-    if (!name[0] || name[0] == '#')
+    if (prefix == NULL)
         return;
-    mir_stream_printf(out,
-        ";@dcc-loc \"%s\" \"%s\" %d %s %ld\n",
-        mir.debug_assembly_name, name, mir.declared_offsets[declaration],
-        kind, detail);
+    mir_stream_puts(prefix, out);
+    mir_stream_printf(out, "%d ", mir.declared_offsets[declaration]);
+    mir_stream_puts(kind, out);
+    if (detail == 0)
+        mir_stream_puts(" 0\n", out);
+    else
+        mir_stream_printf(out, " %ld\n", detail);
 }
 
 void mir_emit_debug_locations(MirStream *out, int point, int allow_registers)
@@ -906,7 +960,7 @@ void mir_emit_debug_locations(MirStream *out, int point, int allow_registers)
             mir_debug_emit_location(out, declaration, "out", 0);
             continue;
         }
-        object = mir_find_object(mir.declared_names[declaration]);
+        object = mir_debug_decl(declaration)->object;
         stable_frame = object < 0 ||
             mir.declared_storage[declaration] == SC_PARAM ||
             mir.declared_is_array[declaration] ||

@@ -127,17 +127,22 @@ int mir_stream_putc(int c, MirStream *stream)
 
 char *mir_stream_gets(char *buf, int size, MirStream *stream)
 {
-    int i = 0;
+    size_t available;
+    size_t n;
+    const char *start;
+    const char *newline;
 
     if (size <= 0 || stream->position >= stream->length)
         return NULL;
-    while (i < size - 1 && stream->position < stream->length) {
-        char c = stream->data[stream->position++];
-        buf[i++] = c;
-        if (c == '\n')
-            break;
-    }
-    buf[i] = 0;
+    available = stream->length - stream->position;
+    if (available > (size_t)(size - 1))
+        available = (size_t)(size - 1);
+    start = stream->data + stream->position;
+    newline = (const char *)memchr(start, '\n', available);
+    n = newline != NULL ? (size_t)(newline - start) + 1 : available;
+    memcpy(buf, start, n);
+    buf[n] = 0;
+    stream->position += n;
     return buf;
 }
 
@@ -222,17 +227,22 @@ void mir_stream_copy(MirStream *source, MirStream *destination)
     destination->position += source->length;
 }
 
-unsigned long mir_stream_copy_to_file(MirStream *source, FILE *destination)
+unsigned long mir_stream_content_hash(const MirStream *stream)
 {
     unsigned long hash = 2166136261UL;
     size_t i;
 
-    if (source->length > 0 &&
-        fwrite(source->data, 1, source->length, destination) != source->length)
-        fatal("cannot write MIR selected stream");
-    for (i = 0; i < source->length; i++) {
-        hash ^= (unsigned long)(unsigned char)source->data[i];
+    for (i = 0; i < stream->length; i++) {
+        hash ^= (unsigned long)(unsigned char)stream->data[i];
         hash = (hash * 16777619UL) & 0xffffffffUL;
     }
     return hash;
+}
+
+unsigned long mir_stream_copy_to_file(MirStream *source, FILE *destination)
+{
+    if (source->length > 0 &&
+        fwrite(source->data, 1, source->length, destination) != source->length)
+        fatal("cannot write MIR selected stream");
+    return mir_stream_content_hash(source);
 }

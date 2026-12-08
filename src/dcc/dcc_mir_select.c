@@ -1739,7 +1739,6 @@ int mir_try_selector(MirStream *out, int (*selector)(MirStream *))
 {
     MirStream *candidate = mir_stream_open();
     int accepted;
-    int character;
     int label_base = label_id;
 
     if (candidate == NULL)
@@ -1748,8 +1747,7 @@ int mir_try_selector(MirStream *out, int (*selector)(MirStream *))
     accepted = selector(candidate);
     if (accepted) {
         mir_stream_rewind(candidate);
-        while ((character = mir_stream_getc(candidate)) != EOF)
-            mir_stream_putc(character, out);
+        mir_stream_copy(candidate, out);
     } else
         label_id = label_base;
     mir_stream_close(candidate);
@@ -2058,23 +2056,6 @@ int mir_stream_instruction_count(MirStream *stream)
     if (mir_stream_seek(stream, position, SEEK_SET) != 0)
         return -1;
     return count;
-}
-
-static unsigned long mir_stream_hash(MirStream *stream)
-{
-    unsigned long hash = 2166136261UL;
-    long position = mir_stream_tell(stream);
-    int character;
-
-    if (position < 0 || mir_stream_seek(stream, 0, SEEK_SET) != 0)
-        return 0;
-    while ((character = mir_stream_getc(stream)) != EOF) {
-        hash ^= (unsigned long)(unsigned char)character;
-        hash = (hash * 16777619UL) & 0xffffffffUL;
-    }
-    if (mir_stream_seek(stream, position, SEEK_SET) != 0)
-        return 0;
-    return hash;
 }
 
 /* ===================================================================
@@ -3025,7 +3006,7 @@ static void mir_cost_measure_candidate(struct MirCostCandidate *candidate)
             2 * candidate->slots;
         candidate->emitted_frame_bytes = candidate->frame_bytes;
     }
-    candidate->hash = mir_stream_hash(candidate->stream);
+    candidate->hash = mir_stream_content_hash(candidate->stream);
     mir_estimate_stream_cost(candidate->stream, &candidate->machine);
     candidate->score =
         candidate->machine.tstates +
@@ -3648,7 +3629,7 @@ static void mir_report_spilled_candidate_matrix(int label_base)
             mir_spilled_candidate_table[i].features);
         mir_build_spilled_candidate(&candidate, &result, label_base);
         if (result.emitted) {
-            hash = mir_stream_hash(result.stream);
+            hash = mir_stream_content_hash(result.stream);
             if (cost_active) {
                 mir_estimate_stream_cost(result.stream, &cost);
                 if (best_index < 0 || cost.score < best_score) {
@@ -4470,7 +4451,8 @@ static void mir_refine_selected_homed_candidate(
     mir_cost_build_candidate(spec, &plain, label_base);
     if (plain.emitted &&
         mir_stream_size(plain.stream) == mir_stream_size(*selected) &&
-        mir_stream_hash(plain.stream) == mir_stream_hash(*selected)) {
+        mir_stream_content_hash(plain.stream) ==
+            mir_stream_content_hash(*selected)) {
         mir_begin_homed_direct_forms();
         mir_cost_build_candidate(spec, &direct, label_base);
         mir_end_homed_direct_forms();
@@ -4965,11 +4947,7 @@ void mir_end_function(void)
 
 finish:
     mir_clear_debug_events();
-    free(mir.debug_object_in);
-    free(mir.debug_object_out);
-    mir.debug_object_in = NULL;
-    mir.debug_object_out = NULL;
-    mir.debug_object_state_count = 0;
+    mir_release_debug_object_states();
     free(mir.live_in);
     free(mir.live_out);
     mir.live_in = NULL;

@@ -1301,15 +1301,17 @@ void emit_needed_deferred_bodies(void)
 
     for (i = 0; i < nglobals; ++i) {
         struct Sym *s;
-        int c;
+        char chunk[16384];
+        size_t got;
 
         s = &globals[i];
         if (s->deferred_body_file == NULL)
             continue;
         if (s->deferred_body_needed) {
             rewind(s->deferred_body_file);
-            while ((c = fgetc(s->deferred_body_file)) != EOF)
-                fputc(c, g_emit_sink.stream);
+            while ((got = fread(chunk, 1, sizeof(chunk),
+                                s->deferred_body_file)) > 0)
+                fwrite(chunk, 1, got, g_emit_sink.stream);
         }
         fclose(s->deferred_body_file);
         s->deferred_body_file = NULL;
