@@ -357,6 +357,7 @@ void mir_reserve_alias(int index)
     MIR_GROW_COLUMN(mir.alias_source_names);
     MIR_GROW_COLUMN(mir.alias_internal_names);
     MIR_GROW_COLUMN(mir.alias_declaration_indices);
+    MIR_GROW_COLUMN(mir.alias_census);
     mir.alias_capacity = column_capacity_after(capacity, index);
 }
 
@@ -459,9 +460,11 @@ void mir_free_function_tables(void)
     free(mir.alias_source_names);
     free(mir.alias_internal_names);
     free(mir.alias_declaration_indices);
+    free(mir.alias_census);
     mir.alias_source_names = NULL;
     mir.alias_internal_names = NULL;
     mir.alias_declaration_indices = NULL;
+    mir.alias_census = NULL;
     mir.alias_capacity = 0;
     free(mir.block_binding_names);
     free(mir.block_binding_objects);
@@ -6221,6 +6224,7 @@ struct MirDeclId {
     char internal[64];
     int published;
     int aliased;    /* mir_note_declared_alias recorded this declaration */
+    int for_init;   /* declared by a for-init (census) */
 };
 
 static struct MirDeclId *mir_decl_ids;
@@ -6538,6 +6542,88 @@ void mir_note_narrowed_for_counter(void)
         mir.has_narrowed_for_counter = 1;
 }
 
+/* Census of the aliases M1 serves (DCC_BIND_STATS only): the kind of the
+ * declared object and the flags of the declaration that noted it. */
+enum {
+    MIR_ALIAS_KIND_SLICE, MIR_ALIAS_KIND_FOR_INIT, MIR_ALIAS_KIND_SCALAR,
+    MIR_ALIAS_KIND_POINTER, MIR_ALIAS_KIND_ARRAY, MIR_ALIAS_KIND_VLA,
+    MIR_ALIAS_KIND_STRUCT, MIR_ALIAS_KIND_FLOAT, MIR_ALIAS_KIND_VOLATILE,
+    MIR_ALIAS_KIND_CONST, MIR_ALIAS_KIND_STATIC, MIR_ALIAS_KIND_OTHER,
+    MIR_ALIAS_KIND_COUNT
+};
+#define MIR_ALIAS_KIND_MASK 0xff
+#define MIR_ALIAS_FLAG_FOR_INIT 0x100
+#define MIR_ALIAS_FLAG_OUTSIDE_DECL 0x200
+#define MIR_ALIAS_FLAG_INLINE 0x400
+#define MIR_ALIAS_FLAG_UNBOUND 0x800
+
+static const char *const mir_alias_kind_names[MIR_ALIAS_KIND_COUNT] = {
+    "slice", "for_init", "scalar", "pointer", "array", "vla",
+    "struct", "float", "volatile", "const", "static", "other"
+};
+
+static int mir_alias_census_word(const struct Sym *symbol)
+{
+    int bound = ast_bind_replay_census();
+    int word;
+
+    if (strstr(symbol->name, "#__sl") != NULL)
+        word = MIR_ALIAS_KIND_STATIC;
+    else if (symbol->is_const_value)
+        word = MIR_ALIAS_KIND_CONST;
+    else if (symbol->is_vla)
+        word = MIR_ALIAS_KIND_VLA;
+    else if (symbol->is_array)
+        word = MIR_ALIAS_KIND_ARRAY;
+    else if (symbol->is_volatile)
+        word = MIR_ALIAS_KIND_VOLATILE;
+    else if (type_is_struct_object(symbol->type))
+        word = MIR_ALIAS_KIND_STRUCT;
+    else if (type_is_float(symbol->type))
+        word = MIR_ALIAS_KIND_FLOAT;
+    else if (type_ptr_depth(symbol->type) > 0 || symbol->is_funcptr)
+        word = MIR_ALIAS_KIND_POINTER;
+    else if (type_size(symbol->type) < 1 || type_size(symbol->type) > 4)
+        word = MIR_ALIAS_KIND_OTHER;
+    else if ((bound & AST_BIND_CENSUS_FOR_INIT) != 0)
+        word = MIR_ALIAS_KIND_FOR_INIT;
+    else if ((bound & AST_BIND_CENSUS_SLICE) != 0)
+        word = MIR_ALIAS_KIND_SLICE;
+    else
+        word = MIR_ALIAS_KIND_SCALAR;
+    if ((bound & AST_BIND_CENSUS_FOR_INIT) != 0)
+        word |= MIR_ALIAS_FLAG_FOR_INIT;
+    if ((bound & AST_BIND_CENSUS_BOUND) == 0)
+        word |= MIR_ALIAS_FLAG_UNBOUND;
+    if (!mir.declaration_active)
+        word |= MIR_ALIAS_FLAG_OUTSIDE_DECL;
+    if (mir_inline_expand_depth > 0)
+        word |= MIR_ALIAS_FLAG_INLINE;
+    return word;
+}
+
+/* Counts `M1.<what>.<kind>` and one `M1.<what>.flag_<flag>` per flag set. */
+static void mir_alias_census_count(const char *what, int word)
+{
+    char flag[24];
+    static const struct { int bit; const char *name; } flags[] = {
+        {MIR_ALIAS_FLAG_FOR_INIT, "for_init"},
+        {MIR_ALIAS_FLAG_OUTSIDE_DECL, "outside_decl"},
+        {MIR_ALIAS_FLAG_INLINE, "inline"},
+        {MIR_ALIAS_FLAG_UNBOUND, "unbound"},
+    };
+    char head[40];
+    unsigned i;
+
+    snprintf(head, sizeof(head), "M1.%s", what);
+    bind_stat_join(head, mir_alias_kind_names[word & MIR_ALIAS_KIND_MASK], NULL);
+    for (i = 0; i < sizeof(flags) / sizeof(flags[0]); ++i)
+        if ((word & flags[i].bit) != 0) {
+            snprintf(flag, sizeof(flag), "flag_%s", flags[i].name);
+            bind_stat_join(head, flag, NULL);
+        }
+}
+
 void mir_note_declared_alias(const char *source_name, struct Sym *symbol)
 {
     if (!mir.active || source_name == NULL || symbol == NULL ||
@@ -6547,6 +6633,11 @@ void mir_note_declared_alias(const char *source_name, struct Sym *symbol)
         return;
     mir_reserve_alias(mir.alias_count);
     bind_stat("M1.alias_noted");
+    mir.alias_census[mir.alias_count] = 0;
+    if (bind_stats_enabled()) {
+        mir.alias_census[mir.alias_count] = mir_alias_census_word(symbol);
+        mir_alias_census_count("alias_noted", mir.alias_census[mir.alias_count]);
+    }
     mir_copy_name(mir.alias_source_names[mir.alias_count], source_name);
     mir_copy_name(mir.alias_internal_names[mir.alias_count], symbol->name);
     mir.alias_declaration_indices[mir.alias_count] =
@@ -12273,10 +12364,22 @@ static void mir_bind_census_deferrals(void)
             bind_stat(key);                                          \
     } while (0)
 
+static void mir_count_alias_rewrite(int census, const struct MirInsn *insn,
+                                    const char *field)
+{
+    char site[48];
+    char head[24];
+
+    snprintf(head, sizeof(head), "M1.%s", "rewrite_site");
+    snprintf(site, sizeof(site), "%s.%s", mir_opcode_name(insn->opcode), field);
+    bind_stat_join(head, mir_alias_kind_names[census & MIR_ALIAS_KIND_MASK], site);
+}
+
 /* M1: rewrites the source spellings of block locals declared under an alias
  * (source name -> internal name) inside the alias's recorded range. Works on
- * `insns` so the audit-only shadow check can run it on a scratch copy. */
-static void mir_rewrite_aliases(struct MirInsn *insns)
+ * `insns` so the audit-only shadow check can run it on a scratch copy;
+ * `count` (the real run only) feeds the DCC_BIND_STATS census. */
+static void mir_rewrite_aliases(struct MirInsn *insns, int count)
 {
     int i;
 
@@ -12322,17 +12425,29 @@ static void mir_rewrite_aliases(struct MirInsn *insns)
         }
         for (instruction = first; instruction < last; ++instruction) {
             struct MirInsn *insn = &insns[instruction];
+            int hit = 0;
+
             if (strcmp(insn->name, mir.alias_source_names[i]) == 0) {
+                if (count && bind_stats_enabled())
+                    mir_count_alias_rewrite(mir.alias_census[i], insn, "name");
                 mir_copy_name(insn->name, mir.alias_internal_names[i]);
                 insn->object = internal_object;
+                hit = 1;
             }
-            if (strcmp(insn->base_name, mir.alias_source_names[i]) == 0)
+            if (strcmp(insn->base_name, mir.alias_source_names[i]) == 0) {
+                if (count && bind_stats_enabled())
+                    mir_count_alias_rewrite(mir.alias_census[i], insn, "base_name");
                 mir_copy_name(insn->base_name, mir.alias_internal_names[i]);
+                hit = 1;
+            }
+            if (hit && count && bind_stats_enabled())
+                mir_alias_census_count("rewrite", mir.alias_census[i]);
         }
     }
 }
 
-void mir_publish_decl(int id, const char *source_name, const char *internal_name)
+void mir_publish_decl(int id, const char *source_name, const char *internal_name,
+                      int for_init)
 {
     struct MirDeclId *slot;
     int last;
@@ -12362,6 +12477,7 @@ void mir_publish_decl(int id, const char *source_name, const char *internal_name
     mir_copy_name(slot->source, source_name);
     mir_copy_name(slot->internal, internal_name);
     slot->published = 1;
+    slot->for_init = for_init;
     /* The install noted its alias just before it was published. */
     last = mir.alias_count - 1;
     slot->aliased = mir.alias_count > mir_decl_id_alias_mark &&
@@ -12416,7 +12532,9 @@ static void mir_resolve_decl_ids(void)
     for (i = 0; i < mir.count; ++i) {
         struct MirInsn *insn = &mir.insns[i];
         const struct MirDeclId *slot;
+        const struct MirDeclId *base_slot;
         int named = 0;
+        int for_init;
 
         if (insn->opcode == MIR_NOP)
             continue;
@@ -12426,10 +12544,16 @@ static void mir_resolve_decl_ids(void)
             if (slot->aliased)
                 insn->object = mir_find_replayed_object(slot->internal);
         }
-        if (mir_resolve_decl_id_field(insn->base_name) != NULL)
+        base_slot = mir_resolve_decl_id_field(insn->base_name);
+        if (base_slot != NULL)
             named = 1;
-        if (named)
+        for_init = (slot != NULL && slot->for_init) ||
+                   (base_slot != NULL && base_slot->for_init);
+        if (named) {
             bind_stat("S2c2.id_insns");
+            if (for_init)
+                bind_stat("S2e1.id_insns_for_init");
+        }
     }
 }
 
@@ -12471,7 +12595,7 @@ static void mir_decl_id_shadow_begin(struct MirDeclIdShadow *shadow)
             shadow->flagged[i] = 1;
         }
     }
-    mir_rewrite_aliases(shadow->insns);
+    mir_rewrite_aliases(shadow->insns, 0);
 }
 
 static void mir_decl_id_shadow_end(struct MirDeclIdShadow *shadow)
@@ -12531,7 +12655,7 @@ void mir_resolve_deferred_metadata(void)
     BIND_PHASE_BEGIN();
     mir_decl_id_shadow_begin(&shadow);
     mir_resolve_decl_ids();
-    mir_rewrite_aliases(mir.insns);
+    mir_rewrite_aliases(mir.insns, 1);
     mir_decl_id_shadow_end(&shadow);
     BIND_PHASE_END("M1.alias_rewrite");
 

@@ -46,6 +46,29 @@ void bind_stat(const char *key)
     }
 }
 
+void bind_stat_join(const char *a, const char *b, const char *c)
+{
+    char key[96];
+    char *copy;
+    int i;
+
+    if (!bind_stats_enabled())
+        return;
+    snprintf(key, sizeof(key), c != NULL ? "%s.%s.%s" : "%s.%s", a, b, c);
+    for (i = 0; i < g_bind_stats_count; ++i)
+        if (!strcmp(g_bind_stats[i].key, key)) {
+            ++g_bind_stats[i].count;
+            return;
+        }
+    if (g_bind_stats_count >= BIND_STATS_MAX)
+        return;
+    copy = (char *)malloc(strlen(key) + 1);
+    if (copy == NULL)
+        fatal("out of memory");
+    strcpy(copy, key);
+    bind_stat(copy);
+}
+
 void bind_stats_flush(const char *function)
 {
     int i;

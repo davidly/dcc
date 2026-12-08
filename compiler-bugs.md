@@ -157,6 +157,7 @@ void f(void)
 | Found binding at AST build (BUG-109) | A multi-dimensional array of structs with nested braces (`struct P w[2][2] = { {{1, 2}, {3, 4}}, {{5, 6}, {7, 8}} };`, partial rows, `[i][j]` and `[i][j].m` designators, an unsized outer dimension, three dimensions, structs holding arrays) was `DCC-E1003` locally and `DCC-E1103` at file scope. The local and file-scope walkers follow the array's dimensions, and a `[k]` designator names row k. The older flattened form that gives one brace group per struct still works | [tmdarr3.c](tests/tmdarr3.c) |
 | Found auditing the bound declarations (BUG-180) | A function-pointer array declarator (`int (*fa[2])(int);`) never set its own array geometry, so a block-local one took the dimensions of the declarator before it (`int a[7]; int (*fa[2])(int);` emitted `-g` metadata with length 7 for `fa`). It now records its own single dimension, local and static | [test_bind_audit.py](scripts/tests/test_bind_audit.py) |
 | Found auditing the bound declarations (BUG-181) | A tag a block defined after naming it elsewhere in the same scope (`struct Ta *(*f)(struct Tc *); struct Ta {int a;} x; struct Ta y;`), or a tag a for-init declaration named first and its body then defined (`for (struct Tc *v = 0;;) { struct Tc {int a;} o; struct Tc *p = &o; p->a; }`), resolved later `struct Tc` mentions to the incomplete forward entry instead of the definition, so `p->a` was rejected with "unsupported for statement". Looking a tag up now prefers the definition over a for-init entry, and rebinding a definition by position retires the earlier mentions of its scope | [test_bind_audit.py](scripts/tests/test_bind_audit.py) |
+| Found reviewing the for-init identity (BUG-190) | The legacy M1 range rewrite of a function- or block-scope `static` (internal name `#__sl`) ran to the end of its function, so a later for-init variable of the same name (`static int i = 1; ... for (unsigned short i = 0; ...) ...; return r + i;`), and the loops nested in it, were rewritten to the static's storage: the loop counted in the static (`11 3` instead of `13 13`) and the static's value changed between calls. For-init integer scalars now carry a declaration id, so the identity pass resolves them to their own slot before M1 runs | [tfisttc.c](tests/tfisttc.c) |
 
 For BUG-096 through BUG-099, all reported seeds passed seven compiler
 configurations. The wider campaigns found zero mismatches across 602 seeds,
@@ -281,6 +282,30 @@ garbage. The same declarations at function scope are correct. Reproducer:
 }
 ```
 
+## BUG-191
+
+A local declared in a nested block or a `for` initializer with the name of a
+file-scope enumeration constant is read as the constant: with `enum { n = 6 };`
+`{ int n = 1; if (n < 4) r = 1; }` leaves `r` at 0 and `r = (n < 4) + n` is 6,
+and `for (int n = 1; n < 2; n++)` never runs. The same declaration at function
+scope is correct. The existing and the new compiler agree (the output does not
+depend on the for-init identity pass). Found by the S2e1 review in the
+clang-oracle programs `f31729` (host 2, dcc 0) and `f31075` (host 18, dcc 2),
+which reduce to this; renaming the enumerator makes both correct. Reproducer:
+[bug191.c](tests/known-bugs/bug191.c).
+
+```c
+enum { n = 6 };
+{ int n = 1; r = (unsigned)(n < 4) + (unsigned)n; }   /* 6, expected 2 */
+```
+
+## BUG-192
+
+The `f31075` form of [BUG-191](#bug-191): an inner `for (unsigned int n = 1;
+n < 4; ++n)` with `enum { n = 6 };` in scope never runs, so `body` returns 2
+instead of 18. Kept as its own reproducer for the clang-oracle program it was
+reduced from. Reproducer: [bug192.c](tests/known-bugs/bug192.c).
+
 ## Tracking new bugs
 
 Use the [known-bug workflow](tests/known-bugs/README.md) to park a reproducer
@@ -299,3 +324,5 @@ the bug ID to its section and use `—` for an issue number that has yet to be a
 | [BUG-170](#bug-170) | — | wrong result | The dereference of a multi-dimensional array member is not its first row |
 | [BUG-176](#bug-176) | — | compile error | A parenthesised pointer sum over a pointer-to-array local in a nested block is rejected |
 | [BUG-177](#bug-177) | — | wrong result | A pointer-to-array local declared in a nested block indexes the wrong storage |
+| [BUG-191](#bug-191) | — | wrong result | A nested-block or for-init local named like a file-scope enumeration constant is read as the constant |
+| [BUG-192](#bug-192) | — | wrong result | A for-init variable named like a file-scope enumeration constant never runs its loop (the f31075 form of BUG-191) |

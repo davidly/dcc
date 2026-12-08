@@ -24,7 +24,7 @@ legacy register-allocation retries do not exist.
 | Preprocessor | `src/dcc/dcc_preproc.c`, `dcc_pp_expr.c` |
 | Function-local AST | `dcc_ast.c`, `dcc_ast.h`, `dcc_ast_build.c` |
 | AST classifiers and capture | `dcc_ast_classify.c`, `dcc_ast_support.c`, `dcc_ast_stmt_classify.c`, `dcc_ast_capture.c`, `dcc_ast_internal.h` |
-| Non-emitting AST metadata | `dcc_ast_metadata.c`, `dcc_ast_stmt_meta.c`, `dcc_ast_bind_audit.c` (build-time declaration binding, ids, publish at install; nested-block integer-scalar locals are named `#d<id>` in MIR and resolved by identity before M1; the compare against the replay and the M1 shadow check are `DCC_BIND_AUDIT=1` only) |
+| Non-emitting AST metadata | `dcc_ast_metadata.c`, `dcc_ast_stmt_meta.c`, `dcc_ast_bind_audit.c` (build-time declaration binding, ids, publish at install; nested-block and for-init integer-scalar locals are named `#d<id>` in MIR and resolved by identity before M1; the compare against the replay and the M1 shadow check are `DCC_BIND_AUDIT=1` only) |
 | MIR lowering and verification | `dcc_mir.c`, `dcc_mir.h` |
 | Independent MIR dominance verification | `dcc_mir_verify.c` |
 | MIR selection and cost policy | `dcc_mir_select.c` |

@@ -24,7 +24,8 @@
  * and S2c2.double_publish.
  *
  * The first consumer is the identity pass of MIR (S2c2b). An identifier that
- * names an integer-scalar local of a nested compound-block declaration gets the
+ * names an integer-scalar local of a nested compound-block declaration or of a
+ * for-init gets the
  * record's id in AstNode::decl_id (ast_bind_lookup_ident(): innermost record
  * first, so an excluded declaration or a span the bind gave up on shadows an
  * outer slice declaration), lowering names the instruction `#d<id>`, and the
@@ -249,14 +250,14 @@ struct Sym *ast_bind_overlay_find(const char *name)
 }
 
 /* The identity-keyed slice: what mir_object_eligible accepts of a local the
- * nested blocks of a statement declare (an integer scalar, not a for-init,
+ * nested blocks or a for-init of a statement declare (an integer scalar, not
  * static, extern, array, VLA, volatile, folded constant, float, aggregate or
  * pointer). */
 static int bind_slice_eligible(const struct AstBoundDecl *rec)
 {
     const struct Sym *v = &rec->view;
 
-    return rec->visible && rec->is_object && !rec->is_static && !rec->for_init &&
+    return rec->visible && rec->is_object && !rec->is_static &&
            v->storage == SC_LOCAL && !v->is_const_value && !v->is_array &&
            !v->is_vla && !v->is_volatile && !v->is_funcptr &&
            !type_is_struct_object(v->type) && type_ptr_depth(v->type) == 0 &&
@@ -285,6 +286,21 @@ int ast_bind_lookup_ident(const char *name)
             return bind_slice_eligible(rec) ? rec->decl_id : 0;
     }
     return 0;
+}
+
+int ast_bind_replay_census(void)
+{
+    const struct AstBoundDecl *rec = s_cursor.next;
+    int bits;
+
+    if (!s_cursor.active || scan_mode || s_cursor.state != 1 || rec == NULL)
+        return 0;
+    bits = AST_BIND_CENSUS_BOUND;
+    if (rec->for_init)
+        bits |= AST_BIND_CENSUS_FOR_INIT;
+    if (bind_slice_eligible(rec))
+        bits |= AST_BIND_CENSUS_SLICE;
+    return bits;
 }
 
 static void bind_check_residue(const struct BindResidue *r)
@@ -715,7 +731,8 @@ static void bind_publish(struct AstBoundDecl *rec, const struct LocalDeclResult 
     }
     rec->published = 1;
     bind_stat("S2c2.published");
-    mir_publish_decl(rec->decl_id, rec->r.source_name, rec->internal_name);
+    mir_publish_decl(rec->decl_id, rec->r.source_name, rec->internal_name,
+                     rec->for_init);
 }
 
 static void audit_fail(const char *source, const char *field, long bound, long live)

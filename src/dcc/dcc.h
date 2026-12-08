@@ -814,7 +814,7 @@ void dcc_copy_str(char *dst, size_t dstsz, const char *src);
  * With DCC_BIND_STATS set, every guess or repair the AST-binding series
  * deletes counts itself under a "<id>.<what>" key, and each function prints
  * `; BIND-STATS fn=NAME key=count ...` to stderr. Off by default. */
-#define BIND_STATS_MAX 96
+#define BIND_STATS_MAX 512
 struct BindStat {
     const char *key;
     unsigned long count;
@@ -824,6 +824,8 @@ extern int g_bind_stats_count;
 extern int g_bind_stats_enabled;
 int bind_stats_enabled(void);
 void bind_stat(const char *key);
+/* Counts a key composed at run time, `a.b[.c]`; the key is interned. */
+void bind_stat_join(const char *a, const char *b, const char *c);
 void bind_stats_flush(const char *function);
 void source_location_at(long ofs, char *filebuf, int filebufsz, int *linep);
 const char *dcc_diag_code_for_message(const char *msg);
@@ -1260,6 +1262,12 @@ const struct AstBoundDecl *ast_bind_decl(int decl_id);
  * built, when that declaration is in the identity-keyed slice (a nested-block
  * integer scalar local, see bind_slice_eligible); 0 otherwise. */
 int ast_bind_lookup_ident(const char *name);
+/* Census only (DCC_BIND_STATS): what the bind knows of the declarator the real
+ * replay is about to install, as AST_BIND_CENSUS_* bits (0: no bound record). */
+#define AST_BIND_CENSUS_BOUND 1
+#define AST_BIND_CENSUS_FOR_INIT 2
+#define AST_BIND_CENSUS_SLICE 4
+int ast_bind_replay_census(void);
 /* Marks that a span of the current block could not be bound (see the audit). */
 void ast_bind_barrier(void);
 /* True under DCC_BIND_AUDIT=1, which also runs the shadow checks. */
