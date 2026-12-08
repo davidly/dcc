@@ -223,6 +223,24 @@ void ast_row_bind_call(struct AstNode *call, const struct Sym *callee)
         ast_row_from_sym(call, callee);
 }
 
+/* A struct member that is an array object (`s.m`, `p->m`). */
+void ast_row_bind_field(struct AstNode *n, const struct FieldDef *field)
+{
+    int i;
+    int bytes;
+
+    if (field == NULL || !field->is_array || field->bit_width > 0 ||
+        field->dim_count <= 0 || field->dim_count > 4)
+        return;
+    /* The struct parser keeps four bounds; a deeper member's table is short. */
+    bytes = field->elem_size;
+    for (i = 0; i < field->dim_count; ++i)
+        bytes *= field->dims[i];
+    if (bytes != field->size)
+        return;
+    ast_row_store(n, 1, field->elem_type, field->dim_count, field->dims);
+}
+
 /* The array object a pointer-to-array designates when dereferenced, or the
  * element row of an array object. */
 static int ast_row_element(struct AstNode *n, const struct AstNode *from)

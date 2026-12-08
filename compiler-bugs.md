@@ -144,6 +144,7 @@ void f(void)
 | Found binding at AST build (BUG-101) | `sizeof` of a compound literal in a file-scope constant expression (`static int n = sizeof((struct T[3]){ ... });`, also unsized, scalar and `sizeof (T[]){...}`) was `unsupported sizeof expression`. The file-scope evaluator now binds the literal's extent with the helper the AST build uses | [tszcl.c](tests/tszcl.c) |
 | Found binding at AST build (BUG-104) | A string initializer longer than a one-dimensional `char` array (`char a[2] = "abc";`, `{"abc"}`, local, static local, file scope, concatenated literals) was accepted and truncated, and at file scope emitted three bytes for a two-byte object. It is now `DCC-E0903 string initializer too long for char array`, as the struct member and 2-D row forms already were; a string that fills the array exactly (no NUL) is still valid | [string-initializer-too-long-array.c](tests/diagnostics/string-initializer-too-long-array.c) |
 | Found binding at AST build (BUG-105) | A local struct with a two-dimensional `char` member initialised with plain string rows (`struct S s = { {"ab", "cd"}, 7 };`, also a nested struct member, an array of such structs, a three-dimensional member, `[1] = "xy"` and mixed plain and braced rows) stored the string addresses in the member instead of the characters. The member's row loop now takes a row string with the one string reader | [tstr2d.c](tests/tstr2d.c) |
+| Found binding at AST build (BUG-106) | A row of a multi-dimensional array member (`t.m[0]` for `char m[2][3]`, also `p->m[i]`, `o.in.m[1]`, `arr[k].m[1]`, `int`/`short` and three-dimensional members) used as a value (call argument, initializer, assignment, `t.m[1] + 1`) was `unsupported expression statement`. A member that is an array now carries its declared row geometry from the AST build, so its rows decay like the rows of a plain array | [trowarg.c](tests/trowarg.c) |
 | Found probing designators | A chained designator at the top level of a local struct array initializer (`struct P v[3] = { [1].b = 8, [2].a = 5 };`, `[i].m[j]`, `[i].m.n`) was rejected with `DCC-E1107`; it now shares the designator-chain walker the struct-member form uses, and zero fills only the parts of an element that no entry set | [tdsgn2.c](tests/tdsgn2.c) |
 | Found probing block declarations | A function returning a pointer to a function declared in a body (`int16_t (*pick(int16_t))(int16_t);`) parsed its parameters as the enclosing function's and dropped the locals declared before it; it now declares the function as a prototype | [tfnptrb.c](tests/tfnptrb.c) |
 | Found re-reviewing struct values | A struct-valued `?:` read the type of its first operand after the instruction array could grow while the join was emitted (a use after realloc, invisible in normal builds) | [tcondst.c](tests/tcondst.c) |
@@ -163,16 +164,6 @@ count. The default also produced smaller executables in both peephole modes.
 
 ```sh
 DCC_MIR_PREFER_REGIONAL=1 python3 scripts/runall.py --apps a1 --mode full
-```
-
-## BUG-106
-
-A row of a two-dimensional `char` array member passed as a call argument is
-rejected with `DCC-E1002 unsupported expression statement`. Reproducer:
-[bug106.c](tests/known-bugs/bug106.c).
-
-```c
-printf("%s\n", t.m[0]);
 ```
 
 ## BUG-107
@@ -204,6 +195,19 @@ Reproducer: [bug109.c](tests/known-bugs/bug109.c).
 struct P w[2][2] = { {{1, 2}, {3, 4}}, {{5, 6}, {7, 8}} };
 ```
 
+## BUG-170
+
+The dereference of a multi-dimensional array member (`*s.m`, `*p->m`) is not
+the row it designates: a `%s` of it prints garbage, and the difference of two
+rows (`*(p->m + 1) - *p->m`) is wrong. The plain-array forms (`*m`) are
+rejected rather than miscompiled. Reproducer:
+[bug170.c](tests/known-bugs/bug170.c).
+
+```c
+printf("%s\n", *s.m);                        /* garbage, expected "ab" */
+printf("%d\n", (int)(*(p->m + 1) - *p->m));  /* expected 3 */
+```
+
 ## Tracking new bugs
 
 Use the [known-bug workflow](tests/known-bugs/README.md) to park a reproducer
@@ -213,7 +217,7 @@ the bug ID to its section and use `—` for an issue number that has yet to be a
 
 | Bug | Issue | Kind | Defect |
 | --- | --- | --- | --- |
-| [BUG-106](#bug-106) | — | compile error | A row of a two-dimensional char array member is rejected as a call argument |
 | [BUG-107](#bug-107) | — | compile error | A two-level designator on a multi-dimensional array initializer is rejected |
 | [BUG-108](#bug-108) | — | compile error | A designator that subscripts a multi-dimensional array member is rejected |
 | [BUG-109](#bug-109) | — | compile error | A two-dimensional array of structs with a nested brace initializer is rejected |
+| [BUG-170](#bug-170) | — | wrong result | The dereference of a multi-dimensional array member is not its first row |

@@ -1203,6 +1203,7 @@ static struct AstNode *p_postfix_tail(struct AstArena *ar, struct AstNode *n)
             m->sval = cur_text(ar);
             next_token();
             ast_note_height(m);
+            ast_row_bind_field(m, ast_member_field_for_sizeof(m));
             n = m;
         } else if (g_lex.tok.kind == TOK_INC || g_lex.tok.kind == TOK_DEC) {
             struct AstNode *m;

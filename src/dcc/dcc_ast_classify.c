@@ -482,7 +482,21 @@ int ast_index_array_row_ptr_type(const struct AstNode *n, int *out_type)
         ++count;
         root = root->a;
     }
-    if (count < 1 || root == NULL || root->kind != AST_IDENT)
+    if (count < 1 || root == NULL)
+        return 0;
+    if (root->kind == AST_MEMBER) {
+        /* A partial subscript chain of a multidimensional array member: the
+         * remaining row's geometry was bound when the node was built. */
+        if (!root->row_object || !n->row_object || n->row_ndims == 0)
+            return 0;
+        for (cur = n; cur != root; cur = cur->a) {
+            if (cur == NULL || cur->kind != AST_INDEX || !ast_index_subscript_supported(cur->b))
+                return 0;
+        }
+        *out_type = type_add_ptr(n->row_type);
+        return 1;
+    }
+    if (root->kind != AST_IDENT)
         return 0;
     s = ast_ident_symbol(root);
     if (s == NULL || s->is_const_value || s->storage == SC_FUNC)

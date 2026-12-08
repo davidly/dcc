@@ -203,6 +203,7 @@ struct AstNode *ast_new(struct AstArena *ar, int kind);
 /* ---- array geometry (see AstNode.row_*), set as each node is built ---- */
 void ast_row_bind_ident(struct AstNode *n, const struct Sym *s);
 void ast_row_bind_call(struct AstNode *call, const struct Sym *callee);
+void ast_row_bind_field(struct AstNode *n, const struct FieldDef *field);
 void ast_row_bind_deref(struct AstNode *n);     /* *a and a[i]: from n->a   */
 void ast_row_bind_address(struct AstNode *n);   /* &a: from n->a            */
 void ast_row_bind_arith(struct AstNode *n);     /* a + b, a - b             */

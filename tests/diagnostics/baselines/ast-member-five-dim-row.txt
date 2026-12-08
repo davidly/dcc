@@ -1,0 +1,4 @@
+<source>:17: error DCC-E1002: unsupported return expression near 'return'
+        return sc(b.m[0][0][1]);
+        ^
+dcc: 1 error(s)
