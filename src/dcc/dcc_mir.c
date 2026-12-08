@@ -1640,6 +1640,23 @@ static const char *mir_ident_name(const struct AstNode *node)
     return name;
 }
 
+/* The name an instruction carries for the identifier: the identity
+ * placeholder `#d<id>` of a nested-block local the bind pass resolved, which
+ * the identity pass of mir_resolve_deferred_metadata replaces by the
+ * published internal name, else the spelling `name` the caller derived with
+ * mir_ident_name. */
+static void mir_copy_ident_name(char *dst, const struct AstNode *node,
+                                const char *name)
+{
+    char placeholder[24];
+
+    if (node != NULL && node->decl_id != 0) {
+        snprintf(placeholder, sizeof(placeholder), "#d%d", node->decl_id);
+        mir_copy_name(dst, placeholder);
+    } else
+        mir_copy_name(dst, name);
+}
+
 static struct Sym *mir_ident_symbol(const struct AstNode *node)
 {
     const char *name;
@@ -2450,7 +2467,7 @@ static int mir_lower_ident_assignment_conversion(
     conversion->type = mir_lvalue_type(ident);
     conversion->immediate = 0;
     conversion->memory_flags |= 512;
-    mir_copy_name(conversion->name, mir_ident_name(ident));
+    mir_copy_ident_name(conversion->name, ident, mir_ident_name(ident));
     return result;
 }
 
@@ -2945,8 +2962,8 @@ static int mir_lower_lvalue_address(const struct AstNode *node)
         insn = mir_emit(MIR_ADDRESS);
         insn->dst = value;
         insn->type = type_add_ptr(node->type);
-        mir_copy_name(insn->name, name);
-        insn->object = mir_get_object(symbol, insn->name);
+        mir_copy_ident_name(insn->name, node, name);
+        insn->object = mir_get_object(symbol, name);
     if (symbol != NULL && symbol->is_volatile)
         insn->memory_flags |= 1;
     return value;
@@ -3163,16 +3180,18 @@ static void mir_emit_ident_store(const struct AstNode *ident, int value)
 {
     struct MirInsn *store;
     struct Sym *symbol;
+    const char *name;
 
     if (ident == NULL || ident->kind != AST_IDENT)
         return;
     symbol = mir_ident_symbol(ident);
+    name = mir_ident_name(ident);
     store = mir_emit(MIR_STORE);
     store->src1 = value;
     store->type = ident->type;
-    mir_copy_name(store->name, mir_ident_name(ident));
+    mir_copy_ident_name(store->name, ident, name);
     store->inline_temp_id = mir_current_inline_temp_id(store->name);
-    store->object = mir_get_object(symbol, store->name);
+    store->object = mir_get_object(symbol, name);
 }
 
 static int mir_lvalue_type(const struct AstNode *node)
@@ -4617,9 +4636,9 @@ static int mir_lower_expr_impl(const struct AstNode *node)
             : symbol != NULL && symbol->is_vla
             ? type_add_ptr(symbol->type)
             : symbol != NULL ? symbol->type : node->type;
-        mir_copy_name(insn->name, name);
+        mir_copy_ident_name(insn->name, node, name);
         insn->inline_temp_id = mir_current_inline_temp_id(insn->name);
-        insn->object = node->bound_global ? -1 : mir_get_object(symbol, insn->name);
+        insn->object = node->bound_global ? -1 : mir_get_object(symbol, name);
         /* Qualified and ordinary names may refer to the same global. Keep
          * these loads outside object forwarding, including nonvolatile ones. */
         if (node->bound_global) insn->memory_flags |= 1;
@@ -6194,6 +6213,28 @@ static void mir_lower_stmt(const struct AstNode *node)
     insn->immediate = node->kind;
 }
 
+/* Declaration ids published for the function being compiled. The table is
+ * filled only by the bind publish at a real install (mir_publish_decl) and is
+ * the single source the identity pass reads. */
+struct MirDeclId {
+    char source[64];
+    char internal[64];
+    int published;
+    int aliased;    /* mir_note_declared_alias recorded this declaration */
+};
+
+static struct MirDeclId *mir_decl_ids;
+static int mir_decl_id_capacity;
+static int mir_decl_id_alias_mark;
+
+static void mir_reset_decl_ids(void)
+{
+    if (mir_decl_ids != NULL)
+        memset(mir_decl_ids, 0,
+               (size_t)mir_decl_id_capacity * sizeof(*mir_decl_ids));
+    mir_decl_id_alias_mark = 0;
+}
+
 void mir_begin_function(const char *name, const char *assembly_name,
                         int sink_purpose, int has_vla,
                         int local_bytes, int implicit_zero_return)
@@ -6247,6 +6288,7 @@ void mir_begin_function(const char *name, const char *assembly_name,
     mir.declared_count = 0;
     mir.deferred_sizeof_count = 0;
     mir.alias_count = 0;
+    mir_reset_decl_ids();
     mir.initializer_target = NULL;
     mir.init_expression_target = NULL;
     mir.vla_target = NULL;
@@ -12231,28 +12273,13 @@ static void mir_bind_census_deferrals(void)
             bind_stat(key);                                          \
     } while (0)
 
-void mir_resolve_deferred_metadata(void)
+/* M1: rewrites the source spellings of block locals declared under an alias
+ * (source name -> internal name) inside the alias's recorded range. Works on
+ * `insns` so the audit-only shadow check can run it on a scratch copy. */
+static void mir_rewrite_aliases(struct MirInsn *insns)
 {
-
     int i;
-    int retry_resolved = 0;
-    int repaired_conditional;
-    /* Same self-interleaved read/mutate hazard as
-     * mir_value_number_global_field_loads (see its comment), found via
-     * DCC_MIR_CACHE_VERIFY=1 on tests/tpromo.c: a mir_value_use_count
-     * mismatch inside this function, called from mir_end_function before
-     * *this* function's own mir_verify_and_dump - which looked safe in
-     * isolation, but mir_use_cache_scope_active is a whole-process flag
-     * that a PRIOR function's mir_verify_and_dump call already left set, so
-     * by the second MIR function compiled it's already active here too.
-     * Being "called before verify_and_dump" was never actually sufficient
-     * on its own; only "does not itself mutate while reading" is. */
-    int mir_use_cache_saved_scope = mir_use_cache_scope_active;
-    unsigned long bind_phase_digest = 0;
-    mir_use_cache_scope_active = 0;
 
-    mir_bind_census_deferrals();
-    BIND_PHASE_BEGIN();
     for (i = mir.alias_count - 1; i >= 0; --i) {
         const char *internal_name = mir.alias_internal_names[i];
         int internal_object = mir_find_replayed_object(internal_name);
@@ -12294,7 +12321,7 @@ void mir_resolve_deferred_metadata(void)
                 continue;
         }
         for (instruction = first; instruction < last; ++instruction) {
-            struct MirInsn *insn = &mir.insns[instruction];
+            struct MirInsn *insn = &insns[instruction];
             if (strcmp(insn->name, mir.alias_source_names[i]) == 0) {
                 mir_copy_name(insn->name, mir.alias_internal_names[i]);
                 insn->object = internal_object;
@@ -12303,6 +12330,209 @@ void mir_resolve_deferred_metadata(void)
                 mir_copy_name(insn->base_name, mir.alias_internal_names[i]);
         }
     }
+}
+
+void mir_publish_decl(int id, const char *source_name, const char *internal_name)
+{
+    struct MirDeclId *slot;
+    int last;
+
+    if (!mir.active)
+        return;
+    if (id < 1)
+        fatal("internal error: declaration binding: publish of declaration id 0");
+    if (id > mir_decl_id_capacity) {
+        int capacity = mir_decl_id_capacity > 0 ? mir_decl_id_capacity : 64;
+        struct MirDeclId *grown;
+
+        while (capacity < id)
+            capacity *= 2;
+        grown = (struct MirDeclId *)realloc(
+            (void *)mir_decl_ids, (size_t)capacity * sizeof(*grown));
+        if (grown == NULL)
+            fatal("out of memory publishing declaration ids");
+        memset(&grown[mir_decl_id_capacity], 0,
+               (size_t)(capacity - mir_decl_id_capacity) * sizeof(*grown));
+        mir_decl_ids = grown;
+        mir_decl_id_capacity = capacity;
+    }
+    slot = &mir_decl_ids[id - 1];
+    if (slot->published)
+        fatal("internal error: declaration binding: declaration id published to MIR twice");
+    mir_copy_name(slot->source, source_name);
+    mir_copy_name(slot->internal, internal_name);
+    slot->published = 1;
+    /* The install noted its alias just before it was published. */
+    last = mir.alias_count - 1;
+    slot->aliased = mir.alias_count > mir_decl_id_alias_mark &&
+                    strcmp(mir.alias_source_names[last], slot->source) == 0 &&
+                    strcmp(mir.alias_internal_names[last], slot->internal) == 0;
+    mir_decl_id_alias_mark = mir.alias_count;
+}
+
+/* The id of a `#d<digits>` placeholder, else 0. */
+static int mir_decl_id_of(const char *name)
+{
+    int id = 0;
+    const char *digit;
+
+    if (name[0] != '#' || name[1] != 'd' || name[2] == 0)
+        return 0;
+    for (digit = name + 2; *digit != 0; ++digit) {
+        if (*digit < '0' || *digit > '9' || id > 100000000)
+            return 0;
+        id = id * 10 + (*digit - '0');
+    }
+    return id;
+}
+
+/* Replaces the placeholder in `field` by what the declaration's own install
+ * published: its internal name when the install noted an alias, else its
+ * source spelling, which is what the lowering carried before. Returns the
+ * declaration, or NULL when `field` is no placeholder. */
+static const struct MirDeclId *mir_resolve_decl_id_field(char *field)
+{
+    int id = mir_decl_id_of(field);
+    const struct MirDeclId *slot;
+
+    if (id == 0)
+        return NULL;
+    if (id > mir_decl_id_capacity || !mir_decl_ids[id - 1].published) {
+        bind_stat("S2c2.id_unpublished_live");
+        fatal("internal error: declaration binding: a live instruction names an unpublished declaration id");
+    }
+    slot = &mir_decl_ids[id - 1];
+    mir_copy_name(field, slot->aliased ? slot->internal : slot->source);
+    return slot;
+}
+
+/* Identity pass: the placeholder names the lowering emitted for nested-block
+ * locals are replaced by what each declaration's own install published,
+ * before the name-keyed M1 pass runs for everything else. */
+static void mir_resolve_decl_ids(void)
+{
+    int i;
+
+    for (i = 0; i < mir.count; ++i) {
+        struct MirInsn *insn = &mir.insns[i];
+        const struct MirDeclId *slot;
+        int named = 0;
+
+        if (insn->opcode == MIR_NOP)
+            continue;
+        slot = mir_resolve_decl_id_field(insn->name);
+        if (slot != NULL) {
+            named = 1;
+            if (slot->aliased)
+                insn->object = mir_find_replayed_object(slot->internal);
+        }
+        if (mir_resolve_decl_id_field(insn->base_name) != NULL)
+            named = 1;
+        if (named)
+            bind_stat("S2c2.id_insns");
+    }
+}
+
+/* Audit-only shadow of the identity pass: the legacy name-keyed M1 applied to
+ * a scratch copy that carries the source spelling instead of each
+ * placeholder, compared after the real passes ran. Removable as one block. */
+struct MirDeclIdShadow {
+    struct MirInsn *insns;
+    char *flagged;
+};
+
+static void mir_decl_id_shadow_begin(struct MirDeclIdShadow *shadow)
+{
+    int i;
+
+    shadow->insns = NULL;
+    shadow->flagged = NULL;
+    if (!ast_bind_audit_enabled() || mir.count <= 0)
+        return;
+    shadow->insns = (struct MirInsn *)malloc((size_t)mir.count * sizeof(*shadow->insns));
+    shadow->flagged = (char *)calloc((size_t)mir.count, 1);
+    if (shadow->insns == NULL || shadow->flagged == NULL)
+        fatal("out of memory in the declaration binding shadow check");
+    memcpy(shadow->insns, mir.insns, (size_t)mir.count * sizeof(*shadow->insns));
+    for (i = 0; i < mir.count; ++i) {
+        struct MirInsn *insn = &shadow->insns[i];
+        int id;
+
+        if (insn->opcode == MIR_NOP)
+            continue;
+        id = mir_decl_id_of(insn->name);
+        if (id > 0 && id <= mir_decl_id_capacity && mir_decl_ids[id - 1].published) {
+            mir_copy_name(insn->name, mir_decl_ids[id - 1].source);
+            shadow->flagged[i] = 1;
+        }
+        id = mir_decl_id_of(insn->base_name);
+        if (id > 0 && id <= mir_decl_id_capacity && mir_decl_ids[id - 1].published) {
+            mir_copy_name(insn->base_name, mir_decl_ids[id - 1].source);
+            shadow->flagged[i] = 1;
+        }
+    }
+    mir_rewrite_aliases(shadow->insns);
+}
+
+static void mir_decl_id_shadow_end(struct MirDeclIdShadow *shadow)
+{
+    int i;
+
+    if (shadow->insns == NULL)
+        return;
+    for (i = 0; i < mir.count; ++i) {
+        const struct MirInsn *legacy = &shadow->insns[i];
+        const struct MirInsn *now = &mir.insns[i];
+
+        if (!shadow->flagged[i])
+            continue;
+        if (strcmp(legacy->name, now->name) != 0 ||
+            strcmp(legacy->base_name, now->base_name) != 0 ||
+            legacy->object != now->object) {
+            char msg[512];
+
+            snprintf(msg, sizeof(msg),
+                     "internal error: declaration binding: identity pass and M1 differ at "
+                     "instruction %d: id '%s'/'%s' object %d, M1 '%s'/'%s' object %d",
+                     i, now->name, now->base_name, now->object,
+                     legacy->name, legacy->base_name, legacy->object);
+            fatal(msg);
+        }
+        bind_stat("S2c2.id_m1_agree");
+    }
+    free(shadow->insns);
+    free(shadow->flagged);
+    shadow->insns = NULL;
+    shadow->flagged = NULL;
+}
+
+void mir_resolve_deferred_metadata(void)
+{
+
+    int i;
+    int retry_resolved = 0;
+    int repaired_conditional;
+    /* Same self-interleaved read/mutate hazard as
+     * mir_value_number_global_field_loads (see its comment), found via
+     * DCC_MIR_CACHE_VERIFY=1 on tests/tpromo.c: a mir_value_use_count
+     * mismatch inside this function, called from mir_end_function before
+     * *this* function's own mir_verify_and_dump - which looked safe in
+     * isolation, but mir_use_cache_scope_active is a whole-process flag
+     * that a PRIOR function's mir_verify_and_dump call already left set, so
+     * by the second MIR function compiled it's already active here too.
+     * Being "called before verify_and_dump" was never actually sufficient
+     * on its own; only "does not itself mutate while reading" is. */
+    int mir_use_cache_saved_scope = mir_use_cache_scope_active;
+    unsigned long bind_phase_digest = 0;
+    struct MirDeclIdShadow shadow;
+    mir_use_cache_scope_active = 0;
+
+    mir_bind_census_deferrals();
+    BIND_PHASE_BEGIN();
+    mir_decl_id_shadow_begin(&shadow);
+    mir_resolve_decl_ids();
+    mir_rewrite_aliases(mir.insns);
+    mir_decl_id_shadow_end(&shadow);
     BIND_PHASE_END("M1.alias_rewrite");
 
     BIND_PHASE_BEGIN();

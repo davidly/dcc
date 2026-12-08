@@ -67,6 +67,9 @@ void mir_end_label_replay(void);
 /* Declared-symbol facts used while resolving lowered values. */
 void mir_note_declared_symbol(struct Sym *symbol);
 void mir_note_declared_alias(const char *source_name, struct Sym *symbol);
+/* The real install of declaration `id` named it `internal_name`; called once
+ * per id, from the bind publish, never from a gate probe. */
+void mir_publish_decl(int id, const char *source_name, const char *internal_name);
 /* Metadata-walk resolution of a sizeof whose operand named a nested-block
  * local that was unreplayed when the expression was lowered. */
 void mir_resolve_deferred_sizeof(const struct AstNode *node);

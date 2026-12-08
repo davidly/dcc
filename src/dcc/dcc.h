@@ -1240,6 +1240,9 @@ struct AstBoundDecl {
     const struct BindTagSnap *tags; /* audit only: the struct tags the type ids refer to, as the bind saw them */
     int is_object;              /* an object declarator, not a block function declarator */
     int is_static;
+    int for_init;               /* declared by a for-init, never a slice declaration */
+    int visible;                /* an object declarator a lookup at bind time finds */
+    int barrier;                /* stands for a span the bind gave up on; no id */
     struct LocalDeclResult r;   /* semantic result; name and backing_name cleared */
     struct Sym view;            /* what a lookup at bind time sees */
     int published;              /* the real install filled the fields below */
@@ -1253,6 +1256,14 @@ struct Sym *ast_bind_overlay_find(const char *name);
 /* The record of a declaration id of the current function, NULL for 0 or an id
  * not allocated. */
 const struct AstBoundDecl *ast_bind_decl(int decl_id);
+/* The declaration id an identifier spelled `name` denotes while a statement is
+ * built, when that declaration is in the identity-keyed slice (a nested-block
+ * integer scalar local, see bind_slice_eligible); 0 otherwise. */
+int ast_bind_lookup_ident(const char *name);
+/* Marks that a span of the current block could not be bound (see the audit). */
+void ast_bind_barrier(void);
+/* True under DCC_BIND_AUDIT=1, which also runs the shadow checks. */
+int ast_bind_audit_enabled(void);
 /* Function end bookkeeping for the DCC_BIND_STATS counters. */
 void ast_bind_function_end(void);
 

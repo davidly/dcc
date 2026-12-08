@@ -909,6 +909,8 @@ static struct AstNode *p_primary(struct AstArena *ar)
             n->sym = NULL;
         }
         ast_row_bind_ident(n, n->sym);
+        if (ast_bind_building(ar))
+            n->decl_id = ast_bind_lookup_ident(n->sval);
         next_token();
         return n;
     case '(':
@@ -1913,7 +1915,8 @@ static struct AstNode *ast_build_default_stmt(struct AstArena *ar)
 static struct AstNode *ast_build_decl_span(struct AstArena *ar);
 
 static void ast_decl_span_bind_tags(const struct AstNode *n);
-static void ast_decl_span_bind(struct AstArena *ar, const struct AstNode *n, int scope_mark);
+static void ast_decl_span_bind(struct AstArena *ar, const struct AstNode *n, int scope_mark,
+                               int for_init);
 
 static struct AstNode *ast_build_for_stmt_scoped(struct AstArena *ar)
 {
@@ -1936,7 +1939,7 @@ static struct AstNode *ast_build_for_stmt_scoped(struct AstArena *ar)
         if (init == NULL)
             return NULL;
         ast_decl_span_bind_tags(init);
-        ast_decl_span_bind(ar, init, ast_bind_scope_mark());
+        ast_decl_span_bind(ar, init, ast_bind_scope_mark(), 1);
     } else {
         if (g_lex.tok.kind != ';' && (init = ast_build_expr(ar)) == NULL)
             return NULL;
@@ -2716,7 +2719,8 @@ done:
  * their ids (dcc_ast_bind_audit.c). The parser state, the lexer and the
  * symbol tables are left exactly as found: initializers are skipped without
  * being parsed, a tag-defining declaration and typedefs are not bound. */
-static void ast_decl_span_bind(struct AstArena *ar, const struct AstNode *n, int scope_mark)
+static void ast_decl_span_bind(struct AstArena *ar, const struct AstNode *n, int scope_mark,
+                               int for_init)
 {
     struct DeclSpan *sp;
     struct DeclSpanSave save;
@@ -2732,12 +2736,17 @@ static void ast_decl_span_bind(struct AstArena *ar, const struct AstNode *n, int
     int saved_enum_floor = ast_block_enum_floor;
     const struct AstNode **saved_decls = NULL;
 
-    if (!ast_bind_building(ar) || !ast_decl_span_seek_any(n, &save))
+    if (!ast_bind_building(ar))
         return;
+    if (!ast_decl_span_seek_any(n, &save)) {
+        ast_bind_barrier();
+        return;
+    }
     sp = (struct DeclSpan *)n->aux;
     if (g_lex.tok.kind == TOK_STATIC_ASSERT || g_lex.tok.kind == TOK_TYPEDEF ||
         sp->defines_tag) {
         sp->bind_state = 2;
+        ast_bind_barrier();
         bind_stat("S2c1.bind_skipped_span");
         ast_decl_span_restore(&save);
         return;
@@ -2774,7 +2783,7 @@ static void ast_decl_span_bind(struct AstArena *ar, const struct AstNode *n, int
                 ok = 0;
                 break;
             }
-            rec = ast_bind_record_new(index++, &r, status, is_static);
+            rec = ast_bind_record_new(index++, &r, status, is_static, for_init);
             *tail = rec;
             tail = &rec->next;
             while (g_lex.tok.kind != TOK_EOF &&
@@ -2802,6 +2811,8 @@ static void ast_decl_span_bind(struct AstArena *ar, const struct AstNode *n, int
     ast_block_enum_floor = saved_enum_floor;
     ast_switch_depth = saved_switch_depth;
     sp->bind_state = ok ? 1 : 2;
+    if (!ok)
+        ast_bind_barrier();
     bind_stat(ok ? "S2c1.bind_spans" : "S2c1.bind_gave_up");
     ast_decl_span_restore(&save);
 }
@@ -2894,7 +2905,7 @@ static struct AstNode *ast_build_compound_stmt(struct AstArena *ar)
             } else {
                 ast_decl_span_bind_tags(child);
                 ast_decl_span_bind_functions(child);
-                ast_decl_span_bind(ar, child, bind_mark);
+                ast_decl_span_bind(ar, child, bind_mark, 0);
             }
             ast_list_push(ar, n, child);
             continue;

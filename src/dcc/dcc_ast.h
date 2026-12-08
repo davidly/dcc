@@ -130,6 +130,7 @@ struct AstNode {
     int str_index;          /* string-literal / label-name table index     */
     int bound_global;       /* synthesized inline IDENT keeps callee binding */
     struct Sym *hidden_sym; /* IDENT: outer symbol hidden by a deferred declaration */
+    int decl_id;            /* IDENT: id of the bound declaration it names, 0 if none */
     struct Sym *sym;        /* resolved symbol for IDENT/DECL/CALL/GOTO     */
     char *sval;             /* identifier / string / member-name text       */
 
@@ -430,7 +431,8 @@ void ast_bind_scope_release(int mark);
 void ast_bind_begin(int scope_mark);
 void ast_bind_end(void);
 struct AstBoundDecl *ast_bind_record_new(int declarator, const struct LocalDeclResult *r,
-                                         enum DeclResolveStatus status, int is_static);
+                                         enum DeclResolveStatus status, int is_static,
+                                         int for_init);
 const char *ast_kind_name(int kind);
 void ast_dump(const struct AstNode *n, int depth);
 

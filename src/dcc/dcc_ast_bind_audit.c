@@ -21,7 +21,17 @@
  * and every pass files its own entry for a tag it is the first to name, so a
  * struct id means a different entry by the time the replay compares.
  * DCC_BIND_STATS counts S2c2.ids, S2c2.published, S2c2.unpublished_at_function_end
- * and S2c2.double_publish. Nothing consumes the published values yet.
+ * and S2c2.double_publish.
+ *
+ * The first consumer is the identity pass of MIR (S2c2b). An identifier that
+ * names an integer-scalar local of a nested compound-block declaration gets the
+ * record's id in AstNode::decl_id (ast_bind_lookup_ident(): innermost record
+ * first, so an excluded declaration or a span the bind gave up on shadows an
+ * outer slice declaration), lowering names the instruction `#d<id>`, and the
+ * publish hands the internal name to mir_publish_decl(). Lookup shares the
+ * overlay with find_local, which only sees the visible records; function
+ * declarators, pruned declarators and give-up barriers ride along invisible.
+ * DCC_BIND_AUDIT=1 also checks the identity pass against the legacy M1 pass.
  *
  * @par Key entry points
  * ast_build_stmt_bound(), ast_bind_begin()/ast_bind_end(), ast_bind_record_new(),
@@ -34,6 +44,7 @@
  * hook. A published value is a copy; no record pointer outlives the function.
  */
 #include "dcc_ast_internal.h"
+#include "dcc_mir.h"
 
 int g_bind_overlay_on;
 
@@ -131,7 +142,7 @@ struct BindTagSnap {
 static struct BindTagSnap *s_snaps;
 static struct BindTagSnap *s_cur_snap;
 
-static int ast_bind_audit_enabled(void)
+int ast_bind_audit_enabled(void)
 {
     if (s_enabled < 0) {
         const char *v = getenv("DCC_BIND_AUDIT");
@@ -232,9 +243,48 @@ struct Sym *ast_bind_overlay_find(const char *name)
     int i;
 
     for (i = s_overlay_n - 1; i >= 0; --i)
-        if (!strcmp(s_overlay[i]->view.name, name))
+        if (s_overlay[i]->visible && !strcmp(s_overlay[i]->view.name, name))
             return &s_overlay[i]->view;
     return NULL;
+}
+
+/* The identity-keyed slice: what mir_object_eligible accepts of a local the
+ * nested blocks of a statement declare (an integer scalar, not a for-init,
+ * static, extern, array, VLA, volatile, folded constant, float, aggregate or
+ * pointer). */
+static int bind_slice_eligible(const struct AstBoundDecl *rec)
+{
+    const struct Sym *v = &rec->view;
+
+    return rec->visible && rec->is_object && !rec->is_static && !rec->for_init &&
+           v->storage == SC_LOCAL && !v->is_const_value && !v->is_array &&
+           !v->is_vla && !v->is_volatile && !v->is_funcptr &&
+           !type_is_struct_object(v->type) && type_ptr_depth(v->type) == 0 &&
+           !type_is_float(v->type) && type_size(v->type) >= 1 &&
+           type_size(v->type) <= 4;
+}
+
+/* Innermost first, as find_local resolves under the overlay. The overlay
+ * array also holds what find_local never sees (function declarators, pruned
+ * declarators, barriers for spans the bind gave up on), so the first record of
+ * the spelling is the declaration the identifier names, slice or not: an
+ * excluded one must not let an outer slice declaration answer, and a barrier
+ * means the nesting is not fully known. */
+int ast_bind_lookup_ident(const char *name)
+{
+    int i;
+
+    if (s_busy)
+        return 0;
+    for (i = s_overlay_n - 1; i >= 0; --i) {
+        const struct AstBoundDecl *rec = s_overlay[i];
+
+        if (rec->barrier)
+            return 0;
+        if (!strcmp(rec->r.source_name, name))
+            return bind_slice_eligible(rec) ? rec->decl_id : 0;
+    }
+    return 0;
 }
 
 static void bind_check_residue(const struct BindResidue *r)
@@ -492,7 +542,7 @@ static struct Sym *bind_find_local(const char *name)
     int i;
 
     for (i = s_overlay_n - 1; i >= s_scope_mark; --i)
-        if (!strcmp(s_overlay[i]->view.name, name))
+        if (s_overlay[i]->visible && !strcmp(s_overlay[i]->view.name, name))
             return &s_overlay[i]->view;
     return NULL;
 }
@@ -536,8 +586,27 @@ const struct DeclEnv DECL_ENV_BIND = {
 
 /* ---- records ------------------------------------------------------------ */
 
+/* Every record of the statement being built, in declaration order. Only the
+ * visible ones (object declarators that are not pruned) are what find_local
+ * sees; the others only shadow, for ast_bind_lookup_ident. */
+static void bind_overlay_push(struct AstBoundDecl *rec)
+{
+    if (s_overlay_n >= s_overlay_cap) {
+        int cap = s_overlay_cap > 0 ? s_overlay_cap * 2 : 64;
+        struct AstBoundDecl **grown =
+            (struct AstBoundDecl **)realloc((void *)s_overlay, (size_t)cap * sizeof(*grown));
+
+        if (grown == NULL)
+            fatal("out of memory binding declarations");
+        s_overlay = grown;
+        s_overlay_cap = cap;
+    }
+    s_overlay[s_overlay_n++] = rec;
+}
+
 struct AstBoundDecl *ast_bind_record_new(int declarator, const struct LocalDeclResult *r,
-                                         enum DeclResolveStatus status, int is_static)
+                                         enum DeclResolveStatus status, int is_static,
+                                         int for_init)
 {
     struct AstBoundDecl *rec = (struct AstBoundDecl *)calloc(1, sizeof(*rec));
 
@@ -564,29 +633,32 @@ struct AstBoundDecl *ast_bind_record_new(int declarator, const struct LocalDeclR
     rec->declarator = declarator;
     rec->tags = s_cur_snap;
     rec->is_static = is_static;
+    rec->for_init = for_init;
     rec->is_object = status == DECL_RESOLVE_OBJECT;
     rec->r = *r;
-    if (rec->is_object) {
+    if (rec->is_object)
         decl_fill_sym_view(&rec->view, &rec->r);
-        if (!rec->r.pruned) {
-            if (s_overlay_n >= s_overlay_cap) {
-                int cap = s_overlay_cap > 0 ? s_overlay_cap * 2 : 64;
-                struct AstBoundDecl **grown =
-                    (struct AstBoundDecl **)realloc((void *)s_overlay, (size_t)cap * sizeof(*grown));
-
-                if (grown == NULL)
-                    fatal("out of memory binding declarations");
-                s_overlay = grown;
-                s_overlay_cap = cap;
-            }
-            s_overlay[s_overlay_n++] = rec;
-        }
-    }
+    rec->visible = rec->is_object && !rec->r.pruned;
+    bind_overlay_push(rec);
     rec->r.name[0] = 0;
     rec->r.backing_name[0] = 0;
     rec->r.existing = NULL;
     rec->r.global = NULL;
     return rec;
+}
+
+/* A span the bind gave up on declares names it could not resolve: until the
+ * block closes no identifier may be tied to an outer declaration. */
+void ast_bind_barrier(void)
+{
+    struct AstBoundDecl *rec = (struct AstBoundDecl *)calloc(1, sizeof(*rec));
+
+    if (rec == NULL)
+        fatal("out of memory binding declarations");
+    rec->all = s_all;
+    s_all = rec;
+    rec->barrier = 1;
+    bind_overlay_push(rec);
 }
 
 /* ---- replay: publish and audit ------------------------------------------ */
@@ -643,6 +715,7 @@ static void bind_publish(struct AstBoundDecl *rec, const struct LocalDeclResult 
     }
     rec->published = 1;
     bind_stat("S2c2.published");
+    mir_publish_decl(rec->decl_id, rec->r.source_name, rec->internal_name);
 }
 
 static void audit_fail(const char *source, const char *field, long bound, long live)
