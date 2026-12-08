@@ -152,6 +152,9 @@ void f(void)
 | Found binding at AST build (BUG-111) | A nested pointer-to-array declaration (`{ int (*pa)[4]; }`) left its row geometry in `g_ptr_array_*`, and a later scalar local of the same function took it into its `-g` `;@dcc-var` line (`8 0 "4"` instead of `0 0 ""`), because the narrowing look-ahead's speculative parse did not restore that state. It now restores the `g_ptr_array_*` family and the typedef and direct function-pointer prototype globals as well | [test_line_debug.py](scripts/tests/test_line_debug.py) |
 | Found reviewing the declarator look-ahead (BUG-150) | In `row a, b;` with `typedef int row[4];`, a nested block that declares anything made `b` a scalar (`sizeof(b)` was 2, `b[2] = 3;` was DCC-E0602 unless `-fno-narrow`): the narrowing look-ahead's speculative parse overwrote the typedef array geometry (`g_typedef_array_*`, `g_typedef_base_type`, `g_typedef_is_func`) that the next declarator of the list reads. The look-ahead now restores the whole typedef state | [tregdecl.c](tests/tregdecl.c) |
 | Found probing typedef arrays (BUG-151) | A local declared through a multi-dimensional array typedef (`typedef int16_t grid[2][3]; grid q;`) kept only the typedef's total length, so every `q[i][j]` statement (`for`, `while`, `if`, expression) was DCC-E1002; `grid pa[2]` appended the typedef's total length as one dimension instead of its dimensions, and a local `grid *p` was an array of pointers (`sizeof` 12) rather than a pointer with the row geometry of `T (*p)[2][3]`. A typedef array as a struct member (`struct { vec v; grid g; }`) had no array shape at all (`h.v[3]` was DCC-E0602), and a struct whose last member was a typedef array became an array typedef itself (`sizeof` wrong, `a.k = 3` DCC-E1002); the typedef facts are now saved around a tag body. The declaration now carries the typedef's dimensions and row stride exactly as the spelled-out declarator does; a dimension count past 12 is DCC-E0603 and a pointer to pointer or array of pointers over a typedef array is declined ([typedef-array-too-many-dims.c](tests/diagnostics/typedef-array-too-many-dims.c), [typedef-array-pointer-depth.c](tests/diagnostics/typedef-array-pointer-depth.c)) | [ttdgrid.c](tests/ttdgrid.c) |
+| Found binding at AST build (BUG-107) | A designator chain on a multi-dimensional array initializer (`int16_t a[2][2] = { [1][0] = 3 };`, also three-dimensional, `{ [1][0] = 3, 4 }`, a row string `[2] = "ab"`, an unsized outer dimension) was `DCC-E1107` for a local array, and the extent of an unsized one ignored the chain. One chain parser serves the local and file-scope walkers, and the extent scan follows it | [tmdarr1.c](tests/tmdarr1.c) |
+| Found binding at AST build (BUG-108) | A designator that subscripts a multi-dimensional array member (`.m[1][0] = 3`, `.m[1] = {...}`, `[i].m[j][k] = v`, `.m = { [1][1] = 9 }`, `.name[1] = "ab"`) was `DCC-E1002`, locally and at file scope. A member array walked with forward designators also left the skipped elements as garbage; they are zeroed now | [tmdarr2.c](tests/tmdarr2.c) |
+| Found binding at AST build (BUG-109) | A multi-dimensional array of structs with nested braces (`struct P w[2][2] = { {{1, 2}, {3, 4}}, {{5, 6}, {7, 8}} };`, partial rows, `[i][j]` and `[i][j].m` designators, an unsized outer dimension, three dimensions, structs holding arrays) was `DCC-E1003` locally and `DCC-E1103` at file scope. The local and file-scope walkers follow the array's dimensions, and a `[k]` designator names row k. The older flattened form that gives one brace group per struct still works | [tmdarr3.c](tests/tmdarr3.c) |
 
 For BUG-096 through BUG-099, all reported seeds passed seven compiler
 configurations. The wider campaigns found zero mismatches across 602 seeds,
@@ -167,33 +170,69 @@ count. The default also produced smaller executables in both peephole modes.
 DCC_MIR_PREFER_REGIONAL=1 python3 scripts/runall.py --apps a1 --mode full
 ```
 
-## BUG-107
+## BUG-160
 
-A two-level designator on a multi-dimensional array initializer is rejected
-with `DCC-E1107 expected '='`. Reproducer: [bug107.c](tests/known-bugs/bug107.c).
+At file scope and in a function-scope `static`, a later row or sub-array brace
+does not clear an earlier designated element it covers (C99 6.7.8p19). The
+local forms are correct. Reproducer: [bug160.c](tests/known-bugs/bug160.c).
 
 ```c
-int16_t a[2][2] = { [1][0] = 3 };
+struct P w[2][2] = { [0][1] = { 1, 2 }, [0] = { { 3 } } };   /* w[0][1] stays {1, 2} */
 ```
 
-## BUG-108
+## BUG-161
 
-A designator that subscripts a multi-dimensional array member is rejected with
-`DCC-E1002 multi-dimensional array initializer designator unsupported`, at one
-level or two. Reproducer: [bug108.c](tests/known-bugs/bug108.c).
+At file scope the last row of an array with an omitted outer dimension is not
+zero-padded when a designator names only part of it, so the row reads the next
+object. Reproducer: [bug161.c](tests/known-bugs/bug161.c).
 
 ```c
-struct T t = { .m[1][0] = 3 };
+int16_t a[][2] = { [1][0] = 3 };   /* sizeof is 8, 6 bytes are emitted */
 ```
 
-## BUG-109
+## BUG-162
 
-A two-dimensional array of structs with a nested brace initializer is
-rejected, locally with `DCC-E1003` and at file scope with `DCC-E1103`.
-Reproducer: [bug109.c](tests/known-bugs/bug109.c).
+At file scope an omitted-extent array that designators make larger than the
+16-bit address space is not diagnosed (`DCC-E0605` is reported for the local
+form). Reproducer: [bug162.c](tests/known-bugs/bug162.c).
 
 ```c
-struct P w[2][2] = { {{1, 2}, {3, 4}}, {{5, 6}, {7, 8}} };
+int16_t a[][1000] = { [100][0] = 1 };
+```
+
+## BUG-163
+
+Initializers that follow a designated array-member element are rejected with
+`DCC-E1103 expected '}'`, locally and at file scope, for one- and
+multi-dimensional members: C continues with the next element of the member.
+A brace around the member works. Reproducer: [bug163.c](tests/known-bugs/bug163.c).
+
+```c
+struct T t = { .m[1] = 3, 4, .k = 9 };   /* m[2] is 4 */
+```
+
+## BUG-164
+
+In a function-scope non-static array of structs with a sized outer dimension,
+each brace group is read as one struct (dcc's flattened form for an omitted
+outer dimension) instead of one row (C99 6.7.8p20), so `{ {1, 2}, {3, 4} }`
+fills the wrong elements and `{ {1, 2, 3, 4}, {5, 6} }` is rejected. File-scope
+and static arrays follow C. Reproducer: [bug164.c](tests/known-bugs/bug164.c).
+
+```c
+struct P w[2][2] = { { 1, 2 }, { 3, 4 } };   /* fills w[0][0], w[0][1] */
+```
+
+## BUG-165
+
+In a function-scope non-static array of structs, an initializer that follows a
+designator naming a member (`[0][1].a = 1, 2`) starts the next struct instead of
+continuing with the next member, so the `2` lands in the following element. The
+one- and two-dimensional forms are both wrong; file-scope and static arrays are
+correct. Reproducer: [bug165.c](tests/known-bugs/bug165.c).
+
+```c
+struct P u[2][2] = { [0][1].a = 1, 2, 3, 4 };   /* u[0][1] is {1, 0}, u[1][0] is {2, 3} */
 ```
 
 ## BUG-170
@@ -249,9 +288,12 @@ the bug ID to its section and use `—` for an issue number that has yet to be a
 
 | Bug | Issue | Kind | Defect |
 | --- | --- | --- | --- |
-| [BUG-107](#bug-107) | — | compile error | A two-level designator on a multi-dimensional array initializer is rejected |
-| [BUG-108](#bug-108) | — | compile error | A designator that subscripts a multi-dimensional array member is rejected |
-| [BUG-109](#bug-109) | — | compile error | A two-dimensional array of structs with a nested brace initializer is rejected |
+| [BUG-160](#bug-160) | — | wrong result | A later row or sub-array brace does not clear an earlier designated element at file scope or in a static |
+| [BUG-161](#bug-161) | — | wrong result | The last row of an omitted-extent file-scope array is not zero-padded after a partial designator |
+| [BUG-162](#bug-162) | — | missing diagnostic | An omitted-extent file-scope array larger than the address space is not diagnosed |
+| [BUG-163](#bug-163) | — | compile error | An initializer that follows a designated array-member element (`.m[1] = 3, 4`) is rejected |
+| [BUG-164](#bug-164) | — | wrong result | A sized local array of structs reads each brace group as one struct instead of one row |
+| [BUG-165](#bug-165) | — | wrong result | In a local array of structs an initializer after a designated member (`[0][1].a = 1, 2`) starts the next struct |
 | [BUG-170](#bug-170) | — | wrong result | The dereference of a multi-dimensional array member is not its first row |
 | [BUG-176](#bug-176) | — | compile error | A parenthesised pointer sum over a pointer-to-array local in a nested block is rejected |
 | [BUG-177](#bug-177) | — | wrong result | A pointer-to-array local declared in a nested block indexes the wrong storage |

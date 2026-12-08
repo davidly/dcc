@@ -1,0 +1,13 @@
+<source>:15: error DCC-E0001: field initializer designator is not a struct near '.'
+    struct W gw = { .p.a = 1 };
+                      ^
+<source>:15: error DCC-E1103: expected '}' near ';'
+    struct W gw = { .p.a = 1 };
+                              ^
+<source>:19: error DCC-E0001: field initializer designator is not a struct near '.'
+        struct W lw = { .p.a = 1 };
+                          ^
+<source>:19: error DCC-E1103: expected '}' near ';'
+        struct W lw = { .p.a = 1 };
+                                  ^
+dcc: 4 error(s)

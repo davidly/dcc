@@ -878,6 +878,7 @@ int type_struct_id(int type);
 int make_struct_type(int id);
 int type_size(int type);
 int type_scalar_atom_count(int type);
+int type_brace_atoms_at(int type, int offset);
 int type_is_long(int type);
 int type_is_float(int type);
 int type_is_bool(int type);
@@ -990,7 +991,7 @@ int parse_parenthesized_array_declarator(int base_type, char *name, int namesz,
                                          int *total_len, int *first_stride_bytes);
 int array_dim_has_runtime_identifier(void);
 void skip_array_dim_to_close(void);
-int initializer_array_extent(int elem_type, int inner);
+int initializer_array_extent(int elem_type, const int *dims, int dim_count);
 void compound_literal_open_dimension(int elem_type, int *size, int *dims,
                                      int dim_count);
 int find_or_alloc_user_label_index(const char *name);
@@ -1031,6 +1032,28 @@ void parse_auto_struct_initializer(struct Sym *s, int baseoff, int type);
 void parse_auto_struct_initializer_list(struct Sym *s);
 void parse_auto_struct_array_initializer_list(struct Sym *s);
 int sym_array_elems_from_level(struct Sym *s, int level);
+
+/* The array an initializer list fills, as the initializer walkers see it:
+ * the innermost element and every bound, whether the array is a declared
+ * object (struct Sym) or a struct member (struct FieldDef).  DIMS points into
+ * that object and is only valid while the object is. */
+struct InitArray {
+    int elem_type;
+    int leaf_size;          /* bytes of one innermost element */
+    int dim_count;
+    const int *dims;        /* dims[0] is 0 while a file-scope extent is open */
+    int array_len;
+    /* A brace group that holds one struct's fields stands for one innermost
+     * struct even above the innermost dimension (dcc's flattened form for an
+     * array of structs declared as an object). */
+    int flat_struct_braces;
+};
+void init_array_from_sym(struct InitArray *a, struct Sym *s);
+void init_array_from_field(struct InitArray *a, struct FieldDef *fd);
+int init_array_elems_from_level(const struct InitArray *a, int level);
+int init_array_designators(const struct InitArray *a, int *level);
+int init_array_brace_level(const struct InitArray *a, int level, int pos);
+int struct_array_brace_rank(int leaf_type);
 int sym_array_total_elems(struct Sym *s);
 int field_array_elems_from_level(struct FieldDef *fd, int level);
 void parse_auto_array_scalar_initializer(struct Sym *s, int elem_type, int *np);

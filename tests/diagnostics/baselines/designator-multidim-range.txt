@@ -1,0 +1,16 @@
+<source>:10: error DCC-E0916: array initializer designator out of range near '='
+    int16_t g[2][2] = { [1][2] = 3 };
+                               ^
+<source>:14: error DCC-E0916: array initializer designator out of range near '['
+        int16_t a[2][2] = { [2][0] = 3 };
+                               ^
+<source>:15: error DCC-E0916: array initializer designator out of range near '='
+        int16_t b[2][2] = { [1][2] = 3 };
+                                   ^
+<source>:16: error DCC-E0916: array initializer designator out of range near '='
+        struct M c = { .m[1][2] = 3 };
+                                ^
+<source>:17: error DCC-E0916: array initializer designator out of range near '['
+        struct M d[2] = { [1].m[2][0] = 3 };
+                                  ^
+dcc: 5 error(s)

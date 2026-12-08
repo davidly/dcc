@@ -417,43 +417,43 @@ void capture_local_string_initializer(struct Sym *s, int baseoff, int count, con
 void parse_auto_struct_initializer(struct Sym *s, int baseoff, int type);
 void skip_initializer_or_decl_tail(void);
 static void parse_auto_struct_array_field_initializer(struct Sym *s, int baseoff, struct FieldDef *fd);
+static void parse_auto_init_array_level(struct Sym *s, const struct InitArray *a,
+                                        int baseoff, int *np, int level);
 
 /* Walks one designator chain (`[i]`, `.m`, in any order) from the object at
- * OFF of TYPE, then reads `= value` and stores it.  FD describes the member
- * the walk starts in, or is NULL when it starts at an array element.  The
- * lexer is on the first `[` or `.` of the chain. */
-static void parse_auto_designator_chain(struct Sym *s, int off, int type, int is_array,
-                                        int count, int elem_size, struct FieldDef *fd)
+ * OFF, then reads `= value` and stores it.  FD is the member the walk starts
+ * in; it is NULL when the walk starts at an array element, a struct of TYPE.
+ * A chain may name part of a multi-dimensional array member (`.m[1][0]`,
+ * `.m[1]`).  The lexer is on the first `[` or `.` of the chain. */
+static void parse_auto_designator_chain(struct Sym *s, int off, int type, struct FieldDef *fd)
 {
+    struct InitArray arr;
+    int in_array = 0;
+    int level = 0;
+    int leaf = 0;
+    int mbase = off;
+
+    if (fd != NULL) {
+        type = fd->is_array ? fd->elem_type : fd->type;
+        in_array = fd->is_array;
+        if (in_array)
+            init_array_from_field(&arr, fd);
+    }
     for (;;) {
         if (g_lex.tok.kind == '[') {
-            int idx;
-            if (!is_array) {
+            if (!in_array) {
                 error_here("subscripted initializer designator is not an array");
                 skip_initializer_or_decl_tail();
                 return;
             }
-            if (fd != NULL && fd->dim_count > 1) {
-                error_here("multi-dimensional array initializer designator unsupported");
-                skip_initializer_or_decl_tail();
-                return;
-            }
-            next_token();
-            idx = parse_typed_designator_index_expr();
-            expect(']');
-            if (idx < 0) {
-                error_here("negative array initializer designator");
-                idx = 0;
-            } else if (count > 0 && idx >= count) {
-                error_here("array initializer designator out of range");
-                idx = 0;
-            }
-            off += idx * elem_size;
-            is_array = 0;
+            leaf += init_array_designators(&arr, &level);
+            off = mbase + leaf * arr.leaf_size;
+            if (level >= arr.dim_count)
+                in_array = 0;
         } else if (g_lex.tok.kind == '.') {
             struct FieldDef *sub;
             int sid;
-            if (!((type & TYPE_STRUCT) && type_ptr_depth(type) == 0)) {
+            if (in_array || !((type & TYPE_STRUCT) && type_ptr_depth(type) == 0)) {
                 error_here("field initializer designator is not a struct");
                 skip_initializer_or_decl_tail();
                 return;
@@ -472,11 +472,14 @@ static void parse_auto_designator_chain(struct Sym *s, int off, int type, int is
                 return;
             }
             off += sub->offset;
+            mbase = off;
             type = sub->is_array ? sub->elem_type : sub->type;
-            elem_size = sub->elem_size ? sub->elem_size : type_size(type);
-            if (elem_size <= 0) elem_size = 2;
-            is_array = sub->is_array;
-            count = sub->array_len;
+            in_array = sub->is_array;
+            if (in_array) {
+                init_array_from_field(&arr, sub);
+                level = 0;
+                leaf = 0;
+            }
             fd = sub;
             next_token();
         } else {
@@ -485,8 +488,10 @@ static void parse_auto_designator_chain(struct Sym *s, int off, int type, int is
     }
 
     expect('=');
-    if (is_array)
-        parse_auto_struct_array_field_initializer(s, off, fd);
+    if (in_array && level == 0)
+        parse_auto_struct_array_field_initializer(s, mbase, fd);
+    else if (in_array)
+        parse_auto_init_array_level(s, &arr, mbase, &leaf, level);
     else if ((type & TYPE_STRUCT) && type_ptr_depth(type) == 0)
         parse_auto_struct_initializer(s, off, type);
     else if (fd != NULL && fd->bit_width > 0)
@@ -497,17 +502,10 @@ static void parse_auto_designator_chain(struct Sym *s, int off, int type, int is
 
 int parse_auto_struct_designator_initializer(struct Sym *s, int baseoff, struct FieldDef *fd)
 {
-    int type;
-    int elem_size;
-
     if (g_lex.tok.kind != '[' && g_lex.tok.kind != '.')
         return 0;
 
-    type = fd->is_array ? fd->elem_type : fd->type;
-    elem_size = fd->elem_size ? fd->elem_size : type_size(type);
-    if (elem_size <= 0) elem_size = 2;
-    parse_auto_designator_chain(s, baseoff + fd->offset, type, fd->is_array,
-                                fd->array_len, elem_size, fd);
+    parse_auto_designator_chain(s, baseoff + fd->offset, 0, fd);
     return 1;
 }
 
@@ -536,24 +534,10 @@ void parse_auto_struct_scalar_initializer(struct Sym *s, int off, int type)
 
 int field_array_elems_from_level(struct FieldDef *fd, int level)
 {
-    int i;
-    int n;
+    struct InitArray a;
 
-    if (fd->dim_count <= 0)
-        return fd->array_len;
-
-    if (level < 0)
-        level = 0;
-    if (level >= fd->dim_count)
-        return 1;
-
-    n = 1;
-    for (i = level; i < fd->dim_count; ++i) {
-        if (fd->dims[i] <= 0)
-            return fd->array_len;
-        n *= fd->dims[i];
-    }
-    return n;
+    init_array_from_field(&a, fd);
+    return init_array_elems_from_level(&a, level);
 }
 
 static void parse_auto_struct_array_leaf_initializer(struct Sym *s, int off, int elem_type)
@@ -564,39 +548,12 @@ static void parse_auto_struct_array_leaf_initializer(struct Sym *s, int off, int
         parse_auto_struct_scalar_initializer(s, off, elem_type);
 }
 
-/* A string literal initializes one whole innermost row of a multi-dimensional
- * char member (`struct S { char m[2][3]; } s = {{"ab", {"cd"}}}`); braces
- * around it are the row's own only at the level that iterates rows. Returns 0,
- * consuming nothing, for any other initializer. */
-static int parse_auto_member_char_row_string(struct Sym *s, int baseoff, struct FieldDef *fd,
-                                             int *np, int level)
-{
-    char *lit;
-    int is_wide;
-    int litlen;
-    int row_len;
-
-    if (fd->dim_count <= 1 || level >= fd->dim_count - 1 ||
-        (fd->elem_type & 15) != TYPE_CHAR || type_ptr_depth(fd->elem_type) != 0)
-        return 0;
-    lit = read_char_array_string_initializer(level == fd->dim_count - 2, &is_wide, &litlen);
-    if (lit == NULL)
-        return 0;
-    row_len = fd->dims[fd->dim_count - 1];
-    if (is_wide)
-        error_here("wide string cannot initialize char array field");
-    else if (row_len > 0 && np[0] + row_len <= field_array_elems_from_level(fd, 0))
-        capture_local_string_initializer(s, baseoff + np[0], row_len, lit, litlen);
-    else
-        error_here("too many initializer elements");
-    free(lit);
-    np[0] += row_len > 0 ? row_len : 1;
-    return 1;
-}
-
-static void parse_auto_struct_array_field_initializer_level(struct Sym *s, int baseoff,
-                                                   struct FieldDef *fd,
-                                                   int *np, int level)
+/* Fills the subarray of A that starts at dimension LEVEL and at innermost
+ * element *NP of the object at BASEOFF, from the initializer list at the lexer
+ * (braced or, when elided, running to the end of the subarray).  *NP is left
+ * after the subarray; elements no initializer names are zeroed. */
+static void parse_auto_init_array_level(struct Sym *s, const struct InitArray *a,
+                                        int baseoff, int *np, int level)
 {
     int start;
     int limit;
@@ -604,14 +561,41 @@ static void parse_auto_struct_array_field_initializer_level(struct Sym *s, int b
     int leaf_size;
     int total;
     int had_brace;
+    int leaf_is_struct;
+    int leaf_is_char;
+    unsigned char *initialized = NULL;
 
-    leaf_size = type_size(fd->elem_type);
-    if (leaf_size <= 0) leaf_size = 2;
+    leaf_size = a->leaf_size;
+    leaf_is_struct = (a->elem_type & TYPE_STRUCT) && type_ptr_depth(a->elem_type) == 0;
+    leaf_is_char = !leaf_is_struct && (a->elem_type & 15) == TYPE_CHAR &&
+                   type_ptr_depth(a->elem_type) == 0;
 
     /* Total number of scalar leaves in the whole array member.  Every store /
      * zero-fill offset is bounded by this so an over-long (already erroneous)
      * initializer can never write past the object. */
-    total = field_array_elems_from_level(fd, 0);
+    total = init_array_elems_from_level(a, 0);
+
+    /* A string literal, plain or in braces, initializes one whole row. */
+    if (leaf_is_char && a->dim_count > 1 && level == a->dim_count - 1) {
+        char *lit;
+        int is_wide;
+        int litlen;
+
+        lit = read_char_array_string_initializer(1, &is_wide, &litlen);
+        if (lit != NULL) {
+            int row_len = a->dims[a->dim_count - 1];
+
+            if (is_wide)
+                error_here("wide string cannot initialize char array");
+            else if (np[0] + row_len <= total)
+                capture_local_string_initializer(s, baseoff + np[0], row_len, lit, litlen);
+            else
+                error_here("too many initializer elements");
+            free(lit);
+            np[0] += row_len;
+            return;
+        }
+    }
 
     /*
      * A brace at this position opens a sub-aggregate for this level.  When it
@@ -626,37 +610,62 @@ static void parse_auto_struct_array_field_initializer_level(struct Sym *s, int b
     had_brace = accept('{');
 
     start = np[0];
-    limit = start + field_array_elems_from_level(fd, level);
+    limit = start + init_array_elems_from_level(a, level);
     maxn = np[0];
 
     while (g_lex.tok.kind != TOK_EOF && g_lex.tok.kind != '}') {
-        if (g_lex.tok.kind == '[') {
-            int idx;
-            int span;
+        int first;
+        int child_level = level + 1;
+        int chained = 0;
+        int designated = 0;
 
-            next_token();
-            idx = parse_typed_designator_index_expr();
-            expect(']');
-            expect('=');
-            span = field_array_elems_from_level(fd, level + 1);
-            if (span <= 0) span = 1;
-            if (idx < 0)
-                error_here("negative array initializer designator");
-            else
-                np[0] = start + idx * span;
+        if (g_lex.tok.kind == '[') {
+            child_level = level;
+            np[0] = start + init_array_designators(a, &child_level);
+            designated = 1;
+            chained = child_level >= a->dim_count &&
+                      (g_lex.tok.kind == '.' || g_lex.tok.kind == '[');
+            if (!chained)
+                expect('=');
         }
-        if (parse_auto_member_char_row_string(s, baseoff, fd, np, level)) {
-            /* row stored */
-        } else if (g_lex.tok.kind == '{' && fd->dim_count > 0 && level + 1 < fd->dim_count)
-            parse_auto_struct_array_field_initializer_level(s, baseoff, fd, np, level + 1);
-        else {
-            if (total > 0 && np[0] >= total) {
-                error_here("too many initializer elements");
-                skip_initializer_or_decl_tail();
-                break;
-            }
-            parse_auto_struct_array_leaf_initializer(s, baseoff + np[0] * leaf_size, fd->elem_type);
+        /* After brace-elided items a brace opens the next element of the
+         * innermost subarray still open, not a new subarray of this level. */
+        if (!designated && g_lex.tok.kind == '{')
+            child_level = init_array_brace_level(a, level, np[0]);
+        first = np[0];
+        if (first > maxn && maxn < limit && initialized == NULL) {
+            initialized = xmalloc((size_t)(limit - start));
+            memset(initialized, 1, (size_t)(maxn - start));
+            memset(initialized + (maxn - start), 0, (size_t)(limit - maxn));
+        }
+        if (total > 0 && np[0] >= total) {
+            error_here("too many initializer elements");
+            skip_initializer_or_decl_tail();
+            break;
+        }
+        if (chained) {
+            /* A chain names part of an innermost struct: clear it first
+             * unless an earlier entry already initialized it. */
+            if (initialized != NULL ? !initialized[first - start] : first >= maxn)
+                capture_local_init_zero_bytes(s, baseoff + np[0] * leaf_size, leaf_size);
+            parse_auto_designator_chain(s, baseoff + np[0] * leaf_size, a->elem_type, NULL);
             np[0] = np[0] + 1;
+        } else if ((g_lex.tok.kind == '{' ||
+                    (leaf_is_char && g_lex.tok.kind == TOK_STR && a->dim_count > 1 &&
+                     child_level == a->dim_count - 1)) &&
+                   child_level < a->dim_count &&
+                   !(a->flat_struct_braces && leaf_is_struct &&
+                     struct_array_brace_rank(a->elem_type) == 0)) {
+            parse_auto_init_array_level(s, a, baseoff, np, child_level);
+        } else {
+            parse_auto_struct_array_leaf_initializer(s, baseoff + np[0] * leaf_size, a->elem_type);
+            np[0] = np[0] + 1;
+        }
+        if (initialized != NULL && first >= start && first < limit) {
+            int end = np[0] < limit ? np[0] : limit;
+
+            if (end > first)
+                memset(initialized + (first - start), 1, (size_t)(end - first));
         }
         if (np[0] > maxn) maxn = np[0];
 
@@ -674,6 +683,18 @@ static void parse_auto_struct_array_field_initializer_level(struct Sym *s, int b
     if (had_brace)
         expect('}');
 
+    if (initialized != NULL) {
+        int n;
+
+        /* Designators can jump in either direction. Zero-fill only the
+         * elements not covered by an initializer within these braces. */
+        for (n = start; n < limit && n < total; ++n)
+            if (!initialized[n - start])
+                capture_local_init_zero_bytes(s, baseoff + n * leaf_size, leaf_size);
+        free(initialized);
+        np[0] = maxn > limit ? maxn : limit;
+        return;
+    }
     if (maxn > np[0])
         np[0] = maxn;
     while (np[0] < limit && np[0] < total) {
@@ -684,26 +705,17 @@ static void parse_auto_struct_array_field_initializer_level(struct Sym *s, int b
 
 static void parse_auto_struct_array_field_initializer(struct Sym *s, int baseoff, struct FieldDef *fd)
 {
+    struct InitArray a;
     int n;
-    int total;
-    int leaf_size;
 
     if (fd->dim_count <= 1) {
         parse_auto_struct_array_initializer(s, baseoff, fd->elem_type, fd->array_len, fd->elem_size);
         return;
     }
 
-    leaf_size = type_size(fd->elem_type);
-    if (leaf_size <= 0) leaf_size = 2;
-
+    init_array_from_field(&a, fd);
     n = 0;
-    parse_auto_struct_array_field_initializer_level(s, baseoff, fd, &n, 0);
-
-    total = field_array_elems_from_level(fd, 0);
-    while (total > 0 && n < total) {
-        capture_local_init_zero_bytes(s, baseoff + n * leaf_size, leaf_size);
-        n++;
-    }
+    parse_auto_init_array_level(s, &a, baseoff, &n, 0);
 }
 
 void parse_auto_struct_array_initializer(struct Sym *s, int baseoff, int elem_type, int count, int elem_size)
@@ -768,8 +780,7 @@ void parse_auto_struct_array_initializer(struct Sym *s, int baseoff, int elem_ty
                 capture_local_init_zero_bytes(s, baseoff + n * elem_size, elem_size);
             if (initialized != NULL)
                 initialized[n] = 1;
-            parse_auto_designator_chain(s, baseoff + n * elem_size, elem_type, 0, 0,
-                                        elem_size, NULL);
+            parse_auto_designator_chain(s, baseoff + n * elem_size, elem_type, NULL);
         } else {
             if (initialized != NULL)
                 initialized[n] = 1;
@@ -1293,45 +1304,24 @@ void parse_auto_struct_initializer_list(struct Sym *s)
 
 void parse_auto_struct_array_initializer_list(struct Sym *s)
 {
-    int leaf_size;
-    int leaf_count;
+    struct InitArray a;
+    int n;
 
-    /*
-     * Struct-array initializers are written in dcc's flattened form (one brace
-     * group per leaf struct), so drive the contiguous element loop by the TOTAL
-     * number of leaf structs (product of every dimension) and the size of a
-     * single leaf struct -- not the first-dimension count and row stride.  For
-     * a 1-D array this is identical to array_len / element size; for a
-     * multidimensional local array (e.g. Pair grid[][2]) it lays every leaf
-     * struct down contiguously instead of stopping after the first row.
-     */
-    leaf_size = type_size(s->type);
-    if (leaf_size <= 0) leaf_size = 2;
-    leaf_count = sym_array_total_elems(s);
-    if (leaf_count <= 0) leaf_count = s->array_len;
-    parse_auto_struct_array_initializer(s, 0, s->type, leaf_count, leaf_size);
+    if (s->dim_count > 1) {
+        init_array_from_sym(&a, s);
+        n = 0;
+        parse_auto_init_array_level(s, &a, 0, &n, 0);
+        return;
+    }
+    parse_auto_struct_array_initializer(s, 0, s->type, sym_array_total_elems(s), type_size(s->type));
 }
 
 int sym_array_elems_from_level(struct Sym *s, int level)
 {
-    int i;
-    int n;
+    struct InitArray a;
 
-    if (s->dim_count <= 0)
-        return level <= 0 ? s->array_len : 1;
-
-    if (level < 0)
-        level = 0;
-    if (level >= s->dim_count)
-        return 1;
-
-    n = 1;
-    for (i = level; i < s->dim_count; ++i) {
-        if (s->dims[i] <= 0)
-            return s->array_len;
-        n *= s->dims[i];
-    }
-    return n;
+    init_array_from_sym(&a, s);
+    return init_array_elems_from_level(&a, level);
 }
 
 int sym_array_total_elems(struct Sym *s)
@@ -1339,18 +1329,111 @@ int sym_array_total_elems(struct Sym *s)
     return sym_array_elems_from_level(s, 0);
 }
 
+void init_array_from_sym(struct InitArray *a, struct Sym *s)
+{
+    a->elem_type = s->type;
+    a->leaf_size = type_size(s->type);
+    if (a->leaf_size <= 0) a->leaf_size = 2;
+    a->dim_count = s->dim_count;
+    a->dims = s->dims;
+    a->array_len = s->array_len;
+    a->flat_struct_braces = 1;
+}
+
+void init_array_from_field(struct InitArray *a, struct FieldDef *fd)
+{
+    a->elem_type = fd->elem_type;
+    a->leaf_size = fd->elem_size > 0 ? fd->elem_size : type_size(fd->elem_type);
+    if (a->leaf_size <= 0) a->leaf_size = 2;
+    a->dim_count = fd->dim_count;
+    a->dims = fd->dims;
+    a->array_len = fd->array_len;
+    a->flat_struct_braces = 0;
+}
+
+/* Number of innermost elements in one subarray that starts at dimension
+ * LEVEL (the whole array for level 0). */
+int init_array_elems_from_level(const struct InitArray *a, int level)
+{
+    int i;
+    int n;
+
+    if (a->dim_count <= 0)
+        return level <= 0 ? a->array_len : 1;
+
+    if (level < 0)
+        level = 0;
+    if (level >= a->dim_count)
+        return 1;
+
+    n = 1;
+    for (i = level; i < a->dim_count; ++i) {
+        if (a->dims[i] <= 0)
+            return a->array_len;
+        n *= a->dims[i];
+    }
+    return n;
+}
+
+/* Dimension whose element a brace at innermost element POS opens, inside a
+ * brace group of dimension LEVEL: the shallowest dimension below LEVEL whose
+ * elements start at POS (C11 6.7.9p20: after brace-elided items a brace
+ * initializes the next element of the innermost subarray still open). */
+int init_array_brace_level(const struct InitArray *a, int level, int pos)
+{
+    int c;
+
+    for (c = level + 1; c < a->dim_count; ++c) {
+        int span = init_array_elems_from_level(a, c);
+
+        if (span <= 0 || pos % span == 0)
+            return c;
+    }
+    return a->dim_count;
+}
+
+/* Parses a chain of subscript designators such as `[1][2]`, starting at
+ * dimension *LEVEL of A, and leaves *LEVEL at the first dimension the chain
+ * does not name.  Returns the offset of the designated subobject in innermost
+ * elements from the start of the subarray at the dimension *LEVEL held on
+ * entry.  The lexer is left on the token after the chain. */
+int init_array_designators(const struct InitArray *a, int *level)
+{
+    int target = 0;
+
+    while (accept('[')) {
+        int index = parse_typed_designator_index_expr();
+        int dim = *level;
+        int rank = a->dim_count > 0 ? a->dim_count : 1;
+        int bound = a->dim_count > 0 && dim < rank ? a->dims[dim] : a->array_len;
+        int span = init_array_elems_from_level(a, dim + 1);
+        expect(']');
+        if (index < 0 || dim >= rank || (bound > 0 && index >= bound)) {
+            error_here("array initializer designator out of range");
+        } else {
+            target += index * (span > 0 ? span : 1);
+        }
+        ++*level;
+    }
+    return target;
+}
+
 void parse_auto_array_scalar_initializer(struct Sym *s, int elem_type, int *np)
 {
     long v;
     int k;
     int n;
+    int braced;
     char label[64];
 
+    braced = accept('{');
     n = np[0];
     if (s->array_len > 0 && n >= s->array_len) {
         error_here("too many initializer elements");
         if (g_lex.tok.kind != ',' && g_lex.tok.kind != '}')
             next_token();
+        if (braced)
+            (void)accept('}');
         return;
     }
 
@@ -1370,6 +1453,10 @@ void parse_auto_array_scalar_initializer(struct Sym *s, int elem_type, int *np)
     }
 
     np[0] = n + 1;
+    if (braced) {
+        (void)accept(',');
+        expect('}');
+    }
 }
 
 /* A string literal, plain or in braces, initializes one whole innermost row of
@@ -1419,21 +1506,22 @@ void parse_auto_array_initializer_level(struct Sym *s, int elem_type, int *np, i
 
     while (g_lex.tok.kind != TOK_EOF && g_lex.tok.kind != '}') {
         int first;
+        int child_level = level + 1;
 
         if (g_lex.tok.kind == '[') {
-            int idx;
-            int span;
+            struct InitArray arr;
 
-            next_token();
-            idx = parse_typed_designator_index_expr();
-            expect(']');
+            child_level = level;
+            init_array_from_sym(&arr, s);
+            np[0] = start + init_array_designators(&arr, &child_level);
             expect('=');
-            span = sym_array_elems_from_level(s, level + 1);
-            if (span <= 0) span = 1;
-            if (idx < 0)
-                error_here("negative array initializer designator");
-            else
-                np[0] = start + idx * span;
+        } else if (g_lex.tok.kind == '{') {
+            struct InitArray arr;
+
+            /* After brace-elided items a brace opens the next element of the
+             * innermost subarray still open. */
+            init_array_from_sym(&arr, s);
+            child_level = init_array_brace_level(&arr, level, np[0]);
         }
         first = np[0];
         if (first > maxn && maxn < limit && initialized == NULL) {
@@ -1441,10 +1529,10 @@ void parse_auto_array_initializer_level(struct Sym *s, int elem_type, int *np, i
             memset(initialized, 1, (size_t)(maxn - start));
             memset(initialized + (maxn - start), 0, (size_t)(limit - maxn));
         }
-        if (parse_auto_char_array_row_string(s, elem_type, np, level + 1)) {
+        if (parse_auto_char_array_row_string(s, elem_type, np, child_level)) {
             /* captured */
-        } else if (g_lex.tok.kind == '{' && s->dim_count > 0 && level + 1 < s->dim_count) {
-            parse_auto_array_initializer_level(s, elem_type, np, level + 1);
+        } else if (g_lex.tok.kind == '{' && s->dim_count > 0 && child_level < s->dim_count) {
+            parse_auto_array_initializer_level(s, elem_type, np, child_level);
         } else {
             parse_auto_array_scalar_initializer(s, elem_type, np);
         }

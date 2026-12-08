@@ -1,0 +1,37 @@
+t1 k=0 m=0 0 3 0
+t2 k=7 m=0 0 4 5
+t3 k=0 m=0 8 0 9
+t4 k=1 m=2 3 4 5
+ta0 k=0 m=0 7 0 0
+ta1 k=0 m=0 0 6 0
+tb 4
+tb k=0 m=0 0 0 0
+tb k=0 m=0 0 0 0
+tb k=0 m=0 0 1 2
+tb k=5 m=0 0 0 0
+u1 k=0 z=2 m=0 3 0 0 0 1
+ua 3
+ua k=0 z=0 m=0 0 0 9 0 0
+ua k=0 z=0 m=0 0 0 0 0 0
+ua k=0 z=0 m=0 0 4 0 0 0
+c1 n=3 [] [ab] 0
+st k=1 m=0 0 0 5
+ct k=0 m=0 1 0 2
+g_t1 k=0 m=0 0 3 0
+g_t2 k=7 m=0 0 4 5
+g_t3 k=0 m=0 8 0 9
+g_t4 k=1 m=2 3 4 5
+g_ta0 k=0 m=0 7 0 0
+g_ta1 k=0 m=0 0 6 0
+g_tb 4
+g_tb k=0 m=0 0 0 0
+g_tb k=0 m=0 0 0 0
+g_tb k=0 m=0 0 1 2
+g_tb k=5 m=0 0 0 0
+g_u1 k=0 z=2 m=0 3 0 0 0 1
+g_ua 3
+g_ua k=0 z=0 m=0 0 0 9 0 0
+g_ua k=0 z=0 m=0 0 0 0 0 0
+g_ua k=0 z=0 m=0 0 4 0 0 0
+g_c1 n=3 [] [ab] 0
+g_ct k=0 m=0 1 0 2

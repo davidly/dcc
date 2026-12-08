@@ -824,52 +824,114 @@ static void skip_initializer_item(void)
     }
 }
 
+/* Number of `{` that a brace group initializing one struct of LEAF_TYPE can
+ * open before its first scalar: its own, plus the braces of its first member
+ * (an array's dimensions, or another aggregate), recursively. */
+static int struct_leading_braces(int leaf_type)
+{
+    struct FieldDef *fd = NULL;
+    int sid;
+    int i;
+
+    if (!((leaf_type & TYPE_STRUCT) && type_ptr_depth(leaf_type) == 0))
+        return 0;
+    sid = type_struct_id(leaf_type);
+    if (sid <= 0 || sid > nstruct_defs)
+        return 1;
+    for (i = 0; i < nfield_defs; ++i) {
+        if (field_defs[i].parent_struct_id == sid && !field_defs[i].is_promoted) {
+            fd = &field_defs[i];
+            break;
+        }
+    }
+    if (fd == NULL)
+        return 1;
+    if (fd->is_array)
+        return 1 + fd->dim_count + struct_leading_braces(fd->elem_type);
+    return 1 + struct_leading_braces(fd->type);
+}
+
+/**
+ * @brief Tells which part of an array of structs a brace group initializes.
+ *
+ * With the lexer on a `{`, counts the braces that open back to back and
+ * subtracts those a single struct of LEAF_TYPE can open itself.  The rest are
+ * dimensions of the array: 0 means the group holds the fields of one struct
+ * (a flattened `{ {1,2}, {3,4} }` for `struct P w[2][2]`), a positive number
+ * means it is a row of structs (`{ {{1,2},{3,4}}, ... }`).  The lexer is
+ * restored.
+ *
+ * @param leaf_type Innermost element type of the array.
+ * @return Number of array dimensions the group opens.
+ */
+int struct_array_brace_rank(int leaf_type)
+{
+    LexState ls;
+    int opened = 0;
+    int own;
+
+    ls = lex_save();
+    while (g_lex.tok.kind == '{') {
+        ++opened;
+        next_token();
+    }
+    lex_restore(&ls);
+    own = struct_leading_braces(leaf_type);
+    return opened > own ? opened - own : 0;
+}
+
 /**
  * @brief Counts the outer elements an omitted-dimension array takes from its brace initializer.
  *
- * Walks the tokens of `[= ]{ ... }` (C99 6.7.8p22) without parsing values: the
- * extent is the highest element index touched plus one, where an element is
- * reached by position or by a `[k]` designator (a chained `[k].m` or `[k][j]`
- * designator counts as filling element k).  A braced item fills one whole
+ * Walks the tokens of `[= ]{ ... }` (C99 6.7.8p22) without parsing values and
+ * tracks the position of the next innermost element.  A `[k]...` designator
+ * chain moves the position to the named subobject (a `[k].m` chain ends with
+ * the element it names), and the extent is the highest position touched,
+ * rounded up to whole outer elements.  A braced item fills the next outer
  * element; unbraced items are brace-elided and fill one scalar atom each, so
- * `int a[][2] = {1,2,3}` has two rows.  A string literal fills a whole row of a
- * character array with an inner dimension, and an unbraced item that is a
+ * `int a[][2] = {1,2,3}` has two rows.  A string literal fills a whole row of
+ * a character array with an inner dimension, and an unbraced item that is a
  * struct value of `elem_type` (see ast_skip_struct_value_element) fills one
- * struct element.  For arrays of structs with inner dimensions a designator,
- * brace group or struct value stands for one leaf struct (dcc's flattened
- * form), and the leaf count is rounded up to whole rows.
+ * struct element.  In an array of structs with inner dimensions a brace group
+ * that holds the fields of one struct stands for one innermost struct (dcc's
+ * flattened form, see struct_array_brace_rank).
  *
  * The lexer is restored before returning, so the scan and capture passes of the
  * declarator front end (dcc_declarator.c; and later a `(T[]){...}` compound
  * literal, with the lexer on the `{`) call it at the same position and agree.
  *
  * @param elem_type Type of the innermost element (after every dimension).
- * @param inner     Product of the declared inner dimensions (1 for a 1-D array).
+ * @param dims      Declared dimensions; dims[0] is the open one and is ignored.
+ * @param dim_count Number of dimensions (at least 1).
  * @return Number of outer elements, or 0 when no brace initializer follows.
  */
-int initializer_array_extent(int elem_type, int inner)
+int initializer_array_extent(int elem_type, const int *dims, int dim_count)
 {
     LexState ls;
-    long unit;
+    long stride[MAX_ARRAY_DIMS];
     long pos;
     long maxpos;
     long rows;
+    int n;
+    int i;
     int atoms;
     int is_struct;
     int is_char;
 
-    if (inner <= 0)
-        inner = 1;
+    n = dim_count > 0 ? dim_count : 1;
+    if (n > MAX_ARRAY_DIMS)
+        n = MAX_ARRAY_DIMS;
     is_struct = (elem_type & TYPE_STRUCT) && type_ptr_depth(elem_type) == 0;
     is_char = (elem_type & 15) == TYPE_CHAR && type_ptr_depth(elem_type) == 0 &&
               !(elem_type & TYPE_STRUCT);
     atoms = is_struct ? type_scalar_atom_count(elem_type) : 1;
     if (atoms <= 0)
         atoms = 1;
-    /* Struct arrays use dcc's flattened form (see
-     * parse_auto_struct_array_initializer_list): a designator or brace group
-     * stands for one leaf struct, so rows are only counted at the end. */
-    unit = is_struct ? atoms : (long)inner;
+    /* stride[k]: atoms in one element of dimension k.  A struct array counts
+     * one atom per scalar so brace-elided items advance one at a time. */
+    stride[n - 1] = atoms;
+    for (i = n - 2; i >= 0; --i)
+        stride[i] = stride[i + 1] * (dims != NULL && dims[i + 1] > 0 ? dims[i + 1] : 1);
 
     ls = lex_save();
     pos = 0;
@@ -878,16 +940,25 @@ int initializer_array_extent(int elem_type, int inner)
     if (g_lex.tok.kind == '{') {
         next_token();
         while (g_lex.tok.kind != TOK_EOF && g_lex.tok.kind != '}') {
+            int level;
             int chained;
 
+            level = 0;
             chained = 0;
             if (g_lex.tok.kind == '[') {
-                int idx;
+                pos = 0;
+                while (g_lex.tok.kind == '[') {
+                    int idx;
 
-                next_token();
-                idx = parse_typed_designator_index_expr();
-                (void)accept(']');
-                pos = (long)(idx < 0 ? 0 : idx) * unit;
+                    next_token();
+                    idx = parse_typed_designator_index_expr();
+                    (void)accept(']');
+                    if (level < n)
+                        pos += (long)(idx < 0 ? 0 : idx) * stride[level];
+                    ++level;
+                }
+                if (level > n)
+                    level = n;
                 chained = g_lex.tok.kind != '=';
                 while (g_lex.tok.kind != TOK_EOF && g_lex.tok.kind != '=' &&
                        g_lex.tok.kind != ',' && g_lex.tok.kind != '}')
@@ -895,16 +966,46 @@ int initializer_array_extent(int elem_type, int inner)
                 (void)accept('=');
             }
 
-            if (chained) {
+            if (level > 0) {
+                if (chained || g_lex.tok.kind == '{' ||
+                    (is_char && n > 1 && level == n - 1 && g_lex.tok.kind == TOK_STR)) {
+                    skip_initializer_item();
+                    pos += stride[level - 1];
+                } else if (is_struct && level == n &&
+                           ast_skip_struct_value_element(elem_type)) {
+                    pos += atoms;
+                } else {
+                    skip_initializer_item();
+                    pos += 1;
+                }
+            } else if (g_lex.tok.kind == '{') {
+                long unit = stride[0];
+
+                if (is_struct && (n == 1 || struct_array_brace_rank(elem_type) == 0))
+                    unit = atoms;
                 skip_initializer_item();
-                pos = (pos / unit + 1) * unit;
-            } else if (g_lex.tok.kind == '{' ||
-                       (is_char && inner > 1 && g_lex.tok.kind == TOK_STR)) {
+                if (pos % unit == 0) {
+                    pos += unit;
+                } else {
+                    long span = 0;
+                    int c;
+
+                    /* A brace after brace-elided items opens the next element
+                     * of the innermost subarray still open (see
+                     * init_array_brace_level). */
+                    for (c = 1; c <= n && span == 0; ++c)
+                        if (pos % stride[c - 1] == 0)
+                            span = stride[c - 1];
+                    if (span == 0)
+                        span = is_struct ? type_brace_atoms_at(elem_type, (int)(pos % atoms)) : 1;
+                    pos += span;
+                }
+            } else if (is_char && n > 1 && g_lex.tok.kind == TOK_STR) {
                 skip_initializer_item();
-                pos += pos % unit == 0 ? unit : 1;
-            } else if (is_struct && pos % unit == 0 &&
+                pos += pos % stride[0] == 0 ? stride[0] : 1;
+            } else if (is_struct && pos % atoms == 0 &&
                        ast_skip_struct_value_element(elem_type)) {
-                pos += unit;
+                pos += atoms;
             } else {
                 skip_initializer_item();
                 pos += 1;
@@ -917,9 +1018,7 @@ int initializer_array_extent(int elem_type, int inner)
     }
     lex_restore(&ls);
 
-    rows = (maxpos + unit - 1) / unit;
-    if (is_struct)
-        rows = (rows + inner - 1) / inner;
+    rows = (maxpos + stride[0] - 1) / stride[0];
     return rows > 0x7fff ? 0x7fff : (int)rows;
 }
 
@@ -938,17 +1037,13 @@ int initializer_array_extent(int elem_type, int inner)
 void compound_literal_open_dimension(int elem_type, int *size, int *dims,
                                      int dim_count)
 {
-    int inner = 1;
     int rows;
-    int i;
 
     if (dim_count <= 0 || dims[0] != 0)
         return;
-    for (i = 1; i < dim_count; ++i)
-        inner *= dims[i];
     rows = dim_count == 1 ? char_array_string_initializer_extent(elem_type, 1) : 0;
     if (rows == 0)
-        rows = initializer_array_extent(elem_type, inner);
+        rows = initializer_array_extent(elem_type, dims, dim_count);
     if (rows < 1)
         rows = 1;
     if (!target_size_multiply(rows, *size, size))

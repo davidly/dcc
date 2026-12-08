@@ -272,6 +272,8 @@ static enum DeclResolveStatus decl_parse_declarator(const struct DeclEnv *env,
     if (arrlen == 0 && g_last_array_dim_count > 0 && g_lex.tok.kind == '=') {
         int inner = 1;
         int elem_count;
+        int extent_dims[MAX_ARRAY_DIMS];
+        int extent_dim_count;
         int di;
         int rows;
 
@@ -282,9 +284,19 @@ static enum DeclResolveStatus decl_parse_declarator(const struct DeclEnv *env,
         if (inner <= 0) inner = 1;
 
         /* An array-typedef element holds its own element count per row; the
-         * typedef composition below multiplies the size by it. */
+         * typedef composition below multiplies the size by it. For the extent
+         * scan it is one more trailing dimension. */
         elem_count = decl_typedef_elem_count(r->type);
-        rows = initializer_array_extent(r->type, inner * elem_count);
+        extent_dim_count = g_last_array_dim_count;
+        memcpy(extent_dims, g_last_array_dims, sizeof(int) * (size_t)extent_dim_count);
+        if (elem_count > 1 && g_typedef_array_dim_count > 0 &&
+            extent_dim_count + g_typedef_array_dim_count <= MAX_ARRAY_DIMS) {
+            for (di = 0; di < g_typedef_array_dim_count; ++di)
+                extent_dims[extent_dim_count++] = g_typedef_array_dims[di];
+        } else if (elem_count > 1 && extent_dim_count < MAX_ARRAY_DIMS) {
+            extent_dims[extent_dim_count++] = elem_count;
+        }
+        rows = initializer_array_extent(r->type, extent_dims, extent_dim_count);
         if (rows > 0) {
             if (!target_size_multiply(rows, inner, &arrlen))
                 error_here("object size exceeds 16-bit address space");

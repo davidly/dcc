@@ -1095,6 +1095,93 @@ void parse_global_init_array(struct Sym *s, int elem_type, int count, int elem_s
     parse_global_init_array_at(s, elem_type, count, elem_size, global_init_used_bytes(s));
 }
 
+/* Fills the subarray of A that starts at dimension LEVEL and at innermost
+ * struct *NP of the object at BASEOFF (the file-scope counterpart of
+ * parse_auto_init_array_level).  *NP is left after the subarray, or after the
+ * last struct named while the outermost extent is open. */
+static void parse_global_init_grid_level(struct Sym *s, const struct InitArray *a,
+                                         int baseoff, int *np, int level)
+{
+    int start = np[0];
+    int open = level == 0 && a->dims[0] <= 0;
+    int limit = open ? 0x7fffffff : start + init_array_elems_from_level(a, level);
+    int maxn = np[0];
+    int had_brace = accept('{');
+
+    while (g_lex.tok.kind != TOK_EOF && g_lex.tok.kind != '}') {
+        int child_level = level + 1;
+        int chained = 0;
+        int designated = 0;
+
+        if (g_lex.tok.kind == '[') {
+            child_level = level;
+            np[0] = start + init_array_designators(a, &child_level);
+            designated = 1;
+            chained = child_level >= a->dim_count && g_lex.tok.kind == '.';
+            if (!chained)
+                expect('=');
+        }
+        if (np[0] >= limit) {
+            error_here("too many initializer elements");
+            skip_initializer_or_decl_tail();
+            break;
+        }
+        /* After brace-elided items a brace opens the next element of the
+         * innermost subarray still open, not a new subarray of this level. */
+        if (!designated && g_lex.tok.kind == '{')
+            child_level = init_array_brace_level(a, level, np[0]);
+        /* A sized array reads every brace group as a row (C99 6.7.8p20); only
+         * an open outer dimension keeps dcc's flattened one-group-per-struct
+         * reading (tests/too.c). */
+        if (g_lex.tok.kind == '{' && child_level < a->dim_count && !chained &&
+            (a->dims[0] > 0 || struct_array_brace_rank(a->elem_type) > 0)) {
+            parse_global_init_grid_level(s, a, baseoff, np, child_level);
+        } else {
+            parse_global_init_type_at(s, a->elem_type, a->leaf_size,
+                                      baseoff + np[0] * a->leaf_size);
+            np[0]++;
+        }
+        if (np[0] > maxn)
+            maxn = np[0];
+        if (!had_brace && np[0] >= limit)
+            break;
+        if (!accept(','))
+            break;
+        if (g_lex.tok.kind == '}')
+            break;
+    }
+    if (had_brace)
+        expect('}');
+    np[0] = open || maxn > limit ? maxn : limit;
+}
+
+/* An array of structs with more than one dimension, e.g.
+ * `struct P w[2][2] = { { {1,2}, {3,4} }, ... }` or `grid[][2] = {...}`.  The
+ * lexer is on the opening brace. */
+static void parse_global_init_grid(struct Sym *s)
+{
+    struct InitArray a;
+    int n = 0;
+
+    init_array_from_sym(&a, s);
+    parse_global_init_grid_level(s, &a, global_init_used_bytes(s), &n, 0);
+    if (s->array_len == 0 && s->dims[0] == 0) {
+        int inner = init_array_elems_from_level(&a, 1);
+        int rows;
+        int stride;
+
+        if (inner <= 0)
+            inner = 1;
+        rows = (n + inner - 1) / inner;
+        stride = inner * a.leaf_size;
+        s->dims[0] = rows;
+        s->array_len = rows;
+        s->size = rows * stride;
+        if (s->elem_size <= 0)
+            s->elem_size = stride;
+    }
+}
+
 static int field_array_stride(struct FieldDef *fd, int level)
 {
     int i;
@@ -1112,17 +1199,26 @@ static int field_array_stride(struct FieldDef *fd, int level)
  * one-dimensional primitive.  Preserve the brace nesting and compute each
  * row's stride here so arrays such as char a[2][2] and struct S a[2][3]
  * initialize their scalar/aggregate leaves at the correct offsets. */
+static void parse_global_init_field_array_from(struct Sym *s, struct FieldDef *fd, int level,
+                                               int baseoff, int start);
+
 static void parse_global_init_field_array_at(struct Sym *s, struct FieldDef *fd, int level, int baseoff)
 {
+    parse_global_init_field_array_from(s, fd, level, baseoff, 0);
+}
+
+/* START is the first element a braceless walk fills: a designator such as
+ * `[1][0] = 3, 4` continues with the rest of row 1. */
+static void parse_global_init_field_array_from(struct Sym *s, struct FieldDef *fd, int level,
+                                               int baseoff, int start)
+{
     int count;
-    int stride;
     int n;
     int had_brace;
 
     count = fd->dims[level];
-    stride = field_array_stride(fd, level);
 
-    if (level + 1 == fd->dim_count &&
+    if (level + 1 == fd->dim_count && start == 0 &&
         (fd->elem_type & 15) == TYPE_CHAR && type_ptr_depth(fd->elem_type) == 0) {
         char *lit;
         int is_wide;
@@ -1138,33 +1234,74 @@ static void parse_global_init_field_array_at(struct Sym *s, struct FieldDef *fd,
         }
     }
 
-    had_brace = accept('{');
-    n = 0;
+    had_brace = start == 0 && accept('{');
+    n = start;
     while (g_lex.tok.kind != TOK_EOF &&
            (!had_brace || g_lex.tok.kind != '}')) {
+        int sub_level = level;
+        int sub_base = baseoff;
+        int outer = n;
+        int chained = 0;
+
         if (had_brace && g_lex.tok.kind == '[') {
             next_token();
             n = parse_typed_designator_index_expr();
             expect(']');
-            if (g_lex.tok.kind != '.' || level + 1 != fd->dim_count ||
+            outer = n;
+            if (n < 0 || n >= count) {
+                error_here("array initializer designator out of range");
+                skip_initializer_or_decl_tail();
+                break;
+            }
+            /* Further subscripts of the same chain walk down the member. */
+            while (g_lex.tok.kind == '[' && sub_level + 1 < fd->dim_count) {
+                int idx;
+
+                next_token();
+                idx = parse_typed_designator_index_expr();
+                expect(']');
+                if (idx < 0 || idx >= fd->dims[sub_level + 1]) {
+                    error_here("array initializer designator out of range");
+                    skip_initializer_or_decl_tail();
+                    return;
+                }
+                sub_base += n * field_array_stride(fd, sub_level);
+                ++sub_level;
+                n = idx;
+            }
+            chained = sub_level > level;
+            if (g_lex.tok.kind != '.' || sub_level + 1 != fd->dim_count ||
                 !type_is_struct_object(fd->elem_type))
                 expect('=');
         }
-        if (n < 0 || n >= count) {
+        if (n < 0 || n >= fd->dims[sub_level]) {
             error_here("array initializer designator out of range");
             skip_initializer_or_decl_tail();
             break;
         }
-        if (level + 1 < fd->dim_count)
-            parse_global_init_field_array_at(s, fd, level + 1, baseoff + n * stride);
+        if (sub_level + 1 < fd->dim_count)
+            parse_global_init_field_array_at(s, fd, sub_level + 1,
+                                             sub_base + n * field_array_stride(fd, sub_level));
+        else if (chained && g_lex.tok.kind != '{' && g_lex.tok.kind != '.' &&
+                 !type_is_struct_object(fd->elem_type))
+            parse_global_init_field_array_from(s, fd, sub_level, sub_base, n);
         else
-            parse_global_init_type_at(s, fd->elem_type, fd->elem_size, baseoff + n * stride);
-        n++;
-        /* A braceless array member consumes only this subobject.  Preserve
-         * the comma after its last element for the enclosing struct so the
-         * following initializer is assigned to the following member. */
+            parse_global_init_type_at(s, fd->elem_type, fd->elem_size,
+                                      sub_base + n * field_array_stride(fd, sub_level));
+        n = outer + 1;
+        /* A braceless walk ends with its subobject; leave the comma to the
+         * enclosing initializer unless more elements of this one follow. */
         if (!had_brace && n >= count)
             break;
+        if (!had_brace) {
+            LexState ls = lex_save();
+
+            if (accept(',') && (g_lex.tok.kind == '[' || g_lex.tok.kind == '.')) {
+                lex_restore(&ls);
+                break;
+            }
+            lex_restore(&ls);
+        }
         if (!accept(',')) break;
         if (had_brace && g_lex.tok.kind == '}') break;
     }
@@ -1203,6 +1340,12 @@ static void parse_global_designated_field(struct Sym *s, struct FieldDef *fd,
             baseoff += idx * field_array_stride(fd, level++);
         } else {
             int type = fd->is_array ? fd->elem_type : fd->type;
+
+            if (fd->is_array && level < fd->dim_count) {
+                error_here("field initializer designator is not a struct");
+                skip_initializer_or_decl_tail();
+                return;
+            }
             next_token();
             fd = g_lex.tok.kind == TOK_ID
                 ? find_field_def(type_struct_id(type), g_lex.tok.text) : NULL;
@@ -1504,31 +1647,6 @@ void parse_global_scalar_array_zero_to(struct Sym *s, int *np, int limit)
     }
 }
 
-/* Resolve a chain such as [1][2] to an offset in the scalar element list.
- * A designator can end at a whole row, so return its remaining rank too. */
-static int parse_global_array_designator(struct Sym *s, int *level)
-{
-    int target = 0;
-
-    while (accept('[')) {
-        int index = parse_typed_designator_index_expr();
-        int dim = *level;
-        int rank = s->dim_count > 0 ? s->dim_count : 1;
-        int bound = s->dim_count > 0 && dim < rank
-            ? s->dims[dim] : s->array_len;
-        int span = sym_array_elems_from_level(s, dim + 1);
-        expect(']');
-        if (index < 0 || dim >= rank || (bound > 0 && index >= bound)) {
-            error_here("array initializer designator out of range");
-        } else {
-            target += index * (span > 0 ? span : 1);
-        }
-        ++*level;
-    }
-    expect('=');
-    return target;
-}
-
 void parse_global_scalar_array_init_level(struct Sym *s, int *np, int level)
 {
     int start;
@@ -1591,11 +1709,22 @@ void parse_global_scalar_array_init_level(struct Sym *s, int *np, int level)
         int child_level = level + 1;
         if (g_lex.tok.kind == '[') {
             int target;
+            struct InitArray arr;
+
             child_level = level;
-            target = start + parse_global_array_designator(s, &child_level);
+            init_array_from_sym(&arr, s);
+            target = start + init_array_designators(&arr, &child_level);
+            expect('=');
             if (target > high_water)
                 parse_global_scalar_array_zero_to(s, &high_water, target);
             *np = target;
+        } else if (g_lex.tok.kind == '{') {
+            struct InitArray arr;
+
+            /* After brace-elided items a brace opens the next element of the
+             * innermost subarray still open. */
+            init_array_from_sym(&arr, s);
+            child_level = init_array_brace_level(&arr, level, *np);
         }
         if ((g_lex.tok.kind == '{' ||
              (g_lex.tok.kind == TOK_STR && (s->type & 15) == TYPE_CHAR &&
@@ -1703,7 +1832,9 @@ void parse_global_init_list(struct Sym *s)
      */
     if ((s->type & TYPE_STRUCT) && type_ptr_depth(s->type) == 0 && g_lex.tok.kind == '{') {
         s->init_count = 0;
-        if (s->is_array)
+        if (s->is_array && s->dim_count > 1)
+            parse_global_init_grid(s);
+        else if (s->is_array)
             parse_global_init_array(s, s->type, s->array_len, s->elem_size);
         else
             parse_global_init_struct(s, s->type);
@@ -1755,12 +1886,20 @@ void parse_global_init_list(struct Sym *s)
         int child_level = 1;
         if (g_lex.tok.kind == '[') {
             int target;
+            struct InitArray arr;
 
             child_level = 0;
-            target = parse_global_array_designator(s, &child_level);
+            init_array_from_sym(&arr, s);
+            target = init_array_designators(&arr, &child_level);
+            expect('=');
             if (target > maxn)
                 parse_global_scalar_array_zero_to(s, &maxn, target);
             n = target;
+        } else if (g_lex.tok.kind == '{') {
+            struct InitArray arr;
+
+            init_array_from_sym(&arr, s);
+            child_level = init_array_brace_level(&arr, 0, n);
         }
         if ((g_lex.tok.kind == '{' ||
              (g_lex.tok.kind == TOK_STR && (s->type & 15) == TYPE_CHAR &&

@@ -210,6 +210,74 @@ int type_scalar_atom_count(int type)
     return total;
 }
 
+/*
+ * Atoms the brace-enclosed initializer that starts at atom OFFSET of a struct
+ * of `type` covers when the brace appears after brace-elided items: the whole
+ * member or array element that starts there (or the one scalar when OFFSET
+ * falls inside a scalar).  Counts the way type_scalar_atom_count does.
+ */
+int type_brace_atoms_at(int type, int offset)
+{
+    int sid;
+    int i;
+    int start;
+    int is_union;
+
+    if ((type & (TYPE_PTR | TYPE_PTR2)) || !(type & TYPE_STRUCT))
+        return 1;
+    sid = type_struct_id(type);
+    if (sid <= 0 || sid > nstruct_defs)
+        return 1;
+    is_union = struct_defs[sid - 1].is_union;
+
+    start = 0;
+    for (i = 0; i < nfield_defs; ++i) {
+        struct FieldDef *fd = &field_defs[i];
+        int dims[MAX_ARRAY_DIMS];
+        int ndims = 0;
+        int fcount = 1;
+        int fatoms;
+        int base;
+        int span;
+        int rel;
+        int d;
+
+        if (fd->parent_struct_id != sid || fd->is_promoted)
+            continue;
+        if (fd->is_array) {
+            if (fd->dim_count > 0) {
+                for (d = 0; d < fd->dim_count && d < MAX_ARRAY_DIMS; ++d)
+                    dims[ndims++] = fd->dims[d] > 0 ? fd->dims[d] : 1;
+            } else {
+                dims[ndims++] = fd->array_len > 0 ? fd->array_len : 1;
+            }
+            for (d = 0; d < ndims; ++d)
+                fcount *= dims[d];
+        }
+        base = fd->is_array ? fd->elem_type : fd->type;
+        fatoms = type_scalar_atom_count(base);
+        if (fatoms <= 0)
+            fatoms = 1;
+        span = fcount * fatoms;
+        if (offset >= start + span) {
+            if (is_union)
+                break;
+            start += span;
+            continue;
+        }
+        rel = offset - start;
+        if (rel == 0)
+            return span;
+        for (d = 0; d < ndims; ++d) {
+            span /= dims[d];
+            if (rel % span == 0)
+                return span;
+        }
+        return fatoms > 1 ? type_brace_atoms_at(base, rel % fatoms) : 1;
+    }
+    return 1;
+}
+
 int type_ptr_depth(int type)
 {
     if (type & TYPE_PTR2) return 2;
