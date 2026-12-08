@@ -3,8 +3,9 @@
  * @brief Parses function-local declarations and their initialization plans.
  *
  * @par Role
- * Allocates automatic objects, folds eligible constant locals, handles scalar,
- * array, aggregate, bitfield, string, and VLA initialization, and keeps local
+ * Drives the emit-mode declarator list (dcc_declarator.c resolves and installs
+ * each declarator), folds eligible constant locals, handles scalar, array,
+ * aggregate, bitfield, string, and VLA initialization, and keeps local
  * declaration replay consistent with frame sizing and MIR capture.
  *
  * @par Key entry points
@@ -13,7 +14,8 @@
  * capture_local_init_zero_bytes().
  *
  * @par Boundary
- * File-scope initializers are recorded by dcc_global_init.c. Expression trees
+ * Declarator parsing, the frame/rename decisions, and symbol installation live
+ * in dcc_declarator.c. File-scope initializers are recorded by dcc_global_init.c. Expression trees
  * and metadata come from the AST modules, while selected MIR candidates alone
  * provide production function bodies.
  */
@@ -1434,62 +1436,10 @@ void parse_auto_array_initializer_list(struct Sym *s, int elem_type)
     }
 }
 
-/*
- * Capture a C99 variable-length array allocation.  parse_array_declarator_dims
- * captured the (non-constant) first-dimension expression; re-seek the lexer to
- * it and parse it with the VLA symbol as the MIR target. MIR owns element-size
- * scaling, stack allocation, and recording the base pointer and byte size in
- * the hidden frame slots. Scope capture owns reclamation through `#vlasp`.
- */
-static void capture_vla_alloc(struct Sym *s)
-{
-    long r_posi;
-    long r_tok_start;
-    int r_line;
-    int r_tok_line;
-    struct Token r_tok;
-
-    r_posi = g_lex.posi;
-    r_tok_start = g_lex.tok_start_pos;
-    r_line = g_lex.line_no;
-    r_tok_line = g_lex.tok_line;
-    r_tok = g_lex.tok;
-
-    g_lex.posi = g_vla_dim_posi;
-    g_lex.tok_start_pos = g_vla_dim_tok_start;
-    g_lex.line_no = g_vla_dim_line;
-    g_lex.tok_line = g_vla_dim_tok_line;
-    g_lex.tok = g_vla_dim_tok;
-
-    mir_set_vla_target(s);
-    {
-        int errors_before = errors;
-
-        ast_capture_initializer_expr();
-        /* parse_array_declarator_dims skipped to the ']' unparsed, so
-         * check here that the bound is one expression: `int a[3 x];` was
-         * accepted, and `int a[3 g(), 9];` stopped with "MIR emission is
-         * required" (syntax-crash-fuzz seed 3201477). */
-        if (errors == errors_before && g_lex.tok.kind != ']')
-            error_here("expected ']'");
-    }
-
-    g_lex.posi = r_posi;
-    g_lex.tok_start_pos = r_tok_start;
-    g_lex.line_no = r_line;
-    g_lex.tok_line = r_tok_line;
-    g_lex.tok = r_tok;
-}
-
 void parse_local_decl_after_type(int base)
 {
-    int type, bytes, arrlen;
-    int direct_funcptr;
-    char name[64];
-    char source_name[64];
+    int type;
     struct Sym *s;
-    int freshly_allocated;
-    int narrowed_as_counter;
     struct DeclBase decl_base;
     struct LocalDeclResult decl;
     enum DeclMode mode = scan_mode ? DECL_MODE_PROBE : DECL_MODE_EMIT;
@@ -1508,94 +1458,8 @@ void parse_local_decl_after_type(int base)
                 break;
             continue;
         }
+        s = decl_install_local(&decl, mode);
         type = decl.type;
-        direct_funcptr = decl.direct_funcptr;
-        arrlen = decl.arrlen;
-        bytes = decl.bytes;
-        narrowed_as_counter = decl.narrowed_as_counter;
-        s = decl.existing;
-        strcpy(name, decl.name);
-        strcpy(source_name, decl.source_name);
-
-        freshly_allocated = 0;
-        if (!s) {
-            s = g_decl.is_extern
-                ? add_block_extern_alias(name, source_name, type, bytes)
-                : add_local_alloc(name, type, bytes);
-            copy_funcptr_prototype_to_sym(s, direct_funcptr);
-            s->is_volatile = g_decl.is_volatile;
-            s->pointee_is_volatile = g_decl.pointee_is_volatile;
-            s->pointee_volatile_mask = g_decl.pointee_volatile_mask;
-            s->is_register = g_decl.is_register;
-            s->is_narrowed_for_counter = narrowed_as_counter;
-            freshly_allocated = 1;
-            if (arrlen > 0 || g_last_array_dim_count > 0) {
-                s->is_array = 1;
-                s->array_len = arrlen;
-                s->elem_size = current_field_array_elem_size ? current_field_array_elem_size : type_size(type);
-                if (s->elem_size <= 0) s->elem_size = 2;
-                copy_last_array_dims_to_sym(s);
-                if (g_vla_pending) {
-                    struct Sym *size_slot;
-                    /* VLA: the frame slot holds a runtime pointer to the
-                     * block.  Keep the elem_size set above - the element size
-                     * for a[n], or the (constant) row stride for a[n][C] - so
-                     * both indexing and the allocation size are correct for
-                     * the variable outer dimension. */
-                    s->is_vla = 1;
-                    s->array_len = 0;
-                    if (s->elem_size <= 0) s->elem_size = 1;
-                    size_slot = add_local_alloc("#vlasz", TYPE_INT, 2);
-                    s->vla_size_offset = size_slot->offset;
-                    /* Save SP once per scope, before its first VLA, so the
-                     * scope's VLAs can be reclaimed at block/loop exit. */
-                    {
-                        int vsp_off = vla_scope_ensure_save_slot();
-                        if (vsp_off != 0)
-                            capture_vla_save_sp(vsp_off);
-                    }
-                } else {
-                    /* Mirrors the identical hook in scan_local_decl_after_type
-                     * (dcc_func.c): a VLA's slot holds a runtime pointer, not
-                     * a fixed address, so address-caching only applies to
-                     * ordinary fixed arrays. Must run here too, not just in
-                     * the scan pass - parse_local_decl_after_type is a separate
-                     * declaration handler used only by the real codegen pass
-                     * (see gen_compound), with its own freshly-allocated Sym
-                     * that the scan pass's has_addr_cache/addr_cache_offset
-                     * never reaches. */
-                    maybe_reserve_addr_cache_for_array(s, name);
-                }
-            } else if (g_ptr_array_dim_count > 0) {
-                int pi;
-                s->elem_size = g_ptr_array_elem_size;
-                s->dim_count = g_ptr_array_dim_count;
-                for (pi = 0; pi < MAX_ARRAY_DIMS; ++pi)
-                    s->dims[pi] = (pi < g_ptr_array_dim_count) ? g_ptr_array_dims[pi] : 0;
-            }
-        }
-        if (freshly_allocated || (opt_debug_lines && s && s->is_const_value)) {
-            mir_note_declared_symbol(s);
-            mir_note_declared_alias(source_name, s);
-            emit_debug_variable(s);
-        } else if (s && s->is_const_value) {
-            /* A folded local still binds uses in a deferred block even
-             * though it never gets a frame slot. */
-            mir_note_declared_alias(source_name, s);
-        }
-        if (narrowed_as_counter)
-            mir_note_narrowed_for_counter();
-        g_ptr_array_dim_count = 0;
-        g_ptr_array_elem_size = 0;
-
-        if (g_vla_pending) {
-            /* A variable inner dimension (runtime row stride) already errored
-             * during the declarator parse; only a variable outer dimension
-             * with constant inner dimensions reaches here. */
-            if (freshly_allocated)
-                capture_vla_alloc(s);
-            g_vla_pending = 0;
-        }
 
         if (s->is_const_value) {
             if (accept('=')) {
@@ -1648,30 +1512,8 @@ void parse_local_decl_after_type(int base)
                 mir_set_initializer_target(s);
                 ast_capture_initializer_expr();
             }
-        } else if (freshly_allocated && !s->is_vla && !local_name_used_ahead(source_name)) {
-            /* No initializer, and never referenced again in this scope:
-             * add_local_alloc just appended this Sym as the last local and
-             * reserved its frame space, so popping both back off is safe -
-             * nothing later in this same declarator loop has allocated
-             * anything above it yet. freshly_allocated (rather than just
-             * !s->is_const_value) guards against the redefinition-error
-             * recovery case, where s is an unrelated pre-existing symbol and
-             * bytes/nlocals do not describe it. A VLA is never pruned: it has
-             * a side-effecting stack allocation plus hidden #vlasz/#vlasp
-             * slots whose offsets are already recorded in MIR save/restore
-             * capture, and its `bytes` (2, the pointer slot) does not describe
-             * the whole reservation. scan_local_decl_after_type skips the
-             * prune for the same case via its still-set g_vla_pending guard,
-             * so both passes must agree here (g_vla_pending is already cleared
-             * above in this pass, hence the s->is_vla test instead). */
-            g_frame.nlocals--;
-            /* A block-scope extern (add_block_extern_alias) reserved no
-             * frame space; taking its size back left `int f(void) { extern
-             * int a; }` with a -2 byte frame, which every code generator
-             * refused ("MIR emission is required", syntax-crash-fuzz seed
-             * 3149545). */
-            if (!g_decl.is_extern)
-                g_frame.local_size -= bytes;
+        } else {
+            decl_prune_unreferenced_local(&decl, mode);
         }
 
         if (!accept(',')) break;

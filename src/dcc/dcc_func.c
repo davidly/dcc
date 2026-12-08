@@ -1558,31 +1558,56 @@ void copy_parsed_prototype_to_sym(struct Sym *s)
         s->proto_types[i] = g_proto_types[i];
 }
 
-void copy_funcptr_prototype_to_sym(struct Sym *s, int direct_declarator)
+void funcptr_prototype_snapshot_capture(struct FuncptrProtoSnapshot *snap)
+{
+    snap->direct_return_type = g_funcptr_return_type;
+    snap->direct_result_prototype = g_funcptr_result_prototype;
+    snap->direct_has_proto = g_funcptr_has_proto;
+    snap->direct_nargs = g_funcptr_proto_nargs;
+    snap->direct_variadic = g_funcptr_proto_variadic;
+    memcpy(snap->direct_types, g_funcptr_proto_types, sizeof(snap->direct_types));
+    snap->typedef_has_proto = g_typedef_has_proto;
+    snap->typedef_return_type = g_typedef_funcptr_return_type;
+    snap->typedef_result_prototype = g_typedef_funcptr_result_prototype;
+    snap->typedef_nargs = g_typedef_proto_nargs;
+    snap->typedef_variadic = g_typedef_proto_variadic;
+    memcpy(snap->typedef_types, g_typedef_proto_types, sizeof(snap->typedef_types));
+}
+
+void copy_funcptr_prototype_snapshot_to_sym(struct Sym *s, int direct_declarator,
+                                            const struct FuncptrProtoSnapshot *snap)
 {
     int i;
 
     if (s == NULL || type_ptr_depth(s->type) <= 0)
         return;
-    s->is_funcptr = direct_declarator || g_typedef_has_proto ||
-        g_typedef_funcptr_return_type != 0;
+    s->is_funcptr = direct_declarator || snap->typedef_has_proto ||
+        snap->typedef_return_type != 0;
     if (direct_declarator) {
-        s->funcptr_return_type = g_funcptr_return_type;
-        s->funcptr_result_prototype = g_funcptr_result_prototype;
-        s->has_proto = g_funcptr_has_proto;
-        s->proto_nargs = g_funcptr_proto_nargs;
-        s->proto_variadic = g_funcptr_proto_variadic;
+        s->funcptr_return_type = snap->direct_return_type;
+        s->funcptr_result_prototype = snap->direct_result_prototype;
+        s->has_proto = snap->direct_has_proto;
+        s->proto_nargs = snap->direct_nargs;
+        s->proto_variadic = snap->direct_variadic;
         for (i = 0; i < MAX_PROTO_PARAMS; ++i)
-            s->proto_types[i] = g_funcptr_proto_types[i];
-    } else if (g_typedef_has_proto || g_typedef_funcptr_return_type != 0) {
-        s->funcptr_return_type = g_typedef_funcptr_return_type;
-        s->funcptr_result_prototype = g_typedef_funcptr_result_prototype;
-        s->has_proto = g_typedef_has_proto;
-        s->proto_nargs = g_typedef_proto_nargs;
-        s->proto_variadic = g_typedef_proto_variadic;
+            s->proto_types[i] = snap->direct_types[i];
+    } else if (snap->typedef_has_proto || snap->typedef_return_type != 0) {
+        s->funcptr_return_type = snap->typedef_return_type;
+        s->funcptr_result_prototype = snap->typedef_result_prototype;
+        s->has_proto = snap->typedef_has_proto;
+        s->proto_nargs = snap->typedef_nargs;
+        s->proto_variadic = snap->typedef_variadic;
         for (i = 0; i < MAX_PROTO_PARAMS; ++i)
-            s->proto_types[i] = g_typedef_proto_types[i];
+            s->proto_types[i] = snap->typedef_types[i];
     }
+}
+
+void copy_funcptr_prototype_to_sym(struct Sym *s, int direct_declarator)
+{
+    struct FuncptrProtoSnapshot snap;
+
+    funcptr_prototype_snapshot_capture(&snap);
+    copy_funcptr_prototype_snapshot_to_sym(s, direct_declarator, &snap);
 }
 
 struct Sym *capture_funcptr_prototype(int type, int direct_declarator)
@@ -2299,7 +2324,7 @@ static void scan_initializer_or_decl_tail(int bound)
     }
 }
 
-static void scan_vla_bound_temporaries(void)
+void scan_vla_bound_temporaries(const struct VlaBoundSnapshot *bound)
 {
     LexState saved = lex_save();
     DeclState saved_decl = g_decl;
@@ -2308,11 +2333,11 @@ static void scan_vla_bound_temporaries(void)
 
     /* The declarator scan skipped the dynamic bound. Code generation
      * evaluates it after allocating the pointer, size and SP-save slots. */
-    g_lex.posi = g_vla_dim_posi;
-    g_lex.tok_start_pos = g_vla_dim_tok_start;
-    g_lex.line_no = g_vla_dim_line;
-    g_lex.tok_line = g_vla_dim_tok_line;
-    g_lex.tok = g_vla_dim_tok;
+    g_lex.posi = bound->posi;
+    g_lex.tok_start_pos = bound->tok_start_pos;
+    g_lex.line_no = bound->line_no;
+    g_lex.tok_line = bound->tok_line;
+    g_lex.tok = bound->tok;
     scan_initializer_or_decl_tail(1);
     lex_restore(&saved);
     g_decl = saved_decl;
@@ -2793,11 +2818,6 @@ int try_narrow_for_counter(const char *name, int type, int arrlen, int total_ele
 
 void scan_local_decl_after_type(int base)
 {
-    int type, bytes, arrlen;
-    int direct_funcptr;
-    int narrowed_as_counter;
-    char name[64];
-    char source_name[64];
     struct Sym *s;
     struct DeclBase decl_base;
     struct LocalDeclResult decl;
@@ -2815,87 +2835,12 @@ void scan_local_decl_after_type(int base)
                 break;
             continue;
         }
-        type = decl.type;
-        direct_funcptr = decl.direct_funcptr;
-        arrlen = decl.arrlen;
-        bytes = decl.bytes;
-        narrowed_as_counter = decl.narrowed_as_counter;
-        s = decl.existing;
-        strcpy(name, decl.name);
-        strcpy(source_name, decl.source_name);
+        s = decl_install_local(&decl, DECL_MODE_SCAN);
 
-        {
-        int freshly_allocated = 0;
-        if (!s) {
-            s = g_decl.is_extern
-                ? add_block_extern_alias(name, source_name, type, bytes)
-                : add_local_alloc(name, type, bytes);
-            copy_funcptr_prototype_to_sym(s, direct_funcptr);
-            s->is_volatile = g_decl.is_volatile;
-            s->pointee_is_volatile = g_decl.pointee_is_volatile;
-            s->pointee_volatile_mask = g_decl.pointee_volatile_mask;
-            s->is_narrowed_for_counter = narrowed_as_counter;
-            freshly_allocated = 1;
-            if (arrlen > 0 || g_last_array_dim_count > 0) {
-                s->is_array = 1;
-                s->array_len = arrlen;
-                s->elem_size = current_field_array_elem_size ? current_field_array_elem_size : type_size(type);
-                if (s->elem_size <= 0) s->elem_size = 2;
-                copy_last_array_dims_to_sym(s);
-                if (g_vla_pending) {
-                    struct Sym *size_slot;
-                    /* VLA: keep the elem_size set above (element size for
-                     * a[n], row stride for a[n][C]); the slot holds a runtime
-                     * pointer, mirrored by parse_local_decl_after_type. */
-                    s->is_vla = 1;
-                    s->array_len = 0;
-                    if (s->elem_size <= 0) s->elem_size = 1;
-                    size_slot = add_local_alloc("#vlasz", TYPE_INT, 2);
-                    s->vla_size_offset = size_slot->offset;
-                    /* Reserve this scope's SP-save slot (first VLA only) so the
-                     * frame matches the codegen pass, which also emits it. */
-                    vla_scope_ensure_save_slot();
-                    scan_vla_bound_temporaries();
-                } else {
-                    /* A VLA's slot holds a runtime pointer, not a fixed
-                     * address, so
-                     * the address-caching optimization below - which assumes
-                     * the array's address never changes for the life of the
-                     * function - only applies to ordinary fixed arrays. */
-                    maybe_reserve_addr_cache_for_array(s, name);
-                }
-            } else if (g_ptr_array_dim_count > 0) {
-                int pi;
-                s->elem_size = g_ptr_array_elem_size;
-                s->dim_count = g_ptr_array_dim_count;
-                for (pi = 0; pi < MAX_ARRAY_DIMS; ++pi)
-                    s->dims[pi] = (pi < g_ptr_array_dim_count) ? g_ptr_array_dims[pi] : 0;
-            }
-        }
-        g_ptr_array_dim_count = 0;
-        g_ptr_array_elem_size = 0;
-
-        if (s && !s->is_const_value && accept('=')) {
+        if (s && !s->is_const_value && accept('='))
             scan_initializer_or_decl_tail(0);
-        } else if (freshly_allocated && !g_vla_pending && !local_name_used_ahead(source_name)) {
-            /* No initializer, and never referenced again in this scope:
-             * add_local_alloc just appended this Sym as the last local and
-             * reserved its frame space, so popping both back off is safe -
-             * nothing later in this same declarator loop has allocated
-             * anything above it yet. freshly_allocated (rather than just
-             * !s->is_const_value) guards against the redefinition-error
-             * recovery case, where s is an unrelated pre-existing symbol and
-             * bytes/nlocals do not describe it. */
-            g_frame.nlocals--;
-            /* A block-scope extern (add_block_extern_alias) reserved no
-             * frame space; taking its size back left `int f(void) { extern
-             * int a; }` with a -2 byte frame, which every code generator
-             * refused ("MIR emission is required", syntax-crash-fuzz seed
-             * 3149545). */
-            if (!g_decl.is_extern)
-                g_frame.local_size -= bytes;
-        }
-        }
+        else
+            decl_prune_unreferenced_local(&decl, DECL_MODE_SCAN);
 
         if (!accept(',')) break;
     }
@@ -2913,13 +2858,6 @@ void scan_local_decl_after_type(int base)
  */
 void scan_static_local_decl_after_type(int base)
 {
-    int type, bytes, arrlen;
-    char name[64];
-    char source_name[64];
-    char backing_name[64];
-    int direct_funcptr;
-    struct Sym *g;
-    struct Sym *l;
     struct DeclBase decl_base;
     struct LocalDeclResult decl;
 
@@ -2928,67 +2866,9 @@ void scan_static_local_decl_after_type(int base)
     for (;;) {
         if (decl_resolve_static_declarator(&decl_base, &decl) == DECL_RESOLVE_ABORT)
             return;
-        type = decl.type;
-        direct_funcptr = decl.direct_funcptr;
-        arrlen = decl.arrlen;
-        bytes = decl.bytes;
-        l = decl.existing;
-        strcpy(name, decl.name);
-        strcpy(source_name, decl.source_name);
-        strcpy(backing_name, decl.backing_name);
-
-        g = add_global(backing_name, type, SC_GLOBAL);
-        copy_funcptr_prototype_to_sym(g, direct_funcptr);
-        g->is_defined = 1;
-        g->needs_extrn = 0;
-        g->is_static = 1;
-        g->is_volatile = g_decl.is_volatile;
-        g->pointee_is_volatile = g_decl.pointee_is_volatile;
-        g->pointee_volatile_mask = g_decl.pointee_volatile_mask;
-        g->size = bytes;
-        if (arrlen != 0 || g_last_array_dim_count > 0) {
-            g->is_array = 1;
-            g->array_len = arrlen > 0 ? arrlen : 0;
-            g->elem_size = current_field_array_elem_size ? current_field_array_elem_size : type_size(type);
-            if (g->elem_size <= 0) g->elem_size = 2;
-            copy_last_array_dims_to_sym(g);
-        }
-
-        if (!l) {
-            l = add_local_known(name, type, SC_GLOBAL, 0, bytes);
-            copy_funcptr_prototype_to_sym(l, direct_funcptr);
-            l->is_volatile = g_decl.is_volatile;
-            l->pointee_is_volatile = g_decl.pointee_is_volatile;
-            l->pointee_volatile_mask = g_decl.pointee_volatile_mask;
-            strncpy(l->link_name, backing_name, sizeof(l->link_name) - 1);
-            l->link_name[sizeof(l->link_name) - 1] = 0;
-            if (arrlen != 0 || g_last_array_dim_count > 0) {
-                l->is_array = 1;
-                l->array_len = arrlen > 0 ? arrlen : 0;
-                l->elem_size = g->elem_size;
-                l->dim_count = g->dim_count;
-                memcpy(l->dims, g->dims, sizeof(l->dims));
-            }
-        }
-
-        parse_global_init_list(g);
-
-        /* If this was static char name[] = "...", parse_global_init_list()
-         * inferred the real storage size.  Mirror that back into the local
-         * alias used for references inside the function.
-         */
-        l = find_local_decl(name);
-        if (l && g->is_array && l->is_array) {
-            l->size = g->size;
-            l->array_len = g->array_len;
-            l->elem_size = g->elem_size;
-            l->dim_count = g->dim_count;
-            memcpy(l->dims, g->dims, sizeof(l->dims));
-        }
-        if (l != NULL) {
-            mir_note_declared_symbol(l);
-            mir_note_declared_alias(source_name, l);
-        }
+        decl_install_static(&decl);
+        parse_global_init_list(decl.global);
+        decl_finish_static(&decl);
 
         if (!accept(',')) break;
     }

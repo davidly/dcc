@@ -875,7 +875,6 @@ int type_ptr_depth(int type);
 int type_add_ptr(int type);
 int type_decay_ptr(int type);
 int type_index_elem_size(int type);
-void copy_last_array_dims_to_sym(struct Sym *s);
 int sym_array_inner_count_from(struct Sym *s, int from_dim);
 int sym_array_index_elem_size(struct Sym *s, int index_count);
 int sym_pointer_array_index_elem_size(struct Sym *s, int cur_type, int index_count);
@@ -1050,6 +1049,30 @@ struct DeclBase {
     unsigned int pointee_volatile_mask;
 };
 
+struct FuncptrProtoSnapshot {
+    int direct_return_type;
+    struct Sym *direct_result_prototype;
+    int direct_has_proto;
+    int direct_nargs;
+    int direct_variadic;
+    int direct_types[MAX_PROTO_PARAMS];
+    int typedef_has_proto;
+    int typedef_return_type;
+    struct Sym *typedef_result_prototype;
+    int typedef_nargs;
+    int typedef_variadic;
+    int typedef_types[MAX_PROTO_PARAMS];
+};
+
+/* Where the lexer stood at a variable-length array's bound expression. */
+struct VlaBoundSnapshot {
+    long posi;
+    long tok_start_pos;
+    int line_no;
+    int tok_line;
+    struct Token tok;
+};
+
 /* One resolved declarator. Parsing and resolving are NOT read-only: they
  * consume tokens and run, in this order, parse_funcptr_declarator (writes g_decl
  * and g_funcptr_*), the block/for/static rename (consumes ordinals, pushes the
@@ -1068,19 +1091,44 @@ struct LocalDeclResult {
     int narrowed_as_counter;
     char backing_name[64];      /* static only: global backing the local alias */
     struct Sym *existing;       /* same-scope duplicate, folded const, or (static) alias; NULL = allocate */
+
+    /* Parser globals the install reads, copied at the end of resolve (where the
+     * legacy installers read them live). */
+    int elem_stride;            /* current_field_array_elem_size; 0 = use the element size */
+    int dim_count;              /* g_last_array_dim_count */
+    int dims[MAX_ARRAY_DIMS];   /* g_last_array_dims */
+    int ptr_dim_count;          /* g_ptr_array_*: pointer-to-array row geometry */
+    int ptr_elem_size;
+    int ptr_dims[MAX_ARRAY_DIMS];
+    int vla_pending;            /* g_vla_pending */
+    struct VlaBoundSnapshot vla_bound;  /* g_vla_dim_* */
+    struct FuncptrProtoSnapshot funcptr;    /* g_funcptr_* and g_typedef_*proto */
+    int is_extern;              /* g_decl.is_extern/is_register/volatile*; try_const_fold_local reads g_decl.is_const live */
+    int is_register;
+    int is_volatile;
+    int pointee_is_volatile;
+    unsigned int pointee_volatile_mask;
+
+    /* Set by the install. */
+    struct Sym *sym;            /* the local (static: the alias) symbol */
+    struct Sym *global;         /* static only: the backing global */
+    int freshly_allocated;
 };
 
 void decl_base_capture(struct DeclBase *base, int type);
-enum DeclResolveStatus decl_parse_declarator(const struct DeclBase *base,
-                                             enum DeclMode mode,
-                                             struct LocalDeclResult *r);
-enum DeclResolveStatus decl_parse_static_declarator(const struct DeclBase *base,
-                                                    struct LocalDeclResult *r);
 enum DeclResolveStatus decl_resolve_declarator(const struct DeclBase *base,
                                                enum DeclMode mode,
                                                struct LocalDeclResult *r);
 enum DeclResolveStatus decl_resolve_static_declarator(const struct DeclBase *base,
                                                       struct LocalDeclResult *r);
+struct Sym *decl_install_local(struct LocalDeclResult *r, enum DeclMode mode);
+void decl_prune_unreferenced_local(const struct LocalDeclResult *r, enum DeclMode mode);
+void decl_install_static(struct LocalDeclResult *r);
+void decl_finish_static(const struct LocalDeclResult *r);
+void scan_vla_bound_temporaries(const struct VlaBoundSnapshot *bound);
+void copy_funcptr_prototype_snapshot_to_sym(struct Sym *s, int direct_declarator,
+                                            const struct FuncptrProtoSnapshot *snap);
+void funcptr_prototype_snapshot_capture(struct FuncptrProtoSnapshot *snap);
 
 /* ---- stmt ---- */
 void process_compound(void);

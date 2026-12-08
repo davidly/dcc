@@ -11,8 +11,9 @@
  * prototype, storage) so that installing it cannot diverge between callers.
  *
  * @par Key entry points
- * decl_base_capture(), decl_parse_declarator(), and
- * decl_parse_static_declarator().
+ * decl_base_capture(), decl_resolve_declarator(), decl_resolve_static_declarator(),
+ * decl_install_local(), decl_prune_unreferenced_local(), decl_install_static()
+ * and decl_finish_static().
  *
  * @par Boundary
  * dcc_decl.c and dcc_func.c own the declarator-list loops and the initializer
@@ -24,6 +25,7 @@
 
 #include "dcc.h"
 #include "dcc_mir.h"
+#include "dcc_ast.h"
 
 void decl_base_capture(struct DeclBase *base, int type)
 {
@@ -105,9 +107,9 @@ static void decl_compose_typedef_array(int type, int *arrlen, int *total_elems)
  * shape and the typedef composition. Effects: see struct LocalDeclResult. The
  * block/for rename is taken before the dimensions are parsed (a dimension
  * expression can look names up). */
-enum DeclResolveStatus decl_parse_declarator(const struct DeclBase *base,
-                                             enum DeclMode mode,
-                                             struct LocalDeclResult *r)
+static enum DeclResolveStatus decl_parse_declarator(const struct DeclBase *base,
+                                                    enum DeclMode mode,
+                                                    struct LocalDeclResult *r)
 {
     int emit = mode != DECL_MODE_SCAN;
     int parenthesized_array;
@@ -195,8 +197,8 @@ enum DeclResolveStatus decl_parse_declarator(const struct DeclBase *base,
 /* Function-scope static: no parenthesised array, function declarator, rename
  * before the dimensions, omitted-size extent, narrowing or const folding. A
  * run-time bound is an error. */
-enum DeclResolveStatus decl_parse_static_declarator(const struct DeclBase *base,
-                                                    struct LocalDeclResult *r)
+static enum DeclResolveStatus decl_parse_static_declarator(const struct DeclBase *base,
+                                                           struct LocalDeclResult *r)
 {
     int unused_ptotal;
     int unused_pstride;
@@ -228,6 +230,30 @@ enum DeclResolveStatus decl_parse_static_declarator(const struct DeclBase *base,
     r->arrlen = arrlen;
     r->total_elems = total_elems;
     return DECL_RESOLVE_OBJECT;
+}
+
+/* Copy the parser globals the install reads. Runs at the end of resolve, the
+ * point where the legacy installers read them live. */
+static void decl_snapshot_globals(struct LocalDeclResult *r)
+{
+    r->elem_stride = current_field_array_elem_size;
+    r->dim_count = g_last_array_dim_count;
+    memcpy(r->dims, g_last_array_dims, sizeof(r->dims));
+    r->ptr_dim_count = g_ptr_array_dim_count;
+    r->ptr_elem_size = g_ptr_array_elem_size;
+    memcpy(r->ptr_dims, g_ptr_array_dims, sizeof(r->ptr_dims));
+    r->vla_pending = g_vla_pending;
+    r->vla_bound.posi = g_vla_dim_posi;
+    r->vla_bound.tok_start_pos = g_vla_dim_tok_start;
+    r->vla_bound.line_no = g_vla_dim_line;
+    r->vla_bound.tok_line = g_vla_dim_tok_line;
+    r->vla_bound.tok = g_vla_dim_tok;
+    funcptr_prototype_snapshot_capture(&r->funcptr);
+    r->is_extern = g_decl.is_extern;
+    r->is_register = g_decl.is_register;
+    r->is_volatile = g_decl.is_volatile;
+    r->pointee_is_volatile = g_decl.pointee_is_volatile;
+    r->pointee_volatile_mask = g_decl.pointee_volatile_mask;
 }
 
 /* Decide the declarator's final type and whether it needs a new frame slot.
@@ -305,6 +331,7 @@ enum DeclResolveStatus decl_resolve_declarator(const struct DeclBase *base,
     }
     r->bytes = bytes;
     r->existing = s;
+    decl_snapshot_globals(r);
     return DECL_RESOLVE_OBJECT;
 }
 
@@ -351,5 +378,234 @@ enum DeclResolveStatus decl_resolve_static_declarator(const struct DeclBase *bas
     strncpy(r->name, renamed, sizeof(r->name) - 1);
     r->name[sizeof(r->name) - 1] = 0;
     r->existing = find_local_decl(r->name);
+    decl_snapshot_globals(r);
     return DECL_RESOLVE_OBJECT;
+}
+
+/* Capture a C99 variable-length array allocation. parse_array_declarator_dims
+ * skipped the (non-constant) first-dimension expression; re-seek the lexer to it
+ * and parse it with the VLA symbol as the MIR target. MIR owns element-size
+ * scaling, stack allocation, and recording the base pointer and byte size in
+ * the hidden frame slots. Scope capture owns reclamation through `#vlasp`. */
+static void capture_vla_alloc(struct Sym *s, const struct VlaBoundSnapshot *bound)
+{
+    long r_posi = g_lex.posi;
+    long r_tok_start = g_lex.tok_start_pos;
+    int r_line = g_lex.line_no;
+    int r_tok_line = g_lex.tok_line;
+    struct Token r_tok = g_lex.tok;
+
+    g_lex.posi = bound->posi;
+    g_lex.tok_start_pos = bound->tok_start_pos;
+    g_lex.line_no = bound->line_no;
+    g_lex.tok_line = bound->tok_line;
+    g_lex.tok = bound->tok;
+
+    mir_set_vla_target(s);
+    {
+        int errors_before = errors;
+
+        ast_capture_initializer_expr();
+        /* The dimension scan skipped to the ']' unparsed, so check here that the
+         * bound is one expression: `int a[3 x];` was accepted, and
+         * `int a[3 g(), 9];` stopped with "MIR emission is required"
+         * (syntax-crash-fuzz seed 3201477). */
+        if (errors == errors_before && g_lex.tok.kind != ']')
+            error_here("expected ']'");
+    }
+
+    g_lex.posi = r_posi;
+    g_lex.tok_start_pos = r_tok_start;
+    g_lex.line_no = r_line;
+    g_lex.tok_line = r_tok_line;
+    g_lex.tok = r_tok;
+}
+
+/* Allocate (or reuse) the symbol for a resolved local declarator. Effects, in
+ * order: the frame slot (add_local_alloc / add_block_extern_alias), function
+ * pointer prototype, qualifiers, array and VLA geometry, `#vlasz`, the scope's
+ * `#vlasp` save slot, the VLA bound temporaries (SCAN) or save-SP capture (EMIT),
+ * `#addrcache`; then EMIT/PROBE note the symbol in MIR and emit debug
+ * information; finally g_ptr_array_* is cleared and an EMIT VLA is allocated
+ * and g_vla_pending cleared. SCAN never sets is_register, never notes MIR and
+ * never clears g_vla_pending. */
+struct Sym *decl_install_local(struct LocalDeclResult *r, enum DeclMode mode)
+{
+    int emit = mode != DECL_MODE_SCAN;
+    struct Sym *s = r->existing;
+
+    r->freshly_allocated = 0;
+    if (s == NULL) {
+        s = r->is_extern
+            ? add_block_extern_alias(r->name, r->source_name, r->type, r->bytes)
+            : add_local_alloc(r->name, r->type, r->bytes);
+        copy_funcptr_prototype_snapshot_to_sym(s, r->direct_funcptr, &r->funcptr);
+        s->is_volatile = r->is_volatile;
+        s->pointee_is_volatile = r->pointee_is_volatile;
+        s->pointee_volatile_mask = r->pointee_volatile_mask;
+        if (emit)
+            s->is_register = r->is_register;
+        s->is_narrowed_for_counter = r->narrowed_as_counter;
+        r->freshly_allocated = 1;
+        if (r->arrlen > 0 || r->dim_count > 0) {
+            int i;
+
+            s->is_array = 1;
+            s->array_len = r->arrlen;
+            s->elem_size = r->elem_stride ? r->elem_stride : type_size(r->type);
+            if (s->elem_size <= 0) s->elem_size = 2;
+            s->dim_count = r->dim_count;
+            for (i = 0; i < MAX_ARRAY_DIMS; ++i)
+                s->dims[i] = (i < r->dim_count) ? r->dims[i] : 0;
+            if (r->vla_pending) {
+                struct Sym *size_slot;
+
+                /* The slot holds a runtime pointer to the block. Keep the
+                 * elem_size set above (element size for a[n], constant row
+                 * stride for a[n][C]) so indexing and the allocation size are
+                 * right for the variable outer dimension. */
+                s->is_vla = 1;
+                s->array_len = 0;
+                if (s->elem_size <= 0) s->elem_size = 1;
+                size_slot = add_local_alloc("#vlasz", TYPE_INT, 2);
+                s->vla_size_offset = size_slot->offset;
+                if (emit) {
+                    /* Save SP once per scope, before its first VLA, so the
+                     * scope's VLAs can be reclaimed at block/loop exit. */
+                    int vsp_off = vla_scope_ensure_save_slot();
+
+                    if (vsp_off != 0)
+                        capture_vla_save_sp(vsp_off);
+                } else {
+                    /* Reserve the same slots as code generation. */
+                    vla_scope_ensure_save_slot();
+                    scan_vla_bound_temporaries(&r->vla_bound);
+                }
+            } else {
+                /* A VLA's slot holds a runtime pointer, not a fixed address, so
+                 * address caching only applies to ordinary fixed arrays. */
+                maybe_reserve_addr_cache_for_array(s, r->name);
+            }
+        } else if (r->ptr_dim_count > 0) {
+            int pi;
+
+            s->elem_size = r->ptr_elem_size;
+            s->dim_count = r->ptr_dim_count;
+            for (pi = 0; pi < MAX_ARRAY_DIMS; ++pi)
+                s->dims[pi] = (pi < r->ptr_dim_count) ? r->ptr_dims[pi] : 0;
+        }
+    }
+    r->sym = s;
+
+    if (emit) {
+        if (r->freshly_allocated || (opt_debug_lines && s && s->is_const_value)) {
+            mir_note_declared_symbol(s);
+            mir_note_declared_alias(r->source_name, s);
+            emit_debug_variable(s);
+        } else if (s && s->is_const_value) {
+            /* A folded local still binds uses in a deferred block even though
+             * it never gets a frame slot. */
+            mir_note_declared_alias(r->source_name, s);
+        }
+        if (r->narrowed_as_counter)
+            mir_note_narrowed_for_counter();
+    }
+    g_ptr_array_dim_count = 0;
+    g_ptr_array_elem_size = 0;
+
+    if (emit && r->vla_pending) {
+        /* A variable inner dimension already errored during the declarator
+         * parse; only a variable outer dimension with constant inner
+         * dimensions reaches here. */
+        if (r->freshly_allocated)
+            capture_vla_alloc(s, &r->vla_bound);
+        g_vla_pending = 0;
+    }
+    return s;
+}
+
+/* No initializer and never referenced again in this scope: the symbol was just
+ * appended as the last local, so pop it and its frame space. Only a freshly
+ * allocated symbol qualifies (an existing one, from the redefinition recovery
+ * path, is unrelated to `bytes`/nlocals). A VLA is never pruned (side-effecting
+ * stack allocation, hidden slots recorded in MIR). EMIT tests the installed
+ * symbol, because it already cleared g_vla_pending; SCAN still has it set. A
+ * block-scope extern reserved no frame space. */
+void decl_prune_unreferenced_local(const struct LocalDeclResult *r, enum DeclMode mode)
+{
+    int is_vla = mode == DECL_MODE_SCAN ? g_vla_pending : r->sym->is_vla;
+
+    if (!r->freshly_allocated || is_vla || local_name_used_ahead(r->source_name))
+        return;
+    g_frame.nlocals--;
+    if (!r->is_extern)
+        g_frame.local_size -= r->bytes;
+}
+
+/* Create the backing global and the local alias of a function-scope static. */
+void decl_install_static(struct LocalDeclResult *r)
+{
+    struct Sym *g;
+    struct Sym *l = r->existing;
+    int is_array = r->arrlen != 0 || r->dim_count > 0;
+    int i;
+
+    g = add_global(r->backing_name, r->type, SC_GLOBAL);
+    copy_funcptr_prototype_snapshot_to_sym(g, r->direct_funcptr, &r->funcptr);
+    g->is_defined = 1;
+    g->needs_extrn = 0;
+    g->is_static = 1;
+    g->is_volatile = r->is_volatile;
+    g->pointee_is_volatile = r->pointee_is_volatile;
+    g->pointee_volatile_mask = r->pointee_volatile_mask;
+    g->size = r->bytes;
+    if (is_array) {
+        g->is_array = 1;
+        g->array_len = r->arrlen > 0 ? r->arrlen : 0;
+        g->elem_size = r->elem_stride ? r->elem_stride : type_size(r->type);
+        if (g->elem_size <= 0) g->elem_size = 2;
+        g->dim_count = r->dim_count;
+        for (i = 0; i < MAX_ARRAY_DIMS; ++i)
+            g->dims[i] = (i < r->dim_count) ? r->dims[i] : 0;
+    }
+
+    if (!l) {
+        l = add_local_known(r->name, r->type, SC_GLOBAL, 0, r->bytes);
+        copy_funcptr_prototype_snapshot_to_sym(l, r->direct_funcptr, &r->funcptr);
+        l->is_volatile = r->is_volatile;
+        l->pointee_is_volatile = r->pointee_is_volatile;
+        l->pointee_volatile_mask = r->pointee_volatile_mask;
+        strncpy(l->link_name, r->backing_name, sizeof(l->link_name) - 1);
+        l->link_name[sizeof(l->link_name) - 1] = 0;
+        if (is_array) {
+            l->is_array = 1;
+            l->array_len = r->arrlen > 0 ? r->arrlen : 0;
+            l->elem_size = g->elem_size;
+            l->dim_count = g->dim_count;
+            memcpy(l->dims, g->dims, sizeof(l->dims));
+        }
+    }
+    r->global = g;
+    r->sym = l;
+}
+
+/* After parse_global_init_list: `static char name[] = "..."` inferred the real
+ * storage size; mirror it back into the local alias used inside the function,
+ * then note the alias in MIR. */
+void decl_finish_static(const struct LocalDeclResult *r)
+{
+    struct Sym *g = r->global;
+    struct Sym *l = find_local_decl(r->name);
+
+    if (l && g->is_array && l->is_array) {
+        l->size = g->size;
+        l->array_len = g->array_len;
+        l->elem_size = g->elem_size;
+        l->dim_count = g->dim_count;
+        memcpy(l->dims, g->dims, sizeof(l->dims));
+    }
+    if (l != NULL) {
+        mir_note_declared_symbol(l);
+        mir_note_declared_alias(r->source_name, l);
+    }
 }
