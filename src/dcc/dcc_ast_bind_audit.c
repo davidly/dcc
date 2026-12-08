@@ -1,31 +1,37 @@
 /**
  * @file dcc_ast_bind_audit.c
- * @brief Scaffold: binds nested declarations at AST build and audits them at replay.
+ * @brief Binds nested declarations at AST build, gives each a persistent id and
+ *        publishes its install under that id at replay.
  *
  * @par Role
- * With DCC_BIND_AUDIT=1 the generate pass resolves every block-scope and
- * for-init declarator once while the statement's AST is built (DECL_MODE_BIND
- * through DECL_ENV_BIND), keeps its identity and semantic type in a
- * function-lifetime AstBoundDecl hung off the AST_DECL span, and lets
- * lookups made while binding see the earlier bound declarations of the open
- * blocks (an overlay in front of find_local, never in locals[]). The real
- * replay then compares each live result and installed symbol with the record
- * and stops, naming the source line, the declarator and the first differing
- * field. Records hold no internal names or offsets; for the audit alone they
+ * The generate pass resolves every block-scope and for-init declarator once
+ * while the statement's AST is built (DECL_MODE_BIND through DECL_ENV_BIND),
+ * keeps its identity and semantic type in a function-lifetime AstBoundDecl hung
+ * off the AST_DECL span, and lets lookups made while binding see the earlier
+ * bound declarations of the open blocks (an overlay in front of find_local,
+ * never in locals[]). Each record carries a persistent declaration id (monotonic
+ * within the function, never reused, resolvable through ast_bind_decl() after
+ * the per-statement AST arena reset and the reuse of locals[] slots). The real
+ * replay publishes what its install produced (internal name, offset, type,
+ * locals[] index) under the id, exactly once; no probe, scan or speculative
+ * pass publishes. With DCC_BIND_AUDIT=1 the replay also compares each live
+ * result and installed symbol with the record and stops, naming the source line,
+ * the declarator and the first differing field; for that audit alone records
  * point at a copy of the struct tags the bind saw, because the table is rewound
  * and every pass files its own entry for a tag it is the first to name, so a
- * struct id means a different entry by the time the replay compares. Inert and
- * free of effects when the variable is unset. Removed in S8 once a consumer
- * reads the records.
+ * struct id means a different entry by the time the replay compares.
+ * DCC_BIND_STATS counts S2c2.ids, S2c2.published, S2c2.unpublished_at_function_end
+ * and S2c2.double_publish. Nothing consumes the published values yet.
  *
  * @par Key entry points
  * ast_build_stmt_bound(), ast_bind_begin()/ast_bind_end(), ast_bind_record_new(),
- * ast_bind_audit_enter()/ast_bind_audit_declarator()/ast_bind_audit_leave().
+ * ast_bind_decl(), ast_bind_replay_enter()/ast_bind_publish()/
+ * ast_bind_replay_leave(), ast_bind_function_end().
  *
  * @par Boundary
  * The span walk lives in dcc_ast_build.c (struct DeclSpan is private to it);
- * the live replay loops in dcc_decl.c and dcc_func.c only call the audit
- * hook. Nothing else reads the records.
+ * the live replay loops in dcc_decl.c and dcc_func.c only call the publish
+ * hook. A published value is a copy; no record pointer outlives the function.
  */
 #include "dcc_ast_internal.h"
 
@@ -37,10 +43,14 @@ static int s_busy;
 static int s_scope_mark;
 static struct AstBoundDecl *s_all;
 static int s_next_id;
+static int s_placeholder_id;
+static int s_ended;
+static struct AstBoundDecl **s_ids;
+static int s_ids_cap;
 static struct AstBoundDecl **s_overlay;
 static int s_overlay_n;
 static int s_overlay_cap;
-static struct AstBindAuditCursor s_cursor;
+static struct AstBindCursor s_cursor;
 
 /* Tables a bind pass must leave exactly as it found them. A first mention of a
  * tag (`struct Foo *p;`) registers it in the struct table, which the pass
@@ -131,6 +141,14 @@ static int ast_bind_audit_enabled(void)
     return s_enabled;
 }
 
+static void bind_internal_error(const char *shape)
+{
+    char msg[160];
+
+    snprintf(msg, sizeof(msg), "internal error: declaration binding: %s", shape);
+    fatal(msg);
+}
+
 void ast_bind_function_begin(void)
 {
     while (s_all != NULL) {
@@ -148,10 +166,35 @@ void ast_bind_function_begin(void)
     }
     s_cur_snap = NULL;
     s_next_id = 0;
+    s_placeholder_id = 0;
+    s_ended = 0;
     s_overlay_n = 0;
     s_arena = NULL;
     s_busy = 0;
     g_bind_overlay_on = 0;
+}
+
+const struct AstBoundDecl *ast_bind_decl(int decl_id)
+{
+    if (decl_id <= 0 || decl_id > s_next_id)
+        return NULL;
+    return s_ids[decl_id - 1];
+}
+
+/* Records are kept until the next function begins, so the end of the function
+ * only tallies the ones no replay published: declarations of statements that
+ * were built but never replayed (dead code without a re-entry label, a build
+ * the gate rejected and rebuilt) and the ones a replay skipped. */
+void ast_bind_function_end(void)
+{
+    const struct AstBoundDecl *rec;
+
+    if (s_ended || !bind_stats_enabled())
+        return;
+    s_ended = 1;
+    for (rec = s_all; rec != NULL; rec = rec->all)
+        if (rec->is_object && !rec->published)
+            bind_stat("S2c2.unpublished_at_function_end");
 }
 
 /* Only the statement the generate pass replays right after building it is
@@ -160,8 +203,6 @@ struct AstNode *ast_build_stmt_bound(struct AstArena *ar)
 {
     struct AstNode *n;
 
-    if (!ast_bind_audit_enabled())
-        return ast_build_stmt(ar);
     s_arena = ar;
     s_overlay_n = 0;
     n = ast_build_stmt(ar);
@@ -208,10 +249,10 @@ static void bind_check_residue(const struct BindResidue *r)
     else if (nused_extrns != r->nused_extrns) table = "extern list";
     else if (label_id != r->label_id) table = "label ids";
     if (table != NULL) {
-        char msg[96];
+        char shape[96];
 
-        snprintf(msg, sizeof(msg), "bind audit: the bind pass changed the %s", table);
-        fatal(msg);
+        snprintf(shape, sizeof(shape), "the bind pass changed the %s", table);
+        bind_internal_error(shape);
     }
 }
 
@@ -344,11 +385,14 @@ void ast_bind_begin(int scope_mark)
     st->proto_variadic = g_proto_variadic;
     memcpy(st->proto_types, g_proto_types, sizeof(st->proto_types));
     st->frame = g_frame;
-    s_cur_snap = (struct BindTagSnap *)calloc(1, sizeof(*s_cur_snap));
-    if (s_cur_snap == NULL)
-        fatal("out of memory binding declarations");
-    s_cur_snap->next = s_snaps;
-    s_snaps = s_cur_snap;
+    s_cur_snap = NULL;
+    if (ast_bind_audit_enabled()) {
+        s_cur_snap = (struct BindTagSnap *)calloc(1, sizeof(*s_cur_snap));
+        if (s_cur_snap == NULL)
+            fatal("out of memory binding declarations");
+        s_cur_snap->next = s_snaps;
+        s_snaps = s_cur_snap;
+    }
     st->nstruct_defs = nstruct_defs;
     st->nfield_defs = nfield_defs;
     st->residue.ntypedefs = ntypedefs;
@@ -363,6 +407,7 @@ void ast_bind_begin(int scope_mark)
     s_busy = 1;
     s_scope_mark = scope_mark;
     g_bind_overlay_on = 1;
+    s_placeholder_id = 0;
     asm_suppress_depth++;
 }
 
@@ -409,7 +454,8 @@ void ast_bind_end(void)
     g_proto_variadic = st->proto_variadic;
     memcpy(g_proto_types, st->proto_types, sizeof(g_proto_types));
     g_frame = st->frame;
-    bind_snapshot_tags(s_cur_snap);
+    if (s_cur_snap != NULL)
+        bind_snapshot_tags(s_cur_snap);
     nstruct_defs = st->nstruct_defs;
     nfield_defs = st->nfield_defs;
     bind_check_residue(&st->residue);
@@ -432,10 +478,12 @@ void ast_bind_end(void)
 static char s_placeholder[32];
 
 /* Every name resolve hands out is unique and contains '#', as a live internal
- * name does, so the same-scope lookup on it finds nothing, as it does live. */
+ * name does, so the same-scope lookup on it finds nothing, as it does live. Its
+ * number is the declaration id the record being resolved will get. */
 static const char *bind_placeholder(void)
 {
-    snprintf(s_placeholder, sizeof(s_placeholder), "#bind%d", s_next_id);
+    s_placeholder_id = s_next_id + 1;
+    snprintf(s_placeholder, sizeof(s_placeholder), "#bind%d", s_placeholder_id);
     return s_placeholder;
 }
 
@@ -464,7 +512,7 @@ static const char *bind_rename_static(const char *name, const char *backing_name
 
 static void bind_static_backing_name(char *buf, size_t size)
 {
-    snprintf(buf, size, "#bindbacking%d", s_next_id);
+    snprintf(buf, size, "#bindbacking%d", s_next_id + 1);
 }
 
 static void bind_declare_function(const char *name, int type, int is_funcret)
@@ -495,9 +543,24 @@ struct AstBoundDecl *ast_bind_record_new(int declarator, const struct LocalDeclR
 
     if (rec == NULL)
         fatal("out of memory binding declarations");
+    if (s_placeholder_id != 0 && s_placeholder_id != s_next_id + 1)
+        bind_internal_error("a placeholder name and its declaration id differ");
+    s_placeholder_id = 0;
+    if (s_next_id >= s_ids_cap) {
+        int cap = s_ids_cap > 0 ? s_ids_cap * 2 : 64;
+        struct AstBoundDecl **grown =
+            (struct AstBoundDecl **)realloc((void *)s_ids, (size_t)cap * sizeof(*grown));
+
+        if (grown == NULL)
+            fatal("out of memory binding declarations");
+        s_ids = grown;
+        s_ids_cap = cap;
+    }
     rec->all = s_all;
     s_all = rec;
-    s_next_id++;
+    rec->decl_id = ++s_next_id;
+    s_ids[rec->decl_id - 1] = rec;
+    bind_stat("S2c2.ids");
     rec->declarator = declarator;
     rec->tags = s_cur_snap;
     rec->is_static = is_static;
@@ -526,14 +589,14 @@ struct AstBoundDecl *ast_bind_record_new(int declarator, const struct LocalDeclR
     return rec;
 }
 
-/* ---- audit -------------------------------------------------------------- */
+/* ---- replay: publish and audit ------------------------------------------ */
 
-void ast_bind_audit_enter(struct AstBindAuditCursor *save, const struct AstBoundDecl *head,
-                          int state, int line)
+void ast_bind_replay_enter(struct AstBindCursor *save, const struct AstBoundDecl *head,
+                           int state, int line)
 {
+    if (scan_mode || s_busy)
+        bind_internal_error("replay cursor opened by a scan, probe or bind pass");
     *save = s_cursor;
-    if (!ast_bind_audit_enabled())
-        return;
     s_cursor.next = head;
     s_cursor.state = state;
     s_cursor.line = line;
@@ -541,9 +604,45 @@ void ast_bind_audit_enter(struct AstBindAuditCursor *save, const struct AstBound
     s_cursor.active = 1;
 }
 
-void ast_bind_audit_leave(const struct AstBindAuditCursor *save)
+void ast_bind_replay_leave(const struct AstBindCursor *save)
 {
     s_cursor = *save;
+}
+
+/* A published record's fields stay what the first install gave them. */
+static int publish_same(const struct AstBoundDecl *rec, const char *name, const struct Sym *s)
+{
+    return strcmp(rec->internal_name, name) == 0 &&
+           (s == NULL || (rec->offset == s->offset && rec->installed_type == s->type));
+}
+
+/* Fills the record with what the real install of the declarator produced. The
+ * cursor only exists inside a non-scan replay of the span, so a gate probe,
+ * a frame-sizing scan or a speculative build cannot reach this. */
+static void bind_publish(struct AstBoundDecl *rec, const struct LocalDeclResult *live,
+                         const struct Sym *s)
+{
+    const char *name = s != NULL ? s->name : live->name;
+
+    if (scan_mode || s_busy || !s_cursor.active)
+        bind_internal_error("publish outside a real replay");
+    if (ast_bind_decl(rec->decl_id) != rec)
+        bind_internal_error("publish of a declaration id that is not live");
+    if (rec->published) {
+        bind_stat("S2c2.double_publish");
+        if (!publish_same(rec, name, s))
+            bind_internal_error("a declaration id published twice with different data");
+        return;
+    }
+    snprintf(rec->internal_name, sizeof(rec->internal_name), "%s", name);
+    if (s != NULL) {
+        rec->offset = s->offset;
+        rec->installed_type = s->type;
+    } else {
+        rec->installed_type = live->type;
+    }
+    rec->published = 1;
+    bind_stat("S2c2.published");
 }
 
 static void audit_fail(const char *source, const char *field, long bound, long live)
@@ -689,42 +788,63 @@ static void audit_symbol(const struct Sym *a, const struct Sym *b, const char *s
     AUDIT_EQ(a, b, is_funcptr);
 }
 
-void ast_bind_audit_declarator(const struct LocalDeclResult *live, const struct Sym *s,
-                               enum DeclResolveStatus status, int is_static)
+/* The record and the replay disagree about the shape of the span: a bind
+ * driver or replay loop bug, never a property of the source. */
+static void replay_mismatch(const struct LocalDeclResult *live, const char *what)
 {
-    const struct AstBoundDecl *rec;
+    char shape[200];
+
+    snprintf(shape, sizeof(shape), "line %d declarator %d '%s': %s", s_cursor.line,
+             s_cursor.index - 1, live->source_name, what);
+    bind_internal_error(shape);
+}
+
+void ast_bind_publish(const struct LocalDeclResult *live, const struct Sym *s,
+                      enum DeclResolveStatus status, int is_static)
+{
+    struct AstBoundDecl *rec;
+    int audit = ast_bind_audit_enabled();
 
     if (!s_cursor.active)
         return;
+    if (scan_mode)
+        bind_internal_error("declarator installed by a scan or probe inside a real replay");
     s_cursor.index++;
     if (s_cursor.state == 0) {
-        bind_stat("S2c1.audit_unbound");
+        if (audit)
+            bind_stat("S2c1.audit_unbound");
         return;
     }
     if (s_cursor.state != 1 || errors > 0) {
-        bind_stat("S2c1.audit_skipped");
+        if (audit)
+            bind_stat("S2c1.audit_skipped");
         return;
     }
-    rec = s_cursor.next;
+    rec = (struct AstBoundDecl *)s_cursor.next;
     if (rec == NULL)
-        audit_fail(live->source_name, "no bound declarator", 0, 0);
+        replay_mismatch(live, "no bound declarator left");
     s_cursor.next = rec->next;
     if (status == DECL_RESOLVE_FUNCTION) {
         if (rec->is_object)
-            audit_fail(live->source_name, "is_object", 1, 0);
-        bind_stat("S2c1.audit_functions");
+            replay_mismatch(live, "a function declarator bound as an object");
+        if (audit)
+            bind_stat("S2c1.audit_functions");
         return;
     }
     if (rec->declarator != s_cursor.index - 1)
-        audit_fail(live->source_name, "declarator index", rec->declarator, s_cursor.index - 1);
+        replay_mismatch(live, "declarator index differs from the bound record");
     if (!rec->is_object)
-        audit_fail(live->source_name, "is_object", 0, 1);
+        replay_mismatch(live, "an object declarator bound as a function");
     if (rec->is_static != is_static)
-        audit_fail(live->source_name, "is_static", rec->is_static, is_static);
+        replay_mismatch(live, "storage class differs from the bound record");
     if (live->existing != NULL) {
-        bind_stat("S2c1.audit_skipped");
+        if (audit)
+            bind_stat("S2c1.audit_skipped");
         return;
     }
+    bind_publish(rec, live, s);
+    if (!audit)
+        return;
     audit_result(&rec->r, live, rec->tags);
     if (s != NULL)
         audit_symbol(&rec->view, s, live->source_name, rec->tags);

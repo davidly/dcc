@@ -1222,42 +1222,56 @@ void funcptr_prototype_snapshot_capture(struct FuncptrProtoSnapshot *snap);
 void decl_fill_sym_view(struct Sym *s, const struct LocalDeclResult *r);
 
 /* ---- declaration identity binding at AST build (dcc_ast_bind_audit.c) ----
- * With DCC_BIND_AUDIT=1 the AST build resolves every nested block and for-init
- * object declarator once (DECL_MODE_BIND through DECL_ENV_BIND), records the
- * identity and semantic type in a function-lifetime AstBoundDecl, and the real
- * replay compares its own result with the record. No internal names, offsets or
- * counters are recorded (the audit alone also keeps the tag names a type's
- * struct ids referred to) and nothing but the audit reads the records. */
+ * The AST build resolves every nested block and for-init object declarator
+ * once (DECL_MODE_BIND through DECL_ENV_BIND) and records the identity and
+ * semantic type in a function-lifetime AstBoundDecl with a persistent
+ * declaration id (decl_id, > 0, monotonic within the function, never reused,
+ * resolvable through ast_bind_decl()). The real replay publishes the internal
+ * name, frame offset and installed type under that id exactly once
+ * (ast_bind_publish); only with DCC_BIND_AUDIT=1 does it also compare its own
+ * result with the record (the audit alone keeps the tag names a type's struct
+ * ids referred to). Nothing consumes the published values yet. */
 struct BindTagSnap;
 struct AstBoundDecl {
     struct AstBoundDecl *next;  /* next declarator of the same span */
     struct AstBoundDecl *all;   /* function-lifetime list, newest first */
+    int decl_id;                /* persistent declaration id; the bind placeholder is "#bind<id>" */
     int declarator;             /* index within the span (every list iteration) */
-    const struct BindTagSnap *tags; /* the struct tags the type ids refer to, as the bind saw them */
+    const struct BindTagSnap *tags; /* audit only: the struct tags the type ids refer to, as the bind saw them */
     int is_object;              /* an object declarator, not a block function declarator */
     int is_static;
     struct LocalDeclResult r;   /* semantic result; name and backing_name cleared */
     struct Sym view;            /* what a lookup at bind time sees */
+    int published;              /* the real install filled the fields below */
+    char internal_name[64];     /* name the install gave the symbol */
+    int offset;                 /* its frame offset */
+    int installed_type;         /* its declared type */
 };
 
 extern int g_bind_overlay_on;
 struct Sym *ast_bind_overlay_find(const char *name);
+/* The record of a declaration id of the current function, NULL for 0 or an id
+ * not allocated. */
+const struct AstBoundDecl *ast_bind_decl(int decl_id);
+/* Function end bookkeeping for the DCC_BIND_STATS counters. */
+void ast_bind_function_end(void);
 
 /* Where the real replay of one AST_DECL span stands in its bound records. */
-struct AstBindAuditCursor {
+struct AstBindCursor {
     const struct AstBoundDecl *next;
     int state;                  /* 0 span never bound, 1 bound, 2 bind gave up */
     int line;
     int index;
     int active;
 };
-void ast_bind_audit_enter(struct AstBindAuditCursor *save, const struct AstBoundDecl *head,
-                          int state, int line);
-void ast_bind_audit_leave(const struct AstBindAuditCursor *save);
+void ast_bind_replay_enter(struct AstBindCursor *save, const struct AstBoundDecl *head,
+                           int state, int line);
+void ast_bind_replay_leave(const struct AstBindCursor *save);
 /* One declarator the live replay resolved (status as decl_resolve_declarator;
- * s is the installed symbol, NULL for a block function declarator). */
-void ast_bind_audit_declarator(const struct LocalDeclResult *live, const struct Sym *s,
-                               enum DeclResolveStatus status, int is_static);
+ * s is the installed symbol, NULL for a block function declarator): publishes
+ * the install under the record's id and, with DCC_BIND_AUDIT=1, audits it. */
+void ast_bind_publish(const struct LocalDeclResult *live, const struct Sym *s,
+                      enum DeclResolveStatus status, int is_static);
 
 /* ---- stmt ---- */
 void process_compound(void);

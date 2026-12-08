@@ -2169,8 +2169,10 @@ void finish_function_mir(int implicit_zero_return)
     (void)implicit_zero_return;
     if (opt_debug_lines) {
         mir_end_function();
-        if (!scan_mode)
+        if (!scan_mode) {
+            ast_bind_function_end();
             bind_stats_flush(current_debug_function_source_name);
+        }
         if (!scan_mode && g_func_close_line > 0)
             ast_record_debug_location(g_func_close_file, g_func_close_line);
         g_func_close_line = 0;
@@ -2197,8 +2199,10 @@ void finish_function_mir(int implicit_zero_return)
         fprintf(g_emit_sink.stream, ";@dcc-func-end \"%s\" \"%s\"\n",
                 current_debug_function, current_debug_function_source_name);
     mir_end_function();
-    if (!scan_mode)
+    if (!scan_mode) {
+        ast_bind_function_end();
         bind_stats_flush(current_debug_function_source_name);
+    }
     if (!scan_mode && current_debug_function[0])
         fprintf(g_emit_sink.stream, ";@dcc.lto end %s\n",
                 current_debug_function);
@@ -2954,7 +2958,7 @@ void scan_static_local_decl_after_type(int base)
         if (decl_resolve_static_declarator(&DECL_ENV_LIVE, &decl_base, &decl) == DECL_RESOLVE_ABORT)
             return;
         decl_install_static(&decl);
-        ast_bind_audit_declarator(&decl, find_local_decl(decl.name), DECL_RESOLVE_OBJECT, 1);
+        ast_bind_publish(&decl, find_local_decl(decl.name), DECL_RESOLVE_OBJECT, 1);
         parse_global_init_list(decl.global);
         decl_finish_static(&decl);
 

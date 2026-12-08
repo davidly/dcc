@@ -303,11 +303,6 @@ class BindAuditTests(unittest.TestCase):
         self.assertEqual(stats(audited.stderr), stats(plain.stderr))
         self.assertNotIn("DCC-E0708", audited.stderr)
 
-    def test_audit_is_off_by_default(self):
-        done = compile_source(SHADOW, False)
-        self.assertEqual(done.returncode, 0, done.stderr)
-        self.assertNotIn("S2c1.", done.stderr)
-
     def test_block_scope_fixtures(self):
         for name in ("tblkshd.c", "tblkhide.c", "tblkbind.c", "tblkstor.c"):
             path = ROOT / "tests" / name

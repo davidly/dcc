@@ -25,7 +25,8 @@
  * - dcc_ast_build.c: token-to-AST expression and statement parsing.
  * - dcc_ast_stmt_meta.c: statement gating, MIR capture, sizing, exit analysis.
  * - dcc_ast_metadata.c: non-emitting declaration/scope/debug metadata replay.
- * - dcc_ast_bind_audit.c: build-time declaration binding and its replay audit
+ * - dcc_ast_bind_audit.c: build-time declaration binding, persistent declaration
+ *   ids, publication of each install by id, and the replay audit
  *   (DCC_BIND_AUDIT=1 only).
  * - dcc_ast_classify.c: type, lvalue, pointer, member, and index classifiers.
  * - dcc_ast_support.c: support gates, constant folds, structural proofs.
@@ -417,8 +418,7 @@ struct AstNode *ast_build_expr(struct AstArena *ar);  /* full expression       *
 struct AstNode *ast_build_assign_expr(struct AstArena *ar); /* no-comma expr    */
 struct AstNode *ast_build_stmt(struct AstArena *ar);  /* one statement, or NULL */
 /* ast_build_stmt for a statement the generate pass builds and replays at once:
- * with DCC_BIND_AUDIT=1 it also binds the declarations the statement nests
- * (dcc_ast_bind_audit.c). Identical to ast_build_stmt otherwise. */
+ * it also binds the declarations the statement nests (dcc_ast_bind_audit.c). */
 struct AstNode *ast_build_stmt_bound(struct AstArena *ar);
 /* Per-function reset of the bound records, and the bind scope the AST builders
  * open around a block or a for statement. */

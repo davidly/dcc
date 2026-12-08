@@ -2084,8 +2084,8 @@ struct DeclSpan {
      * array, and multi-declarator spans record 0. */
     int simple_type;
     char simple_name[DECL_SPAN_NAME_LEN];
-    /* DCC_BIND_AUDIT only: the declarators bound at build time and how the
-     * bind ended (0 not attempted, 1 bound, 2 gave up). */
+    /* The declarators bound at build time and how the bind ended (0 not
+     * attempted, 1 bound, 2 gave up). */
     struct AstBoundDecl *bound;
     int bind_state;
 };
@@ -2494,10 +2494,10 @@ void ast_replay_decl_span(const struct AstNode *n)
 {
     struct DeclSpan *sp = (struct DeclSpan *)n->aux;
     LexState _ls = lex_save();
-    struct AstBindAuditCursor audit;
+    struct AstBindCursor cursor;
 
     if (!scan_mode)
-        ast_bind_audit_enter(&audit, sp->bound, sp->bind_state, sp->tok_line);
+        ast_bind_replay_enter(&cursor, sp->bound, sp->bind_state, sp->tok_line);
     g_lex.posi = sp->posi;
     g_lex.tok_start_pos = sp->tok_start_pos;
     g_lex.line_no = sp->line_no;
@@ -2527,7 +2527,7 @@ void ast_replay_decl_span(const struct AstNode *n)
     }
 
     if (!scan_mode)
-        ast_bind_audit_leave(&audit);
+        ast_bind_replay_leave(&cursor);
     lex_restore(&_ls);
 }
 
@@ -2711,9 +2711,9 @@ done:
     ast_decl_span_restore(&save);
 }
 
-/* DCC_BIND_AUDIT only: resolves the declarators of a block or for-init
- * declaration once, at AST build, and keeps the results on the span for the
- * replay's audit (dcc_ast_bind_audit.c). The parser state, the lexer and the
+/* Resolves the declarators of a block or for-init declaration once, at AST
+ * build, and keeps the results on the span for the replay to publish under
+ * their ids (dcc_ast_bind_audit.c). The parser state, the lexer and the
  * symbol tables are left exactly as found: initializers are skipped without
  * being parsed, a tag-defining declaration and typedefs are not bound. */
 static void ast_decl_span_bind(struct AstArena *ar, const struct AstNode *n, int scope_mark)
