@@ -142,6 +142,8 @@ void f(void)
 | Found probing builtins | `va_start`, `va_arg` and `va_end` accepted only a plain local `va_list` (`*q`, `s.ap`, `aps[i]` and `p->ap` failed or were mis-lowered), `va_copy` did not exist, and a struct, pointer or dereferenced `va_arg` result was a recognised macro shape rather than a typed expression. They are now typed AST nodes bound at build (a non-lvalue or non-`va_list` cursor is a diagnostic, [va-arg-lvalue.c](tests/diagnostics/va-arg-lvalue.c)) and are never lowered as a call; a plain frame-local cursor keeps its exact code. A `va_list` declared in a nested block is still declined | [tvatyp.c](tests/tvatyp.c) |
 | Found binding at AST build (BUG-100) | A braced string initializer of a one-dimensional `char` array (`char s[5] = {"abcd"}`, `char u[] = {"abcd"}`, `static char t[5] = {"wxyz"}`, `(char[5]){"wxyz"}`, `(char[]){"abcd"}`, a struct member, a row of a two-dimensional array) was ignored and left garbage, and an unsized one or an unsized literal had extent 1. The one string reader now takes the literal plain or braced for every array context, and the extent comes from the same reader | [tbrstr.c](tests/tbrstr.c) |
 | Found binding at AST build (BUG-101) | `sizeof` of a compound literal in a file-scope constant expression (`static int n = sizeof((struct T[3]){ ... });`, also unsized, scalar and `sizeof (T[]){...}`) was `unsupported sizeof expression`. The file-scope evaluator now binds the literal's extent with the helper the AST build uses | [tszcl.c](tests/tszcl.c) |
+| Found binding at AST build (BUG-104) | A string initializer longer than a one-dimensional `char` array (`char a[2] = "abc";`, `{"abc"}`, local, static local, file scope, concatenated literals) was accepted and truncated, and at file scope emitted three bytes for a two-byte object. It is now `DCC-E0903 string initializer too long for char array`, as the struct member and 2-D row forms already were; a string that fills the array exactly (no NUL) is still valid | [string-initializer-too-long-array.c](tests/diagnostics/string-initializer-too-long-array.c) |
+| Found binding at AST build (BUG-105) | A local struct with a two-dimensional `char` member initialised with plain string rows (`struct S s = { {"ab", "cd"}, 7 };`, also a nested struct member, an array of such structs, a three-dimensional member, `[1] = "xy"` and mixed plain and braced rows) stored the string addresses in the member instead of the characters. The member's row loop now takes a row string with the one string reader | [tstr2d.c](tests/tstr2d.c) |
 | Found probing designators | A chained designator at the top level of a local struct array initializer (`struct P v[3] = { [1].b = 8, [2].a = 5 };`, `[i].m[j]`, `[i].m.n`) was rejected with `DCC-E1107`; it now shares the designator-chain walker the struct-member form uses, and zero fills only the parts of an element that no entry set | [tdsgn2.c](tests/tdsgn2.c) |
 | Found probing block declarations | A function returning a pointer to a function declared in a body (`int16_t (*pick(int16_t))(int16_t);`) parsed its parameters as the enclosing function's and dropped the locals declared before it; it now declares the function as a prototype | [tfnptrb.c](tests/tfnptrb.c) |
 | Found re-reviewing struct values | A struct-valued `?:` read the type of its first operand after the instruction array could grow while the join was emitted (a use after realloc, invisible in normal builds) | [tcondst.c](tests/tcondst.c) |
@@ -158,30 +160,6 @@ count. The default also produced smaller executables in both peephole modes.
 
 ```sh
 DCC_MIR_PREFER_REGIONAL=1 python3 scripts/runall.py --apps a1 --mode full
-```
-
-## BUG-104
-
-A string initializer longer than a one-dimensional `char` array is not
-diagnosed. At file scope dcc emits three bytes for a two-byte object, and the
-local and braced forms silently truncate. The nested forms (a struct member, a
-row of a two-dimensional array) are rejected with `DCC-E0903`. Reproducer:
-[bug104.c](tests/known-bugs/bug104.c).
-
-```c
-char a[2] = "abc";        /* accepted */
-char b[2] = {"abc"};      /* accepted */
-```
-
-## BUG-105
-
-A local struct with a two-dimensional `char` member initialised with plain
-string rows stores the string addresses in the member instead of the
-characters. The file-scope form and braced rows are correct. Reproducer:
-[bug105.c](tests/known-bugs/bug105.c).
-
-```c
-struct S s = { {"ab", "cd"}, 7 };   /* s.m[0][0] is an address byte, not 'a' */
 ```
 
 ## BUG-106
@@ -232,8 +210,6 @@ the bug ID to its section and use `—` for an issue number that has yet to be a
 
 | Bug | Issue | Kind | Defect |
 | --- | --- | --- | --- |
-| [BUG-104](#bug-104) | — | missing diagnostic | A string initializer longer than a one-dimensional char array is accepted and truncated |
-| [BUG-105](#bug-105) | — | wrong result | A local struct with a two-dimensional char member and plain string rows stores string addresses |
 | [BUG-106](#bug-106) | — | compile error | A row of a two-dimensional char array member is rejected as a call argument |
 | [BUG-107](#bug-107) | — | compile error | A two-level designator on a multi-dimensional array initializer is rejected |
 | [BUG-108](#bug-108) | — | compile error | A designator that subscripts a multi-dimensional array member is rejected |

@@ -564,6 +564,36 @@ static void parse_auto_struct_array_leaf_initializer(struct Sym *s, int off, int
         parse_auto_struct_scalar_initializer(s, off, elem_type);
 }
 
+/* A string literal initializes one whole innermost row of a multi-dimensional
+ * char member (`struct S { char m[2][3]; } s = {{"ab", {"cd"}}}`); braces
+ * around it are the row's own only at the level that iterates rows. Returns 0,
+ * consuming nothing, for any other initializer. */
+static int parse_auto_member_char_row_string(struct Sym *s, int baseoff, struct FieldDef *fd,
+                                             int *np, int level)
+{
+    char *lit;
+    int is_wide;
+    int litlen;
+    int row_len;
+
+    if (fd->dim_count <= 1 || level >= fd->dim_count - 1 ||
+        (fd->elem_type & 15) != TYPE_CHAR || type_ptr_depth(fd->elem_type) != 0)
+        return 0;
+    lit = read_char_array_string_initializer(level == fd->dim_count - 2, &is_wide, &litlen);
+    if (lit == NULL)
+        return 0;
+    row_len = fd->dims[fd->dim_count - 1];
+    if (is_wide)
+        error_here("wide string cannot initialize char array field");
+    else if (row_len > 0 && np[0] + row_len <= field_array_elems_from_level(fd, 0))
+        capture_local_string_initializer(s, baseoff + np[0], row_len, lit, litlen);
+    else
+        error_here("too many initializer elements");
+    free(lit);
+    np[0] += row_len > 0 ? row_len : 1;
+    return 1;
+}
+
 static void parse_auto_struct_array_field_initializer_level(struct Sym *s, int baseoff,
                                                    struct FieldDef *fd,
                                                    int *np, int level)
@@ -615,7 +645,9 @@ static void parse_auto_struct_array_field_initializer_level(struct Sym *s, int b
             else
                 np[0] = start + idx * span;
         }
-        if (g_lex.tok.kind == '{' && fd->dim_count > 0 && level + 1 < fd->dim_count)
+        if (parse_auto_member_char_row_string(s, baseoff, fd, np, level)) {
+            /* row stored */
+        } else if (g_lex.tok.kind == '{' && fd->dim_count > 0 && level + 1 < fd->dim_count)
             parse_auto_struct_array_field_initializer_level(s, baseoff, fd, np, level + 1);
         else {
             if (total > 0 && np[0] >= total) {
@@ -1482,6 +1514,8 @@ int parse_auto_char_array_string_initializer(struct Sym *s, int elem_type)
         return 0;
     if (is_wide)
         error_here("wide string cannot initialize char array");
+    else if (s->dim_count <= 1 && s->size > 0 && litlen > s->size)
+        error_here("string initializer too long for char array");
     mir_capture_init_char_array(s, lit, litlen + 1);
     free(lit);
     return 1;

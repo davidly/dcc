@@ -1,0 +1,28 @@
+<source>:6: error DCC-E0903: string initializer too long for char array near ';'
+    char g1[2] = "abc";
+                      ^
+<source>:7: error DCC-E0903: string initializer too long for char array near ';'
+    char g2[2] = {"abc"};
+                        ^
+<source>:8: error DCC-E0903: string initializer too long for char array near ';'
+    static char g3[2] = "ab" "cd";
+                                 ^
+<source>:15: error DCC-E0903: string initializer too long for char array near ';'
+        char a[2] = "abc";
+                         ^
+<source>:16: error DCC-E0903: string initializer too long for char array near ';'
+        char b[2] = {"abc"};
+                           ^
+<source>:17: error DCC-E0903: string initializer too long for char array near ';'
+        static char c[2] = "abc";
+                                ^
+<source>:18: error DCC-E0903: string initializer too long for char array near ';'
+        static char d[2] = {"abc",};
+                                   ^
+<source>:19: error DCC-E0903: string initializer too long for char array near ';'
+        char *p = (char[2]){"abc"};
+                                  ^
+<source>:20: error DCC-E0903: string initializer too long for char array field near '}'
+        struct S s = { {"ab", "cdef"}, 1 };
+                                    ^
+dcc: 9 error(s)

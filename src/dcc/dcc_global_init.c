@@ -1647,6 +1647,10 @@ void parse_global_init_list(struct Sym *s)
         n = 0;
         if (is_wide)
             error_here("wide string cannot initialize char array");
+        else if (s->dim_count <= 1 && s->size > 0 && litlen > s->size) {
+            error_here("string initializer too long for char array");
+            litlen = s->size;
+        }
         for (; n < litlen; ++n) {
             grow_init_cap(s, n + 1);
             sprintf(s->init_labels[n], "%u", (unsigned char)lit[n]);
