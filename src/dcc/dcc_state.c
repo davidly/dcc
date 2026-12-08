@@ -147,6 +147,11 @@ char g_current_compiling_func[64];
 char g_current_compiling_func_file[256];
 int  g_current_compiling_func_line;
 
+/* Bind-stat counters (scaffold; removed by S8). */
+struct BindStat g_bind_stats[BIND_STATS_MAX];
+int g_bind_stats_count;
+int g_bind_stats_enabled = -1;
+
 /* User-defined goto labels (function-scoped) */
 char ulabel_names[MAX_USER_LABELS][64];
 int  ulabel_ids[MAX_USER_LABELS];

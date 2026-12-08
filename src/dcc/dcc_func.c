@@ -2157,6 +2157,8 @@ void finish_function_mir(int implicit_zero_return)
     (void)implicit_zero_return;
     if (opt_debug_lines) {
         mir_end_function();
+        if (!scan_mode)
+            bind_stats_flush(current_debug_function_source_name);
         if (!scan_mode && g_func_close_line > 0)
             ast_record_debug_location(g_func_close_file, g_func_close_line);
         g_func_close_line = 0;
@@ -2183,6 +2185,8 @@ void finish_function_mir(int implicit_zero_return)
         fprintf(g_emit_sink.stream, ";@dcc-func-end \"%s\" \"%s\"\n",
                 current_debug_function, current_debug_function_source_name);
     mir_end_function();
+    if (!scan_mode)
+        bind_stats_flush(current_debug_function_source_name);
     if (!scan_mode && current_debug_function[0])
         fprintf(g_emit_sink.stream, ";@dcc.lto end %s\n",
                 current_debug_function);

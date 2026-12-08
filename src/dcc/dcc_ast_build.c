@@ -124,6 +124,8 @@ struct Sym *ast_ident_symbol(const struct AstNode *n)
 
     /* A support probe or declaration replay can make the inner binding
      * visible after the identifier was parsed. */
+    if (symbol != NULL && symbol == n->hidden_sym)
+        bind_stat("A1.ident_hidden");
     return symbol == n->hidden_sym ? NULL : symbol;
 }
 
@@ -137,7 +139,10 @@ int ast_call_result_type(const struct AstNode *n)
             return prototype->funcptr_return_type;
         return type_decay_ptr(prototype->type);
     }
-    return n != NULL && n->type != 0 ? n->type : TYPE_INT;
+    if (n != NULL && n->type != 0)
+        return n->type;
+    bind_stat("A12.call_result_int");
+    return TYPE_INT;
 }
 
 int ast_promoted_operand_type(const struct AstNode *n)
@@ -196,8 +201,10 @@ int ast_expr_type_for_sizeof(const struct AstNode *n)
          * name-based find_sym here would wrongly report "not found" for a
          * still-live nested-block local and silently fall back to TYPE_INT. */
         s = n->sym != NULL ? n->sym : ast_ident_symbol(n);
-        if (s == NULL)
+        if (s == NULL) {
+            bind_stat("A5.ident_type_int");
             return TYPE_INT;
+        }
         return s->type;
     case AST_INDEX:
         index_count = ast_index_root_and_count(n, &root);
@@ -460,7 +467,11 @@ static int ast_expr_base_ident_unresolved(const struct AstNode *n)
             }
             break;
         case AST_IDENT:
-            return ast_ident_symbol(n) == NULL && find_enum_const(n->sval) < 0;
+            if (ast_ident_symbol(n) == NULL && find_enum_const(n->sval) < 0) {
+                bind_stat("A2.base_unresolved");
+                return 1;
+            }
+            return 0;
         default:
             return 0;
         }
@@ -882,6 +893,7 @@ static struct AstNode *p_primary(struct AstArena *ar)
 
             if (find_sym(g_lex.tok.text) == NULL &&
                 ast_block_enum_value(g_lex.tok.text, &enum_value)) {
+                bind_stat("A10.block_enum_value");
                 next_token();
                 return ast_int_lit(ar, enum_value, TYPE_INT);
             }
@@ -892,6 +904,7 @@ static struct AstNode *p_primary(struct AstArena *ar)
          * active, unless a pending declaration in this block hides it. */
         n->sym = find_sym(g_lex.tok.text);
         if (n->sym != NULL && ast_block_decl_hides(n->sval)) {
+            bind_stat("A1.hidden_sym");
             n->hidden_sym = n->sym;
             n->sym = NULL;
         }
@@ -1000,13 +1013,17 @@ static int ast_integer_by_form(const struct AstNode *n)
     case AST_IDENT: {
         struct Sym *symbol = ast_ident_symbol(n);
 
-        if (ast_block_decl_hides(n->sval))
+        if (ast_block_decl_hides(n->sval)) {
+            bind_stat("A4.by_form_hidden");
             return 0;
+        }
         /* Not hidden by a pending block declaration and not yet in the
          * symbol table: a C99 for-init declaration, whose pointer type
          * would make the subscript meaningless. */
-        if (symbol == NULL)
+        if (symbol == NULL) {
+            bind_stat("A4.by_form_unresolved");
             return 1;
+        }
         return symbol->storage != SC_FUNC && !symbol->is_array &&
                !symbol->is_const_value && symbol->type != 0 &&
                type_ptr_depth(symbol->type) == 0 &&
@@ -1034,8 +1051,12 @@ static int ast_lvalue_subscript_reversible(const struct AstNode *index)
         return 0;
     if (index->a->kind == AST_INT_LIT)
         return 1;
-    return index->b->kind == AST_IDENT && ast_block_decl_hides(index->b->sval) &&
-           ast_integer_by_form(index->a);
+    if (index->b->kind == AST_IDENT && ast_block_decl_hides(index->b->sval) &&
+        ast_integer_by_form(index->a)) {
+        bind_stat("A4.lvalue_reversible_pending");
+        return 1;
+    }
+    return 0;
 }
 
 /* Keep the compact read paths for the classic 1["x"] and 1[array]
@@ -1058,6 +1079,7 @@ static int ast_reverse_subscript(struct AstNode *index, int lvalue)
               ((lvalue || ast_integer_by_form(left)) &&
                ast_block_decl_hides(right->sval))))
             return 0;
+        bind_stat("A4.reverse_pending");
     } else if (!lvalue && left->kind == AST_INT_LIT &&
                !type_is_struct_object(type_decay_ptr(pointer_type)) &&
                type_size(type_decay_ptr(pointer_type)) <= 2) {
@@ -1433,6 +1455,10 @@ static struct AstNode *p_binary(struct AstArena *ar, int min_level)
                 lhs->operand_type = common_arith_type(left_type, right_type);
             lhs->deferred_types = ast_types_deferred(lhs->a) ||
                                   ast_types_deferred(lhs->b);
+            if (lhs->deferred_types)
+                bind_stat("A2.deferred_types_binary");
+            if (promote_int_type(peek) != right_type)
+                bind_stat("A7.peek_differs");
             ast_row_bind_arith(lhs);
             if (k != '<' && k != '>' && k != TOK_LE && k != TOK_GE &&
                 k != TOK_EQ && k != TOK_NE &&
@@ -1474,6 +1500,8 @@ static struct AstNode *p_conditional(struct AstArena *ar)
             conditional->type = ast_expr_type_for_sizeof(conditional);
             conditional->deferred_types = ast_types_deferred(then_e) ||
                                           ast_types_deferred(else_e);
+            if (conditional->deferred_types)
+                bind_stat("A2.deferred_types_cond");
             if (then_e->row_ndims != 0 && !then_e->row_object)
                 ast_row_copy(conditional, then_e);
             return conditional;
@@ -2669,8 +2697,10 @@ static int ast_block_enum_value(const char *name, long *value)
         (index = find_enum_const(name)) < ast_block_enum_floor)
         return 0;
     for (i = ast_block_enum_decl_depth[index]; i < ast_block_decl_count; ++i)
-        if (ast_decl_span_declares_name(ast_block_decls[i], name))
+        if (ast_decl_span_declares_name(ast_block_decls[i], name)) {
+            bind_stat("A10.block_enum_shadowed");
             return 0;
+        }
     *value = enum_const_values[index];
     return 1;
 }

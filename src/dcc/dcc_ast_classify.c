@@ -1982,11 +1982,15 @@ struct FieldDef *ast_unique_field_by_name(const char *name)
     match = NULL;
     for (i = 0; i < nfield_defs; ++i) {
         if (!strcmp(field_defs[i].name, name)) {
-            if (match != NULL)
+            if (match != NULL) {
+                bind_stat("A13.unique_field_ambiguous");
                 return NULL;
+            }
             match = &field_defs[i];
         }
     }
+    if (match != NULL)
+        bind_stat("A13.unique_field");
     return match;
 }
 

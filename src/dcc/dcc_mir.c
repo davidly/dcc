@@ -1579,8 +1579,10 @@ static const char *mir_ident_name(const struct AstNode *node)
     /* A pending inner declaration must be rebound by its source spelling,
      * not the internal name of the outer static or for-init it hides. */
     if (node->hidden_sym != NULL && name != node->sval &&
-        find_sym(name) == node->hidden_sym)
+        find_sym(name) == node->hidden_sym) {
+        bind_stat("A1.mir_ident_name_hidden");
         return node->sval;
+    }
     return name;
 }
 
@@ -1595,8 +1597,10 @@ static struct Sym *mir_ident_symbol(const struct AstNode *node)
         return node->sym;
     name = mir_ident_name(node);
     symbol = find_sym(name);
-    if (node->hidden_sym != NULL && symbol == node->hidden_sym)
+    if (node->hidden_sym != NULL && symbol == node->hidden_sym) {
+        bind_stat("A1.mir_ident_symbol_hidden");
         return NULL;
+    }
     if (symbol != NULL)
         return symbol;
     if (node->sym != NULL && strcmp(node->sym->name, name) == 0)
@@ -1651,6 +1655,7 @@ static void mir_register_deferred_sizeof(struct MirInsn *insn,
     mir.deferred_sizeof_values[i] = 0;
     mir.deferred_sizeof_count = i + 1;
     insn->bit_shift = i + 1;
+    bind_stat("M3.register");
 }
 
 void mir_resolve_deferred_sizeof(const struct AstNode *node)
@@ -1663,6 +1668,7 @@ void mir_resolve_deferred_sizeof(const struct AstNode *node)
             mir.deferred_sizeof_nodes[i] = NULL;
             mir.deferred_sizeof_values[i] =
                 ast_sizeof_expr_value_replayed(node->a);
+            bind_stat("M3.resolve");
             return;
         }
 }
@@ -6328,6 +6334,7 @@ static void mir_repair_overlapping_probe_home(const struct Sym *symbol)
              other->offset < offset + size) ||
             (offset < other_offset + other_size &&
              other_offset < offset + size)) {
+            bind_stat("M11.probe_home");
             mir.objects[object].offset = symbol->offset;
             return;
         }
@@ -6344,6 +6351,7 @@ static void mir_repair_overlapping_probe_home(const struct Sym *symbol)
             continue;
         if (offset < mir.declared_offsets[local] + mir.declared_sizes[local] &&
             mir.declared_offsets[local] < offset + size) {
+            bind_stat("M11.probe_home");
             mir.objects[object].offset = symbol->offset;
             return;
         }
@@ -6440,6 +6448,7 @@ void mir_note_declared_alias(const char *source_name, struct Sym *symbol)
     if (!mir.declaration_active && strchr(symbol->name, '#') != NULL)
         return;
     mir_reserve_alias(mir.alias_count);
+    bind_stat("M1.alias_noted");
     mir_copy_name(mir.alias_source_names[mir.alias_count], source_name);
     mir_copy_name(mir.alias_internal_names[mir.alias_count], symbol->name);
     mir.alias_declaration_indices[mir.alias_count] =
@@ -6530,11 +6539,17 @@ int mir_instruction_checkpoint(void)
 void mir_neutralize_probe_since(int checkpoint)
 {
     int instruction;
+    int changed = 0;
 
     if (!mir.active || checkpoint < 0 || checkpoint > mir.count)
         return;
-    for (instruction = checkpoint; instruction < mir.count; ++instruction)
+    for (instruction = checkpoint; instruction < mir.count; ++instruction) {
+        if (mir.insns[instruction].opcode != MIR_NOP)
+            changed = 1;
         mir.insns[instruction].opcode = MIR_NOP;
+    }
+    if (changed)
+        bind_stat("P3.neutralize_since");
     mir_invalidate_use_cache();
 }
 
@@ -6580,9 +6595,12 @@ void mir_neutralize_decl_probe_since(int checkpoint)
                     break;
             }
         }
-        if (i == mir.count)
+        if (i == mir.count) {
+            bind_stat("P3.decl_preserved");
             return;
+        }
     }
+    bind_stat("P3.decl_neutralized");
     mir_neutralize_probe_since(checkpoint);
 }
 
@@ -12081,6 +12099,82 @@ static void mir_repair_scoped_types(int late)
     } while (changed);
 }
 
+/* Bind-stat scaffold (B0; removed by S8). The repair passes below are counted
+ * by whether they change the instruction stream: the stream is digested
+ * before and after a pass and a differing digest counts its key. Only runs
+ * with DCC_BIND_STATS set. */
+static unsigned long mir_bind_digest_mix(unsigned long h, unsigned long v)
+{
+    h = (h ^ v) * 16777619UL;
+    return h ^ (h >> 15);
+}
+
+static unsigned long mir_bind_digest(void)
+{
+    unsigned long h = 2166136261UL;
+    int i;
+    const char *c;
+
+    h = mir_bind_digest_mix(h, (unsigned long)mir.count);
+    for (i = 0; i < mir.count; ++i) {
+        const struct MirInsn *insn = &mir.insns[i];
+
+        h = mir_bind_digest_mix(h, (unsigned long)insn->opcode);
+        h = mir_bind_digest_mix(h, (unsigned long)insn->dst);
+        h = mir_bind_digest_mix(h, (unsigned long)insn->src1);
+        h = mir_bind_digest_mix(h, (unsigned long)insn->src2);
+        h = mir_bind_digest_mix(h, (unsigned long)insn->type);
+        h = mir_bind_digest_mix(h, (unsigned long)insn->immediate);
+        h = mir_bind_digest_mix(h, (unsigned long)insn->object);
+        h = mir_bind_digest_mix(h, (unsigned long)insn->memory_size);
+        h = mir_bind_digest_mix(h, (unsigned long)insn->memory_flags);
+        h = mir_bind_digest_mix(h, (unsigned long)insn->bit_width);
+        h = mir_bind_digest_mix(h, (unsigned long)insn->secondary_offset);
+        for (c = insn->name; *c != 0; ++c)
+            h = mir_bind_digest_mix(h, (unsigned long)(unsigned char)*c);
+        for (c = insn->base_name; *c != 0; ++c)
+            h = mir_bind_digest_mix(h, (unsigned long)(unsigned char)*c);
+    }
+    return h;
+}
+
+/* Counts the deferral markers lowering left for the repairs to resolve. */
+static void mir_bind_census_deferrals(void)
+{
+    int i;
+
+    if (!bind_stats_enabled())
+        return;
+    for (i = 0; i < mir.count; ++i) {
+        const struct MirInsn *insn = &mir.insns[i];
+
+        if (insn->deferred_operand_types)
+            bind_stat("D.operand_types");
+        if (insn->deferred_pointer_difference)
+            bind_stat("D.pointer_difference");
+        if (insn->deferred_incdec_type)
+            bind_stat("D.incdec_type");
+        if (insn->deferred_conversion_type != 0)
+            bind_stat("D.conversion_type");
+        if ((insn->memory_flags & 8) == 0)
+            continue;
+        if (insn->opcode == MIR_VLA_SIZE)
+            bind_stat("D.sizeof");
+        else if (insn->opcode == MIR_MEMBER_ADDRESS)
+            bind_stat("D.member_address");
+        else if (insn->opcode == MIR_COMPOUND_ADDRESS)
+            bind_stat("D.compound_address");
+    }
+}
+
+#define BIND_PHASE_BEGIN() \
+    (bind_phase_digest = bind_stats_enabled() ? mir_bind_digest() : 0)
+#define BIND_PHASE_END(key)                                          \
+    do {                                                             \
+        if (bind_stats_enabled() && mir_bind_digest() != bind_phase_digest) \
+            bind_stat(key);                                          \
+    } while (0)
+
 void mir_resolve_deferred_metadata(void)
 {
 
@@ -12098,8 +12192,11 @@ void mir_resolve_deferred_metadata(void)
      * Being "called before verify_and_dump" was never actually sufficient
      * on its own; only "does not itself mutate while reading" is. */
     int mir_use_cache_saved_scope = mir_use_cache_scope_active;
+    unsigned long bind_phase_digest = 0;
     mir_use_cache_scope_active = 0;
 
+    mir_bind_census_deferrals();
+    BIND_PHASE_BEGIN();
     for (i = mir.alias_count - 1; i >= 0; --i) {
         const char *internal_name = mir.alias_internal_names[i];
         int internal_object = mir_find_replayed_object(internal_name);
@@ -12150,15 +12247,21 @@ void mir_resolve_deferred_metadata(void)
                 mir_copy_name(insn->base_name, mir.alias_internal_names[i]);
         }
     }
+    BIND_PHASE_END("M1.alias_rewrite");
 
+    BIND_PHASE_BEGIN();
     for (i = 0; i < mir.count; ++i)
         if (mir.insns[i].opcode == MIR_OBJECT_MERGE &&
             mir.insns[i].object < 0)
             mir.insns[i].opcode = MIR_LOAD;
+    BIND_PHASE_END("M2.merge_to_load");
 
     for (i = 0; i < mir.count; ++i) {
         struct MirInsn *insn = &mir.insns[i];
         int named_type;
+        int bind_old_opcode;
+        int bind_old_type;
+        int bind_old_size;
         if (insn->name[0] == 0)
             continue;
         /* #itmpN inline-call-argument slots (dcc_ast_capture.c's
@@ -12193,6 +12296,9 @@ void mir_resolve_deferred_metadata(void)
             named_type = mir_named_type(insn->name);
         if (named_type == 0)
             continue;
+        bind_old_opcode = insn->opcode;
+        bind_old_type = insn->type;
+        bind_old_size = insn->memory_size;
         /* A C99 for-init alias can retarget a merge emitted while the
          * shadowed outer object's type was visible. */
         if (insn->opcode == MIR_LOAD &&
@@ -12224,14 +12330,27 @@ void mir_resolve_deferred_metadata(void)
             insn->type = named_type;
             insn->memory_size = type_size(named_type);
         }
+        /* A store's memory size is filled in at lowering's end; only a type
+         * or opcode change is a repair. */
+        if (insn->opcode != bind_old_opcode || insn->type != bind_old_type ||
+            (bind_old_opcode != MIR_STORE &&
+             insn->memory_size != bind_old_size))
+            bind_stat(bind_old_type == 0 ? "M2.retype_untyped" :
+                      bind_old_opcode == MIR_STORE ? "M2.retype_store" :
+                      bind_old_opcode == MIR_UNARY ? "M2.retype_unary" :
+                      bind_old_opcode == MIR_ADDRESS ? "M2.retype_address" :
+                      "M2.retype_load");
     }
 
     /* Identifier nodes captured after a deferred block declaration can begin
      * with the parser's default int type.  Once named loads have been repaired
      * above, propagate that stable type through ordinary unary expressions and
      * conditional phis before repairing their consumers. */
+    BIND_PHASE_BEGIN();
     mir_repair_scoped_types(0);
+    BIND_PHASE_END("M6.scoped_types");
 
+    BIND_PHASE_BEGIN();
     for (i = 0; i < mir.count; ++i) {
         struct MirInsn *call = &mir.insns[i];
         struct MirInsn *load;
@@ -12298,7 +12417,9 @@ void mir_resolve_deferred_metadata(void)
         }
         ++i;
     }
+    BIND_PHASE_END("MX.funcptr_call");
 
+    BIND_PHASE_BEGIN();
     for (i = 0; i < mir.count; ++i) {
         struct MirInsn *insn = &mir.insns[i];
         struct MirInsn *left;
@@ -12441,9 +12562,13 @@ void mir_resolve_deferred_metadata(void)
                 right->type = insn->secondary_offset;
         }
     }
+    BIND_PHASE_END("M6.binary_types");
 
+    BIND_PHASE_BEGIN();
     mir_refresh_unprototyped_argument_types(0);
+    BIND_PHASE_END("M6.refresh_args");
 
+    BIND_PHASE_BEGIN();
     for (i = 0; i < mir.count; ++i)
         if ((mir.insns[i].opcode == MIR_CALL ||
              mir.insns[i].opcode == MIR_CALL_AGGREGATE) &&
@@ -12493,14 +12618,18 @@ void mir_resolve_deferred_metadata(void)
                     mir.insns[argument].type = argument_type;
                 }
         }
+    BIND_PHASE_END("MX.call_arg_types");
 
+    BIND_PHASE_BEGIN();
     for (i = 0; i < mir.count; ++i)
         if (mir.insns[i].opcode == MIR_LOAD &&
             type_is_struct_object(mir.insns[i].type)) {
             mir.insns[i].opcode = MIR_ADDRESS;
             mir.insns[i].type = type_add_ptr(mir.insns[i].type);
         }
+    BIND_PHASE_END("M2.struct_load_addr");
 
+    BIND_PHASE_BEGIN();
     for (i = 0; i < mir.count; ++i)
         if (mir.insns[i].opcode == MIR_LOAD &&
             mir.insns[i].name[0] != 0) {
@@ -12515,7 +12644,9 @@ void mir_resolve_deferred_metadata(void)
                 mir.insns[i].object = -1;
             }
         }
+    BIND_PHASE_END("M2.declared_constant");
 
+    BIND_PHASE_BEGIN();
     for (i = 0; i < mir.count; ++i)
         if (mir.insns[i].opcode == MIR_STORE && mir.insns[i].src1 >= 0) {
             int target_type;
@@ -12554,7 +12685,9 @@ void mir_resolve_deferred_metadata(void)
                 conversion->src1 = -1;
             }
         }
+    BIND_PHASE_END("MX.struct_call_store");
 
+    BIND_PHASE_BEGIN();
     for (i = 0; i < mir.count; ++i) {
         struct MirInsn *insn = &mir.insns[i];
         int object;
@@ -12571,14 +12704,17 @@ void mir_resolve_deferred_metadata(void)
                     : mir.objects[object].type;
         }
     }
+    BIND_PHASE_END("M1.object_rebind");
 
     for (i = 0; i < mir.count; ++i)
         if (mir.insns[i].opcode == MIR_COMPOUND_ADDRESS &&
             (mir.insns[i].memory_flags & 8) != 0) {
             mir.insns[i].opcode = MIR_OPAQUE;
             mir.insns[i].immediate = AST_COMPOUND_LITERAL;
+            bind_stat("M10.compound_opaque");
         }
 
+    BIND_PHASE_BEGIN();
     for (i = 0; i < mir.count; ++i)
         if (mir.insns[i].opcode == MIR_VLA_SIZE &&
             (mir.insns[i].memory_flags & 8) != 0) {
@@ -12633,7 +12769,9 @@ void mir_resolve_deferred_metadata(void)
                 mir.insns[i].memory_flags &= ~(8 | 16);
             }
         }
+    BIND_PHASE_END("M3.deferred_sizeof");
 
+    BIND_PHASE_BEGIN();
     for (i = 0; i < mir.count; ++i) {
         struct MirInsn *insn = &mir.insns[i];
         if (insn->opcode != MIR_MEMBER_ADDRESS ||
@@ -12645,10 +12783,14 @@ void mir_resolve_deferred_metadata(void)
          * retried after it (see the second pass a few loops down). */
         (void)mir_try_resolve_deferred_member_address(insn);
     }
+    BIND_PHASE_END("M4.member_address");
 
+    BIND_PHASE_BEGIN();
     for (i = 0; i < mir.count; ++i)
         mir_repair_array_subscript(&mir.insns[i]);
+    BIND_PHASE_END("M5.array_subscript");
 
+    BIND_PHASE_BEGIN();
     for (i = 0; i < mir.count; ++i) {
         struct MirInsn *insn = &mir.insns[i];
         struct MirInsn *base;
@@ -12680,7 +12822,9 @@ void mir_resolve_deferred_metadata(void)
             (element_size > 0 && insn->immediate < element_size))
             insn->immediate = declared_size;
     }
+    BIND_PHASE_END("M5.index_address");
 
+    BIND_PHASE_BEGIN();
     for (i = 0; i < mir.count; ++i)
         if (mir.insns[i].opcode == MIR_INDEX_ADDRESS &&
             mir.insns[i].src1 >= 0) {
@@ -12722,9 +12866,11 @@ void mir_resolve_deferred_metadata(void)
                 }
             }
         }
+    BIND_PHASE_END("M5.index_stride");
 
     /* A subscript read of a pending block declaration was lowered before
      * its element type was known; take it from the repaired address. */
+    BIND_PHASE_BEGIN();
     for (i = 0; i < mir.count; ++i)
         if (mir.insns[i].opcode == MIR_LOAD_INDIRECT &&
             mir.insns[i].deferred_operand_types) {
@@ -12737,17 +12883,30 @@ void mir_resolve_deferred_metadata(void)
                 mir.insns[i].deferred_operand_types = 0;
             }
         }
+    BIND_PHASE_END("M5.index_load_type");
 
+    BIND_PHASE_BEGIN();
     mir_repair_pointer_offset_scaling();
+    BIND_PHASE_END("M5.pointer_offset_scaling");
 
+    BIND_PHASE_BEGIN();
     mir_apply_resolved_member_metadata();
+    BIND_PHASE_END("M4.apply_member_metadata");
 
+    BIND_PHASE_BEGIN();
     mir_infer_indirect_pointee_types();
+    BIND_PHASE_END("M4.infer_pointee");
+    BIND_PHASE_BEGIN();
     mir_repair_pointer_offset_scaling();
+    BIND_PHASE_END("M5.pointer_offset_scaling");
     /* Scaling gives a pointer step through a deferred pointee its pointer
      * type, which the access through the stepped pointer then adopts. */
+    BIND_PHASE_BEGIN();
     mir_infer_indirect_pointee_types();
+    BIND_PHASE_END("M4.infer_pointee");
+    BIND_PHASE_BEGIN();
     mir_refresh_unprototyped_argument_types(1);
+    BIND_PHASE_END("M6.refresh_args");
     /* The store-conversion mark is lowering metadata only; downstream
      * matchers require unflagged unaries. */
     for (i = 0; i < mir.count; ++i)
@@ -12759,6 +12918,7 @@ void mir_resolve_deferred_metadata(void)
      * type (just filled in by the loop directly above) to resolve `c`'s
      * struct.  Whatever is still unresolved after this second attempt
      * genuinely has no known base type, so it falls back to MIR_OPAQUE. */
+    BIND_PHASE_BEGIN();
     for (i = 0; i < mir.count; ++i) {
         struct MirInsn *insn = &mir.insns[i];
         if (insn->opcode != MIR_MEMBER_ADDRESS ||
@@ -12769,22 +12929,31 @@ void mir_resolve_deferred_metadata(void)
         else {
             insn->opcode = MIR_OPAQUE;
             insn->immediate = AST_MEMBER;
+            bind_stat("M4.member_opaque");
         }
     }
+    BIND_PHASE_END("M4.member_retry");
     /* A member resolved only now gives the accesses through it, and the
      * subscripts of an array member, their types and sizes. */
     if (retry_resolved) {
+        BIND_PHASE_BEGIN();
         mir_apply_resolved_member_metadata();
         mir_infer_indirect_pointee_types();
         mir_repair_pointer_offset_scaling();
         mir_refresh_unprototyped_argument_types(1);
+        BIND_PHASE_END("M4.retry_metadata");
     }
     /* The operations on a member typed only now were typed for an int. */
+    BIND_PHASE_BEGIN();
     mir_repair_scoped_types(1);
+    BIND_PHASE_END("M6.scoped_types");
     /* An argument beyond the fixed parameters passes that operation's
      * repaired type, not the int it was lowered with. */
+    BIND_PHASE_BEGIN();
     mir_refresh_unprototyped_argument_types(1);
+    BIND_PHASE_END("M6.refresh_args");
     /* A ?: arm that reads a deferred member only now has its type. */
+    BIND_PHASE_BEGIN();
     do {
         repaired_conditional = 0;
         for (i = 0; i < mir.count; ++i)
@@ -12794,6 +12963,8 @@ void mir_resolve_deferred_metadata(void)
                 mir_repair_deferred_conditional_phi(&mir.insns[i]))
                 repaired_conditional = 1;
     } while (repaired_conditional);
+    BIND_PHASE_END("M6.conditional_phi");
+    BIND_PHASE_BEGIN();
     {
         /* A comparison with a deferred member access was typed for an int
          * member; a 32-bit member widens it. A bool result tests the whole
@@ -12866,7 +13037,9 @@ void mir_resolve_deferred_metadata(void)
                 right_conversion->type = widened;
         }
     }
+    BIND_PHASE_END("M6.widening");
 
+    BIND_PHASE_BEGIN();
     for (i = 0; i < mir.count; ++i)
         if (mir.insns[i].opcode == MIR_INDEX_ADDRESS &&
             mir.insns[i].src1 >= 0) {
@@ -12879,7 +13052,9 @@ void mir_resolve_deferred_metadata(void)
                     mir.insns[i].immediate = stride;
             }
         }
+    BIND_PHASE_END("M5.index_indirect_stride");
 
+    BIND_PHASE_BEGIN();
     for (i = 0; i < mir.count; ++i) {
         struct MirInsn *insn = &mir.insns[i];
         if (insn->opcode == MIR_UNARY && insn->immediate == 0 &&
@@ -12892,9 +13067,11 @@ void mir_resolve_deferred_metadata(void)
             }
         }
     }
+    BIND_PHASE_END("MX.struct_unary_elide");
     /* A difference with a nested-block operand was lowered before that
      * operand's type was known, as pointer minus integer or plain integers.
      * Once both operands are pointers it is a pointer difference. */
+    BIND_PHASE_BEGIN();
     for (i = 0; i < mir.count; ++i) {
         struct MirInsn *insn = &mir.insns[i];
         struct MirInsn *left;
@@ -12985,9 +13162,11 @@ void mir_resolve_deferred_metadata(void)
             i += 2;
         }
     }
+    BIND_PHASE_END("M7.pointer_difference");
     /* An untyped inc/dec must follow the repaired lvalue, not the default
      * word arithmetic. Its private unit constant also needs float bits.
      * Leave byte/word shapes unchanged for the incumbent schedules. */
+    BIND_PHASE_BEGIN();
     for (i = 0; i < mir.count; ++i) {
         struct MirInsn *insn = &mir.insns[i];
         struct MirInsn *old_value;
@@ -13043,9 +13222,13 @@ void mir_resolve_deferred_metadata(void)
             ++i;
         }
     }
+    BIND_PHASE_END("M8.incdec");
+    BIND_PHASE_BEGIN();
     mir_repair_deferred_float_types();
+    BIND_PHASE_END("M6.float_types");
     /* Resolve conversion obligations only after load types are known.
      * Already-supported consumer representations keep the original graph. */
+    BIND_PHASE_BEGIN();
     for (i = 0; i < mir.count; ++i) {
         struct MirInsn *consumer = &mir.insns[i];
         const struct MirInsn *source;
@@ -13098,6 +13281,7 @@ void mir_resolve_deferred_metadata(void)
         else
             mir.insns[i].src1 = converted_value;
     }
+    BIND_PHASE_END("M8.conversion");
     mir_preserve_divmod_cast_types();
     for (i = 0; i < mir.count; ++i) {
         struct MirInsn *insn = &mir.insns[i];
@@ -13124,6 +13308,7 @@ void mir_resolve_deferred_metadata(void)
      * assumed to meet (a negative one is folded only just above); extend it to
      * the repaired operation's width. Other narrower operands get conversions
      * where 32-bit binaries are reconciled with their operands. */
+    BIND_PHASE_BEGIN();
     for (i = 0; i < mir.count; ++i) {
         const struct MirInsn *insn = &mir.insns[i];
 
@@ -13152,6 +13337,7 @@ void mir_resolve_deferred_metadata(void)
         mir_extend_deferred_constant(insn->src1, insn->secondary_offset);
         mir_extend_deferred_constant(insn->src2, insn->secondary_offset);
     }
+    BIND_PHASE_END("M6.deferred_const_extend");
     /* Preserve the incumbent normalization used by existing exact schedules.
      * The general integer fold is evaluated separately as a costed candidate. */
     for (i = 0; i < mir.count; ++i) {

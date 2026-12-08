@@ -21,6 +21,47 @@
 #include "dcc.h"
 #include "dcc_preproc_internal.h"
 
+int bind_stats_enabled(void)
+{
+    if (g_bind_stats_enabled < 0)
+        g_bind_stats_enabled = getenv("DCC_BIND_STATS") != NULL;
+    return g_bind_stats_enabled;
+}
+
+void bind_stat(const char *key)
+{
+    int i;
+
+    if (!bind_stats_enabled())
+        return;
+    for (i = 0; i < g_bind_stats_count; ++i)
+        if (g_bind_stats[i].key == key || !strcmp(g_bind_stats[i].key, key)) {
+            ++g_bind_stats[i].count;
+            return;
+        }
+    if (g_bind_stats_count < BIND_STATS_MAX) {
+        g_bind_stats[g_bind_stats_count].key = key;
+        g_bind_stats[g_bind_stats_count].count = 1;
+        ++g_bind_stats_count;
+    }
+}
+
+void bind_stats_flush(const char *function)
+{
+    int i;
+
+    if (!bind_stats_enabled())
+        return;
+    fprintf(stderr, "; BIND-STATS fn=%s", function != NULL ? function : "?");
+    for (i = 0; i < g_bind_stats_count; ++i)
+        if (g_bind_stats[i].count != 0) {
+            fprintf(stderr, " %s=%lu", g_bind_stats[i].key,
+                    g_bind_stats[i].count);
+            g_bind_stats[i].count = 0;
+        }
+    fputc('\n', stderr);
+}
+
 void dcc_copy_str(char *dst, size_t dstsz, const char *src)
 {
     size_t i;

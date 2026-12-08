@@ -1239,8 +1239,10 @@ int ast_stmt_supported(const struct AstNode *n)
             if (ok) {
                 enum_scope_base = nenum_consts;
                 enter_for_init_tags();
+                bind_stat("P1.for_probe");
                 if (mir_is_active()) {
                     int checkpoint = mir_instruction_checkpoint();
+                    bind_stat("P1.for_probe_mir");
                     ast_replay_decl_span(n->a);
                     mir_neutralize_decl_probe_since(checkpoint);
                 } else
@@ -1389,7 +1391,9 @@ int ast_stmt_supported(const struct AstNode *n)
                 struct AstNode *c = n->list[i];
                 int checkpoint = mir_instruction_checkpoint();
                 if (c->kind == AST_DECL) {
+                    bind_stat("P2.block_probe");
                     if (mir_is_active()) {
+                        bind_stat("P2.block_probe_mir");
                         ast_replay_decl_span(c);
                         /* Keep the symbol and frame facts from the probe.
                          * The declaration's initializer belongs in its block. */

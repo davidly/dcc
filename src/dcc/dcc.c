@@ -2426,6 +2426,7 @@ int main(int argc, char **argv)
     emit_needed_deferred_bodies();
     mir_finish_translation_unit();
     emit_data();
+    bind_stats_flush("<unit>");
     emit_deferred_extrns();
     emit("\n\tend\n");
 

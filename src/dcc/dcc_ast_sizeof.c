@@ -115,10 +115,15 @@ static int sz_deferred_ident_type(const struct AstNode *n)
     for (i = 0; i < sz_noted_count; ++i) {
         if (!ast_decl_span_declares_name(sz_noted_decls[i], n->sval))
             continue;
-        if (++declarers > 1)
+        if (++declarers > 1) {
+            bind_stat("A5.sz_deferred_declined");
             return 0;
+        }
         type = ast_decl_span_simple_type(sz_noted_decls[i], n->sval);
     }
+    if (declarers == 1)
+        bind_stat(type != 0 ? "A5.sz_deferred_ident_type"
+                            : "A5.sz_deferred_declined");
     return declarers == 1 ? type : 0;
 }
 

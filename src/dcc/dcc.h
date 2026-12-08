@@ -808,6 +808,22 @@ const char *asm_name_for_pf_call(const char *cname, int needs_float, int needs_l
 void fatal(const char *msg);
 void init_predefined_macro_texts(void);
 void dcc_copy_str(char *dst, size_t dstsz, const char *src);
+
+/* ---- bind-stat counters (scaffold; removed by S8) ----------------------
+ * With DCC_BIND_STATS set, every guess or repair the AST-binding series
+ * deletes counts itself under a "<id>.<what>" key, and each function prints
+ * `; BIND-STATS fn=NAME key=count ...` to stderr. Off by default. */
+#define BIND_STATS_MAX 96
+struct BindStat {
+    const char *key;
+    unsigned long count;
+};
+extern struct BindStat g_bind_stats[BIND_STATS_MAX];
+extern int g_bind_stats_count;
+extern int g_bind_stats_enabled;
+int bind_stats_enabled(void);
+void bind_stat(const char *key);
+void bind_stats_flush(const char *function);
 void source_location_at(long ofs, char *filebuf, int filebufsz, int *linep);
 const char *dcc_diag_code_for_message(const char *msg);
 void dcc_error_at(const char *file, int line, long ofs, const char *msg, const char *near_text);
