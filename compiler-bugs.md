@@ -285,6 +285,24 @@ garbage. The same declarations at function scope are correct. Reproducer:
 }
 ```
 
+## BUG-194
+
+A function that declares a `struct T` in a nested block and a local with the
+spelling of one of its fields (`struct T { int m; int n; } t; int m = k + 1;`)
+and then reads `t.m` or `p->m` is valid C but fails with `dcc: fatal: MIR
+emission is required`. The legacy M1 range rewrite renames the local `m` and
+the field operand together, so the member access no longer names a field.
+Removing the field rename from M1 (S4a) is expected to fix it. Found
+reviewing S2e2. Reproducer: [bug194.c](tests/known-bugs/bug194.c).
+
+```c
+{
+    struct T { int32_t m; int32_t n; } t;
+    int32_t m = k + 1;
+    t.m = m;                 /* fatal: MIR emission is required */
+}
+```
+
 ## BUG-197
 
 A local array that is only stored element by element and read through a
@@ -389,6 +407,7 @@ the bug ID to its section and use `—` for an issue number that has yet to be a
 | [BUG-170](#bug-170) | — | wrong result | The dereference of a multi-dimensional array member is not its first row |
 | [BUG-176](#bug-176) | — | compile error | A parenthesised pointer sum over a pointer-to-array local in a nested block is rejected |
 | [BUG-177](#bug-177) | — | wrong result | A pointer-to-array local declared in a nested block indexes the wrong storage |
+| [BUG-194](#bug-194) | — | compile error | A nested-block struct field named like a local (`t.m` with a local `int m`) fails with "MIR emission is required" on valid C |
 | [BUG-197](#bug-197) | — | wrong result | A local array read through a pointer local of a nested block is stored as bytes while the pointer reads words |
 | [BUG-198](#bug-198) | — | compile error | A local declared through a typedef of a pointer-to-array type is rejected (nested block or function scope) |
 | [BUG-199](#bug-199) | — | wrong result | A row pointer advanced with `rp++` reads the wrong element through `(*rp)[2]` |
