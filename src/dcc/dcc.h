@@ -1020,6 +1020,59 @@ void parse_auto_array_initializer_level(struct Sym *s, int elem_type, int *np, i
 void parse_auto_array_initializer_list(struct Sym *s, int elem_type);
 void parse_local_decl_after_type(int base);
 
+/* ---- local declarator front end (dcc_declarator.c) ---- */
+
+/* Which of the legacy declaration bodies a caller stands for. SCAN is the
+ * frame-sizing body (top-level scan and nested ast_scan_decl_span). EMIT is the
+ * real code-generation body. PROBE is the EMIT body run under scan_mode with MIR
+ * active (the ast_stmt_supported probe of a block or for-init declaration, whose
+ * MIR is neutralised afterwards); it behaves exactly as EMIT. Function-scope
+ * statics are mode-independent and have their own entry points. */
+enum DeclMode {
+    DECL_MODE_SCAN,
+    DECL_MODE_EMIT,
+    DECL_MODE_PROBE
+};
+
+enum DeclResolveStatus {
+    DECL_RESOLVE_OBJECT,    /* an object declarator was resolved */
+    DECL_RESOLVE_FUNCTION,  /* a block function declaration; already declared */
+    DECL_RESOLVE_STOP,      /* leave the declarator list, then expect(';') */
+    DECL_RESOLVE_ABORT      /* return without expecting ';' */
+};
+
+/* The base type of a declaration and the qualifier globals every declarator of
+ * the list starts from (a declarator may change g_decl). */
+struct DeclBase {
+    int type;
+    int is_volatile;
+    int pointee_is_volatile;
+    unsigned int pointee_volatile_mask;
+};
+
+/* One resolved declarator. Parsing and resolving are NOT read-only: they
+ * consume tokens and run, in this order, parse_funcptr_declarator (writes g_decl
+ * and g_funcptr_*), the block/for/static rename (consumes ordinals, pushes the
+ * rename stack, may fatal), parse_array_declarator_dims (writes g_last_array_*,
+ * g_vla_*, current_field_array_elem_size), declare_block_function (function
+ * declarators), the try_narrow_* look-aheads, find_local_decl and
+ * try_const_fold_local (may add a known local and consume the initializer). */
+struct LocalDeclResult {
+    char source_name[64];
+    char name[64];              /* internal name, after the rename decision */
+    int type;
+    int direct_funcptr;
+    int arrlen;
+    int total_elems;
+};
+
+void decl_base_capture(struct DeclBase *base, int type);
+enum DeclResolveStatus decl_parse_declarator(const struct DeclBase *base,
+                                             enum DeclMode mode,
+                                             struct LocalDeclResult *r);
+enum DeclResolveStatus decl_parse_static_declarator(const struct DeclBase *base,
+                                                    struct LocalDeclResult *r);
+
 /* ---- stmt ---- */
 void process_compound(void);
 void process_statement(void);

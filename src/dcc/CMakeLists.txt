@@ -71,6 +71,7 @@ set(DCC_SOURCES
     dcc_fold.c
     dcc_expr.c
     dcc_decl.c
+    dcc_declarator.c    # one front end for function-scope declarators (scan, emit, probe, static)
     dcc_stmt.c
     dcc_func.c
     dcc_global_init.c   # file-scope object initializer parsing (split from dcc_func.c)

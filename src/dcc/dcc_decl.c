@@ -1484,165 +1484,37 @@ static void capture_vla_alloc(struct Sym *s)
 void parse_local_decl_after_type(int base)
 {
     int type, bytes, arrlen;
-    int base_is_volatile;
-    int base_pointee_is_volatile;
-    unsigned int base_volatile_mask;
     int total_elems;
     int direct_funcptr;
-    int parenthesized_array;
-    int parenthesized_total;
-    int parenthesized_stride;
     char name[64];
     char source_name[64];
     struct Sym *s;
     int freshly_allocated;
     int narrowed_as_counter;
+    struct DeclBase decl_base;
+    struct LocalDeclResult decl;
+    enum DeclMode mode = scan_mode ? DECL_MODE_PROBE : DECL_MODE_EMIT;
 
-    base_is_volatile = g_decl.is_volatile;
-    base_pointee_is_volatile = g_decl.pointee_is_volatile;
-    base_volatile_mask = g_decl.pointee_volatile_mask;
+    decl_base_capture(&decl_base, base);
 
     for (;;) {
-        type = base;
-        g_decl.is_volatile = base_is_volatile;
-        g_decl.pointee_is_volatile = base_pointee_is_volatile;
-        g_decl.pointee_volatile_mask = base_volatile_mask;
-        direct_funcptr = 0;
-        parenthesized_array = 0;
-        parenthesized_total = 0;
-        parenthesized_stride = 0;
+        enum DeclResolveStatus status = decl_parse_declarator(&decl_base, mode, &decl);
 
-        while (accept('*')) {
-            advance_pointer_qualifiers();
-            type = type_add_ptr(type);
-        }
-
-        if (parse_parenthesized_array_declarator(type, name, sizeof(name),
-                                                 &parenthesized_total,
-                                                 &parenthesized_stride)) {
-            parenthesized_array = 1;
-        } else if (parse_funcptr_declarator(&type, name, sizeof(name))) {
-            direct_funcptr = 1;
-        } else {
-            if (g_lex.tok.kind != TOK_ID) {
-                error_here("identifier expected");
-                break;
-            }
-
-            strncpy(name, g_lex.tok.text, sizeof(name) - 1);
-            name[sizeof(name) - 1] = 0;
-            next_token();
-        }
-
-        strncpy(source_name, name, sizeof(source_name) - 1);
-        source_name[sizeof(source_name) - 1] = 0;
-
-        if (g_lex.tok.kind == '(') {
-            if (g_func_pass.for_decl_seq >= 0 && !direct_funcptr)
-                g_for_decl_saw_nonobject = 1;
-            if (direct_funcptr || parenthesized_array) {
-                error_here("invalid declarator");
-                break;
-            }
-            declare_block_function(name, type);
+        if (status == DECL_RESOLVE_ABORT)
+            return;
+        if (status == DECL_RESOLVE_STOP)
+            break;
+        if (status == DECL_RESOLVE_FUNCTION) {
             if (!accept(','))
                 break;
             continue;
         }
-
-        if (g_func_pass.for_decl_seq >= 0) {
-            const char *rn;
-            rn = enter_for_decl_rename(name);
-            if (rn != name)
-                strncpy(name, rn, sizeof(name) - 1);
-            name[sizeof(name) - 1] = 0;
-        } else {
-            const char *rn = enter_block_decl_rename(name);
-            if (rn != name)
-                strncpy(name, rn, sizeof(name) - 1);
-            name[sizeof(name) - 1] = 0;
-        }
-
-        arrlen = parenthesized_array ? parenthesized_total
-                                     : g_funcptr_decl_array_len;
-        g_funcptr_decl_array_len = 0;
-        total_elems = arrlen;
-        {
-            int first_stride_bytes;
-            first_stride_bytes = 0;
-            if (parenthesized_array)
-                first_stride_bytes = parenthesized_stride;
-            else if (arrlen == 0)
-                parse_array_declarator_dims(type, &total_elems, &first_stride_bytes, 1);
-            else
-                total_elems = arrlen;
-
-            arrlen = total_elems;
-
-            /*
-             * Local omitted-size arrays need the initializer count before
-             * allocation:
-             *     char data[] = { 'a', 'b', 0 };
-             */
-            if (arrlen == 0 && g_last_array_dim_count > 0 && g_lex.tok.kind == '=') {
-                int inner;
-                int di;
-                int rows;
-
-                inner = 1;
-                for (di = 1; di < g_last_array_dim_count; ++di) {
-                    if (g_last_array_dims[di] > 0)
-                        inner *= g_last_array_dims[di];
-                }
-                if (inner <= 0) inner = 1;
-
-                rows = initializer_array_extent(type, inner);
-                if (rows > 0) {
-                    if (!target_size_multiply(rows, inner, &arrlen))
-                        error_here("object size exceeds 16-bit address space");
-                    total_elems = arrlen;
-                    g_last_array_dims[0] = rows;
-                }
-            }
-
-            if (first_stride_bytes > 0) {
-                /* stash temporarily in bytes; assigned to Sym below */
-                current_field_array_elem_size = first_stride_bytes;
-            } else {
-                current_field_array_elem_size = 0;
-            }
-        }
-        /* inherit array length from array typedef (e.g. typedef int T[4]) */
-        if (arrlen == 0 && g_typedef_array_len > 0) {
-            arrlen = g_typedef_array_len;
-            total_elems = g_typedef_array_len;
-        } else if (g_last_array_dim_count > 0 && g_typedef_array_len > 0 &&
-                   g_last_array_dim_count < MAX_ARRAY_DIMS) {
-            /* `ARR2 table[2]` composes the typedef's own array length as an
-             * extra trailing dimension - see the identical composition in
-             * scan_local_decl_after_type (dcc_func.c), which this codegen
-             * pass must reach the same conclusion as. */
-            g_last_array_dims[g_last_array_dim_count++] = g_typedef_array_len;
-            if (target_size_multiply(arrlen, g_typedef_array_len, &arrlen))
-                total_elems = arrlen;
-            else
-                error_here("object size exceeds 16-bit address space");
-            /* current_field_array_elem_size (-> Sym.elem_size) reflected only
-             * this declarator's own dims; redo it as the stride across every
-             * dim past the first now that the typedef's dimension is appended
-             * - see the identical fixup in scan_local_decl_after_type
-             * (dcc_func.c), which this codegen pass must match. */
-            {
-                int inner_stride = 1;
-                int elem_bytes = type_size(type);
-                int di;
-                if (elem_bytes <= 0) elem_bytes = 2;
-                for (di = 1; di < g_last_array_dim_count; ++di)
-                    if (g_last_array_dims[di] > 0)
-                        inner_stride *= g_last_array_dims[di];
-                current_field_array_elem_size = inner_stride * elem_bytes;
-            }
-        }
+        type = decl.type;
+        direct_funcptr = decl.direct_funcptr;
+        arrlen = decl.arrlen;
+        total_elems = decl.total_elems;
+        strcpy(name, decl.name);
+        strcpy(source_name, decl.source_name);
 
         /* Must reach the identical conclusion scan_local_decl_after_type
          * already reached for this same declarator during the earlier
