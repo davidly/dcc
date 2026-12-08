@@ -154,6 +154,51 @@ count. The default also produced smaller executables in both peephole modes.
 DCC_MIR_PREFER_REGIONAL=1 python3 scripts/runall.py --apps a1 --mode full
 ```
 
+## BUG-100
+
+A braced string initializer of a one-dimensional `char` array is ignored. The
+local array, the static local array and the compound literal all hold garbage,
+and an unsized literal has extent 1 instead of the string length plus one.
+Reproducer: [bug100.c](tests/known-bugs/bug100.c).
+
+```c
+char s[5] = {"abcd"};            /* garbage */
+static char t[5] = {"wxyz"};     /* garbage */
+char *q = (char[]){"abcd"};      /* garbage; sizeof((char[]){"abcd"}) is 1 */
+```
+
+## BUG-101
+
+`sizeof` of a compound literal in a file-scope initializer is a parse error
+(`DCC-E1001 unsupported sizeof expression`). The same expression inside a
+function works. Reproducer: [bug101.c](tests/known-bugs/bug101.c).
+
+```c
+static int n = sizeof((struct T[3]){ {1, 2}, {3, 4}, {5, 6} });
+```
+
+## BUG-102
+
+A chained designator at the top level of a local struct array initializer is
+rejected with `DCC-E1107 expected '='`. The element count already sees it, the
+lowering does not. Reproducer: [bug102.c](tests/known-bugs/bug102.c).
+
+```c
+struct P v[3] = { [1].b = 8, [2].a = 5 };
+```
+
+## BUG-103
+
+Declaring a function that returns a pointer to a function inside a function
+body parses the declaration as a parameter list and discards the enclosing
+locals declared before it, which are then reported undeclared.
+Reproducer: [bug103.c](tests/known-bugs/bug103.c).
+
+```c
+int16_t a = 5;
+int16_t (*pick(int16_t))(int16_t);   /* a is undeclared from here on */
+```
+
 ## Tracking new bugs
 
 Use the [known-bug workflow](tests/known-bugs/README.md) to park a reproducer
@@ -163,3 +208,7 @@ the bug ID to its section and use `—` for an issue number that has yet to be a
 
 | Bug | Issue | Kind | Defect |
 | --- | --- | --- | --- |
+| [BUG-100](#bug-100) | — | wrong result | A braced string initializer of a one-dimensional char array is ignored |
+| [BUG-101](#bug-101) | — | compile error | sizeof of a compound literal in a file-scope initializer is rejected |
+| [BUG-102](#bug-102) | — | compile error | A chained designator in a local struct array initializer is rejected |
+| [BUG-103](#bug-103) | — | compile error | A function-returning-function-pointer declaration in a body drops the enclosing locals |
