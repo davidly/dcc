@@ -33,4 +33,5 @@ active-owner	src/dcc/dcc_mir_select.c	Production candidate selection and cost po
 active-owner	src/dcc/dcc_mir_spilled_cfg.c	Production spilled CFG emission
 active-owner	src/dcc/dcc_mir_stream.c	Transactional production streams
 optional-diagnostic	src/dcc/dcc_mir_target.c	Shadow target model not used for production selection
+optional-diagnostic	src/dcc/dcc_ast_bind_audit.c	Build-time declaration binding audit, DCC_BIND_AUDIT=1 only
 active-owner	src/dcc/dcc_mir_verify.c	Production dominance verification

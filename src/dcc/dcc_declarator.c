@@ -85,6 +85,16 @@ static int decl_parse_head(const struct DeclBase *base, int allow_paren_array,
     return 1;
 }
 
+/* A function-pointer array `(*name[N])(...)` has its length from the
+ * declarator parse, so parse_array_declarator_dims never runs for it: give it
+ * its own one-dimension geometry instead of the previous declarator's. */
+static void decl_set_funcptr_array_dims(int len)
+{
+    memset(g_last_array_dims, 0, sizeof(g_last_array_dims));
+    g_last_array_dims[0] = len;
+    g_last_array_dim_count = 1;
+}
+
 /* True when the declarator's pointers sit over an array typedef (`grid *p`,
  * `grid **pp`, `grid *pa[2]`): the typedef then describes the pointee, not
  * the object. */
@@ -214,7 +224,7 @@ static enum DeclResolveStatus decl_parse_declarator(const struct DeclEnv *env,
                                                     enum DeclMode mode,
                                                     struct LocalDeclResult *r)
 {
-    int capturing = mode == DECL_MODE_CAPTURE;
+    int capturing = mode != DECL_MODE_SCAN;
     int parenthesized_array;
     int parenthesized_total;
     int parenthesized_stride;
@@ -262,8 +272,10 @@ static enum DeclResolveStatus decl_parse_declarator(const struct DeclEnv *env,
         first_stride_bytes = parenthesized_stride;
     else if (arrlen == 0)
         parse_array_declarator_dims(r->type, &total_elems, &first_stride_bytes, 1);
-    else
+    else {
         total_elems = arrlen;
+        decl_set_funcptr_array_dims(arrlen);
+    }
     arrlen = total_elems;
 
     /* Local omitted-size arrays need the initializer count before allocation:
@@ -338,6 +350,8 @@ static enum DeclResolveStatus decl_parse_static_declarator(const struct DeclBase
     first_stride_bytes = 0;
     if (arrlen == 0)
         parse_array_declarator_dims(r->type, &arrlen, &first_stride_bytes, 1);
+    else
+        decl_set_funcptr_array_dims(arrlen);
     current_field_array_elem_size = first_stride_bytes;
     if (g_vla_pending) {
         /* A static array cannot have a run-time bound: its storage is a fixed
@@ -395,7 +409,7 @@ enum DeclResolveStatus decl_resolve_declarator(const struct DeclEnv *env,
                                                struct LocalDeclResult *r)
 {
     enum DeclResolveStatus status;
-    int capturing = mode == DECL_MODE_CAPTURE;
+    int capturing = mode != DECL_MODE_SCAN;
     int type;
     int bytes = 0;
     int has_array;
@@ -412,6 +426,7 @@ enum DeclResolveStatus decl_resolve_declarator(const struct DeclEnv *env,
     if (!g_decl.is_extern && !g_decl.is_volatile &&
         env->narrow_int_array(r->source_name, type, r->arrlen, r->total_elems)) {
         type = (type & ~15) | TYPE_CHAR | TYPE_UNSIGNED;
+        r->narrow_kind = 1;
         /* The first stride was computed from the pre-narrowing int element
          * size; clear it so Sym.elem_size follows the narrowed type. */
         current_field_array_elem_size = 0;
@@ -419,10 +434,12 @@ enum DeclResolveStatus decl_resolve_declarator(const struct DeclEnv *env,
                env->narrow_register_scalar(r->source_name, type, g_decl.is_register,
                                            r->arrlen, r->total_elems)) {
         type = (type & ~15) | TYPE_CHAR | TYPE_UNSIGNED;
+        r->narrow_kind = 2;
     } else if (!g_decl.is_extern && !g_decl.is_volatile &&
                env->narrow_for_counter(r->name, type, r->arrlen, r->total_elems)) {
         type = (type & ~15) | TYPE_CHAR | TYPE_UNSIGNED;
         r->narrowed_as_counter = 1;
+        r->narrow_kind = 3;
     }
     r->type = type;
 
@@ -662,6 +679,65 @@ struct Sym *decl_install_local(struct LocalDeclResult *r, enum DeclMode mode)
         g_vla_pending = 0;
     }
     return s;
+}
+
+/* The symbol a lookup at AST-build time sees for a resolved declarator: the
+ * fields decl_install_local / decl_install_static set that the build-time
+ * look-aheads read, without a frame slot, a name in locals[] or any counter
+ * (offset stays 0; the VLA size slot is not allocated). */
+void decl_fill_sym_view(struct Sym *s, const struct LocalDeclResult *r)
+{
+    int i;
+    int is_array = r->arrlen != 0 || r->dim_count > 0;
+
+    memset(s, 0, sizeof(*s));
+    snprintf(s->name, sizeof(s->name), "%s", r->source_name);
+    s->type = r->type;
+    s->size = r->bytes;
+    s->storage = SC_LOCAL;
+    if (r->is_const_folded) {
+        s->is_const_value = 1;
+        s->const_value = r->const_value;
+        s->size = 0;
+        return;
+    }
+    copy_funcptr_prototype_snapshot_to_sym(s, r->direct_funcptr, &r->funcptr);
+    s->is_volatile = r->is_volatile;
+    s->pointee_is_volatile = r->pointee_is_volatile;
+    s->pointee_volatile_mask = r->pointee_volatile_mask;
+    if (r->backing_name[0]) {
+        s->storage = SC_GLOBAL;
+        s->size = r->bytes;
+    } else if (r->is_extern) {
+        struct Sym *global = find_global(r->source_name);
+
+        s->storage = global != NULL ? global->storage : SC_EXTERN;
+        snprintf(s->link_name, sizeof(s->link_name), "%s", r->source_name);
+    } else {
+        s->is_register = r->is_register;
+        s->is_narrowed_for_counter = r->narrowed_as_counter;
+    }
+    if (is_array) {
+        s->is_array = 1;
+        s->array_len = r->arrlen;
+        if (r->backing_name[0] && r->arrlen <= 0)
+            s->array_len = 0;
+        s->elem_size = r->elem_stride ? r->elem_stride : type_size(r->type);
+        if (s->elem_size <= 0) s->elem_size = 2;
+        s->dim_count = r->dim_count;
+        for (i = 0; i < MAX_ARRAY_DIMS; ++i)
+            s->dims[i] = (i < r->dim_count) ? r->dims[i] : 0;
+        if (r->vla_pending && !r->backing_name[0]) {
+            s->is_vla = 1;
+            s->array_len = 0;
+            if (s->elem_size <= 0) s->elem_size = 1;
+        }
+    } else if (r->ptr_dim_count > 0 && !r->backing_name[0]) {
+        s->elem_size = r->ptr_elem_size;
+        s->dim_count = r->ptr_dim_count;
+        for (i = 0; i < MAX_ARRAY_DIMS; ++i)
+            s->dims[i] = (i < r->ptr_dim_count) ? r->ptr_dims[i] : 0;
+    }
 }
 
 /* No initializer and never referenced again in this scope (r->pruned, decided

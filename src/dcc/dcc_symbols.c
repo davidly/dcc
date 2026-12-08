@@ -559,6 +559,13 @@ struct Sym *find_local(const char *name)
     int plain_idx;
     int ren_idx;
 
+    if (g_bind_overlay_on) {
+        struct Sym *bound = ast_bind_overlay_find(name);
+
+        if (bound != NULL)
+            return bound;
+    }
+
     /* Two backward searches over the in-scope locals (nlocals is truncated on
      * block exit, so out-of-scope names are excluded): one for the original
      * spelling (block locals and ordinary locals) and one for an active

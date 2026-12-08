@@ -41,6 +41,7 @@ void process_compound(void)
     /* Forward-goto VLA fixups are function-scoped; start each body run clean. */
     g_vla_fwd_ngoto = 0;
     g_func_close_line = 0;
+    ast_bind_function_begin();
     expect('{');
     enter_scope();
     dead = 0;
@@ -81,7 +82,7 @@ void process_compound(void)
                 LexState start = lex_save();
                 int errors_before = errors;
 
-                n = ast_build_stmt(&g_ast_arena);
+                n = ast_build_stmt_bound(&g_ast_arena);
                 if (n != NULL)
                     ast_support_cache_begin();
                 if (n == NULL || !ast_stmt_supported(n)) {

@@ -1626,11 +1626,13 @@ void parse_local_decl_after_type(int base)
         if (status == DECL_RESOLVE_STOP)
             break;
         if (status == DECL_RESOLVE_FUNCTION) {
+            ast_bind_audit_declarator(&decl, NULL, status, 0);
             if (!accept(','))
                 break;
             continue;
         }
         s = decl_install_local(&decl, DECL_MODE_CAPTURE);
+        ast_bind_audit_declarator(&decl, s, status, 0);
         type = decl.type;
 
         if (s->is_const_value) {

@@ -25,6 +25,8 @@
  * - dcc_ast_build.c: token-to-AST expression and statement parsing.
  * - dcc_ast_stmt_meta.c: statement gating, MIR capture, sizing, exit analysis.
  * - dcc_ast_metadata.c: non-emitting declaration/scope/debug metadata replay.
+ * - dcc_ast_bind_audit.c: build-time declaration binding and its replay audit
+ *   (DCC_BIND_AUDIT=1 only).
  * - dcc_ast_classify.c: type, lvalue, pointer, member, and index classifiers.
  * - dcc_ast_support.c: support gates, constant folds, structural proofs.
  * - dcc_ast_capture.c: initializer capture, inline metadata, expression
@@ -414,6 +416,21 @@ void ast_build_init(void);
 struct AstNode *ast_build_expr(struct AstArena *ar);  /* full expression       */
 struct AstNode *ast_build_assign_expr(struct AstArena *ar); /* no-comma expr    */
 struct AstNode *ast_build_stmt(struct AstArena *ar);  /* one statement, or NULL */
+/* ast_build_stmt for a statement the generate pass builds and replays at once:
+ * with DCC_BIND_AUDIT=1 it also binds the declarations the statement nests
+ * (dcc_ast_bind_audit.c). Identical to ast_build_stmt otherwise. */
+struct AstNode *ast_build_stmt_bound(struct AstArena *ar);
+/* Per-function reset of the bound records, and the bind scope the AST builders
+ * open around a block or a for statement. */
+void ast_bind_function_begin(void);
+int ast_bind_building(const struct AstArena *ar);
+int ast_bind_scope_mark(void);
+void ast_bind_scope_release(int mark);
+/* Bind driver bracket and one bound declarator (dcc_ast_bind_audit.c). */
+void ast_bind_begin(int scope_mark);
+void ast_bind_end(void);
+struct AstBoundDecl *ast_bind_record_new(int declarator, const struct LocalDeclResult *r,
+                                         enum DeclResolveStatus status, int is_static);
 const char *ast_kind_name(int kind);
 void ast_dump(const struct AstNode *n, int depth);
 

@@ -1913,6 +1913,7 @@ static struct AstNode *ast_build_default_stmt(struct AstArena *ar)
 static struct AstNode *ast_build_decl_span(struct AstArena *ar);
 
 static void ast_decl_span_bind_tags(const struct AstNode *n);
+static void ast_decl_span_bind(struct AstArena *ar, const struct AstNode *n, int scope_mark);
 
 static struct AstNode *ast_build_for_stmt_scoped(struct AstArena *ar)
 {
@@ -1935,6 +1936,7 @@ static struct AstNode *ast_build_for_stmt_scoped(struct AstArena *ar)
         if (init == NULL)
             return NULL;
         ast_decl_span_bind_tags(init);
+        ast_decl_span_bind(ar, init, ast_bind_scope_mark());
     } else {
         if (g_lex.tok.kind != ';' && (init = ast_build_expr(ar)) == NULL)
             return NULL;
@@ -1986,6 +1988,7 @@ static struct AstNode *ast_build_for_stmt(struct AstArena *ar)
     int enum_base = nenum_consts;
     int enum_scope = enum_scope_base;
     int enum_floor = ast_block_enum_floor;
+    int bind_mark = ast_bind_scope_mark();
 
     /* Enumerators the init declares fold to their values as the statement is
      * built, as a block's do, even when the for is not inside a built block. */
@@ -1995,6 +1998,7 @@ static struct AstNode *ast_build_for_stmt(struct AstArena *ar)
     enter_tag_scope();
     n = ast_build_for_stmt_scoped(ar);
     leave_tag_scope();
+    ast_bind_scope_release(bind_mark);
     nenum_consts = enum_base;
     enum_scope_base = enum_scope;
     ast_block_enum_floor = enum_floor;
@@ -2080,6 +2084,10 @@ struct DeclSpan {
      * array, and multi-declarator spans record 0. */
     int simple_type;
     char simple_name[DECL_SPAN_NAME_LEN];
+    /* DCC_BIND_AUDIT only: the declarators bound at build time and how the
+     * bind ended (0 not attempted, 1 bound, 2 gave up). */
+    struct AstBoundDecl *bound;
+    int bind_state;
 };
 
 static void decl_span_add_name(char names[][DECL_SPAN_NAME_LEN], int *count,
@@ -2159,6 +2167,8 @@ static struct AstNode *ast_build_decl_span(struct AstArena *ar)
     sp->counter_init = 0;
     sp->simple_type = 0;
     sp->simple_name[0] = 0;
+    sp->bound = NULL;
+    sp->bind_state = 0;
     prev_kind = 0;
     prev_id[0] = 0;
     counter_step = 0;
@@ -2484,7 +2494,10 @@ void ast_replay_decl_span(const struct AstNode *n)
 {
     struct DeclSpan *sp = (struct DeclSpan *)n->aux;
     LexState _ls = lex_save();
+    struct AstBindAuditCursor audit;
 
+    if (!scan_mode)
+        ast_bind_audit_enter(&audit, sp->bound, sp->bind_state, sp->tok_line);
     g_lex.posi = sp->posi;
     g_lex.tok_start_pos = sp->tok_start_pos;
     g_lex.line_no = sp->line_no;
@@ -2513,6 +2526,8 @@ void ast_replay_decl_span(const struct AstNode *n)
             parse_local_decl_after_type(t);
     }
 
+    if (!scan_mode)
+        ast_bind_audit_leave(&audit);
     lex_restore(&_ls);
 }
 
@@ -2696,6 +2711,101 @@ done:
     ast_decl_span_restore(&save);
 }
 
+/* DCC_BIND_AUDIT only: resolves the declarators of a block or for-init
+ * declaration once, at AST build, and keeps the results on the span for the
+ * replay's audit (dcc_ast_bind_audit.c). The parser state, the lexer and the
+ * symbol tables are left exactly as found: initializers are skipped without
+ * being parsed, a tag-defining declaration and typedefs are not bound. */
+static void ast_decl_span_bind(struct AstArena *ar, const struct AstNode *n, int scope_mark)
+{
+    struct DeclSpan *sp;
+    struct DeclSpanSave save;
+    struct AstBoundDecl **tail;
+    struct DeclBase decl_base;
+    struct LocalDeclResult r;
+    int index = 0;
+    int is_static;
+    int ok = 1;
+    int base;
+    int saved_switch_depth = ast_switch_depth;
+    int saved_decl_count = ast_block_decl_count;
+    int saved_enum_floor = ast_block_enum_floor;
+    const struct AstNode **saved_decls = NULL;
+
+    if (!ast_bind_building(ar) || !ast_decl_span_seek_any(n, &save))
+        return;
+    sp = (struct DeclSpan *)n->aux;
+    if (g_lex.tok.kind == TOK_STATIC_ASSERT || g_lex.tok.kind == TOK_TYPEDEF ||
+        sp->defines_tag) {
+        sp->bind_state = 2;
+        bind_stat("S2c1.bind_skipped_span");
+        ast_decl_span_restore(&save);
+        return;
+    }
+    /* The narrowing probes build statements while this block is still being
+     * built; replay runs them with no block open, so hide the open block state
+     * from them and put it back afterwards. */
+    if (saved_decl_count > 0) {
+        saved_decls = (const struct AstNode **)malloc(
+            (size_t)saved_decl_count * sizeof(*saved_decls));
+        if (saved_decls == NULL)
+            fatal("out of memory");
+        memcpy((void *)saved_decls, (const void *)ast_block_decls,
+               (size_t)saved_decl_count * sizeof(*saved_decls));
+    }
+    ast_switch_depth = AST_SWITCH_NEST_MAX + 1;
+    ast_block_decl_count = 0;
+    ast_block_enum_floor = -1;
+    ast_bind_begin(scope_mark);
+    tail = &sp->bound;
+    g_decl.is_extern = 0;
+    is_static = g_lex.tok.kind == TOK_STATIC;
+    base = parse_base_type();
+    if (g_lex.tok.kind != ';') {
+        decl_base_capture(&decl_base, base);
+        for (;;) {
+            enum DeclResolveStatus status = is_static
+                ? decl_resolve_static_declarator(&DECL_ENV_BIND, &decl_base, &r)
+                : decl_resolve_declarator(&DECL_ENV_BIND, &decl_base, DECL_MODE_BIND, &r);
+            struct AstBoundDecl *rec;
+            int depth = 0;
+
+            if (status == DECL_RESOLVE_ABORT || status == DECL_RESOLVE_STOP) {
+                ok = 0;
+                break;
+            }
+            rec = ast_bind_record_new(index++, &r, status, is_static);
+            *tail = rec;
+            tail = &rec->next;
+            while (g_lex.tok.kind != TOK_EOF &&
+                   !(depth == 0 && (g_lex.tok.kind == ',' || g_lex.tok.kind == ';'))) {
+                if (g_lex.tok.kind == '(' || g_lex.tok.kind == '[' || g_lex.tok.kind == '{')
+                    depth++;
+                else if (g_lex.tok.kind == ')' || g_lex.tok.kind == ']' ||
+                         g_lex.tok.kind == '}')
+                    depth--;
+                next_token();
+            }
+            if (!accept(',')) {
+                ok = g_lex.tok.kind == ';';
+                break;
+            }
+        }
+    }
+    ast_bind_end();
+    if (saved_decls != NULL) {
+        memcpy((void *)ast_block_decls, (const void *)saved_decls,
+               (size_t)saved_decl_count * sizeof(*saved_decls));
+        free((void *)saved_decls);
+    }
+    ast_block_decl_count = saved_decl_count;
+    ast_block_enum_floor = saved_enum_floor;
+    ast_switch_depth = saved_switch_depth;
+    sp->bind_state = ok ? 1 : 2;
+    bind_stat(ok ? "S2c1.bind_spans" : "S2c1.bind_gave_up");
+    ast_decl_span_restore(&save);
+}
+
 /* The value of a block enum constant `name` names here, if it does. */
 static int ast_block_enum_value(const char *name, long *value)
 {
@@ -2754,6 +2864,7 @@ static struct AstNode *ast_build_compound_stmt(struct AstArena *ar)
     int decl_base = ast_block_decl_count;
     int enum_floor = ast_block_enum_floor;
     int enum_scope = enum_scope_base;
+    int bind_mark = ast_bind_scope_mark();
 
     if (ast_block_enum_floor < 0)
         ast_block_enum_floor = nenum_consts;
@@ -2783,6 +2894,7 @@ static struct AstNode *ast_build_compound_stmt(struct AstArena *ar)
             } else {
                 ast_decl_span_bind_tags(child);
                 ast_decl_span_bind_functions(child);
+                ast_decl_span_bind(ar, child, bind_mark);
             }
             ast_list_push(ar, n, child);
             continue;
@@ -2806,6 +2918,7 @@ static struct AstNode *ast_build_compound_stmt(struct AstArena *ar)
     ast_block_decl_count = decl_base;
     ast_block_enum_floor = enum_floor;
     enum_scope_base = enum_scope;
+    ast_bind_scope_release(bind_mark);
     return n;
 
 fail:
@@ -2815,6 +2928,7 @@ fail:
     ast_block_decl_count = decl_base;
     ast_block_enum_floor = enum_floor;
     enum_scope_base = enum_scope;
+    ast_bind_scope_release(bind_mark);
     return NULL;
 }
 

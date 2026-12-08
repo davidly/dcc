@@ -473,6 +473,7 @@ struct StructDef {
     int is_union; /* 1 = union: all fields at offset 0, size = max(field_sizes) */
     int is_complete; /* 1 once its member list has been parsed */
     int scope_depth;
+    int for_depth; /* block depth of a for-init tag, whose scope_depth is its loop's */
     int definition_had_errors;
     long definition_pos;
     long definition_generation;
@@ -1072,7 +1073,8 @@ void parse_local_decl_after_type(int base);
  * their own entry points. */
 enum DeclMode {
     DECL_MODE_SCAN,
-    DECL_MODE_CAPTURE
+    DECL_MODE_CAPTURE,
+    DECL_MODE_BIND      /* AST build: resolves like CAPTURE, installs nothing */
 };
 
 enum DeclResolveStatus {
@@ -1150,6 +1152,7 @@ struct DeclEnv {
 };
 
 extern const struct DeclEnv DECL_ENV_LIVE;
+extern const struct DeclEnv DECL_ENV_BIND;
 
 /* One resolved declarator. Parsing and resolving are NOT read-only: they
  * consume tokens and write the parser globals, in this order:
@@ -1171,6 +1174,7 @@ struct LocalDeclResult {
     int total_elems;
     int bytes;                  /* frame bytes (static: storage bytes); 0 when existing != NULL in EMIT */
     int narrowed_as_counter;
+    int narrow_kind;            /* which look-ahead narrowed the type: 1 array, 2 register scalar, 3 counter; 0 none */
     char backing_name[64];      /* static only: global backing the local alias */
     struct Sym *existing;       /* same-scope duplicate or (static) alias; NULL = allocate */
     int is_const_folded;        /* the declarator folds to const_value; the install adds the zero-storage local */
@@ -1215,6 +1219,45 @@ void scan_vla_bound_temporaries(const struct VlaBoundSnapshot *bound);
 void copy_funcptr_prototype_snapshot_to_sym(struct Sym *s, int direct_declarator,
                                             const struct FuncptrProtoSnapshot *snap);
 void funcptr_prototype_snapshot_capture(struct FuncptrProtoSnapshot *snap);
+void decl_fill_sym_view(struct Sym *s, const struct LocalDeclResult *r);
+
+/* ---- declaration identity binding at AST build (dcc_ast_bind_audit.c) ----
+ * With DCC_BIND_AUDIT=1 the AST build resolves every nested block and for-init
+ * object declarator once (DECL_MODE_BIND through DECL_ENV_BIND), records the
+ * identity and semantic type in a function-lifetime AstBoundDecl, and the real
+ * replay compares its own result with the record. No internal names, offsets or
+ * counters are recorded (the audit alone also keeps the tag names a type's
+ * struct ids referred to) and nothing but the audit reads the records. */
+struct BindTagSnap;
+struct AstBoundDecl {
+    struct AstBoundDecl *next;  /* next declarator of the same span */
+    struct AstBoundDecl *all;   /* function-lifetime list, newest first */
+    int declarator;             /* index within the span (every list iteration) */
+    const struct BindTagSnap *tags; /* the struct tags the type ids refer to, as the bind saw them */
+    int is_object;              /* an object declarator, not a block function declarator */
+    int is_static;
+    struct LocalDeclResult r;   /* semantic result; name and backing_name cleared */
+    struct Sym view;            /* what a lookup at bind time sees */
+};
+
+extern int g_bind_overlay_on;
+struct Sym *ast_bind_overlay_find(const char *name);
+
+/* Where the real replay of one AST_DECL span stands in its bound records. */
+struct AstBindAuditCursor {
+    const struct AstBoundDecl *next;
+    int state;                  /* 0 span never bound, 1 bound, 2 bind gave up */
+    int line;
+    int index;
+    int active;
+};
+void ast_bind_audit_enter(struct AstBindAuditCursor *save, const struct AstBoundDecl *head,
+                          int state, int line);
+void ast_bind_audit_leave(const struct AstBindAuditCursor *save);
+/* One declarator the live replay resolved (status as decl_resolve_declarator;
+ * s is the installed symbol, NULL for a block function declarator). */
+void ast_bind_audit_declarator(const struct LocalDeclResult *live, const struct Sym *s,
+                               enum DeclResolveStatus status, int is_static);
 
 /* ---- stmt ---- */
 void process_compound(void);

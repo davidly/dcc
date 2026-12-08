@@ -417,15 +417,35 @@ void check_local_object_complete(const char *name, int type)
     error_here(msg);
 }
 
+/* Tags a for-init declaration files, once its block-depth bias is dropped, sit
+ * at a depth of their own so the loop can drop them (see exit_for_init_tags). */
+#define FOR_TAG_DEPTH_BASE 0x4000
+
+/* The innermost visible tag of that name wins. Entries are filed again when a
+ * declaration is replayed, after the block-scope definitions bound by position
+ * inside it were filed, so the newest entry is not always the innermost: a
+ * for-init tag counts at the block depth of its loop, and loses a tie to a
+ * tag of the loop body. Entries of one depth go to the newest. */
 int find_struct_def(const char *name)
 {
-    int i;
+    int i, best = -1, best_depth = -1, best_rank = -1;
 
-    for (i = nstruct_defs - 1; i >= 0; --i)
-        if (struct_defs[i].scope_depth >= 0 &&
-            !strcmp(struct_defs[i].name, name)) return i + 1;
+    for (i = 0; i < nstruct_defs; ++i) {
+        int in_for = struct_defs[i].scope_depth >= FOR_TAG_DEPTH_BASE;
+        int depth = in_for ? struct_defs[i].for_depth : struct_defs[i].scope_depth;
+        int rank = !in_for;
 
-    return 0;
+        if (struct_defs[i].scope_depth < 0 ||
+            strcmp(struct_defs[i].name, name) != 0)
+            continue;
+        if (depth > best_depth || (depth == best_depth && rank >= best_rank)) {
+            best = i;
+            best_depth = depth;
+            best_rank = rank;
+        }
+    }
+
+    return best + 1;
 }
 
 static int g_ast_tag_scope_bias;
@@ -458,7 +478,6 @@ void leave_tag_scope(void)
  * its tags one level deeper, then under a depth of their own, keeps them
  * visible through the loop body, nested blocks included, and lets the loop
  * drop them without hiding the enclosing block's tags. */
-#define FOR_TAG_DEPTH_BASE 0x4000
 
 void enter_for_init_tags(void)
 {
@@ -470,8 +489,10 @@ void exit_for_init_tags(int for_seq)
     int i;
 
     for (i = nstruct_defs - 1; i >= 0; --i)
-        if (struct_defs[i].scope_depth == tag_scope_depth())
+        if (struct_defs[i].scope_depth == tag_scope_depth()) {
             struct_defs[i].scope_depth = FOR_TAG_DEPTH_BASE + for_seq;
+            struct_defs[i].for_depth = tag_scope_depth();
+        }
     --g_ast_tag_scope_bias;
 }
 
@@ -495,7 +516,17 @@ int add_struct_def(const char *name, int declares_tag, int anonymous)
         for (i = nstruct_defs - 1; i >= 0; --i)
             if (struct_defs[i].definition_generation == g_src_generation &&
                 struct_defs[i].definition_pos == g_lex.tok_start_pos) {
+                int j;
+
                 struct_defs[i].scope_depth = tag_scope_depth();
+                /* The definition completes a mention of the tag made earlier
+                 * in the same scope; those entries were filed again after
+                 * this one, and would shadow it. */
+                for (j = i + 1; j < nstruct_defs; ++j)
+                    if (!struct_defs[j].is_complete &&
+                        struct_defs[j].scope_depth == tag_scope_depth() &&
+                        !strcmp(struct_defs[j].name, name))
+                        struct_defs[j].scope_depth = -1;
                 return i + 1;
             }
     }

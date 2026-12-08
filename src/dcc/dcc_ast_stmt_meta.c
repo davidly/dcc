@@ -544,7 +544,7 @@ int ast_process_statement(void)
     sv_block_seq = g_func_pass.block_seq;
 
     errors_before = errors;
-    n = ast_build_stmt(&g_ast_arena);
+    n = ast_build_stmt_bound(&g_ast_arena);
 
     _le = lex_save();
 

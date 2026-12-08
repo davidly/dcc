@@ -2954,6 +2954,7 @@ void scan_static_local_decl_after_type(int base)
         if (decl_resolve_static_declarator(&DECL_ENV_LIVE, &decl_base, &decl) == DECL_RESOLVE_ABORT)
             return;
         decl_install_static(&decl);
+        ast_bind_audit_declarator(&decl, find_local_decl(decl.name), DECL_RESOLVE_OBJECT, 1);
         parse_global_init_list(decl.global);
         decl_finish_static(&decl);
 

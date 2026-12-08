@@ -1,0 +1,732 @@
+/**
+ * @file dcc_ast_bind_audit.c
+ * @brief Scaffold: binds nested declarations at AST build and audits them at replay.
+ *
+ * @par Role
+ * With DCC_BIND_AUDIT=1 the generate pass resolves every block-scope and
+ * for-init declarator once while the statement's AST is built (DECL_MODE_BIND
+ * through DECL_ENV_BIND), keeps its identity and semantic type in a
+ * function-lifetime AstBoundDecl hung off the AST_DECL span, and lets
+ * lookups made while binding see the earlier bound declarations of the open
+ * blocks (an overlay in front of find_local, never in locals[]). The real
+ * replay then compares each live result and installed symbol with the record
+ * and stops, naming the source line, the declarator and the first differing
+ * field. Records hold no internal names or offsets; for the audit alone they
+ * point at a copy of the struct tags the bind saw, because the table is rewound
+ * and every pass files its own entry for a tag it is the first to name, so a
+ * struct id means a different entry by the time the replay compares. Inert and
+ * free of effects when the variable is unset. Removed in S8 once a consumer
+ * reads the records.
+ *
+ * @par Key entry points
+ * ast_build_stmt_bound(), ast_bind_begin()/ast_bind_end(), ast_bind_record_new(),
+ * ast_bind_audit_enter()/ast_bind_audit_declarator()/ast_bind_audit_leave().
+ *
+ * @par Boundary
+ * The span walk lives in dcc_ast_build.c (struct DeclSpan is private to it);
+ * the live replay loops in dcc_decl.c and dcc_func.c only call the audit
+ * hook. Nothing else reads the records.
+ */
+#include "dcc_ast_internal.h"
+
+int g_bind_overlay_on;
+
+static int s_enabled = -1;
+static const struct AstArena *s_arena;
+static int s_busy;
+static int s_scope_mark;
+static struct AstBoundDecl *s_all;
+static int s_next_id;
+static struct AstBoundDecl **s_overlay;
+static int s_overlay_n;
+static int s_overlay_cap;
+static struct AstBindAuditCursor s_cursor;
+
+/* Tables a bind pass must leave exactly as it found them. A first mention of a
+ * tag (`struct Foo *p;`) registers it in the struct table, which the pass
+ * undoes below; the others are only checked, so a table the base-type or
+ * declarator parse starts growing shows up as an audit failure. */
+struct BindResidue {
+    int ntypedefs;
+    int nenum_consts;
+    int nglobals;
+    int ndefs;
+    int nstrings;
+    int nused_extrns;
+    int label_id;
+};
+
+/* Everything resolving a declarator can write besides the lexer (restored by
+ * the caller) and the symbol tables (the struct table is rewound, the rest
+ * checked: see BindResidue). */
+struct BindParserState {
+    DeclState decl;
+    FunctionPassState pass;
+    int nulabels;
+    int errors;
+    int diag_errors;
+    int suppress_depth;
+    int tok_long_suffix;
+    int tok_unsigned_suffix;
+    int saw_nonobject;
+    int elem_size;
+    int last_dim_count;
+    int last_dims[MAX_ARRAY_DIMS];
+    int funcptr_decl_array_len;
+    int funcptr_decl_is_array;
+    int funcptr_is_funcret_decl;
+    int ptr_dim_count;
+    int ptr_dims[MAX_ARRAY_DIMS];
+    int ptr_elem_size;
+    char ptr_stride_name[64];
+    int vla_pending;
+    long vla_posi;
+    long vla_tok_start;
+    int vla_line;
+    int vla_tok_line;
+    struct Token vla_tok;
+    int anon_struct_counter;
+    int typedef_array_len;
+    int typedef_array_dim_count;
+    int typedef_array_dims[MAX_ARRAY_DIMS];
+    int typedef_base_type;
+    int typedef_is_func;
+    int proto_has;
+    int proto_nargs;
+    int proto_variadic;
+    int proto_types[MAX_PROTO_PARAMS];
+    FrameState frame;
+    int nstruct_defs;
+    int nfield_defs;
+    struct BindResidue residue;
+    struct FuncptrProtoSnapshot funcptr;
+};
+
+static struct BindParserState s_saved;
+
+/* The struct table as one bind pass left it, for the audit's tag identity. */
+struct BindTag {
+    char name[64];
+    int is_union;
+    int is_complete;
+    unsigned sig;
+};
+
+struct BindTagSnap {
+    struct BindTagSnap *next;
+    int n;
+    struct BindTag *e;
+};
+
+static struct BindTagSnap *s_snaps;
+static struct BindTagSnap *s_cur_snap;
+
+static int ast_bind_audit_enabled(void)
+{
+    if (s_enabled < 0) {
+        const char *v = getenv("DCC_BIND_AUDIT");
+
+        s_enabled = v != NULL && v[0] != 0 && strcmp(v, "0") != 0;
+    }
+    return s_enabled;
+}
+
+void ast_bind_function_begin(void)
+{
+    while (s_all != NULL) {
+        struct AstBoundDecl *next = s_all->all;
+
+        free(s_all);
+        s_all = next;
+    }
+    while (s_snaps != NULL) {
+        struct BindTagSnap *next = s_snaps->next;
+
+        free(s_snaps->e);
+        free(s_snaps);
+        s_snaps = next;
+    }
+    s_cur_snap = NULL;
+    s_next_id = 0;
+    s_overlay_n = 0;
+    s_arena = NULL;
+    s_busy = 0;
+    g_bind_overlay_on = 0;
+}
+
+/* Only the statement the generate pass replays right after building it is
+ * bound: speculative look-ahead builds use scratch arenas, never this one. */
+struct AstNode *ast_build_stmt_bound(struct AstArena *ar)
+{
+    struct AstNode *n;
+
+    if (!ast_bind_audit_enabled())
+        return ast_build_stmt(ar);
+    s_arena = ar;
+    s_overlay_n = 0;
+    n = ast_build_stmt(ar);
+    s_arena = NULL;
+    s_overlay_n = 0;
+    return n;
+}
+
+int ast_bind_building(const struct AstArena *ar)
+{
+    return s_arena != NULL && s_arena == ar && !s_busy;
+}
+
+int ast_bind_scope_mark(void)
+{
+    return s_overlay_n;
+}
+
+void ast_bind_scope_release(int mark)
+{
+    if (s_overlay_n > mark)
+        s_overlay_n = mark;
+}
+
+struct Sym *ast_bind_overlay_find(const char *name)
+{
+    int i;
+
+    for (i = s_overlay_n - 1; i >= 0; --i)
+        if (!strcmp(s_overlay[i]->view.name, name))
+            return &s_overlay[i]->view;
+    return NULL;
+}
+
+static void bind_check_residue(const struct BindResidue *r)
+{
+    const char *table = NULL;
+
+    if (ntypedefs != r->ntypedefs) table = "typedef table";
+    else if (nenum_consts != r->nenum_consts) table = "enum constants";
+    else if (nglobals != r->nglobals) table = "globals";
+    else if (ndefs != r->ndefs) table = "macros";
+    else if (nstrings != r->nstrings) table = "string pool";
+    else if (nused_extrns != r->nused_extrns) table = "extern list";
+    else if (label_id != r->label_id) table = "label ids";
+    if (table != NULL) {
+        char msg[96];
+
+        snprintf(msg, sizeof(msg), "bind audit: the bind pass changed the %s", table);
+        fatal(msg);
+    }
+}
+
+/* The layout of a struct or union as a hash that names no table id: its kind,
+ * size, and each member's name, offset, geometry and type, with a member that
+ * is itself a struct object hashed by its own layout (a pointer to a struct
+ * only by tag name, since the tag may be completed later). Anonymous tags hash
+ * without their generated name, which differs between passes. */
+#define BIND_SIG_DEPTH 6
+
+static unsigned sig_mix(unsigned h, unsigned long v)
+{
+    h ^= (unsigned)(v & 0xFFFFFFFFUL);
+    return h * 16777619u;
+}
+
+static unsigned sig_text(unsigned h, const char *s)
+{
+    while (*s)
+        h = sig_mix(h, (unsigned char)*s++);
+    return h;
+}
+
+static int tag_is_anonymous(const char *name)
+{
+    return strncmp(name, "__anon_", 7) == 0;
+}
+
+static unsigned struct_sig(int sid, int depth)
+{
+    const struct StructDef *s;
+    unsigned h = 2166136261u;
+    int i;
+
+    if (sid <= 0 || sid > nstruct_defs || depth <= 0)
+        return h;
+    s = &struct_defs[sid - 1];
+    h = sig_mix(h, (unsigned long)s->is_union);
+    h = sig_mix(h, (unsigned long)s->is_complete);
+    if (!tag_is_anonymous(s->name))
+        h = sig_text(h, s->name);
+    if (!s->is_complete)
+        return h;
+    h = sig_mix(h, (unsigned long)s->size);
+    h = sig_mix(h, (unsigned long)s->field_count);
+    for (i = 0; i < s->field_count; ++i) {
+        const struct FieldDef *f = &field_defs[s->first_field + i];
+
+        h = sig_text(h, f->name);
+        h = sig_mix(h, (unsigned long)f->offset);
+        h = sig_mix(h, (unsigned long)f->size);
+        h = sig_mix(h, (unsigned long)f->is_array);
+        h = sig_mix(h, (unsigned long)f->array_len);
+        h = sig_mix(h, (unsigned long)f->dim_count);
+        h = sig_mix(h, (unsigned long)f->is_anonymous);
+        h = sig_mix(h, (unsigned long)f->is_promoted);
+        h = sig_mix(h, (unsigned long)f->bit_width);
+        h = sig_mix(h, (unsigned long)f->bit_shift);
+        if (f->type & TYPE_STRUCT) {
+            int fid = type_struct_id(f->type);
+
+            h = sig_mix(h, (unsigned long)(f->type & ~0xFF00));
+            if (fid > 0 && fid <= nstruct_defs) {
+                if (type_is_struct_object(f->type))
+                    h = sig_mix(h, struct_sig(fid, depth - 1));
+                else if (!tag_is_anonymous(struct_defs[fid - 1].name))
+                    h = sig_text(h, struct_defs[fid - 1].name);
+            }
+        } else
+            h = sig_mix(h, (unsigned long)f->type);
+    }
+    return h;
+}
+
+static void bind_snapshot_tags(struct BindTagSnap *snap)
+{
+    int i;
+
+    snap->n = nstruct_defs;
+    if (nstruct_defs == 0)
+        return;
+    snap->e = (struct BindTag *)calloc((size_t)nstruct_defs, sizeof(*snap->e));
+    if (snap->e == NULL)
+        fatal("out of memory binding declarations");
+    for (i = 0; i < nstruct_defs; ++i) {
+        memcpy(snap->e[i].name, struct_defs[i].name, sizeof(snap->e[i].name));
+        snap->e[i].is_union = struct_defs[i].is_union;
+        snap->e[i].is_complete = struct_defs[i].is_complete;
+        snap->e[i].sig = struct_sig(i + 1, BIND_SIG_DEPTH);
+    }
+}
+
+void ast_bind_begin(int scope_mark)
+{
+    struct BindParserState *st = &s_saved;
+
+    st->decl = g_decl;
+    st->pass = g_func_pass;
+    st->nulabels = nulabels;
+    st->errors = errors;
+    st->diag_errors = g_diag_error_count;
+    st->suppress_depth = asm_suppress_depth;
+    st->tok_long_suffix = g_tok_long_suffix;
+    st->tok_unsigned_suffix = g_tok_unsigned_suffix;
+    st->saw_nonobject = g_for_decl_saw_nonobject;
+    st->elem_size = current_field_array_elem_size;
+    st->last_dim_count = g_last_array_dim_count;
+    memcpy(st->last_dims, g_last_array_dims, sizeof(st->last_dims));
+    st->funcptr_decl_array_len = g_funcptr_decl_array_len;
+    st->funcptr_decl_is_array = g_funcptr_decl_is_array;
+    st->funcptr_is_funcret_decl = g_funcptr_is_funcret_decl;
+    st->ptr_dim_count = g_ptr_array_dim_count;
+    memcpy(st->ptr_dims, g_ptr_array_dims, sizeof(st->ptr_dims));
+    st->ptr_elem_size = g_ptr_array_elem_size;
+    memcpy(st->ptr_stride_name, g_ptr_array_runtime_stride_name, sizeof(st->ptr_stride_name));
+    st->vla_pending = g_vla_pending;
+    st->vla_posi = g_vla_dim_posi;
+    st->vla_tok_start = g_vla_dim_tok_start;
+    st->vla_line = g_vla_dim_line;
+    st->vla_tok_line = g_vla_dim_tok_line;
+    st->vla_tok = g_vla_dim_tok;
+    st->anon_struct_counter = g_anon_struct_counter;
+    st->typedef_array_len = g_typedef_array_len;
+    st->typedef_array_dim_count = g_typedef_array_dim_count;
+    memcpy(st->typedef_array_dims, g_typedef_array_dims, sizeof(st->typedef_array_dims));
+    st->typedef_base_type = g_typedef_base_type;
+    st->typedef_is_func = g_typedef_is_func;
+    st->proto_has = g_proto_has;
+    st->proto_nargs = g_proto_nargs;
+    st->proto_variadic = g_proto_variadic;
+    memcpy(st->proto_types, g_proto_types, sizeof(st->proto_types));
+    st->frame = g_frame;
+    s_cur_snap = (struct BindTagSnap *)calloc(1, sizeof(*s_cur_snap));
+    if (s_cur_snap == NULL)
+        fatal("out of memory binding declarations");
+    s_cur_snap->next = s_snaps;
+    s_snaps = s_cur_snap;
+    st->nstruct_defs = nstruct_defs;
+    st->nfield_defs = nfield_defs;
+    st->residue.ntypedefs = ntypedefs;
+    st->residue.nenum_consts = nenum_consts;
+    st->residue.nglobals = nglobals;
+    st->residue.ndefs = ndefs;
+    st->residue.nstrings = nstrings;
+    st->residue.nused_extrns = nused_extrns;
+    st->residue.label_id = label_id;
+    funcptr_prototype_snapshot_capture(&st->funcptr);
+
+    s_busy = 1;
+    s_scope_mark = scope_mark;
+    g_bind_overlay_on = 1;
+    asm_suppress_depth++;
+}
+
+void ast_bind_end(void)
+{
+    struct BindParserState *st = &s_saved;
+    const struct FuncptrProtoSnapshot *fp = &st->funcptr;
+
+    g_bind_overlay_on = 0;
+    s_busy = 0;
+    g_decl = st->decl;
+    g_func_pass = st->pass;
+    nulabels = st->nulabels;
+    errors = st->errors;
+    g_diag_error_count = st->diag_errors;
+    asm_suppress_depth = st->suppress_depth;
+    g_tok_long_suffix = st->tok_long_suffix;
+    g_tok_unsigned_suffix = st->tok_unsigned_suffix;
+    g_for_decl_saw_nonobject = st->saw_nonobject;
+    current_field_array_elem_size = st->elem_size;
+    g_last_array_dim_count = st->last_dim_count;
+    memcpy(g_last_array_dims, st->last_dims, sizeof(st->last_dims));
+    g_funcptr_decl_array_len = st->funcptr_decl_array_len;
+    g_funcptr_decl_is_array = st->funcptr_decl_is_array;
+    g_funcptr_is_funcret_decl = st->funcptr_is_funcret_decl;
+    g_ptr_array_dim_count = st->ptr_dim_count;
+    memcpy(g_ptr_array_dims, st->ptr_dims, sizeof(st->ptr_dims));
+    g_ptr_array_elem_size = st->ptr_elem_size;
+    memcpy(g_ptr_array_runtime_stride_name, st->ptr_stride_name, sizeof(st->ptr_stride_name));
+    g_vla_pending = st->vla_pending;
+    g_vla_dim_posi = st->vla_posi;
+    g_vla_dim_tok_start = st->vla_tok_start;
+    g_vla_dim_line = st->vla_line;
+    g_vla_dim_tok_line = st->vla_tok_line;
+    g_vla_dim_tok = st->vla_tok;
+    g_anon_struct_counter = st->anon_struct_counter;
+    g_typedef_array_len = st->typedef_array_len;
+    g_typedef_array_dim_count = st->typedef_array_dim_count;
+    memcpy(g_typedef_array_dims, st->typedef_array_dims, sizeof(g_typedef_array_dims));
+    g_typedef_base_type = st->typedef_base_type;
+    g_typedef_is_func = st->typedef_is_func;
+    g_proto_has = st->proto_has;
+    g_proto_nargs = st->proto_nargs;
+    g_proto_variadic = st->proto_variadic;
+    memcpy(g_proto_types, st->proto_types, sizeof(g_proto_types));
+    g_frame = st->frame;
+    bind_snapshot_tags(s_cur_snap);
+    nstruct_defs = st->nstruct_defs;
+    nfield_defs = st->nfield_defs;
+    bind_check_residue(&st->residue);
+    g_funcptr_return_type = fp->direct_return_type;
+    g_funcptr_result_prototype = fp->direct_result_prototype;
+    g_funcptr_has_proto = fp->direct_has_proto;
+    g_funcptr_proto_nargs = fp->direct_nargs;
+    g_funcptr_proto_variadic = fp->direct_variadic;
+    memcpy(g_funcptr_proto_types, fp->direct_types, sizeof(g_funcptr_proto_types));
+    g_typedef_has_proto = fp->typedef_has_proto;
+    g_typedef_funcptr_return_type = fp->typedef_return_type;
+    g_typedef_funcptr_result_prototype = fp->typedef_result_prototype;
+    g_typedef_proto_nargs = fp->typedef_nargs;
+    g_typedef_proto_variadic = fp->typedef_variadic;
+    memcpy(g_typedef_proto_types, fp->typedef_types, sizeof(g_typedef_proto_types));
+}
+
+/* ---- DECL_ENV_BIND ------------------------------------------------------ */
+
+static char s_placeholder[32];
+
+/* Every name resolve hands out is unique and contains '#', as a live internal
+ * name does, so the same-scope lookup on it finds nothing, as it does live. */
+static const char *bind_placeholder(void)
+{
+    snprintf(s_placeholder, sizeof(s_placeholder), "#bind%d", s_next_id);
+    return s_placeholder;
+}
+
+static struct Sym *bind_find_local(const char *name)
+{
+    int i;
+
+    for (i = s_overlay_n - 1; i >= s_scope_mark; --i)
+        if (!strcmp(s_overlay[i]->view.name, name))
+            return &s_overlay[i]->view;
+    return NULL;
+}
+
+static const char *bind_rename_local(const char *name)
+{
+    (void)name;
+    return bind_placeholder();
+}
+
+static const char *bind_rename_static(const char *name, const char *backing_name)
+{
+    (void)name;
+    (void)backing_name;
+    return bind_placeholder();
+}
+
+static void bind_static_backing_name(char *buf, size_t size)
+{
+    snprintf(buf, size, "#bindbacking%d", s_next_id);
+}
+
+static void bind_declare_function(const char *name, int type, int is_funcret)
+{
+    (void)name;
+    (void)type;
+    (void)is_funcret;
+}
+
+const struct DeclEnv DECL_ENV_BIND = {
+    bind_find_local,
+    bind_rename_local,
+    bind_rename_static,
+    bind_static_backing_name,
+    decide_const_fold_local,
+    try_narrow_local_int_array,
+    try_narrow_register_scalar,
+    try_narrow_for_counter,
+    bind_declare_function
+};
+
+/* ---- records ------------------------------------------------------------ */
+
+struct AstBoundDecl *ast_bind_record_new(int declarator, const struct LocalDeclResult *r,
+                                         enum DeclResolveStatus status, int is_static)
+{
+    struct AstBoundDecl *rec = (struct AstBoundDecl *)calloc(1, sizeof(*rec));
+
+    if (rec == NULL)
+        fatal("out of memory binding declarations");
+    rec->all = s_all;
+    s_all = rec;
+    s_next_id++;
+    rec->declarator = declarator;
+    rec->tags = s_cur_snap;
+    rec->is_static = is_static;
+    rec->is_object = status == DECL_RESOLVE_OBJECT;
+    rec->r = *r;
+    if (rec->is_object) {
+        decl_fill_sym_view(&rec->view, &rec->r);
+        if (!rec->r.pruned) {
+            if (s_overlay_n >= s_overlay_cap) {
+                int cap = s_overlay_cap > 0 ? s_overlay_cap * 2 : 64;
+                struct AstBoundDecl **grown =
+                    (struct AstBoundDecl **)realloc((void *)s_overlay, (size_t)cap * sizeof(*grown));
+
+                if (grown == NULL)
+                    fatal("out of memory binding declarations");
+                s_overlay = grown;
+                s_overlay_cap = cap;
+            }
+            s_overlay[s_overlay_n++] = rec;
+        }
+    }
+    rec->r.name[0] = 0;
+    rec->r.backing_name[0] = 0;
+    rec->r.existing = NULL;
+    rec->r.global = NULL;
+    return rec;
+}
+
+/* ---- audit -------------------------------------------------------------- */
+
+void ast_bind_audit_enter(struct AstBindAuditCursor *save, const struct AstBoundDecl *head,
+                          int state, int line)
+{
+    *save = s_cursor;
+    if (!ast_bind_audit_enabled())
+        return;
+    s_cursor.next = head;
+    s_cursor.state = state;
+    s_cursor.line = line;
+    s_cursor.index = 0;
+    s_cursor.active = 1;
+}
+
+void ast_bind_audit_leave(const struct AstBindAuditCursor *save)
+{
+    s_cursor = *save;
+}
+
+static void audit_fail(const char *source, const char *field, long bound, long live)
+{
+    char msg[256];
+
+    snprintf(msg, sizeof(msg),
+             "bind audit: line %d declarator %d '%s': %s bound=%ld live=%ld",
+             s_cursor.line, s_cursor.index - 1, source, field, bound, live);
+    fatal(msg);
+}
+
+#define AUDIT_EQ(a, b, field) \
+    do { if ((a)->field != (b)->field) audit_fail(src, #field, (long)(a)->field, (long)(b)->field); } while (0)
+
+/* The id of a struct tag names an entry of the table as one pass saw it, and
+ * every pass files its own entry for a tag it is the first to name or define
+ * (a definition in an expression, an anonymous aggregate): the build's span
+ * capture, the bind, the frame-sizing scan and the replay each got a different
+ * id, and a different generated name, for the same tag. Two struct types are
+ * therefore the same when they differ only in the struct id and the tags
+ * behind the ids agree without looking at either id: the same kind, and
+ * either both anonymous with the same layout, or the same name and either one
+ * incomplete (the replay does not keep a tag defined inside an expression, so
+ * a later mention may be incomplete live and complete bound, or the reverse
+ * for a definition that follows the mention) or both with the same layout. */
+static int types_match(int a, const struct BindTagSnap *snap, int b)
+{
+    const struct BindTag *ea;
+    const struct StructDef *eb;
+    int sa, sb, anon_a, anon_b;
+
+    if (!(a & TYPE_STRUCT) || !(b & TYPE_STRUCT))
+        return a == b;
+    if (((a ^ b) & ~0xFF00) != 0)
+        return 0;
+    sa = type_struct_id(a);
+    sb = type_struct_id(b);
+    if (sa <= 0 || sb <= 0 || sa > snap->n || sb > nstruct_defs)
+        return sa == sb;
+    ea = &snap->e[sa - 1];
+    eb = &struct_defs[sb - 1];
+    if (ea->is_union != eb->is_union)
+        return 0;
+    anon_a = tag_is_anonymous(ea->name);
+    anon_b = tag_is_anonymous(eb->name);
+    if (anon_a != anon_b)
+        return 0;
+    if (!anon_a && strcmp(ea->name, eb->name) != 0)
+        return 0;
+    if (!anon_a && (!ea->is_complete || !eb->is_complete))
+        return 1;
+    return ea->sig == struct_sig(sb, BIND_SIG_DEPTH);
+}
+
+#define AUDIT_TYPE(a, b, field, snap) \
+    do { if (!types_match((a)->field, snap, (b)->field)) \
+        audit_fail(src, #field, (long)(a)->field, (long)(b)->field); } while (0)
+
+static void audit_result(const struct LocalDeclResult *a, const struct LocalDeclResult *b,
+                         const struct BindTagSnap *snap)
+{
+    const char *src = b->source_name;
+    int i;
+
+    if (strcmp(a->source_name, b->source_name) != 0)
+        audit_fail(src, "source_name", 0, 0);
+    AUDIT_TYPE(a, b, type, snap);
+    AUDIT_EQ(a, b, direct_funcptr);
+    AUDIT_EQ(a, b, arrlen);
+    AUDIT_EQ(a, b, total_elems);
+    AUDIT_EQ(a, b, bytes);
+    AUDIT_EQ(a, b, narrowed_as_counter);
+    AUDIT_EQ(a, b, narrow_kind);
+    AUDIT_EQ(a, b, is_const_folded);
+    if (a->is_const_folded)
+        AUDIT_EQ(a, b, const_value);
+    AUDIT_EQ(a, b, pruned);
+    AUDIT_EQ(a, b, elem_stride);
+    AUDIT_EQ(a, b, dim_count);
+    for (i = 0; i < a->dim_count && i < MAX_ARRAY_DIMS; ++i)
+        if (a->dims[i] != b->dims[i])
+            audit_fail(src, "dims", a->dims[i], b->dims[i]);
+    AUDIT_EQ(a, b, ptr_dim_count);
+    AUDIT_EQ(a, b, ptr_elem_size);
+    for (i = 0; i < a->ptr_dim_count && i < MAX_ARRAY_DIMS; ++i)
+        if (a->ptr_dims[i] != b->ptr_dims[i])
+            audit_fail(src, "ptr_dims", a->ptr_dims[i], b->ptr_dims[i]);
+    AUDIT_EQ(a, b, vla_pending);
+    AUDIT_EQ(a, b, is_extern);
+    AUDIT_EQ(a, b, is_register);
+    AUDIT_EQ(a, b, is_volatile);
+    AUDIT_EQ(a, b, pointee_is_volatile);
+    AUDIT_EQ(a, b, pointee_volatile_mask);
+    AUDIT_TYPE(&a->funcptr, &b->funcptr, direct_return_type, snap);
+    AUDIT_EQ(&a->funcptr, &b->funcptr, direct_has_proto);
+    AUDIT_EQ(&a->funcptr, &b->funcptr, direct_nargs);
+    AUDIT_EQ(&a->funcptr, &b->funcptr, direct_variadic);
+    for (i = 0; i < a->funcptr.direct_nargs && i < MAX_PROTO_PARAMS; ++i)
+        if (!types_match(a->funcptr.direct_types[i], snap, b->funcptr.direct_types[i]))
+            audit_fail(src, "funcptr.direct_types", a->funcptr.direct_types[i],
+                       b->funcptr.direct_types[i]);
+    AUDIT_EQ(&a->funcptr, &b->funcptr, typedef_has_proto);
+    AUDIT_TYPE(&a->funcptr, &b->funcptr, typedef_return_type, snap);
+    AUDIT_EQ(&a->funcptr, &b->funcptr, typedef_nargs);
+    AUDIT_EQ(&a->funcptr, &b->funcptr, typedef_variadic);
+    for (i = 0; i < a->funcptr.typedef_nargs && i < MAX_PROTO_PARAMS; ++i)
+        if (!types_match(a->funcptr.typedef_types[i], snap, b->funcptr.typedef_types[i]))
+            audit_fail(src, "funcptr.typedef_types", a->funcptr.typedef_types[i],
+                       b->funcptr.typedef_types[i]);
+}
+
+/* What a build-time lookup returns against what the install produced. The
+ * storage class is compared as local or not: an extern alias reads the global
+ * table, which the replay may have grown. */
+static void audit_symbol(const struct Sym *a, const struct Sym *b, const char *src,
+                         const struct BindTagSnap *snap)
+{
+    int i;
+
+    if ((a->storage == SC_LOCAL) != (b->storage == SC_LOCAL))
+        audit_fail(src, "storage", a->storage, b->storage);
+    AUDIT_TYPE(a, b, type, snap);
+    AUDIT_EQ(a, b, size);
+    AUDIT_EQ(a, b, is_const_value);
+    if (a->is_const_value) {
+        AUDIT_EQ(a, b, const_value);
+        return;
+    }
+    AUDIT_EQ(a, b, is_array);
+    AUDIT_EQ(a, b, array_len);
+    AUDIT_EQ(a, b, elem_size);
+    AUDIT_EQ(a, b, dim_count);
+    for (i = 0; i < a->dim_count && i < MAX_ARRAY_DIMS; ++i)
+        if (a->dims[i] != b->dims[i])
+            audit_fail(src, "sym.dims", a->dims[i], b->dims[i]);
+    AUDIT_EQ(a, b, is_vla);
+    AUDIT_EQ(a, b, is_volatile);
+    AUDIT_EQ(a, b, pointee_is_volatile);
+    AUDIT_EQ(a, b, pointee_volatile_mask);
+    AUDIT_EQ(a, b, is_register);
+    AUDIT_EQ(a, b, is_narrowed_for_counter);
+    AUDIT_EQ(a, b, is_funcptr);
+}
+
+void ast_bind_audit_declarator(const struct LocalDeclResult *live, const struct Sym *s,
+                               enum DeclResolveStatus status, int is_static)
+{
+    const struct AstBoundDecl *rec;
+
+    if (!s_cursor.active)
+        return;
+    s_cursor.index++;
+    if (s_cursor.state == 0) {
+        bind_stat("S2c1.audit_unbound");
+        return;
+    }
+    if (s_cursor.state != 1 || errors > 0) {
+        bind_stat("S2c1.audit_skipped");
+        return;
+    }
+    rec = s_cursor.next;
+    if (rec == NULL)
+        audit_fail(live->source_name, "no bound declarator", 0, 0);
+    s_cursor.next = rec->next;
+    if (status == DECL_RESOLVE_FUNCTION) {
+        if (rec->is_object)
+            audit_fail(live->source_name, "is_object", 1, 0);
+        bind_stat("S2c1.audit_functions");
+        return;
+    }
+    if (rec->declarator != s_cursor.index - 1)
+        audit_fail(live->source_name, "declarator index", rec->declarator, s_cursor.index - 1);
+    if (!rec->is_object)
+        audit_fail(live->source_name, "is_object", 0, 1);
+    if (rec->is_static != is_static)
+        audit_fail(live->source_name, "is_static", rec->is_static, is_static);
+    if (live->existing != NULL) {
+        bind_stat("S2c1.audit_skipped");
+        return;
+    }
+    audit_result(&rec->r, live, rec->tags);
+    if (s != NULL)
+        audit_symbol(&rec->view, s, live->source_name, rec->tags);
+    bind_stat("S2c1.audit_decls");
+}
