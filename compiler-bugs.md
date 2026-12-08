@@ -160,6 +160,69 @@ count. The default also produced smaller executables in both peephole modes.
 DCC_MIR_PREFER_REGIONAL=1 python3 scripts/runall.py --apps a1 --mode full
 ```
 
+## BUG-104
+
+A string initializer longer than a one-dimensional `char` array is not
+diagnosed. At file scope dcc emits three bytes for a two-byte object, and the
+local and braced forms silently truncate. The nested forms (a struct member, a
+row of a two-dimensional array) are rejected with `DCC-E0903`. Reproducer:
+[bug104.c](tests/known-bugs/bug104.c).
+
+```c
+char a[2] = "abc";        /* accepted */
+char b[2] = {"abc"};      /* accepted */
+```
+
+## BUG-105
+
+A local struct with a two-dimensional `char` member initialised with plain
+string rows stores the string addresses in the member instead of the
+characters. The file-scope form and braced rows are correct. Reproducer:
+[bug105.c](tests/known-bugs/bug105.c).
+
+```c
+struct S s = { {"ab", "cd"}, 7 };   /* s.m[0][0] is an address byte, not 'a' */
+```
+
+## BUG-106
+
+A row of a two-dimensional `char` array member passed as a call argument is
+rejected with `DCC-E1002 unsupported expression statement`. Reproducer:
+[bug106.c](tests/known-bugs/bug106.c).
+
+```c
+printf("%s\n", t.m[0]);
+```
+
+## BUG-107
+
+A two-level designator on a multi-dimensional array initializer is rejected
+with `DCC-E1107 expected '='`. Reproducer: [bug107.c](tests/known-bugs/bug107.c).
+
+```c
+int16_t a[2][2] = { [1][0] = 3 };
+```
+
+## BUG-108
+
+A designator that subscripts a multi-dimensional array member is rejected with
+`DCC-E1002 multi-dimensional array initializer designator unsupported`, at one
+level or two. Reproducer: [bug108.c](tests/known-bugs/bug108.c).
+
+```c
+struct T t = { .m[1][0] = 3 };
+```
+
+## BUG-109
+
+A two-dimensional array of structs with a nested brace initializer is
+rejected, locally with `DCC-E1003` and at file scope with `DCC-E1103`.
+Reproducer: [bug109.c](tests/known-bugs/bug109.c).
+
+```c
+struct P w[2][2] = { {{1, 2}, {3, 4}}, {{5, 6}, {7, 8}} };
+```
+
 ## Tracking new bugs
 
 Use the [known-bug workflow](tests/known-bugs/README.md) to park a reproducer
@@ -169,3 +232,9 @@ the bug ID to its section and use `—` for an issue number that has yet to be a
 
 | Bug | Issue | Kind | Defect |
 | --- | --- | --- | --- |
+| [BUG-104](#bug-104) | — | missing diagnostic | A string initializer longer than a one-dimensional char array is accepted and truncated |
+| [BUG-105](#bug-105) | — | wrong result | A local struct with a two-dimensional char member and plain string rows stores string addresses |
+| [BUG-106](#bug-106) | — | compile error | A row of a two-dimensional char array member is rejected as a call argument |
+| [BUG-107](#bug-107) | — | compile error | A two-level designator on a multi-dimensional array initializer is rejected |
+| [BUG-108](#bug-108) | — | compile error | A designator that subscripts a multi-dimensional array member is rejected |
+| [BUG-109](#bug-109) | — | compile error | A two-dimensional array of structs with a nested brace initializer is rejected |
