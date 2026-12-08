@@ -133,6 +133,7 @@ static int parse_global_compound_literal_address(char *label, int labelsz,
         return 0;
     }
 
+    compound_literal_open_dimension(type, &size, dims, dim_count);
     sprintf(name, "__clit%d", global_compound_literal_seq++);
     lit = add_global(name, type, SC_GLOBAL);
     lit->is_defined = 1;

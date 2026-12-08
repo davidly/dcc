@@ -138,6 +138,7 @@ void f(void)
 | Found probing static locals | A static local function pointer, or array of them, was not parsed as a declarator (undeclared identifier, malformed statement, or no storage) | [tstfptr.c](tests/tstfptr.c) |
 | Found probing initializer forms | Omitted array dimensions are counted from designators, `T g[][2]` locals work, a local `char t[2][4] = {"ab","cd"}` is filled, a non-constant bit-field element is kept next to constant ones, and `.two = { [1].b = 8 }` parses | [tinitfrm.c](tests/tinitfrm.c) |
 | Found probing declarators | A pointer to array (`int32_t (*q)[3]`) lost its row: `sizeof *q` was the element size and a row difference (`row - c[0]`) or a function returning a pointer to array (`sizeof *f()`, `f()[i][j]`, `(*f())[j]`) was declined or mis-scaled. The AST node carries the row geometry now | [tptarow.c](tests/tptarow.c) |
+| Found probing compound literals | Unsized array literals take their extent from the initializer (also two-dimensional and file-scope ones), sizeof of a literal folds without evaluating it (also `sizeof (T[n]){...}`), a literal nested in another literal's call argument inside a block has its own frame storage, and the address of a pointer literal, or a pointer-array element at offset 0, is initialised as a pointer | [tcmplit.c](tests/tcmplit.c) |
 
 For BUG-096 through BUG-099, all reported seeds passed seven compiler
 configurations. The wider campaigns found zero mismatches across 602 seeds,

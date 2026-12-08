@@ -2232,6 +2232,7 @@ static int scan_compound_literal_if_present(void)
         return 0;
     }
 
+    compound_literal_open_dimension(type, &size, dims, dim_count);
     add_compound_literal_local(type, size, dims, dim_count);
 
     /* Walk the braced initializer, recursing into nested compound literals so

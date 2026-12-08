@@ -1212,6 +1212,7 @@ int parse_type_name_dimensions(int *typep, int *sizep, int *dims)
     int size_is_pointer_object;
     int return_type;
     int dim_count = 0;
+    int open_dim;
     struct Sym *result_prototype;
 
     t = parse_base_type();
@@ -1283,13 +1284,22 @@ int parse_type_name_dimensions(int *typep, int *sizep, int *dims)
         if (g_lex.tok.kind == '[') {
             next_token();
             n = 0;
+            open_dim = 0;
             if (g_lex.tok.kind != ']')
                 n = parse_typed_array_bound_expr();
+            else if (dims != NULL && dim_count == 0 && !size_is_pointer_object)
+                open_dim = 1;
             expect(']');
             if (n < 0)
                 n = 0;
             if (n == 0)
                 n = 1;
+            /* `(T[]){ ... }`: the extent comes from the initializer, see
+             * compound_literal_open_dimension. */
+            if (open_dim) {
+                dims[dim_count++] = 0;
+                continue;
+            }
             /* In an abstract declarator such as char (*)[4], the [4]
              * qualifies the pointee, not the object being sized.  Keep the
              * result pointer-sized.  Without this, sizeof(char (*)[4]) was

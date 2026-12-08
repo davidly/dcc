@@ -6771,8 +6771,7 @@ void mir_capture_init_constant(struct Sym *symbol, int offset, int type,
     if (!mir.active || symbol == NULL)
         return;
     {
-        int aggregate_type = type_ptr_depth(symbol->type) > 0
-            ? type_decay_ptr(symbol->type) : symbol->type;
+        int aggregate_type = symbol->type;
         /* Byte stores also represent aggregate padding/zero-fill. */
         if (type_size(type) > 1 &&
             type_is_struct_object(aggregate_type) &&
@@ -6908,8 +6907,7 @@ void mir_capture_initializer(const struct AstNode *expr)
         int target_type = mir.init_expression_type;
         mir.init_expression_target = NULL;
         {
-            int aggregate_type = type_ptr_depth(target->type) > 0
-                ? type_decay_ptr(target->type) : target->type;
+            int aggregate_type = target->type;
             /* Byte stores also represent aggregate padding/zero-fill. */
             if (type_size(target_type) > 1 &&
                 type_is_struct_object(aggregate_type) &&

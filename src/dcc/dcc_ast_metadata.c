@@ -15,6 +15,9 @@
  * @par Boundary
  * MIR owns production function code generation. This walker records frontend
  * side effects only and does not select or emit a function-body candidate.
+ * Compound literals own their frame slot from the AST build; the walker
+ * replays their initializers (reserving nested literals) in the generate and
+ * frame-sizing passes, never inside the unevaluated operand of sizeof.
  */
 
 #include "dcc.h"
@@ -22,6 +25,7 @@
 #include "dcc_mir.h"
 
 static int metadata_switch_depth;
+static int metadata_unevaluated_depth;
 static int metadata_switch_vla_depth[MAX_FLOW];
 
 void ast_replay_compound_literal(const struct AstNode *node)
@@ -83,7 +87,10 @@ void ast_process_expr_metadata(const struct AstNode *node)
     if (node->kind == AST_STR_LIT)
         (void)add_string_ex(
             node->sval, (int)node->uval, (int)node->ival);
-    if (node->kind == AST_COMPOUND_LITERAL && !scan_mode)
+    /* The frame-sizing pass replays a literal too, so the literals nested in
+     * its initializer reserve the slots the generate pass will use. */
+    if (node->kind == AST_COMPOUND_LITERAL && scan_mode != 1 &&
+        metadata_unevaluated_depth == 0)
         ast_replay_compound_literal(node);
     if (node->kind == AST_CALL) {
         if (ast_process_inline_call_metadata(node, 0))
@@ -99,8 +106,16 @@ void ast_process_expr_metadata(const struct AstNode *node)
     if (node->kind == AST_IDENT && node->sym != NULL &&
         node->sym->storage == SC_FUNC && node->sym->is_static)
         node->sym->deferred_body_needed = 1;
-    if (node->kind == AST_SIZEOF_EXPR && !scan_mode)
-        mir_resolve_deferred_sizeof(node);
+    if (node->kind == AST_SIZEOF_EXPR) {
+        /* The operand is never evaluated: a literal in it keeps its frame
+         * slot (allocated at build) but its initializer is not replayed. */
+        if (!scan_mode)
+            mir_resolve_deferred_sizeof(node);
+        ++metadata_unevaluated_depth;
+        ast_process_expr_metadata(node->a);
+        --metadata_unevaluated_depth;
+        return;
+    }
     ast_process_expr_metadata(node->a);
     ast_process_expr_metadata(node->b);
     ast_process_expr_metadata(node->c);

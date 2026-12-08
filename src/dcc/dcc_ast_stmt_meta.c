@@ -203,7 +203,7 @@ int ast_scan_for_stmt(void)
     struct AstNode *n;
 
     s_scan_mode = scan_mode;
-    scan_mode = 1;
+    scan_mode = 2;
 
     n = ast_build_stmt(&g_ast_arena);
     if (n != NULL) {

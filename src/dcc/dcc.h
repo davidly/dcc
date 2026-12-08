@@ -665,6 +665,8 @@ struct Sym *find_local_decl(const char *name);
 
 extern int errors;
 extern int warnings;
+/* Non-zero while code emission is suppressed: 1 for gate probes, 2 for the
+ * frame-sizing pass (ast_scan_for_stmt). */
 extern int scan_mode;
 extern DeclState g_decl;
 extern int expr_result_dead;
@@ -971,6 +973,8 @@ int parse_parenthesized_array_declarator(int base_type, char *name, int namesz,
 int array_dim_has_runtime_identifier(void);
 void skip_array_dim_to_close(void);
 int initializer_array_extent(int elem_type, int inner);
+void compound_literal_open_dimension(int elem_type, int *size, int *dims,
+                                     int dim_count);
 int find_or_alloc_user_label_index(const char *name);
 int define_user_label(const char *name);
 int find_or_alloc_user_label_index(const char *name);

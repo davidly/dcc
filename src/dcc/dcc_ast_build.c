@@ -542,10 +542,15 @@ int ast_sizeof_expr_value(const struct AstNode *n)
         break;
     case AST_STR_LIT:
         return (int)n->uval + 1;
+    case AST_COMPOUND_LITERAL:
+        if (n->sym != NULL && n->sym->size > 0)
+            return n->sym->size;
+        break;
     case AST_INDEX:
         index_count = ast_index_root_and_count(n, &root);
-        if (root != NULL && root->kind == AST_IDENT) {
-            s = ast_ident_symbol(root);
+        if (root != NULL &&
+            (root->kind == AST_IDENT || root->kind == AST_COMPOUND_LITERAL)) {
+            s = root->kind == AST_IDENT ? ast_ident_symbol(root) : root->sym;
             if (s != NULL && s->is_array) {
                 total = sym_array_elems_from_level(s, index_count);
                 if (total <= 0)
@@ -1208,9 +1213,20 @@ static struct AstNode *p_unary_operand(struct AstArena *ar)
             struct AstNode *n = ast_new(ar, AST_SIZEOF_TYPE);
             int ty;
             int sz;
+            int dims[MAX_ARRAY_DIMS];
+            int dim_count;
             next_token();
-            parse_type_name_decl(&ty, &sz);
+            dim_count = parse_type_name_dimensions(&ty, &sz, dims);
             expect(')');
+            if (g_lex.tok.kind == '{') {
+                /* `sizeof (T){ ... }` is the size of a compound literal. */
+                compound_literal_open_dimension(ty, &sz, dims, dim_count);
+                n->kind = AST_SIZEOF_EXPR;
+                n->a = p_postfix_tail(ar, ast_build_compound_literal(
+                                              ar, ty, sz, dims, dim_count));
+                n->type = ast_sizeof_result_type(n);
+                return n;
+            }
             n->ival = sz;
             n->type = ast_sizeof_result_type(n);
             return n;
@@ -1241,9 +1257,11 @@ static struct AstNode *p_unary_operand(struct AstArena *ar)
             (unsigned int)(g_decl.pointee_is_volatile != 0);
         prototype = capture_funcptr_prototype(cty, g_funcptr_return_type != 0);
         expect(')');
-        if (g_lex.tok.kind == '{')
+        if (g_lex.tok.kind == '{') {
+            compound_literal_open_dimension(cty, &csz, dims, dim_count);
             return p_postfix_tail(ar, ast_build_compound_literal(ar, cty,
                                                                csz, dims, dim_count));
+        }
         operand = p_unary(ar);
         if (operand == NULL)
             return NULL;

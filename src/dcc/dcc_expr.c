@@ -12,6 +12,7 @@
  * parse_sizeof_expr_operand(), parse_funcptr_declarator(),
  * parse_abstract_funcptr_declarator(), parse_funcptr_prototype_suffix(),
  * parse_array_declarator_dims(), initializer_array_extent(),
+ * compound_literal_open_dimension(),
  * peek_simple_unary_type(), and define_user_label().
  *
  * @par Boundary
@@ -916,6 +917,37 @@ int initializer_array_extent(int elem_type, int inner)
     if (is_struct)
         rows = (rows + inner - 1) / inner;
     return rows > 0x7fff ? 0x7fff : (int)rows;
+}
+
+/**
+ * @brief Gives the omitted first dimension of `(T[]){ ... }` its extent.
+ *
+ * parse_type_name_dimensions() leaves `dims[0]` zero and `*size` without the
+ * outer dimension; with the lexer on the literal's `{` this counts the outer
+ * elements with initializer_array_extent() (at least one) and completes both.
+ *
+ * @param elem_type Innermost element type returned by parse_type_name_dimensions().
+ * @param size      In: bytes of one outer element. Out: bytes of the literal.
+ * @param dims      Dimensions from parse_type_name_dimensions().
+ * @param dim_count Number of dimensions in `dims`.
+ */
+void compound_literal_open_dimension(int elem_type, int *size, int *dims,
+                                     int dim_count)
+{
+    int inner = 1;
+    int rows;
+    int i;
+
+    if (dim_count <= 0 || dims[0] != 0)
+        return;
+    for (i = 1; i < dim_count; ++i)
+        inner *= dims[i];
+    rows = initializer_array_extent(elem_type, inner);
+    if (rows < 1)
+        rows = 1;
+    if (!target_size_multiply(rows, *size, size))
+        error_here("object size exceeds 16-bit address space");
+    dims[0] = rows;
 }
 
 void parse_typedef_decl(void);

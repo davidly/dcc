@@ -722,8 +722,11 @@ struct Sym *add_compound_literal_local(int type, int size, const int *dims,
     sprintf(name, "#clit%d", g_func_pass.compound_literal_seq++);
     s = add_local_alloc(name, type, size > 0 ? size : 2);
     if (dim_count > 0) {
+        int i;
         s->is_array = 1;
         s->array_len = dims[0];
+        for (i = 1; i < dim_count; ++i)
+            s->array_len *= dims[i];
         s->elem_size = size / dims[0];
         s->dim_count = dim_count;
         memcpy(s->dims, dims, dim_count * sizeof(*dims));
