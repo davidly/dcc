@@ -85,20 +85,87 @@ static int decl_parse_head(const struct DeclBase *base, int allow_paren_array,
     return 1;
 }
 
-/* An array typedef contributes its length, or an extra trailing dimension when
- * the declarator has dimensions of its own (`ARR2 table[2]`). */
+/* True when the declarator's pointers sit over an array typedef (`grid *p`,
+ * `grid **pp`, `grid *pa[2]`): the typedef then describes the pointee, not
+ * the object. */
+static int decl_typedef_array_behind_pointer(int type)
+{
+    return g_typedef_array_dim_count > 0 &&
+           type_ptr_depth(type) > type_ptr_depth(g_typedef_base_type);
+}
+
+/* Elements an array typedef adds to each element of the declared object (1
+ * when the typedef is not the element type). */
+static int decl_typedef_elem_count(int type)
+{
+    if (g_typedef_array_len <= 0 || decl_typedef_array_behind_pointer(type))
+        return 1;
+    return g_typedef_array_len;
+}
+
+/* An array typedef contributes its dimensions: on its own, as the object's
+ * shape (`grid q`) or, for `grid *p`, as the pointee's row geometry; trailing
+ * the declarator's own dimensions otherwise (`ARR2 table[2]`). A pointer to a
+ * pointer, or an array of pointers, over the typedef keeps no row geometry. */
 static void decl_compose_typedef_array(int type, int *arrlen, int *total_elems)
 {
+    int behind_pointer = decl_typedef_array_behind_pointer(type);
+
+    if (behind_pointer && (*arrlen != 0 ||
+        type_ptr_depth(type) != type_ptr_depth(g_typedef_base_type) + 1)) {
+        error_here("unsupported pointer to pointer or array of pointers over an array typedef");
+        return;
+    }
+    if (behind_pointer) {
+        /* `grid *p`: a pointer to the typedef's array, with the same row
+         * geometry as `T (*p)[N][M]`, not an array of pointers. */
+        int elem_bytes = type_size(type_decay_ptr(type));
+        int total = 1;
+        int di;
+
+        if (elem_bytes <= 0) elem_bytes = 2;
+        g_ptr_array_dim_count = g_typedef_array_dim_count;
+        memcpy(g_ptr_array_dims, g_typedef_array_dims, sizeof(g_ptr_array_dims));
+        for (di = 0; di < g_typedef_array_dim_count; ++di) {
+            if (g_typedef_array_dims[di] <= 0 ||
+                !target_size_multiply(total, g_typedef_array_dims[di], &total)) {
+                total = 0;
+                break;
+            }
+        }
+        g_ptr_array_elem_size = total > 0 ? total * elem_bytes : elem_bytes;
+        return;
+    }
     if (*arrlen == 0 && g_typedef_array_len > 0) {
+        int di;
+
         *arrlen = g_typedef_array_len;
         *total_elems = g_typedef_array_len;
-    } else if (g_last_array_dim_count > 0 && g_typedef_array_len > 0 &&
-               g_last_array_dim_count < MAX_ARRAY_DIMS) {
+        /* Carry the typedef's own geometry so the object is shaped exactly as
+         * the directly declared `T name[N][M]`. */
+        if (g_typedef_array_dim_count > 0 && g_last_array_dim_count == 0) {
+            int inner_stride = 1;
+            int elem_bytes = type_size(type);
+
+            g_last_array_dim_count = g_typedef_array_dim_count;
+            memcpy(g_last_array_dims, g_typedef_array_dims, sizeof(g_last_array_dims));
+            if (elem_bytes <= 0) elem_bytes = 2;
+            for (di = 1; di < g_last_array_dim_count; ++di)
+                if (g_last_array_dims[di] > 0)
+                    inner_stride *= g_last_array_dims[di];
+            current_field_array_elem_size = inner_stride * elem_bytes;
+        }
+    } else if (g_last_array_dim_count > 0 && g_typedef_array_len > 0) {
         int inner_stride = 1;
         int elem_bytes = type_size(type);
         int di;
 
-        g_last_array_dims[g_last_array_dim_count++] = g_typedef_array_len;
+        if (g_last_array_dim_count + g_typedef_array_dim_count > MAX_ARRAY_DIMS) {
+            error_here("too many array dimensions");
+            return;
+        }
+        for (di = 0; di < g_typedef_array_dim_count; ++di)
+            g_last_array_dims[g_last_array_dim_count++] = g_typedef_array_dims[di];
         if (target_size_multiply(*arrlen, g_typedef_array_len, arrlen))
             *total_elems = *arrlen;
         else
@@ -204,6 +271,7 @@ static enum DeclResolveStatus decl_parse_declarator(const struct DeclEnv *env,
      */
     if (arrlen == 0 && g_last_array_dim_count > 0 && g_lex.tok.kind == '=') {
         int inner = 1;
+        int elem_count;
         int di;
         int rows;
 
@@ -213,7 +281,10 @@ static enum DeclResolveStatus decl_parse_declarator(const struct DeclEnv *env,
         }
         if (inner <= 0) inner = 1;
 
-        rows = initializer_array_extent(r->type, inner);
+        /* An array-typedef element holds its own element count per row; the
+         * typedef composition below multiplies the size by it. */
+        elem_count = decl_typedef_elem_count(r->type);
+        rows = initializer_array_extent(r->type, inner * elem_count);
         if (rows > 0) {
             if (!target_size_multiply(rows, inner, &arrlen))
                 error_here("object size exceeds 16-bit address space");

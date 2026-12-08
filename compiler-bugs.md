@@ -151,6 +151,7 @@ void f(void)
 | Found compiling many nested blocks with `-gline` (BUG-112) | `-gline` compile time grew about as the 2.5th power of the number of block scopes in a function (`tests/tcapblk.c` took 64 s, 12.6 s now). Every debug event re-emits a `;@dcc-loc` record for every declaration so the output is quadratic in size by design, but each record also re-resolved its object by name with a linear scan of the declarations and bindings (cubic), formatted it with `printf`, and every candidate stream was copied and hashed byte by byte. The per-declaration lookup and record prefix are now computed once per function, streams are copied, scanned and hashed in bulk, and a deferred body is copied with `fread`/`fwrite`. The `.MAC` is byte-identical | [tcapblk.c](tests/tcapblk.c) |
 | Found binding at AST build (BUG-111) | A nested pointer-to-array declaration (`{ int (*pa)[4]; }`) left its row geometry in `g_ptr_array_*`, and a later scalar local of the same function took it into its `-g` `;@dcc-var` line (`8 0 "4"` instead of `0 0 ""`), because the narrowing look-ahead's speculative parse did not restore that state. It now restores the `g_ptr_array_*` family and the typedef and direct function-pointer prototype globals as well | [test_line_debug.py](scripts/tests/test_line_debug.py) |
 | Found reviewing the declarator look-ahead (BUG-150) | In `row a, b;` with `typedef int row[4];`, a nested block that declares anything made `b` a scalar (`sizeof(b)` was 2, `b[2] = 3;` was DCC-E0602 unless `-fno-narrow`): the narrowing look-ahead's speculative parse overwrote the typedef array geometry (`g_typedef_array_*`, `g_typedef_base_type`, `g_typedef_is_func`) that the next declarator of the list reads. The look-ahead now restores the whole typedef state | [tregdecl.c](tests/tregdecl.c) |
+| Found probing typedef arrays (BUG-151) | A local declared through a multi-dimensional array typedef (`typedef int16_t grid[2][3]; grid q;`) kept only the typedef's total length, so every `q[i][j]` statement (`for`, `while`, `if`, expression) was DCC-E1002; `grid pa[2]` appended the typedef's total length as one dimension instead of its dimensions, and a local `grid *p` was an array of pointers (`sizeof` 12) rather than a pointer with the row geometry of `T (*p)[2][3]`. A typedef array as a struct member (`struct { vec v; grid g; }`) had no array shape at all (`h.v[3]` was DCC-E0602), and a struct whose last member was a typedef array became an array typedef itself (`sizeof` wrong, `a.k = 3` DCC-E1002); the typedef facts are now saved around a tag body. The declaration now carries the typedef's dimensions and row stride exactly as the spelled-out declarator does; a dimension count past 12 is DCC-E0603 and a pointer to pointer or array of pointers over a typedef array is declined ([typedef-array-too-many-dims.c](tests/diagnostics/typedef-array-too-many-dims.c), [typedef-array-pointer-depth.c](tests/diagnostics/typedef-array-pointer-depth.c)) | [ttdgrid.c](tests/ttdgrid.c) |
 
 For BUG-096 through BUG-099, all reported seeds passed seven compiler
 configurations. The wider campaigns found zero mismatches across 602 seeds,
@@ -208,6 +209,37 @@ printf("%s\n", *s.m);                        /* garbage, expected "ab" */
 printf("%d\n", (int)(*(p->m + 1) - *p->m));  /* expected 3 */
 ```
 
+## BUG-176
+
+In a nested block, a use of a pointer-to-array local through a parenthesised
+pointer sum (`(pp + 1)[0][1][1]`) is rejected with DCC-E1002 "unsupported AST
+statement"; the same code at function scope compiles. Reproducer:
+[bug176.c](tests/known-bugs/bug176.c).
+
+```c
+{
+    int16_t pa[2][2][3];
+    int16_t (*pp)[2][3] = pa;
+    printf("%d\n", (pp + 1)[0][1][1]);   /* DCC-E1002 */
+}
+```
+
+## BUG-177
+
+Pointer-to-array locals (`int16_t (*pp)[2][3]`, `int32_t (*pv)[4]`) declared in
+a nested block index the wrong storage: `pp[1][1][2]` and `(*pv)[3]` read
+garbage. The same declarations at function scope are correct. Reproducer:
+[bug177.c](tests/known-bugs/bug177.c).
+
+```c
+{
+    int32_t v4[4];
+    int32_t (*pv)[4] = &v4;
+    (*pv)[3] = 9;
+    printf("%d\n", (*pv)[3] + v4[2]);   /* wrong value */
+}
+```
+
 ## Tracking new bugs
 
 Use the [known-bug workflow](tests/known-bugs/README.md) to park a reproducer
@@ -221,3 +253,5 @@ the bug ID to its section and use `—` for an issue number that has yet to be a
 | [BUG-108](#bug-108) | — | compile error | A designator that subscripts a multi-dimensional array member is rejected |
 | [BUG-109](#bug-109) | — | compile error | A two-dimensional array of structs with a nested brace initializer is rejected |
 | [BUG-170](#bug-170) | — | wrong result | The dereference of a multi-dimensional array member is not its first row |
+| [BUG-176](#bug-176) | — | compile error | A parenthesised pointer sum over a pointer-to-array local in a nested block is rejected |
+| [BUG-177](#bug-177) | — | wrong result | A pointer-to-array local declared in a nested block indexes the wrong storage |

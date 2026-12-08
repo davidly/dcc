@@ -448,10 +448,57 @@ int add_struct_def(const char *name, int declares_tag, int anonymous)
     return id;
 }
 
+/* The typedef facts of the declaration being parsed; every member of a tag
+ * body is itself a declaration and leaves its own typedef facts behind. */
+typedef struct TagTypedefState {
+    int array_len;
+    int array_dim_count;
+    int array_dims[MAX_ARRAY_DIMS];
+    int base_type;
+    int is_func;
+    int has_proto;
+    int funcptr_return_type;
+    struct Sym *funcptr_result_prototype;
+    int proto_nargs;
+    int proto_variadic;
+    int proto_types[MAX_PROTO_PARAMS];
+} TagTypedefState;
+
+static void tag_typedef_save(TagTypedefState *t)
+{
+    t->array_len = g_typedef_array_len;
+    t->array_dim_count = g_typedef_array_dim_count;
+    memcpy(t->array_dims, g_typedef_array_dims, sizeof(t->array_dims));
+    t->base_type = g_typedef_base_type;
+    t->is_func = g_typedef_is_func;
+    t->has_proto = g_typedef_has_proto;
+    t->funcptr_return_type = g_typedef_funcptr_return_type;
+    t->funcptr_result_prototype = g_typedef_funcptr_result_prototype;
+    t->proto_nargs = g_typedef_proto_nargs;
+    t->proto_variadic = g_typedef_proto_variadic;
+    memcpy(t->proto_types, g_typedef_proto_types, sizeof(t->proto_types));
+}
+
+static void tag_typedef_restore(const TagTypedefState *t)
+{
+    g_typedef_array_len = t->array_len;
+    g_typedef_array_dim_count = t->array_dim_count;
+    memcpy(g_typedef_array_dims, t->array_dims, sizeof(t->array_dims));
+    g_typedef_base_type = t->base_type;
+    g_typedef_is_func = t->is_func;
+    g_typedef_has_proto = t->has_proto;
+    g_typedef_funcptr_return_type = t->funcptr_return_type;
+    g_typedef_funcptr_result_prototype = t->funcptr_result_prototype;
+    g_typedef_proto_nargs = t->proto_nargs;
+    g_typedef_proto_variadic = t->proto_variadic;
+    memcpy(g_typedef_proto_types, t->proto_types, sizeof(t->proto_types));
+}
+
 static void parse_tag_definition(int sid)
 {
     struct StructDef *tag = &struct_defs[sid - 1];
     int diagnostics_before = g_diag_error_count;
+    TagTypedefState typedef_state;
     if (tag->is_complete && tag->scope_depth > 0 &&
         !tag->definition_had_errors &&
         tag->definition_generation == g_src_generation &&
@@ -476,7 +523,9 @@ static void parse_tag_definition(int sid)
     }
     tag->definition_pos = g_lex.tok_start_pos;
     tag->definition_generation = g_src_generation;
+    tag_typedef_save(&typedef_state);
     parse_struct_definition(sid);
+    tag_typedef_restore(&typedef_state);
     tag->definition_had_errors = g_diag_error_count != diagnostics_before;
     tag->is_complete = 1;
 }
@@ -541,6 +590,9 @@ void parse_struct_definition(int struct_id)
     int bit_next;
     int bit_unit_offset;
     int decl_type;
+    int td_dim_count;
+    int td_base_depth;
+    int td_dims[MAX_ARRAY_DIMS];
     int field_base_is_volatile;
     int field_base_pointee_is_volatile;
     unsigned int field_base_volatile_mask;
@@ -570,6 +622,9 @@ void parse_struct_definition(int struct_id)
          * the first `*` to the shared declaration type incorrectly turns n
          * and a into pointer-valued fields. */
         decl_type = parse_base_type();
+        td_dim_count = g_typedef_array_dim_count;
+        td_base_depth = type_ptr_depth(g_typedef_base_type);
+        memcpy(td_dims, g_typedef_array_dims, sizeof(td_dims));
         field_base_is_volatile = g_decl.is_volatile;
         field_base_pointee_is_volatile = g_decl.pointee_is_volatile;
         field_base_volatile_mask = g_decl.pointee_volatile_mask;
@@ -726,6 +781,24 @@ void parse_struct_definition(int struct_id)
                     field_defs[nfield_defs].dims[field_defs[nfield_defs].dim_count++] = flen;
                 if (!target_size_multiply(bytes, flen, &bytes))
                     error_here("object size exceeds 16-bit address space");
+            }
+
+            /* An array typedef is the member's own element type: its
+             * dimensions follow the declarator's, as in `T m[N][M]`. */
+            if (td_dim_count > 0 && !is_funcptr_field &&
+                type_ptr_depth(ftype) == td_base_depth) {
+                int ti;
+
+                for (ti = 0; ti < td_dim_count; ++ti) {
+                    field_defs[nfield_defs].is_array = 1;
+                    if (field_defs[nfield_defs].array_len == 0)
+                        field_defs[nfield_defs].array_len = td_dims[ti];
+                    if (field_defs[nfield_defs].dim_count < 4)
+                        field_defs[nfield_defs].dims[field_defs[nfield_defs].dim_count++] =
+                            td_dims[ti];
+                    if (!target_size_multiply(bytes, td_dims[ti], &bytes))
+                        error_here("object size exceeds 16-bit address space");
+                }
             }
 
             field_defs[nfield_defs].size = bytes;

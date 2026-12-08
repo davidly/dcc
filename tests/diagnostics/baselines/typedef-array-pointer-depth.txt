@@ -1,0 +1,13 @@
+<source>:11: error DCC-E1002: unsupported pointer to pointer or array of pointers over an array typedef near '='
+        v4 **ppv = &pv;
+                 ^
+<source>:12: error DCC-E1002: unsupported pointer to pointer or array of pointers over an array typedef near ';'
+        v4 *va[3];
+                 ^
+<source>:13: error DCC-E1002: unsupported pointer to pointer or array of pointers over an array typedef near ';'
+        grid *pa[2];
+                   ^
+<source>:15: error DCC-E1002: unsupported return expression near 'return'
+        return (**ppv)[1] + (int)sizeof pa + (int)sizeof va;
+        ^
+dcc: 4 error(s)
