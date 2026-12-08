@@ -119,7 +119,7 @@ class LegacyEmitterRemovalTests(unittest.TestCase):
         } <= controls)
 
     def test_declaration_and_expression_frontend_cannot_write_assembly(self):
-        for name in ("dcc_decl.c", "dcc_expr.c", "dcc_fold.c"):
+        for name in ("dcc_decl.c", "dcc_declarator.c", "dcc_expr.c", "dcc_fold.c"):
             with self.subTest(source=name):
                 self.assertEqual(
                     identifiers((COMPILER / name).read_text()) &

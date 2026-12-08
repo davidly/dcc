@@ -1021,16 +1021,15 @@ void parse_local_decl_after_type(int base);
 
 /* ---- local declarator front end (dcc_declarator.c) ---- */
 
-/* Which of the legacy declaration bodies a caller stands for. SCAN is the
- * frame-sizing body (top-level scan and nested ast_scan_decl_span). EMIT is the
- * real code-generation body. PROBE is the EMIT body run under scan_mode with MIR
- * active (the ast_stmt_supported probe of a block or for-init declaration, whose
- * MIR is neutralised afterwards); it behaves exactly as EMIT. Function-scope
- * statics are mode-independent and have their own entry points. */
+/* Which declaration pass a caller stands for. SCAN is the
+ * frame-sizing body (top-level scan and nested ast_scan_decl_span): it sizes the
+ * frame and never notes MIR or debug information. CAPTURE is the code-generation
+ * body, also used by the ast_stmt_supported probe under scan_mode (whose MIR is
+ * neutralised afterwards). Function-scope statics are mode-independent and have
+ * their own entry points. */
 enum DeclMode {
     DECL_MODE_SCAN,
-    DECL_MODE_EMIT,
-    DECL_MODE_PROBE
+    DECL_MODE_CAPTURE
 };
 
 enum DeclResolveStatus {
@@ -1093,7 +1092,7 @@ struct LocalDeclResult {
     struct Sym *existing;       /* same-scope duplicate, folded const, or (static) alias; NULL = allocate */
 
     /* Parser globals the install reads, copied at the end of resolve (where the
-     * legacy installers read them live). */
+     * installers read them live). */
     int elem_stride;            /* current_field_array_elem_size; 0 = use the element size */
     int dim_count;              /* g_last_array_dim_count */
     int dims[MAX_ARRAY_DIMS];   /* g_last_array_dims */
@@ -1110,7 +1109,7 @@ struct LocalDeclResult {
     unsigned int pointee_volatile_mask;
 
     /* Set by the install. */
-    struct Sym *sym;            /* the local (static: the alias) symbol */
+    struct Sym *sym;            /* local only: the installed symbol */
     struct Sym *global;         /* static only: the backing global */
     int freshly_allocated;
 };

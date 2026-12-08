@@ -834,10 +834,9 @@ static void skip_initializer_item(void)
  * brace group or struct value stands for one leaf struct (dcc's flattened
  * form), and the leaf count is rounded up to whole rows.
  *
- * The lexer is restored before returning, so the declarator copies in
- * parse_local_decl_after_type and scan_local_decl_after_type (and later a
- * `(T[]){...}` compound literal, with the lexer on the `{`) call it at the
- * same position and agree.
+ * The lexer is restored before returning, so the scan and capture passes of the
+ * declarator front end (dcc_declarator.c; and later a `(T[]){...}` compound
+ * literal, with the lexer on the `{`) call it at the same position and agree.
  *
  * @param elem_type Type of the innermost element (after every dimension).
  * @param inner     Product of the declared inner dimensions (1 for a 1-D array).

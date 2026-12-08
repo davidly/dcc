@@ -1442,12 +1442,11 @@ void parse_local_decl_after_type(int base)
     struct Sym *s;
     struct DeclBase decl_base;
     struct LocalDeclResult decl;
-    enum DeclMode mode = scan_mode ? DECL_MODE_PROBE : DECL_MODE_EMIT;
 
     decl_base_capture(&decl_base, base);
 
     for (;;) {
-        enum DeclResolveStatus status = decl_resolve_declarator(&decl_base, mode, &decl);
+        enum DeclResolveStatus status = decl_resolve_declarator(&decl_base, DECL_MODE_CAPTURE, &decl);
 
         if (status == DECL_RESOLVE_ABORT)
             return;
@@ -1458,7 +1457,7 @@ void parse_local_decl_after_type(int base)
                 break;
             continue;
         }
-        s = decl_install_local(&decl, mode);
+        s = decl_install_local(&decl, DECL_MODE_CAPTURE);
         type = decl.type;
 
         if (s->is_const_value) {
@@ -1513,7 +1512,7 @@ void parse_local_decl_after_type(int base)
                 ast_capture_initializer_expr();
             }
         } else {
-            decl_prune_unreferenced_local(&decl, mode);
+            decl_prune_unreferenced_local(&decl, DECL_MODE_CAPTURE);
         }
 
         if (!accept(',')) break;

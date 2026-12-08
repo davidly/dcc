@@ -1036,7 +1036,7 @@ static void reserve_inline_temp_locals(void)
  *      total occurrence count is a direct, if slightly conservative, proxy
  *      for "how many times will this array's address be computed". Scalars
  *      are deliberately excluded from this optimization entirely (see the
- *      declaration hook in scan_local_decl_after_type): an ordinary scalar's
+ *      declaration hook in decl_install_local): an ordinary scalar's
  *      name is read/written directly via cheap ix-relative access without
  *      ever calling emit_load_frame_addr_hl, so a bare occurrence count would
  *      be a poor proxy for "how many times is its address actually taken".
@@ -2632,9 +2632,9 @@ static void spec_parse_restore(const SpecParseState *s)
  * value ever stored into `name` is provably in [0,255]. Always rewinds the
  * lexer position and every per-function counter that must stay in sync
  * between this (scan) pass and the later, independent codegen pass
- * (parse_local_decl_after_type must reach the identical conclusion using the
- * identical scratch parse, since both determine the same array's frame
- * size/offset independently - see the frame-sizing comments in
+ * (the capture pass of decl_resolve_declarator must reach the identical
+ * conclusion using the identical scratch parse, since both determine the
+ * same array's frame size/offset independently - see the frame-sizing comments in
  * parse_function_or_global).
  *
  * Bails (returns 0, the safe default) if the speculative parse cannot

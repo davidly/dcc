@@ -19,7 +19,7 @@
  * dcc_decl.c and dcc_func.c own the declarator-list loops and the initializer
  * handling; dcc_expr.c parses array dimensions and dcc_types.c parses base
  * types. Resolving consumes tokens and runs the rename, narrowing and
- * const-fold decisions in the order the legacy bodies did, so frame layout,
+ * const-fold decisions in the order the three former per-mode bodies did, so frame layout,
  * rename ordinals and MIR stay byte-identical.
  */
 
@@ -111,7 +111,7 @@ static enum DeclResolveStatus decl_parse_declarator(const struct DeclBase *base,
                                                     enum DeclMode mode,
                                                     struct LocalDeclResult *r)
 {
-    int emit = mode != DECL_MODE_SCAN;
+    int capturing = mode == DECL_MODE_CAPTURE;
     int parenthesized_array;
     int parenthesized_total;
     int parenthesized_stride;
@@ -122,14 +122,14 @@ static enum DeclResolveStatus decl_parse_declarator(const struct DeclBase *base,
 
     if (!decl_parse_head(base, 1, r, &parenthesized_total, &parenthesized_stride,
                          &parenthesized_array)) {
-        if (!emit)
+        if (!capturing)
             return DECL_RESOLVE_ABORT;
         error_here("identifier expected");
         return DECL_RESOLVE_STOP;
     }
 
     if (g_lex.tok.kind == '(') {
-        if (emit && g_func_pass.for_decl_seq >= 0 && !r->direct_funcptr)
+        if (capturing && g_func_pass.for_decl_seq >= 0 && !r->direct_funcptr)
             g_for_decl_saw_nonobject = 1;
         if (r->direct_funcptr || parenthesized_array) {
             error_here("invalid declarator");
@@ -183,7 +183,7 @@ static enum DeclResolveStatus decl_parse_declarator(const struct DeclBase *base,
     }
 
     /* Only the code-generation body clamps a negative stride. */
-    if (emit && first_stride_bytes <= 0)
+    if (capturing && first_stride_bytes <= 0)
         first_stride_bytes = 0;
     current_field_array_elem_size = first_stride_bytes;
 
@@ -233,7 +233,7 @@ static enum DeclResolveStatus decl_parse_static_declarator(const struct DeclBase
 }
 
 /* Copy the parser globals the install reads. Runs at the end of resolve, the
- * point where the legacy installers read them live. */
+ * point where the installers read them live. */
 static void decl_snapshot_globals(struct LocalDeclResult *r)
 {
     r->elem_stride = current_field_array_elem_size;
@@ -261,14 +261,14 @@ static void decl_snapshot_globals(struct LocalDeclResult *r)
  * (speculative AST builds that restore the lexer and the SpecParseState
  * counters), find_local_decl, the SCAN-only redefinition diagnostic, and
  * try_const_fold_local, which may add a known local and consume the
- * initializer. EMIT sizes the object only when nothing exists yet (and checks
+ * initializer. CAPTURE sizes the object only when nothing exists yet (and checks
  * completeness); SCAN sizes it before the lookup. */
 enum DeclResolveStatus decl_resolve_declarator(const struct DeclBase *base,
                                                enum DeclMode mode,
                                                struct LocalDeclResult *r)
 {
     enum DeclResolveStatus status;
-    int emit = mode != DECL_MODE_SCAN;
+    int capturing = mode == DECL_MODE_CAPTURE;
     int type;
     int bytes = 0;
     struct Sym *s;
@@ -279,7 +279,7 @@ enum DeclResolveStatus decl_resolve_declarator(const struct DeclBase *base,
         return status;
     type = r->type;
 
-    /* Scan and emit must reach the same conclusion for the same declarator:
+    /* Scan and capture must reach the same conclusion for the same declarator:
      * both re-run the same speculative parse over the same source text. */
     if (!g_decl.is_extern && !g_decl.is_volatile &&
         try_narrow_local_int_array(r->source_name, type, r->arrlen, r->total_elems)) {
@@ -298,7 +298,7 @@ enum DeclResolveStatus decl_resolve_declarator(const struct DeclBase *base,
     }
     r->type = type;
 
-    if (!emit) {
+    if (!capturing) {
         bytes = type_size(type);
         if (r->total_elems > 0) bytes *= r->total_elems;
         if (g_vla_pending) bytes = 2;   /* VLA: reserve only a pointer slot */
@@ -424,14 +424,14 @@ static void capture_vla_alloc(struct Sym *s, const struct VlaBoundSnapshot *boun
 /* Allocate (or reuse) the symbol for a resolved local declarator. Effects, in
  * order: the frame slot (add_local_alloc / add_block_extern_alias), function
  * pointer prototype, qualifiers, array and VLA geometry, `#vlasz`, the scope's
- * `#vlasp` save slot, the VLA bound temporaries (SCAN) or save-SP capture (EMIT),
- * `#addrcache`; then EMIT/PROBE note the symbol in MIR and emit debug
- * information; finally g_ptr_array_* is cleared and an EMIT VLA is allocated
+ * `#vlasp` save slot, the VLA bound temporaries (SCAN) or save-SP capture (CAPTURE),
+ * `#addrcache`; then CAPTURE notes the symbol in MIR and emit debug
+ * information; finally g_ptr_array_* is cleared and an CAPTURE VLA is allocated
  * and g_vla_pending cleared. SCAN never sets is_register, never notes MIR and
  * never clears g_vla_pending. */
 struct Sym *decl_install_local(struct LocalDeclResult *r, enum DeclMode mode)
 {
-    int emit = mode != DECL_MODE_SCAN;
+    int capturing = mode == DECL_MODE_CAPTURE;
     struct Sym *s = r->existing;
 
     r->freshly_allocated = 0;
@@ -443,7 +443,7 @@ struct Sym *decl_install_local(struct LocalDeclResult *r, enum DeclMode mode)
         s->is_volatile = r->is_volatile;
         s->pointee_is_volatile = r->pointee_is_volatile;
         s->pointee_volatile_mask = r->pointee_volatile_mask;
-        if (emit)
+        if (capturing)
             s->is_register = r->is_register;
         s->is_narrowed_for_counter = r->narrowed_as_counter;
         r->freshly_allocated = 1;
@@ -469,7 +469,7 @@ struct Sym *decl_install_local(struct LocalDeclResult *r, enum DeclMode mode)
                 if (s->elem_size <= 0) s->elem_size = 1;
                 size_slot = add_local_alloc("#vlasz", TYPE_INT, 2);
                 s->vla_size_offset = size_slot->offset;
-                if (emit) {
+                if (capturing) {
                     /* Save SP once per scope, before its first VLA, so the
                      * scope's VLAs can be reclaimed at block/loop exit. */
                     int vsp_off = vla_scope_ensure_save_slot();
@@ -497,7 +497,7 @@ struct Sym *decl_install_local(struct LocalDeclResult *r, enum DeclMode mode)
     }
     r->sym = s;
 
-    if (emit) {
+    if (capturing) {
         if (r->freshly_allocated || (opt_debug_lines && s && s->is_const_value)) {
             mir_note_declared_symbol(s);
             mir_note_declared_alias(r->source_name, s);
@@ -513,7 +513,7 @@ struct Sym *decl_install_local(struct LocalDeclResult *r, enum DeclMode mode)
     g_ptr_array_dim_count = 0;
     g_ptr_array_elem_size = 0;
 
-    if (emit && r->vla_pending) {
+    if (capturing && r->vla_pending) {
         /* A variable inner dimension already errored during the declarator
          * parse; only a variable outer dimension with constant inner
          * dimensions reaches here. */
@@ -528,7 +528,7 @@ struct Sym *decl_install_local(struct LocalDeclResult *r, enum DeclMode mode)
  * appended as the last local, so pop it and its frame space. Only a freshly
  * allocated symbol qualifies (an existing one, from the redefinition recovery
  * path, is unrelated to `bytes`/nlocals). A VLA is never pruned (side-effecting
- * stack allocation, hidden slots recorded in MIR). EMIT tests the installed
+ * stack allocation, hidden slots recorded in MIR). CAPTURE tests the installed
  * symbol, because it already cleared g_vla_pending; SCAN still has it set. A
  * block-scope extern reserved no frame space. */
 void decl_prune_unreferenced_local(const struct LocalDeclResult *r, enum DeclMode mode)
@@ -586,7 +586,6 @@ void decl_install_static(struct LocalDeclResult *r)
         }
     }
     r->global = g;
-    r->sym = l;
 }
 
 /* After parse_global_init_list: `static char name[] = "..."` inferred the real
