@@ -140,6 +140,8 @@ void f(void)
 | Found probing declarators | A pointer to array (`int32_t (*q)[3]`) lost its row: `sizeof *q` was the element size and a row difference (`row - c[0]`) or a function returning a pointer to array (`sizeof *f()`, `f()[i][j]`, `(*f())[j]`) was declined or mis-scaled. The AST node carries the row geometry now | [tptarow.c](tests/tptarow.c) |
 | Found probing compound literals | Unsized array literals take their extent from the initializer (also two-dimensional and file-scope ones), sizeof of a literal folds without evaluating it (also `sizeof (T[n]){...}`), a literal nested in another literal's call argument inside a block has its own frame storage, and the address of a pointer literal, or a pointer-array element at offset 0, is initialised as a pointer | [tcmplit.c](tests/tcmplit.c) |
 | Found probing builtins | `va_start`, `va_arg` and `va_end` accepted only a plain local `va_list` (`*q`, `s.ap`, `aps[i]` and `p->ap` failed or were mis-lowered), `va_copy` did not exist, and a struct, pointer or dereferenced `va_arg` result was a recognised macro shape rather than a typed expression. They are now typed AST nodes bound at build (a non-lvalue or non-`va_list` cursor is a diagnostic, [va-arg-lvalue.c](tests/diagnostics/va-arg-lvalue.c)) and are never lowered as a call; a plain frame-local cursor keeps its exact code. A `va_list` declared in a nested block is still declined | [tvatyp.c](tests/tvatyp.c) |
+| Found binding at AST build (BUG-100) | A braced string initializer of a one-dimensional `char` array (`char s[5] = {"abcd"}`, `char u[] = {"abcd"}`, `static char t[5] = {"wxyz"}`, `(char[5]){"wxyz"}`, `(char[]){"abcd"}`, a struct member, a row of a two-dimensional array) was ignored and left garbage, and an unsized one or an unsized literal had extent 1. The one string reader now takes the literal plain or braced for every array context, and the extent comes from the same reader | [tbrstr.c](tests/tbrstr.c) |
+| Found binding at AST build (BUG-101) | `sizeof` of a compound literal in a file-scope constant expression (`static int n = sizeof((struct T[3]){ ... });`, also unsized, scalar and `sizeof (T[]){...}`) was `unsupported sizeof expression`. The file-scope evaluator now binds the literal's extent with the helper the AST build uses | [tszcl.c](tests/tszcl.c) |
 
 For BUG-096 through BUG-099, all reported seeds passed seven compiler
 configurations. The wider campaigns found zero mismatches across 602 seeds,
@@ -153,29 +155,6 @@ count. The default also produced smaller executables in both peephole modes.
 
 ```sh
 DCC_MIR_PREFER_REGIONAL=1 python3 scripts/runall.py --apps a1 --mode full
-```
-
-## BUG-100
-
-A braced string initializer of a one-dimensional `char` array is ignored. The
-local array, the static local array and the compound literal all hold garbage,
-and an unsized literal has extent 1 instead of the string length plus one.
-Reproducer: [bug100.c](tests/known-bugs/bug100.c).
-
-```c
-char s[5] = {"abcd"};            /* garbage */
-static char t[5] = {"wxyz"};     /* garbage */
-char *q = (char[]){"abcd"};      /* garbage; sizeof((char[]){"abcd"}) is 1 */
-```
-
-## BUG-101
-
-`sizeof` of a compound literal in a file-scope initializer is a parse error
-(`DCC-E1001 unsupported sizeof expression`). The same expression inside a
-function works. Reproducer: [bug101.c](tests/known-bugs/bug101.c).
-
-```c
-static int n = sizeof((struct T[3]){ {1, 2}, {3, 4}, {5, 6} });
 ```
 
 ## BUG-102
@@ -209,7 +188,5 @@ the bug ID to its section and use `—` for an issue number that has yet to be a
 
 | Bug | Issue | Kind | Defect |
 | --- | --- | --- | --- |
-| [BUG-100](#bug-100) | — | wrong result | A braced string initializer of a one-dimensional char array is ignored |
-| [BUG-101](#bug-101) | — | compile error | sizeof of a compound literal in a file-scope initializer is rejected |
 | [BUG-102](#bug-102) | — | compile error | A chained designator in a local struct array initializer is rejected |
 | [BUG-103](#bug-103) | — | compile error | A function-returning-function-pointer declaration in a body drops the enclosing locals |

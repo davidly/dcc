@@ -55,7 +55,9 @@ void ast_replay_compound_literal(const struct AstNode *node)
     saved_arena = g_ast_init_arena;
     ast_arena_init(&g_ast_init_arena);
     mir_begin_compound_literal(symbol);
-    if (symbol->is_array && type_is_struct_object(type)) {
+    if (parse_auto_char_array_string_initializer(symbol, type)) {
+        /* captured */
+    } else if (symbol->is_array && type_is_struct_object(type)) {
         parse_auto_struct_array_initializer_list(symbol);
     } else if (symbol->is_array) {
         parse_auto_array_initializer_list(symbol, type);

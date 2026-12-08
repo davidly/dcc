@@ -812,6 +812,44 @@ char *read_adjacent_string_literals_ex(int *is_widep, int *lenp)
     return buf;
 }
 
+/**
+ * @brief Reads a string literal that initializes a char array (or one row of it).
+ *
+ * C99 6.7.8p14 lets the literal (adjacent literals concatenate) stand alone or
+ * sit in braces with an optional trailing comma: `char s[5] = {"abcd"}`.  A wide
+ * literal is returned too so the caller can diagnose it.  When the initializer
+ * is neither, nothing is consumed.
+ *
+ * @param allow_brace Nonzero when a `{` can only open this array: the array
+ *                    has one dimension, or the caller is at its innermost row.
+ * @param is_widep    Receives whether a wide literal took part.
+ * @param lenp        Receives the byte count, excluding the terminator.
+ * @return Malloc'd bytes, or NULL when the initializer is not a string.
+ */
+char *read_char_array_string_initializer(int allow_brace, int *is_widep, int *lenp)
+{
+    LexState saved;
+    char *lit;
+
+    if (g_lex.tok.kind == TOK_STR || g_lex.tok.kind == TOK_WSTR)
+        return read_adjacent_string_literals_ex(is_widep, lenp);
+    if (!allow_brace || g_lex.tok.kind != '{')
+        return NULL;
+    saved = lex_save();
+    next_token();
+    if (g_lex.tok.kind == TOK_STR || g_lex.tok.kind == TOK_WSTR) {
+        lit = read_adjacent_string_literals_ex(is_widep, lenp);
+        (void)accept(',');
+        if (g_lex.tok.kind == '}') {
+            next_token();
+            return lit;
+        }
+        free(lit);
+    }
+    lex_restore(&saved);
+    return NULL;
+}
+
 /* If an extern symbol had its extrn deferred, emit it now (once). */
 void record_extern_reference(struct Sym *s)
 {
@@ -1076,8 +1114,7 @@ int sizeof_parse_primary_type(int *typep, int *sizep)
     if (g_lex.tok.kind == '(') {
         next_token();
         if (starts_type()) {
-            parse_type_name_decl(&type, &sz);
-            expect(')');
+            sz = sizeof_parse_type_operand(&type);
             *typep = type;
             *sizep = sz;
             return 1;

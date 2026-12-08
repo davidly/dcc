@@ -680,18 +680,19 @@ void parse_auto_struct_array_initializer(struct Sym *s, int baseoff, int elem_ty
     if (elem_size <= 0) elem_size = type_size(elem_type);
     if (elem_size <= 0) elem_size = 2;
 
-    if ((elem_type & 15) == TYPE_CHAR && type_ptr_depth(elem_type) == 0 &&
-        g_lex.tok.kind == TOK_STR) {
+    if ((elem_type & 15) == TYPE_CHAR && type_ptr_depth(elem_type) == 0) {
         char *lit;
         int is_wide;
         int litlen;
-        lit = read_adjacent_string_literals_ex(&is_wide, &litlen);
-        if (is_wide)
-            error_here("wide string cannot initialize char array field");
-        else
-            capture_local_string_initializer(s, baseoff, count, lit, litlen);
-        free(lit);
-        return;
+        lit = read_char_array_string_initializer(1, &is_wide, &litlen);
+        if (lit != NULL) {
+            if (is_wide)
+                error_here("wide string cannot initialize char array field");
+            else
+                capture_local_string_initializer(s, baseoff, count, lit, litlen);
+            free(lit);
+            return;
+        }
     }
 
     had_brace = 0;
@@ -1321,6 +1322,35 @@ void parse_auto_array_scalar_initializer(struct Sym *s, int elem_type, int *np)
     np[0] = n + 1;
 }
 
+/* A string literal, plain or in braces, initializes one whole innermost row of
+ * a multi-dimensional char array (`char t[2][4] = {"ab", {"cd"}}`). Returns 0,
+ * consuming nothing, when `level` is not the row level or the item is not a
+ * string. */
+static int parse_auto_char_array_row_string(struct Sym *s, int elem_type, int *np, int level)
+{
+    char *lit;
+    int is_wide;
+    int litlen;
+    int row_len;
+
+    if (s->dim_count <= 1 || level != s->dim_count - 1 ||
+        (elem_type & 15) != TYPE_CHAR || type_ptr_depth(elem_type) != 0)
+        return 0;
+    lit = read_char_array_string_initializer(1, &is_wide, &litlen);
+    if (lit == NULL)
+        return 0;
+    row_len = s->dims[s->dim_count - 1];
+    if (is_wide)
+        error_here("wide string cannot initialize char array");
+    else if (np[0] + row_len <= sym_array_total_elems(s))
+        capture_local_string_initializer(s, np[0], row_len, lit, litlen);
+    else
+        error_here("too many initializer elements");
+    free(lit);
+    np[0] += row_len;
+    return 1;
+}
+
 void parse_auto_array_initializer_level(struct Sym *s, int elem_type, int *np, int level)
 {
     int start;
@@ -1361,28 +1391,10 @@ void parse_auto_array_initializer_level(struct Sym *s, int elem_type, int *np, i
             memset(initialized, 1, (size_t)(maxn - start));
             memset(initialized + (maxn - start), 0, (size_t)(limit - maxn));
         }
-        if (g_lex.tok.kind == '{' && s->dim_count > 0 && level + 1 < s->dim_count) {
+        if (parse_auto_char_array_row_string(s, elem_type, np, level + 1)) {
+            /* captured */
+        } else if (g_lex.tok.kind == '{' && s->dim_count > 0 && level + 1 < s->dim_count) {
             parse_auto_array_initializer_level(s, elem_type, np, level + 1);
-        } else if (g_lex.tok.kind == TOK_STR && s->dim_count > 1 &&
-                   level + 1 == s->dim_count - 1 &&
-                   (elem_type & 15) == TYPE_CHAR && type_ptr_depth(elem_type) == 0) {
-            /* A string literal initializes one whole innermost row of a
-             * multi-dimensional char array (`char t[2][4] = {"ab", "cd"}`). */
-            char *lit;
-            int is_wide;
-            int litlen;
-            int row_len;
-
-            row_len = s->dims[s->dim_count - 1];
-            lit = read_adjacent_string_literals_ex(&is_wide, &litlen);
-            if (is_wide)
-                error_here("wide string cannot initialize char array");
-            else if (np[0] + row_len <= sym_array_total_elems(s))
-                capture_local_string_initializer(s, np[0], row_len, lit, litlen);
-            else
-                error_here("too many initializer elements");
-            free(lit);
-            np[0] += row_len;
         } else {
             parse_auto_array_scalar_initializer(s, elem_type, np);
         }
@@ -1436,6 +1448,27 @@ void parse_auto_array_initializer_list(struct Sym *s, int elem_type)
     }
 }
 
+/* Captures a string literal, plain or in braces, that initializes a char
+ * array (`char s[5] = "abcd"` or `{"abcd"}`). Returns 0, consuming nothing,
+ * for any other initializer. */
+int parse_auto_char_array_string_initializer(struct Sym *s, int elem_type)
+{
+    char *lit;
+    int is_wide;
+    int litlen;
+
+    if (!s->is_array || (elem_type & 15) != TYPE_CHAR || type_ptr_depth(elem_type) != 0)
+        return 0;
+    lit = read_char_array_string_initializer(s->dim_count <= 1, &is_wide, &litlen);
+    if (lit == NULL)
+        return 0;
+    if (is_wide)
+        error_here("wide string cannot initialize char array");
+    mir_capture_init_char_array(s, lit, litlen + 1);
+    free(lit);
+    return 1;
+}
+
 void parse_local_decl_after_type(int base)
 {
     int type;
@@ -1475,15 +1508,8 @@ void parse_local_decl_after_type(int base)
         } else if (accept('=')) {
             if ((type & TYPE_STRUCT) && type_ptr_depth(type) == 0 && g_lex.tok.kind != '{') {
                 ast_capture_struct_initializer(s);
-            } else if (s->is_array && (type & 15) == TYPE_CHAR && type_ptr_depth(type) == 0 && g_lex.tok.kind == TOK_STR) {
-                char *lit;
-                int is_wide;
-                int litlen;
-                lit = read_adjacent_string_literals_ex(&is_wide, &litlen);
-                if (is_wide)
-                    error_here("wide string cannot initialize char array");
-                mir_capture_init_char_array(s, lit, litlen + 1);
-                free(lit);
+            } else if (parse_auto_char_array_string_initializer(s, type)) {
+                /* captured */
             } else if (s->is_array && g_lex.tok.kind == '{' && (type & TYPE_STRUCT) && type_ptr_depth(type) == 0) {
                 parse_auto_struct_array_initializer_list(s);
             } else if (!s->is_array && g_lex.tok.kind == '{' && (type & TYPE_STRUCT) && type_ptr_depth(type) == 0) {

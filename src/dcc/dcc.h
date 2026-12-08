@@ -920,6 +920,7 @@ struct Sym *add_compound_literal_local(int type, int size, const int *dims,
 struct Sym *add_param_alloc(const char *name, int type);
 int add_string_ex(const char *s, int len, int is_wide);
 char *read_adjacent_string_literals_ex(int *is_widep, int *lenp);
+char *read_char_array_string_initializer(int allow_brace, int *is_widep, int *lenp);
 void record_extern_reference(struct Sym *s);
 void emit_deferred_extrns(void);
 int sym_can_ix_direct(struct Sym *s);
@@ -960,11 +961,13 @@ int try_parse_integer_const_expr_value(struct ConstVal *out);
 
 /* ---- expr ---- */
 int parse_sizeof_expr_operand(void);
+int sizeof_parse_type_operand(int *typep);
 int type_is_struct_object(int type);
 int same_struct_type(int a, int b);
 int parse_funcptr_declarator(int *ptype, char *name, int namesz);
 void parse_funcptr_prototype_suffix(void);
 int parse_abstract_funcptr_declarator(int *ptype);
+int char_array_string_initializer_extent(int elem_type, int allow_brace);
 int char_array_string_initializer_size(int base_type);
 void parse_array_declarator_dims(int base_type, int *total_len, int *first_stride_bytes, int allow_empty_first);
 int parse_parenthesized_array_declarator(int base_type, char *name, int namesz,
@@ -1017,6 +1020,7 @@ int field_array_elems_from_level(struct FieldDef *fd, int level);
 void parse_auto_array_scalar_initializer(struct Sym *s, int elem_type, int *np);
 void parse_auto_array_initializer_level(struct Sym *s, int elem_type, int *np, int level);
 void parse_auto_array_initializer_list(struct Sym *s, int elem_type);
+int parse_auto_char_array_string_initializer(struct Sym *s, int elem_type);
 void parse_local_decl_after_type(int base);
 
 /* ---- local declarator front end (dcc_declarator.c) ---- */

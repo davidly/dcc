@@ -296,12 +296,11 @@ int cf_parse_primary(struct ConstVal *out)
         next_token();
         if (accept('(')) {
             if (starts_type()) {
-                parse_type_name_decl(&t, &sz);
-                v = sz;
+                v = sizeof_parse_type_operand(&t);
             } else {
                 v = parse_sizeof_expr_operand();
+                expect(')');
             }
-            expect(')');
         } else {
             /* sizeof unary-expression without parentheses.  Do not consume
              * following binary operators: sizeof a + 1 is (sizeof a) + 1,

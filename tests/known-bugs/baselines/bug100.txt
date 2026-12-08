@@ -1,5 +1,0 @@
-abcd
-wxyz
-wxyz
-abcd
-5

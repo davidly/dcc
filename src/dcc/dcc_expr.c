@@ -9,7 +9,8 @@
  * labels, and supplies type lookahead and callable/aggregate type queries.
  *
  * @par Key entry points
- * parse_sizeof_expr_operand(), parse_funcptr_declarator(),
+ * parse_sizeof_expr_operand(), sizeof_parse_type_operand(),
+ * char_array_string_initializer_extent(), parse_funcptr_declarator(),
  * parse_abstract_funcptr_declarator(), parse_funcptr_prototype_suffix(),
  * parse_array_declarator_dims(), initializer_array_extent(),
  * compound_literal_open_dimension(),
@@ -428,46 +429,50 @@ int parse_abstract_funcptr_declarator(int *ptype)
     return parse_funcptr_declarator(ptype, NULL, 0);
 }
 
-int char_array_string_initializer_size(int base_type)
+/**
+ * @brief Gives a char array its extent from a string-literal initializer.
+ *
+ * With the lexer on the first token of the initializer, counts the whole
+ * literal sequence (`"xy" "z"` is four bytes with the terminator), plain or in
+ * braces when `allow_brace`; the lexer is restored before returning.
+ *
+ * @param elem_type   Element type of the array.
+ * @param allow_brace Nonzero when the array has one dimension.
+ * @return Literal length plus one, or 0 when the initializer is not a narrow string.
+ */
+int char_array_string_initializer_extent(int elem_type, int allow_brace)
 {
-    LexState _ls;
+    LexState ls;
+    char *lit;
+    int is_wide;
+    int litlen;
     int n;
 
-    if ((base_type & 15) != TYPE_CHAR || type_ptr_depth(base_type) != 0)
+    if ((elem_type & 15) != TYPE_CHAR || type_ptr_depth(elem_type) != 0)
         return 0;
-    if (g_lex.tok.kind != '=')
-        return 0;
-
-    _ls = lex_save();
-
-    next_token();
-    if (g_lex.tok.kind == TOK_STR) {
-        char *lit;
-        int is_wide;
-        int litlen;
-
-        /*
-         * Omitted-size char arrays must be sized from the whole C string
-         * literal sequence, not just the first token.  The old lookahead used
-         * tok.text directly, so:
-         *
-         *     char t[] = "xy" "z";
-         *
-         * allocated only sizeof("xy") == 3 bytes, while code generation
-         * later emitted the concatenated four-byte initializer.  On CP/M this
-         * overwrote the next local slot and sizeof(t) was also wrong.
-         */
-        lit = read_adjacent_string_literals_ex(&is_wide, &litlen);
-        if (is_wide)
-            n = 0;
-        else
+    ls = lex_save();
+    lit = read_char_array_string_initializer(allow_brace, &is_wide, &litlen);
+    n = 0;
+    if (lit != NULL) {
+        if (!is_wide)
             n = litlen + 1;
         free(lit);
-    } else {
-        n = 0;
     }
+    lex_restore(&ls);
+    return n;
+}
 
-    lex_restore(&_ls);
+int char_array_string_initializer_size(int base_type)
+{
+    LexState ls;
+    int n;
+
+    if (g_lex.tok.kind != '=')
+        return 0;
+    ls = lex_save();
+    next_token();
+    n = char_array_string_initializer_extent(base_type, 1);
+    lex_restore(&ls);
     return n;
 }
 
@@ -941,12 +946,34 @@ void compound_literal_open_dimension(int elem_type, int *size, int *dims,
         return;
     for (i = 1; i < dim_count; ++i)
         inner *= dims[i];
-    rows = initializer_array_extent(elem_type, inner);
+    rows = dim_count == 1 ? char_array_string_initializer_extent(elem_type, 1) : 0;
+    if (rows == 0)
+        rows = initializer_array_extent(elem_type, inner);
     if (rows < 1)
         rows = 1;
     if (!target_size_multiply(rows, *size, size))
         error_here("object size exceeds 16-bit address space");
     dims[0] = rows;
+}
+
+/* Lexer just after the `(` of a sizeof operand that starts a type name:
+ * consumes the type name and `)`, and returns the object size. A `{` after the
+ * `)` makes it a compound literal, whose size is bound here with
+ * compound_literal_open_dimension() exactly as the AST build binds it; the
+ * brace list is consumed. */
+int sizeof_parse_type_operand(int *typep)
+{
+    int sz;
+    int dims[MAX_ARRAY_DIMS];
+    int dim_count;
+
+    dim_count = parse_type_name_dimensions(typep, &sz, dims);
+    expect(')');
+    if (g_lex.tok.kind == '{') {
+        compound_literal_open_dimension(*typep, &sz, dims, dim_count);
+        skip_initializer_item();
+    }
+    return sz;
 }
 
 void parse_typedef_decl(void);

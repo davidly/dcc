@@ -1,0 +1,22 @@
+<source>:5: error DCC-E0914: wide string cannot initialize char array near ';'
+    char g[4] = {L"abc"};
+                        ^
+<source>:6: error DCC-E0914: wide string cannot initialize char array near ';'
+    char h[4] = L"abc";
+                      ^
+<source>:7: error DCC-E0914: wide string cannot initialize char array field near ','
+    struct S gs = { {{L"ab"}, {"cd"}} };
+                            ^
+<source>:11: error DCC-E0914: wide string cannot initialize char array near ';'
+        char a[4] = {L"abc"};
+                            ^
+<source>:12: error DCC-E0914: wide string cannot initialize char array near ';'
+        char b[4] = L"abc";
+                          ^
+<source>:13: error DCC-E0914: wide string cannot initialize char array near ';'
+        static char c[4] = {L"abc"};
+                                   ^
+<source>:14: error DCC-E0914: wide string cannot initialize char array near ';'
+        char *p = (char[4]){L"abc"};
+                                   ^
+dcc: 7 error(s)

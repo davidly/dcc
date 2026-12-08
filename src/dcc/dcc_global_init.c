@@ -1123,18 +1123,19 @@ static void parse_global_init_field_array_at(struct Sym *s, struct FieldDef *fd,
     stride = field_array_stride(fd, level);
 
     if (level + 1 == fd->dim_count &&
-        (fd->elem_type & 15) == TYPE_CHAR && type_ptr_depth(fd->elem_type) == 0 &&
-        g_lex.tok.kind == TOK_STR) {
+        (fd->elem_type & 15) == TYPE_CHAR && type_ptr_depth(fd->elem_type) == 0) {
         char *lit;
         int is_wide;
         int litlen;
-        lit = read_adjacent_string_literals_ex(&is_wide, &litlen);
-        if (is_wide)
-            error_here("wide string cannot initialize char array field");
-        else
-            global_init_write_char_array_string_at(s, baseoff, count, lit, litlen);
-        free(lit);
-        return;
+        lit = read_char_array_string_initializer(1, &is_wide, &litlen);
+        if (lit != NULL) {
+            if (is_wide)
+                error_here("wide string cannot initialize char array field");
+            else
+                global_init_write_char_array_string_at(s, baseoff, count, lit, litlen);
+            free(lit);
+            return;
+        }
     }
 
     had_brace = accept('{');
@@ -1625,6 +1626,9 @@ void parse_global_init_list(struct Sym *s)
     int maxn;
     long v;
     int k;
+    char *lit;
+    int is_wide;
+    int litlen;
 
     if (!accept('='))
         return;
@@ -1639,18 +1643,16 @@ void parse_global_init_list(struct Sym *s)
      * the declared object.
      */
     if (s->is_array && (s->type & 15) == TYPE_CHAR && type_ptr_depth(s->type) == 0 &&
-        g_lex.tok.kind == TOK_STR) {
+        (lit = read_char_array_string_initializer(s->dim_count <= 1, &is_wide, &litlen)) != NULL) {
         n = 0;
-        while (g_lex.tok.kind == TOK_STR) {
-            int si;
-            for (si = 0; si < g_lex.tok.text_len; ++si) {
-                grow_init_cap(s, n + 1);
-                sprintf(s->init_labels[n], "%u", (unsigned char)g_lex.tok.text[si]);
-                s->init_sizes[n] = 1;
-                n++;
-            }
-            next_token();
+        if (is_wide)
+            error_here("wide string cannot initialize char array");
+        for (; n < litlen; ++n) {
+            grow_init_cap(s, n + 1);
+            sprintf(s->init_labels[n], "%u", (unsigned char)lit[n]);
+            s->init_sizes[n] = 1;
         }
+        free(lit);
 
         /* For C89 forms like:
          *     static char s[] = "hello";
