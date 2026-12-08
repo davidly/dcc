@@ -408,8 +408,6 @@ static int ast_assign_supported_uncached(const struct AstNode *n)
             return 1;
         if (ast_struct_copy_assign_supported(n))
             return 1;
-        if (ast_long_va_arg_self_assign_supported(n, NULL))
-            return 1;
         {
             int lhs_type;
             if (n->op == '=' && ast_struct_addr_expr_supported(n->a, &lhs_type) &&
@@ -419,12 +417,10 @@ static int ast_assign_supported_uncached(const struct AstNode *n)
         {
             int rhs_ptr_type;
             int rhs_no_deref;
-            int rhs_va_type;
             if (!ast_expr_supported(n->b) && n->b->kind != AST_CAST &&
                 !ast_pointer_expr_type(n->b, &rhs_ptr_type, &rhs_no_deref) &&
                 !(n->b->kind == AST_CALL && ast_value_is_pointer_word(n->b) &&
                   ast_call_named_args_supported(n->b)) &&
-                !ast_va_arg_deref_type(n->b, &rhs_va_type) &&
                 !ast_value_is_long_word(n->b))
                 return 0;
         }
@@ -756,9 +752,6 @@ static int ast_assign_supported_uncached(const struct AstNode *n)
             return 0;
         }
         if (type_is_long(s->type)) {
-            int va_type;
-            if (n->op == '=' && ast_va_arg_deref_type(n->b, &va_type))
-                return type_is_long(va_type);
             if (n->op == '=')
                 return ast_value_is_long_word(n->b) || ast_value_is_plain_int(n->b) ||
                        ast_value_is_float_word(n->b);
@@ -986,6 +979,15 @@ static int ast_other_supported_uncached(const struct AstNode *n)
               type_ptr_depth(elem_type) > 0) ||
                ast_pointer_expr_type(n, &ptr_type, &no_deref);
     }
+    case AST_VA_START:
+        return ast_va_cursor_supported(n->a) && n->b != NULL &&
+               n->b->kind == AST_IDENT && find_sym(n->b->sval) != NULL;
+    case AST_VA_END:
+        return ast_va_cursor_supported(n->a);
+    case AST_VA_COPY:
+        return ast_va_cursor_supported(n->a) && ast_va_cursor_supported(n->b);
+    case AST_VA_ARG:
+        return ast_va_arg_type(n, NULL) && !type_is_struct_object(n->type);
     case AST_CALL: {
         /* Direct, named call `f(a, b, ...)` whose arguments are all 16-bit
          * word values (plain ints or string-literal pointers) pushed as one
@@ -993,7 +995,7 @@ static int ast_other_supported_uncached(const struct AstNode *n)
          * `call name` + emit_cleanup_stack_bytes) for the common case.  Handled
          * elsewhere: calls through a function POINTER (indirect __call_hl);
          * the name-recognised builtins with argument fast paths
-         * (__va_start/__va_arg/__va_end, strcpy, strlen, strchr, cb_is_zero(p));
+         * (strcpy, strlen, strchr, cb_is_zero(p));
          * any prototype that widens an argument to float/long/struct (the push
          * is then 4 bytes / an address, not a single word); and any other
          * non-word argument (a float/long/struct actual, a pointer expression
@@ -1003,8 +1005,6 @@ static int ast_other_supported_uncached(const struct AstNode *n)
         if (ast_call_star_indirect_supported(n))
             return 1;
         if (ast_call_indirect_supported(n))
-            return 1;
-        if (ast_va_builtin_supported(n))
             return 1;
         if (!ast_call_named_args_supported(n))
             return 0;
@@ -1120,7 +1120,8 @@ static int ast_other_supported_uncached(const struct AstNode *n)
             n->a->kind != AST_COMMA && n->a->kind != AST_COND &&
             n->a->kind != AST_CAST && n->a->kind != AST_ASSIGN &&
             n->a->kind != AST_LOGAND && n->a->kind != AST_LOGOR &&
-            n->a->kind != AST_SIZEOF_EXPR && n->a->kind != AST_SIZEOF_TYPE)
+            n->a->kind != AST_SIZEOF_EXPR && n->a->kind != AST_SIZEOF_TYPE &&
+            n->a->kind != AST_VA_ARG)
             return 0;                  /* avoid ptr-sub / folded const operands */
         if (n->a->a != NULL && n->a->a->kind == AST_IDENT &&
             n->a->a->sval != NULL && !strcmp(n->a->a->sval, "__offsetof"))
@@ -1279,6 +1280,9 @@ static int ast_value_is_long_word_uncached(const struct AstNode *arg)
         return 0;
     if (arg->kind == AST_INT_LIT)
         return type_is_long(arg->type);
+    if (arg->kind == AST_VA_ARG)
+        return ast_va_arg_type(arg, NULL) &&
+               (type_is_long(arg->type) || type_is_float(arg->type));
     if (arg->kind == AST_UNARY) {
         long fv;
         if (ast_unary_long_const_fold(arg, &fv))
@@ -1435,32 +1439,6 @@ int ast_call_arg_supported(struct Sym *fn_sym, int arg_index,
            ast_value_is_float_word(arg);
 }
 
-/* `va_start(ap, last)` / `va_end(ap)` after macro expansion to the builtin
- * calls `__va_start(ap, last)` / `__va_end(ap)`.  Both take bare identifier
- * arguments naming a va_list cursor (and, for va_start, the last fixed
- * parameter). MIR lowering owns builtin address arithmetic.
- * va_arg is not handled here (its `type` argument is a sizeof the AST
- * does not preserve as a simple operand). */
-int ast_va_builtin_supported(const struct AstNode *n)
-{
-    const char *cname;
-    if (n == NULL || n->kind != AST_CALL || n->a == NULL ||
-        n->a->kind != AST_IDENT)
-        return 0;
-    cname = n->a->sval;
-    if (!strcmp(cname, "__va_end"))
-        return n->list_len == 1 && n->list[0] != NULL &&
-               n->list[0]->kind == AST_IDENT &&
-               find_sym(n->list[0]->sval) != NULL;
-    if (!strcmp(cname, "__va_start"))
-        return n->list_len == 2 &&
-               n->list[0] != NULL && n->list[0]->kind == AST_IDENT &&
-               n->list[1] != NULL && n->list[1]->kind == AST_IDENT &&
-               find_sym(n->list[0]->sval) != NULL &&
-               find_sym(n->list[1]->sval) != NULL;
-    return 0;
-}
-
 /* Direct named call with all arguments supported (return type ignored). */
 int ast_call_named_args_supported(const struct AstNode *n)
 {
@@ -1472,9 +1450,7 @@ int ast_call_named_args_supported(const struct AstNode *n)
         n->a->kind != AST_IDENT)
         return 0;
     cname = n->a->sval;
-    if (!strcmp(cname, "__va_start") || !strcmp(cname, "__va_arg") ||
-        !strcmp(cname, "__va_end") ||
-        (!strcmp(cname, "cb_is_zero") && n->list_len == 1))
+    if (!strcmp(cname, "cb_is_zero") && n->list_len == 1)
         return 0;
     call_sym = find_sym(cname);
     if (call_sym != NULL && call_sym->storage != SC_FUNC &&
@@ -1860,6 +1836,8 @@ static int ast_value_is_float_word_uncached(const struct AstNode *arg)
         return 0;
     if (arg->kind == AST_FLOAT_LIT)
         return 1;
+    if (arg->kind == AST_VA_ARG)
+        return type_is_float(arg->type);
     if (arg->kind == AST_COMPOUND_LITERAL)
         return type_is_float(arg->type);
     if (arg->kind == AST_UNARY && (arg->op == '-' || arg->op == '+') &&
@@ -1933,6 +1911,8 @@ int ast_value_is_pointer_word(const struct AstNode *n)
     switch (n->kind) {
     case AST_STR_LIT:
         return 1;
+    case AST_VA_ARG:
+        return type_ptr_depth(n->type) > 0 && ast_va_arg_type(n, NULL);
     case AST_UNARY:
         if (n->op == '&')
             return ast_address_of_supported(n->a);
@@ -1973,14 +1953,11 @@ int ast_pointer_assign_rhs_supported(const struct AstNode *n)
     const struct AstNode *value;
     int ptr_type;
     int no_deref;
-    int va_type;
     if (n == NULL)
         return 0;
     value = (n->kind == AST_CAST) ? n->a : n;
     if (ast_null_pointer_const(value))
         return 1;
-    if (ast_va_arg_deref_type(value, &va_type))
-        return type_ptr_depth(va_type) > 0;
     if (n->kind == AST_CAST && ast_expr_supported(value) &&
         ast_value_is_plain_int(value))
         return 1;
@@ -2735,7 +2712,8 @@ int ast_expr_has_side_effects(const struct AstNode *n)
 
     if (n == NULL)
         return 0;
-    if (n->kind == AST_ASSIGN || n->kind == AST_CALL)
+    if (n->kind == AST_ASSIGN || n->kind == AST_CALL ||
+        (n->kind >= AST_VA_START && n->kind <= AST_VA_COPY))
         return 1;
     if ((n->kind == AST_UNARY || n->kind == AST_POSTFIX) &&
         (n->op == TOK_INC || n->op == TOK_DEC))

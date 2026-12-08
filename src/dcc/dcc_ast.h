@@ -93,7 +93,7 @@ enum AstKind {
     AST_GOTO,           /* sym/str_index identifies the target label       */
     AST_LABEL,          /* user label: b = following statement             */
     AST_EMPTY,          /* lone ';'                                        */
-    AST_DIVMOD_CALL     /* compiler-synthesized only (never built by the    */
+    AST_DIVMOD_CALL,    /* compiler-synthesized only (never built by the    */
                         /* parser - see ast_divmod_fuse_compound): a = div-  */
                         /* idend, b = divisor (both bare int idents), sym =  */
                         /* quotient temp, sval = remainder temp's name, ival */
@@ -102,10 +102,17 @@ enum AstKind {
                         /* fused call, stores quotient and remainder into    */
                         /* their own temps for the statements that used to   */
                         /* separately compute a%b and a/b to read instead.   */
+    AST_VA_START,       /* va_start(a, b): a = cursor lvalue, b = last param */
+    AST_VA_ARG,         /* va_arg(a, T): a = cursor lvalue, type = T        */
+    AST_VA_END,         /* va_end(a): a = cursor lvalue                     */
+    AST_VA_COPY         /* va_copy(a, b): a = dest cursor, b = source cursor */
 };
 
 /* Equals MAX_ARRAY_DIMS (dcc.h); dcc_ast.c checks it. */
 #define AST_ROW_DIMS_MAX 12
+
+/* Last AstKind, for per-kind tables. */
+#define AST_LAST_KIND AST_VA_COPY
 
 /* ------------------------------------------------------------------------- *
  * Node.
@@ -298,8 +305,6 @@ int ast_sizeof_expr_value(const struct AstNode *n);
  * replayed: first re-derives the stale parse-time types of its subtree. */
 int ast_sizeof_expr_value_replayed(const struct AstNode *n);
 struct FieldDef *ast_unique_field_by_name(const char *name);
-int ast_va_arg_deref_type(const struct AstNode *n, int *out_type);
-int ast_va_arg_struct_type(const struct AstNode *n, int *out_type);
 int ast_index_composite_elem_type(const struct AstNode *n, int *out_elem);
 int ast_pointer_expr_type(const struct AstNode *n, int *out_type,
                           int *out_no_deref);

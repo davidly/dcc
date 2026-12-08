@@ -1,0 +1,21 @@
+local flt 4b2 445c2 a a 1 ffffffe6
+local ptr 3 66 696b a 1 tuvwxyz
+glob flt 4b2 445c2 a a 1 ffffffe6
+glob ptr 3 66 696b a 1 tuvwxyz
+garr flt 4b2 445c2 a a 1 ffffffe6
+garr ptr 3 66 696b a 1 tuvwxyz
+gmem flt 4b2 445c2 a a 1 ffffffe6
+gmem ptr 3 66 696b a 1 tuvwxyz
+gptr flt 4b2 445c2 a a 1 ffffffe6
+gptr ptr 3 66 696b a 1 tuvwxyz
+gpm flt 4b2 445c2 a a 1 ffffffe6
+gpm ptr 3 66 696b a 1 tuvwxyz
+lq flt 4b2 445c2 a a 1 ffffffe6
+lq ptr 3 66 696b a 1 tuvwxyz
+lpm flt 4b2 445c2 a a 1 ffffffe6
+lpm ptr 3 66 696b a 1 tuvwxyz
+lvar flt 4b2 445c2 a a 1 ffffffe6
+lvar ptr 3 66 696b a 1 tuvwxyz
+lcon flt 4b2 445c2 a a 1 ffffffe6
+lcon ptr 3 66 696b a 1 tuvwxyz
+t12 c0ef 12c 1 ffff8ad0 11172 12c

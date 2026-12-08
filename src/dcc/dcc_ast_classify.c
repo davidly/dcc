@@ -142,8 +142,6 @@ int ast_switch_gate_depth;
 /* Forward declaration: emit a struct field ADDRESS into HL (the address machine
  * shared by the value read and the lvalue store). */
 
-/* Forward declaration: gate for va_start/va_end builtin calls. */
-
 /* Forward declaration: emit a `*ident` target ADDRESS into HL for an lvalue
  * store (differs from the deref value-read path). */
 
@@ -173,6 +171,9 @@ static int ast_value_is_plain_int_uncached(const struct AstNode *n)
         return ast_is_plain_int_type(n->type);
     case AST_SIZEOF_EXPR:
         return 1;
+    case AST_VA_ARG:
+        return ast_va_arg_type(n, NULL) && ast_is_plain_int_type(n->type) &&
+               (type_size(n->type) == 1 || type_size(n->type) == 2);
     case AST_IDENT:
         if (!strcmp(n->sval, "stdin") || !strcmp(n->sval, "stdout") ||
             !strcmp(n->sval, "stderr"))
@@ -1234,6 +1235,13 @@ int ast_pointer_expr_type(const struct AstNode *n, int *out_type,
         *out_no_deref = 0;
         return 1;
 
+    case AST_VA_ARG:
+        if (type_ptr_depth(n->type) <= 0 || !ast_va_arg_type(n, NULL))
+            return 0;
+        *out_type = n->type;
+        *out_no_deref = 0;
+        return 1;
+
     case AST_IDENT:
         s = ast_ident_symbol(n);
         if (s == NULL || s->is_const_value)
@@ -1695,7 +1703,8 @@ int ast_member_base_type(const struct AstNode *n, int *out_type)
     if (n->op == '.' && n->a->kind == AST_MEMBER &&
         ast_member_lvalue_type(n->a, out_type))
         return type_is_struct_object(*out_type);
-    if (n->op == '.' && ast_va_arg_struct_type(n->a, out_type))
+    if (n->op == '.' && n->a->kind == AST_VA_ARG &&
+        ast_va_arg_struct_type(n->a, out_type))
         return 1;
     if (n->op == '.' && n->a->kind == AST_UNARY && n->a->op == '*' &&
         ast_pointer_expr_type(n->a->a, out_type, &no_deref)) {
@@ -1999,9 +2008,6 @@ int ast_deref_plain_int_read(const struct AstNode *n)
         return 0;
     if (n->a == NULL)
         return 0;
-    if (ast_va_arg_deref_type(n, &base))
-        return ast_is_plain_int_type(base) &&
-               (type_size(base) == 1 || type_size(base) == 2);
     if (ast_deref_pointer_array_chain_collect(n, NULL, NULL, NULL, NULL, &base))
         return ast_is_plain_int_type(base) &&
                (type_size(base) == 1 || type_size(base) == 2);
@@ -2036,88 +2042,44 @@ int ast_deref_plain_int_read(const struct AstNode *n)
     return 1;
 }
 
-int ast_va_arg_deref_type(const struct AstNode *n, int *out_type)
+/* The cursor of a va builtin: a frame local or parameter va_list, or any
+ * other va_list lvalue the expression gate can read (`*q`, `s.ap`, `aps[i]`,
+ * `p->ap`, a global).  A nested-block local has no symbol yet and is not
+ * supported. */
+int ast_va_cursor_supported(const struct AstNode *c)
 {
-    const struct AstNode *cast;
-    const struct AstNode *call;
-    int val_type;
+    struct Sym *s;
 
-    if (n == NULL || n->kind != AST_UNARY || n->op != '*' || n->a == NULL)
+    if (c == NULL)
         return 0;
-    cast = n->a;
-    if (cast->kind != AST_CAST || cast->a == NULL)
+    if (c->kind == AST_IDENT) {
+        s = find_sym(c->sval);
+        return s != NULL && !s->is_array && !s->is_const_value &&
+               s->storage != SC_FUNC && type_ptr_depth(s->type) == 1;
+    }
+    return ast_expr_supported(c) && ast_value_is_pointer_word(c);
+}
+
+/* `va_arg(ap, T)`: reports T for a supported fetch. */
+int ast_va_arg_type(const struct AstNode *n, int *out_type)
+{
+    if (n == NULL || n->kind != AST_VA_ARG || !ast_va_cursor_supported(n->a))
         return 0;
-    call = cast->a;
-    if (call->kind != AST_CALL || call->a == NULL || call->a->kind != AST_IDENT ||
-        strcmp(call->a->sval, "__va_arg") || call->list_len != 2 ||
-        call->list[0] == NULL || call->list[0]->kind != AST_IDENT ||
-        call->list[1] == NULL ||
-        (call->list[1]->kind != AST_SIZEOF_TYPE &&
-         call->list[1]->kind != AST_SIZEOF_EXPR) ||
-        find_sym(call->list[0]->sval) == NULL)
-        return 0;
-    if (type_ptr_depth(cast->type) > 0 && type_size(cast->type) == 2)
-        val_type = type_decay_ptr(cast->type);
-    else if (type_size(cast->type) == 4)
-        val_type = cast->type;
-    else if (call->list[1]->ival > 2)
-        val_type = TYPE_LONG;
-    else
-        val_type = call->list[1]->ival > 2 ? TYPE_LONG : TYPE_INT;
     if (out_type != NULL)
-        *out_type = val_type;
+        *out_type = n->type;
     return 1;
 }
 
-/* `va_arg(ap, struct T)`: the dereference of the builtin's result, read in
- * place as an aggregate. The struct type comes from the cast, which the AST
- * build has already resolved. */
+/* `va_arg(ap, struct T)`: a struct value read in place from the argument
+ * slot. */
 int ast_va_arg_struct_type(const struct AstNode *n, int *out_type)
 {
-    struct Sym *ap;
     int type;
 
-    if (!ast_va_arg_deref_type(n, &type) || !type_is_struct_object(type))
-        return 0;
-    ap = find_sym(n->a->a->list[0]->sval);
-    if (ap == NULL || ap->is_array || type_ptr_depth(ap->type) != 1)
+    if (!ast_va_arg_type(n, &type) || !type_is_struct_object(type))
         return 0;
     if (out_type != NULL)
         *out_type = type;
-    return 1;
-}
-
-int ast_long_va_arg_self_assign_supported(const struct AstNode *n,
-                                                 const struct AstNode **out_va)
-{
-    struct Sym *s;
-    const struct AstNode *rhs;
-    const struct AstNode *lhs_term;
-    const struct AstNode *va_term;
-    int ignored;
-
-    if (n == NULL || n->kind != AST_ASSIGN || n->op != '=' ||
-        n->a == NULL || n->a->kind != AST_IDENT || n->b == NULL ||
-        n->b->kind != AST_BINARY || n->b->op != '+')
-        return 0;
-    s = find_sym(n->a->sval);
-    if (s == NULL || !sym_can_ix_direct(s) || !type_is_long(s->type))
-        return 0;
-    rhs = n->b;
-    lhs_term = rhs->a;
-    va_term = rhs->b;
-    if (lhs_term == NULL || lhs_term->kind != AST_IDENT ||
-        strcmp(lhs_term->sval, n->a->sval)) {
-        lhs_term = rhs->b;
-        va_term = rhs->a;
-    }
-    if (lhs_term == NULL || lhs_term->kind != AST_IDENT ||
-        strcmp(lhs_term->sval, n->a->sval))
-        return 0;
-    if (!ast_va_arg_deref_type(va_term, &ignored))
-        return 0;
-    if (out_va != NULL)
-        *out_va = va_term;
     return 1;
 }
 
@@ -2129,8 +2091,6 @@ int ast_deref_pointer_word_read(const struct AstNode *n)
 
     if (n == NULL || n->kind != AST_UNARY || n->op != '*' || n->a == NULL)
         return 0;
-    if (ast_va_arg_deref_type(n, &base))
-        return type_is_long(base);
     if (!ast_pointer_expr_type(n->a, &ptr_type, &no_deref))
         return 0;
     base = no_deref ? ptr_type : type_decay_ptr(ptr_type);
@@ -2147,10 +2107,6 @@ int ast_deref_long_read(const struct AstNode *n)
 
     if (n == NULL || n->kind != AST_UNARY || n->op != '*' || n->a == NULL)
         return 0;
-    /* A 32-bit va_arg, long or float, reads one 32-bit word. Accepting only
-     * float rejected `h + va_arg(ap, uint32_t)` as an operand. */
-    if (ast_va_arg_deref_type(n, &base))
-        return type_is_long(base) || type_is_float(base);
     if (!ast_pointer_expr_type(n->a, &ptr_type, &no_deref))
         return 0;
     base = no_deref ? ptr_type : type_decay_ptr(ptr_type);
@@ -2763,18 +2719,6 @@ int ast_struct_addr_expr_supported(const struct AstNode *n, int *out_type)
             *out_type = t;
         return 1;
     case AST_UNARY:
-        if (ast_va_arg_struct_type(n, &t)) {
-            if (out_type)
-                *out_type = t;
-            return 1;
-        }
-        /* A struct va_arg whose cursor is not a plain va_list variable has
-         * no lowering; it must not pass as an ordinary pointer dereference. */
-        if (n->op == '*' && n->a != NULL && n->a->kind == AST_CAST &&
-            n->a->a != NULL && n->a->a->kind == AST_CALL &&
-            n->a->a->a != NULL && n->a->a->a->kind == AST_IDENT &&
-            !strcmp(n->a->a->a->sval, "__va_arg"))
-            return 0;
         if (n->op != '*' || !ast_deref_lvalue_type(n, &t) ||
             !type_is_struct_object(t))
             return 0;
@@ -2787,6 +2731,8 @@ int ast_struct_addr_expr_supported(const struct AstNode *n, int *out_type)
         if (out_type)
             *out_type = t;
         return 1;
+    case AST_VA_ARG:
+        return ast_va_arg_struct_type(n, out_type);
     case AST_COMPOUND_LITERAL:
         /* A struct-typed compound literal materializes into its backing local
          * and yields that object's address - exactly what the struct-value

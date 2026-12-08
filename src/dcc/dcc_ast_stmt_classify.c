@@ -765,6 +765,7 @@ int ast_cond_generic(const struct AstNode *n)
         }
         return 1;
     }
+    case AST_VA_ARG:
     case AST_UNARY:
         /* if (!x) / if (*p) / if (-x) etc.: the leading token is the operator
          * (not TOK_ID/NUM), so every condition fast path declines.  '&'

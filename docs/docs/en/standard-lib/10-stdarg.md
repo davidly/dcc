@@ -11,6 +11,11 @@ parameter list.
 
 `va_list` is a `char *` cursor walking the caller's stack frame. Start it with
 `va_start`, fetch each argument with `va_arg`, and finish with `va_end`.
+`va_copy` duplicates a cursor so two readers walk the same arguments. The
+cursor operand of each macro may be any `va_list` lvalue, such as a global, `*q` in a
+helper that takes a `va_list *`, `s.ap`, `aps[i]` or `p->ap`. `va_arg` may fetch
+a struct or pointer. A `va_list` declared in a nested block is not supported;
+declare it at function level.
 
 The DCC C Compiler uses 16-bit `int` and pointer arguments, 32-bit `long` and `float`
 arguments, and no `double`. Pass the exact promoted type to `va_arg`: use `int`

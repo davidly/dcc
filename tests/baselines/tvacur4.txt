@@ -1,0 +1,10 @@
+local str 11173 186a1 5 a 1 88ca6c00 fffea070
+glob str 11173 186a1 5 a 1 88ca6c00 fffea070
+garr str 11173 186a1 5 a 1 88ca6c00 fffea070
+gmem str 11173 186a1 5 a 1 88ca6c00 fffea070
+gptr str 11173 186a1 5 a 1 88ca6c00 fffea070
+gpm str 11173 186a1 5 a 1 88ca6c00 fffea070
+lq str 11173 186a1 5 a 1 88ca6c00 fffea070
+lpm str 11173 186a1 5 a 1 88ca6c00 fffea070
+lvar str 11173 186a1 5 a 1 88ca6c00 fffea070
+lcon str 11173 186a1 5 a 1 88ca6c00 fffea070

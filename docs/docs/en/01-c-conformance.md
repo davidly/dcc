@@ -137,6 +137,7 @@ retaining these language semantics.
 | `sizeof` applied to a whole VLA | Supported for DCC's VLA subset; produces the VLA's run-time byte size |
 | Function-typed parameters adjusted to pointers | Supported |
 | `restrict` qualifier | Accepted as source compatibility; no alias-analysis optimization semantics are provided |
+| `va_copy` | Supported; `va_start`, `va_arg`, `va_end` and `va_copy` accept any `va_list` lvalue (`ap`, `*q`, `s.ap`, `aps[i]`, `p->ap`), and `va_arg` may fetch a struct or pointer. A `va_list` declared in a nested block is not supported |
 | Variadic macros and `__VA_ARGS__` | Supported |
 | Empty variadic macro arguments | Supported |
 | Empty macro arguments, including `F()` for a one-parameter macro | Supported |

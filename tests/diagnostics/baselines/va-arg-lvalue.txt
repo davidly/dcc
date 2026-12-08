@@ -1,0 +1,7 @@
+<source>:11: error DCC-E0001: va_arg needs a va_list lvalue near ','
+        x = __va_arg(ap + 1,int);
+                           ^
+<source>:12: error DCC-E0001: va_arg needs an object of type va_list near ','
+        x += __va_arg(n,int);
+                       ^
+dcc: 2 error(s)

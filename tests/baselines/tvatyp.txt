@@ -1,0 +1,18 @@
+pointer 15
+member 34
+element 5
+arrow 6
+copy 781
+copymember 9
+strings 199
+deref 12004
+structs 4727
+cursorinit 13
+memberstruct 89
+long 70000 70000 70000 70000
+unsigned 65000 65000 65000 65000
+int 1234 1234 1234 1234
+float 5 5 5 5
+byte 44 44 44 44
+ulong 4000000000 4000000000 4000000000 4000000000
+struct 70000 -300 70000 -300 70000 -300 70000 -300

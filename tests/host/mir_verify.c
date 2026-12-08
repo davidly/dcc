@@ -2921,6 +2921,9 @@ static void verify_ast_kind_names(void)
         "switch", "case", "default", "return", "break", "continue", "goto",
         "label", "empty"
     };
+    static const char *va_names[] = {
+        "va-start", "va-arg", "va-end", "va-copy"
+    };
     int kind;
 
     if ((int)(sizeof(names) / sizeof(names[0])) != AST_EMPTY + 1) {
@@ -2933,6 +2936,15 @@ static void verify_ast_kind_names(void)
             fprintf(stderr, "FAIL AST kind name %d\n", kind);
             ++failures;
         }
+    for (kind = AST_VA_START; kind <= AST_VA_COPY; ++kind)
+        if (strcmp(ast_kind_name(kind), va_names[kind - AST_VA_START]) != 0) {
+            fprintf(stderr, "FAIL AST va kind name %d\n", kind);
+            ++failures;
+        }
+    if (AST_VA_COPY != AST_LAST_KIND) {
+        fprintf(stderr, "FAIL AST last kind\n");
+        ++failures;
+    }
     if (strcmp(ast_kind_name(-1), "?") != 0 ||
         strcmp(ast_kind_name(AST_DIVMOD_CALL), "?") != 0) {
         fprintf(stderr, "FAIL synthetic AST kind names\n");

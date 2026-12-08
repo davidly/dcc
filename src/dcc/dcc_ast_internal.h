@@ -105,10 +105,9 @@ int ast_member_pointer_read(const struct AstNode *n);
 int ast_member_lvalue_type(const struct AstNode *n, int *out_type);
 struct FieldDef *ast_unique_field_by_name(const char *name);
 int ast_deref_plain_int_read(const struct AstNode *n);
-int ast_va_arg_deref_type(const struct AstNode *n, int *out_type);
+int ast_va_cursor_supported(const struct AstNode *c);
+int ast_va_arg_type(const struct AstNode *n, int *out_type);
 int ast_va_arg_struct_type(const struct AstNode *n, int *out_type);
-int ast_long_va_arg_self_assign_supported(const struct AstNode *n,
-                                                 const struct AstNode **out_va);
 int ast_deref_pointer_word_read(const struct AstNode *n);
 int ast_deref_long_read(const struct AstNode *n);
 int ast_deref_float_read(const struct AstNode *n);
@@ -152,7 +151,6 @@ int ast_value_is_long_word(const struct AstNode *arg);
 int ast_long_word_type(const struct AstNode *arg, int *out_type);
 int ast_call_arg_supported(struct Sym *fn_sym, int arg_index,
                                   const struct AstNode *arg);
-int ast_va_builtin_supported(const struct AstNode *n);
 int ast_call_named_args_supported(const struct AstNode *n);
 const struct AstNode *ast_call_star_indirect_base(const struct AstNode *n);
 int ast_call_star_indirect_supported(const struct AstNode *n);

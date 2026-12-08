@@ -933,7 +933,7 @@ static void narrow_collect_deps(const struct AstNode *n, struct NarrowGroup *kno
         return;
     }
 
-    if (n->kind == AST_CALL)
+    if (n->kind == AST_CALL || n->kind == AST_VA_ARG)
         return;
 
     narrow_collect_deps(n->a, known, deps, dep_is_array, n_deps, max_deps);

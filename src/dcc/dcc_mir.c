@@ -30,7 +30,7 @@ struct MirFunction mir;
 
 static char mir_first_incomplete_function[64];
 static int mir_first_incomplete_count;
-static int mir_first_incomplete_kinds[AST_DIVMOD_CALL + 1];
+static int mir_first_incomplete_kinds[AST_LAST_KIND + 1];
 
 static void mir_record_incomplete_function(
     int opaque_count, const int *opaque_kinds)
@@ -59,7 +59,7 @@ void mir_finish_translation_unit(void)
 
     fprintf(stderr, "MIR completeness failed for function %s opaque=%d kinds=",
             mir_first_incomplete_function, mir_first_incomplete_count);
-    for (kind = AST_NONE; kind <= AST_DIVMOD_CALL; ++kind)
+    for (kind = AST_NONE; kind <= AST_LAST_KIND; ++kind)
         if (mir_first_incomplete_kinds[kind] != 0) {
             fprintf(stderr, "%s%s:%d", first ? "" : ",",
                     ast_kind_name(kind), mir_first_incomplete_kinds[kind]);
@@ -1617,7 +1617,8 @@ static int mir_sizeof_operand_unreplayed(const struct AstNode *node)
                find_enum_const(node->sval) < 0;
     if (node->kind == AST_SIZEOF_TYPE || node->kind == AST_CAST)
         return 0;
-    if (node->kind == AST_CALL)
+    if (node->kind == AST_CALL ||
+        (node->kind >= AST_VA_START && node->kind <= AST_VA_COPY))
         return 0;
     if (mir_sizeof_operand_unreplayed(node->a) ||
         mir_sizeof_operand_unreplayed(node->b) ||
@@ -1796,7 +1797,8 @@ static int mir_inline_tree_contains_call(const struct AstNode *node)
 
     if (node == NULL)
         return 0;
-    if (node->kind == AST_CALL)
+    if (node->kind == AST_CALL ||
+        (node->kind >= AST_VA_START && node->kind <= AST_VA_COPY))
         return 1;
     if (mir_inline_tree_contains_call(node->a) ||
         mir_inline_tree_contains_call(node->b) ||
@@ -2889,6 +2891,8 @@ static int mir_lower_lvalue_address(const struct AstNode *node)
         insn->memory_flags |= 1;
     return value;
     }
+    if (node->kind == AST_VA_ARG && type_is_struct_object(node->type))
+        return mir_lower_expr(node);
     if (node->kind == AST_COMPOUND_LITERAL && node->sym != NULL) {
         value = mir_new_value();
         insn = mir_emit(MIR_COMPOUND_ADDRESS);
@@ -3831,6 +3835,8 @@ static int mir_expr_ast_child(const struct AstNode *node, size_t index,
     case AST_BINARY:
     case AST_ASSIGN:
     case AST_COMMA:
+    case AST_VA_START:
+    case AST_VA_COPY:
         if (index < 2) {
             *child = index == 0 ? node->a : node->b;
             return 1;
@@ -3848,6 +3854,8 @@ static int mir_expr_ast_child(const struct AstNode *node, size_t index,
     case AST_POSTFIX:
     case AST_CAST:
     case AST_SIZEOF_EXPR:
+    case AST_VA_ARG:
+    case AST_VA_END:
         if (index == 0) {
             *child = node->a;
             return 1;
@@ -4209,6 +4217,195 @@ static int mir_lower_struct_value_address(const struct AstNode *node)
     return mir_lower_aggregate_call_address(node, &temporary);
 }
 
+/* A va_list cursor that is a frame local or parameter keeps the dedicated
+ * MIR_VA_* instructions, which address it directly in the frame. Every other
+ * cursor (`*q`, `s.ap`, `aps[i]`, a global) is read and written as an
+ * ordinary pointer word. */
+static struct Sym *mir_va_plain_cursor(const struct AstNode *cursor)
+{
+    struct Sym *symbol;
+
+    if (cursor == NULL || cursor->kind != AST_IDENT)
+        return NULL;
+    symbol = mir_ident_symbol(cursor);
+    if (symbol == NULL || symbol->is_array ||
+        (symbol->storage != SC_LOCAL && symbol->storage != SC_PARAM))
+        return NULL;
+    return symbol;
+}
+
+static int mir_va_cursor_type(const struct AstNode *cursor)
+{
+    int type = mir_lvalue_type(cursor);
+
+    return type_ptr_depth(type) == 1 ? type : (TYPE_CHAR | TYPE_PTR);
+}
+
+/* Address of a cursor that is not a plain frame local, evaluated once; -1 for
+ * a plain one. A global is read through its address: a MIR_LOAD of it could
+ * be rematerialised after the cursor store. */
+static int mir_va_cursor_address(const struct AstNode *cursor)
+{
+    if (mir_va_plain_cursor(cursor) != NULL)
+        return -1;
+    return mir_lower_lvalue_address(cursor);
+}
+
+static int mir_va_cursor_load(const struct AstNode *cursor, int address,
+                              int type)
+{
+    if (mir_va_plain_cursor(cursor) != NULL)
+        return mir_lower_expr(cursor);
+    return mir_emit_pointer_word_load(address, type);
+}
+
+static void mir_va_cursor_store(const struct AstNode *cursor, int address,
+                                int type, int value)
+{
+    struct MirInsn *insn;
+
+    if (mir_va_plain_cursor(cursor) != NULL) {
+        mir_emit_ident_store(cursor, value);
+        return;
+    }
+    insn = mir_emit(MIR_STORE_INDIRECT);
+    insn->src1 = address;
+    insn->src2 = value;
+    insn->type = type;
+    insn->memory_size = 2;
+}
+
+static int mir_va_advance(int cursor_value, int type, long step)
+{
+    struct MirInsn *insn;
+    int amount = mir_new_value();
+    int next = mir_new_value();
+
+    insn = mir_emit(MIR_CONST);
+    insn->dst = amount;
+    insn->type = type;
+    insn->immediate = step;
+    insn = mir_emit(MIR_BINARY);
+    insn->dst = next;
+    insn->src1 = cursor_value;
+    insn->src2 = amount;
+    insn->type = type;
+    insn->secondary_offset = type;
+    insn->immediate = '+';
+    return next;
+}
+
+/* Lowers va_start, va_arg, va_end and va_copy. An aggregate va_arg yields
+ * the address of its argument slot, read in place as every aggregate value is
+ * consumed; the caller pushes a struct byte-exact, padded to a word only when
+ * it is a single byte. Returns -1 when the operands cannot be lowered. */
+static int mir_lower_va_builtin(const struct AstNode *node)
+{
+    struct MirInsn *insn;
+    struct Sym *plain = mir_va_plain_cursor(node->a);
+    int cursor_type;
+    int address;
+    int current;
+    int slot;
+    int value;
+    int size;
+
+    if (node->kind == AST_VA_COPY) {
+        int source_address;
+        int dest_address;
+
+        cursor_type = mir_va_cursor_type(node->a);
+        source_address = mir_va_cursor_address(node->b);
+        if (mir_va_plain_cursor(node->b) == NULL && source_address < 0)
+            return -1;
+        value = mir_va_cursor_load(node->b, source_address, cursor_type);
+        dest_address = mir_va_cursor_address(node->a);
+        if (mir_va_plain_cursor(node->a) == NULL && dest_address < 0)
+            return -1;
+        mir_va_cursor_store(node->a, dest_address, cursor_type, value);
+        return value;
+    }
+    if (node->kind == AST_VA_START) {
+        struct Sym *last = node->b != NULL && node->b->kind == AST_IDENT
+            ? mir_ident_symbol(node->b) : NULL;
+
+        if (last == NULL)
+            return -1;
+        size = type_size(last->type);
+        if (size < 2)
+            size = 2;
+        if (plain != NULL) {
+            value = mir_new_value();
+            insn = mir_emit(MIR_VA_START);
+            insn->dst = value;
+            insn->type = TYPE_INT;
+            insn->immediate = plain->offset;
+            insn->secondary_offset = last->offset + size;
+            mir_copy_name(insn->name, plain->name);
+            return value;
+        }
+        cursor_type = mir_va_cursor_type(node->a);
+        address = mir_va_cursor_address(node->a);
+        if (address < 0)
+            return -1;
+        current = mir_lower_lvalue_address(node->b);
+        if (current < 0)
+            return -1;
+        value = mir_va_advance(current, cursor_type, size);
+        mir_va_cursor_store(node->a, address, cursor_type, value);
+        return value;
+    }
+    if (node->kind == AST_VA_END) {
+        if (plain != NULL) {
+            value = mir_new_value();
+            insn = mir_emit(MIR_VA_END);
+            insn->dst = value;
+            insn->type = TYPE_INT;
+            insn->immediate = plain->offset;
+            mir_copy_name(insn->name, plain->name);
+            return value;
+        }
+        return mir_va_cursor_address(node->a);
+    }
+
+    size = type_size(node->type);
+    if (size < 2)
+        size = 2;
+    if (plain != NULL && !type_is_struct_object(node->type)) {
+        value = mir_new_value();
+        insn = mir_emit(MIR_VA_ARG);
+        insn->dst = value;
+        insn->type = node->type;
+        insn->immediate = plain->offset;
+        insn->secondary_offset = size;
+        insn->object = mir_get_object(plain, plain->name);
+        mir_copy_name(insn->name, plain->name);
+        return value;
+    }
+    cursor_type = mir_va_cursor_type(node->a);
+    address = mir_va_cursor_address(node->a);
+    if (mir_va_plain_cursor(node->a) == NULL && address < 0)
+        return -1;
+    current = mir_va_cursor_load(node->a, address, cursor_type);
+    mir_va_cursor_store(node->a, address, cursor_type,
+                        mir_va_advance(current, cursor_type, size));
+    if (type_is_struct_object(node->type))
+        return current;
+    if (type_ptr_depth(node->type) > 0 && type_size(node->type) == 2)
+        return mir_emit_pointer_word_load(current, node->type);
+    /* The cursor is a char *; the load must read the whole object, so view
+     * the slot as a pointer to the fetched type. The conversion can grow the
+     * instruction array, so it is lowered before the load is emitted. */
+    slot = mir_lower_conversion(current, type_add_ptr(node->type));
+    value = mir_new_value();
+    insn = mir_emit(MIR_LOAD_INDIRECT);
+    insn->dst = value;
+    insn->src1 = slot;
+    insn->type = node->type;
+    mir_set_node_memory(insn, node);
+    return value;
+}
+
 static int mir_lower_expr_impl(const struct AstNode *node)
 {
     struct MirInsn *insn;
@@ -4469,62 +4666,6 @@ static int mir_lower_expr_impl(const struct AstNode *node)
                     ((unsigned long)folded.b[2] << 16) |
                     ((unsigned long)folded.b[3] << 24));
                 return value;
-            }
-        }
-        if (node->kind == AST_CAST && node->a != NULL &&
-            node->a->kind == AST_CALL && node->a->a != NULL &&
-            node->a->a->kind == AST_IDENT && node->a->list_len == 2 &&
-            !strcmp(node->a->a->sval, "__va_arg") &&
-            type_ptr_depth(node->type) == 1 &&
-            type_is_struct_object(type_decay_ptr(node->type)) &&
-            node->a->list[0]->kind == AST_IDENT) {
-            /* A struct argument is read in place: the value is the cursor,
-             * which then moves past the argument. */
-            const struct AstNode *cursor_node = node->a->list[0];
-            struct Sym *ap = find_sym(cursor_node->sval);
-            int size = type_size(type_decay_ptr(node->type));
-
-            if (ap != NULL) {
-                int cursor = mir_lower_expr(cursor_node);
-                int step = mir_new_value();
-                int next = mir_new_value();
-
-                insn = mir_emit(MIR_CONST);
-                insn->dst = step;
-                insn->type = ap->type;
-                /* The caller pushes a struct byte-exact, padded to a word
-                 * only when it is a single byte. */
-                insn->immediate = size < 2 ? 2 : size;
-                insn = mir_emit(MIR_BINARY);
-                insn->dst = next;
-                insn->src1 = cursor;
-                insn->src2 = step;
-                insn->type = ap->type;
-                insn->secondary_offset = ap->type;
-                insn->immediate = '+';
-                mir_emit_ident_store(cursor_node, next);
-                return cursor;
-            }
-        }
-        if (node->kind == AST_UNARY && node->op == '*') {
-            int argument_type;
-            if (ast_va_arg_deref_type(node, &argument_type)) {
-                const struct AstNode *call = node->a->a;
-                struct Sym *ap = find_sym(call->list[0]->sval);
-                int size = type_size(argument_type);
-                if (ap != NULL && !type_is_struct_object(argument_type)) {
-                    if (size < 2)
-                        size = 2;
-                    value = mir_new_value();
-                    insn = mir_emit(MIR_VA_ARG);
-                    insn->dst = value;
-                    insn->type = argument_type;
-                    insn->immediate = ap->offset;
-                    insn->secondary_offset = size;
-                    insn->object = mir_get_object(ap, ap->name);
-                    mir_copy_name(insn->name, ap->name);
-                    return value;
-                }
             }
         }
         if (node->op == TOK_INC || node->op == TOK_DEC) {
@@ -5203,10 +5344,6 @@ static int mir_lower_expr_impl(const struct AstNode *node)
              (mir_ident_symbol(node->a) != NULL &&
               mir_ident_symbol(node->a)->storage != SC_FUNC)))
             return mir_lower_struct_value_address(node);
-        /* __va_arg is a builtin with no runtime symbol; shapes the va_arg
-         * lowering above does not recognize must not become a call. */
-        if (node->a->kind == AST_IDENT && !strcmp(node->a->sval, "__va_arg"))
-            break;
         call_id = mir.next_call_id++;
         syntactic_name = node->a->kind == AST_IDENT
             ? node->a->sval : "<indirect>";
@@ -5234,29 +5371,6 @@ static int mir_lower_expr_impl(const struct AstNode *node)
         if (function_symbol != NULL &&
             !mir_inline_substitutable(function_symbol))
             function_symbol->deferred_body_needed = 1;
-        if ((!strcmp(syntactic_name, "__va_start") && node->list_len == 2) ||
-            (!strcmp(syntactic_name, "__va_end") && node->list_len == 1)) {
-            struct Sym *ap = node->list[0]->kind == AST_IDENT
-                ? find_sym(node->list[0]->sval) : NULL;
-            struct Sym *last = node->list_len == 2 &&
-                               node->list[1]->kind == AST_IDENT
-                ? find_sym(node->list[1]->sval) : NULL;
-            if (ap != NULL && (node->list_len == 1 || last != NULL)) {
-                value = mir_new_value();
-                insn = mir_emit(node->list_len == 2 ? MIR_VA_START : MIR_VA_END);
-                insn->dst = value;
-                insn->type = TYPE_INT;
-                insn->immediate = ap->offset;
-                if (last != NULL) {
-                    int size = type_size(last->type);
-                    if (size < 2)
-                        size = 2;
-                    insn->secondary_offset = last->offset + size;
-                }
-                mir_copy_name(insn->name, ap->name);
-                return value;
-            }
-        }
         if (strcmp(call_name, "<indirect>") == 0) {
             const struct AstNode *callee =
                 mir_call_callee_base(node->a);
@@ -5421,6 +5535,14 @@ static int mir_lower_expr_impl(const struct AstNode *node)
         if (!mir_lower_discarded_aggregate_call(node->a))
             (void)mir_lower_expr(node->a);
         return mir_lower_expr(node->b);
+    case AST_VA_START:
+    case AST_VA_ARG:
+    case AST_VA_END:
+    case AST_VA_COPY:
+        value = mir_lower_va_builtin(node);
+        if (value >= 0)
+            return value;
+        break;
     default:
         break;
     }
@@ -5572,6 +5694,7 @@ static int mir_small_loop_body(const struct AstNode *node, const char *counter, 
     int i;
     if (node == NULL) return 1;
     if (--*budget < 0 || node->kind == AST_DECL || node->kind == AST_CALL ||
+        (node->kind >= AST_VA_START && node->kind <= AST_VA_COPY) ||
         node->kind == AST_FOR || node->kind == AST_WHILE || node->kind == AST_DOWHILE ||
         node->kind == AST_SWITCH || node->kind == AST_INDEX || node->kind == AST_MEMBER ||
         type_is_float(node->type)) return 0;
@@ -5612,6 +5735,7 @@ static int mir_small_nested_loop_body(const struct AstNode *node, int *budget)
     int i;
     if (node == NULL) return 1;
     if (--*budget < 0 || node->kind == AST_DECL || node->kind == AST_CALL ||
+        (node->kind >= AST_VA_START && node->kind <= AST_VA_COPY) ||
         node->kind == AST_WHILE || node->kind == AST_DOWHILE ||
         node->kind == AST_SWITCH || type_is_float(node->type)) return 0;
     if (!mir_small_nested_loop_body(node->a,budget) ||
@@ -20125,7 +20249,7 @@ int mir_verify_and_dump(void)
     int block_count = 0;
     int max_live = 0;
     int opaque_count = 0;
-    int opaque_kinds[AST_DIVMOD_CALL + 1];
+    int opaque_kinds[AST_LAST_KIND + 1];
     int promoted_objects;
     struct MirAllocationSummary allocation;
     int i;
@@ -20297,7 +20421,7 @@ int mir_verify_and_dump(void)
         if (insn->opcode == MIR_OPAQUE) {
             ++opaque_count;
             if (insn->immediate >= AST_NONE &&
-                insn->immediate <= AST_DIVMOD_CALL)
+                insn->immediate <= AST_LAST_KIND)
                 ++opaque_kinds[insn->immediate];
         }
         if (!mir.report_mode)
@@ -20376,7 +20500,7 @@ int mir_verify_and_dump(void)
         int first = 1;
         fprintf(stderr, "; MIR coverage function=%s opaque=%d kinds=",
                 mir.name, opaque_count);
-        for (kind = AST_NONE; kind <= AST_DIVMOD_CALL; ++kind)
+        for (kind = AST_NONE; kind <= AST_LAST_KIND; ++kind)
             if (opaque_kinds[kind] != 0) {
             fprintf(stderr, "%s%s:%d", first ? "" : ",",
                 ast_kind_name(kind), opaque_kinds[kind]);

@@ -470,19 +470,8 @@ static int ast_expr_base_ident_unresolved(const struct AstNode *n)
 
 static int ast_expr_is_pointer_assignment_rhs(const struct AstNode *n)
 {
-    const struct AstNode *cast;
-    const struct AstNode *call;
     if (n == NULL)
         return 0;
-    if (n->kind == AST_UNARY && n->op == '*' && n->a != NULL &&
-        n->a->kind == AST_CAST) {
-        cast = n->a;
-        call = cast->a;
-        if (call != NULL && call->kind == AST_CALL && call->a != NULL &&
-            call->a->kind == AST_IDENT && !strcmp(call->a->sval, "__va_arg") &&
-            type_ptr_depth(type_decay_ptr(cast->type)) > 0)
-            return 1;
-    }
     if (ast_expr_is_null_pointer_constant(n))
         return 1;
     /*
@@ -708,6 +697,81 @@ static char *cur_text(struct AstArena *ar)
     return ast_arena_strdup(ar, g_lex.tok.text);
 }
 
+/* A va_list cursor must be a modifiable pointer lvalue (`ap`, `*q`, `s.ap`,
+ * `aps[i]`, `p->ap`).  A cursor rooted on a nested-block local has no type
+ * yet; the gate declines it as it does any such operand. */
+static int ast_va_cursor_check(const struct AstNode *c, const char *builtin)
+{
+    char msg[80];
+
+    if (c == NULL)
+        return 0;
+    if (c->kind != AST_IDENT && c->kind != AST_MEMBER &&
+        c->kind != AST_INDEX && !(c->kind == AST_UNARY && c->op == '*')) {
+        sprintf(msg, "%s needs a va_list lvalue", builtin);
+        error_here(msg);
+        return 0;
+    }
+    if (ast_expr_base_ident_unresolved(c))
+        return 1;
+    if (ast_expr_is_array_decay(c) ||
+        type_ptr_depth(ast_expr_type_for_sizeof(c)) != 1) {
+        sprintf(msg, "%s needs an object of type va_list", builtin);
+        error_here(msg);
+        return 0;
+    }
+    return 1;
+}
+
+/* `__va_start(ap, last)`, `__va_arg(ap, type)`, `__va_end(ap)` and
+ * `__va_copy(dst, src)`, the builtins behind <stdarg.h>. */
+static struct AstNode *ast_build_va_builtin(struct AstArena *ar, int kind,
+                                            const char *builtin)
+{
+    struct AstNode *n = ast_new(ar, kind);
+
+    next_token();
+    if (g_lex.tok.kind != '(') {
+        error_here("'(' expected");
+        return NULL;
+    }
+    next_token();
+    n->a = p_assign(ar);
+    if (n->a == NULL || !ast_va_cursor_check(n->a, builtin))
+        return NULL;
+    n->type = TYPE_VOID;
+    if (kind == AST_VA_START || kind == AST_VA_COPY) {
+        expect(',');
+        n->b = p_assign(ar);
+        if (n->b == NULL)
+            return NULL;
+        if (kind == AST_VA_START && n->b->kind != AST_IDENT) {
+            error_here("va_start needs the last named parameter");
+            return NULL;
+        }
+        if (kind == AST_VA_COPY && !ast_va_cursor_check(n->b, builtin))
+            return NULL;
+    } else if (kind == AST_VA_ARG) {
+        int cty;
+        int csz;
+        int dims[MAX_ARRAY_DIMS];
+
+        expect(',');
+        if (parse_type_name_dimensions(&cty, &csz, dims) > 0) {
+            error_here("va_arg cannot fetch an array");
+            return NULL;
+        }
+        if (cty == TYPE_VOID) {
+            error_here("va_arg cannot fetch void");
+            return NULL;
+        }
+        n->type = cty;
+    }
+    expect(')');
+    ast_note_height(n);
+    return n;
+}
+
 static struct AstNode *p_primary(struct AstArena *ar)
 {
     struct AstNode *n;
@@ -784,6 +848,14 @@ static struct AstNode *p_primary(struct AstArena *ar)
             long v = parse_offsetof_value();
             return ast_int_lit(ar, v, TYPE_INT);
         }
+        if (!strcmp(g_lex.tok.text, "__va_start"))
+            return ast_build_va_builtin(ar, AST_VA_START, "va_start");
+        if (!strcmp(g_lex.tok.text, "__va_arg"))
+            return ast_build_va_builtin(ar, AST_VA_ARG, "va_arg");
+        if (!strcmp(g_lex.tok.text, "__va_end"))
+            return ast_build_va_builtin(ar, AST_VA_END, "va_end");
+        if (!strcmp(g_lex.tok.text, "__va_copy"))
+            return ast_build_va_builtin(ar, AST_VA_COPY, "va_copy");
         /* C99's predefined __func__ identifier (and GCC's older, widely used
          * __FUNCTION__ spelling) behaves as though each
          * function body began with a static character array initialized to
@@ -2824,6 +2896,10 @@ const char *ast_kind_name(int kind)
     case AST_GOTO:        return "goto";
     case AST_LABEL:       return "label";
     case AST_EMPTY:       return "empty";
+    case AST_VA_START:    return "va-start";
+    case AST_VA_ARG:      return "va-arg";
+    case AST_VA_END:      return "va-end";
+    case AST_VA_COPY:     return "va-copy";
     default:              return "?";
     }
 }
