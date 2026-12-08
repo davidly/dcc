@@ -138,6 +138,41 @@ class LineDebugTests(unittest.TestCase):
             self.assertIn("\nvariable ", metadata)
             self.assertIn("\nlocation ", metadata)
             self.assertRegex(metadata, r"\nlocation [0-9A-F]{4} .* (?:frame|hl|de|bc|iy|const|out) -?[0-9]+\n")
+    def test_scalar_metadata_ignores_later_pointer_to_array_declarator(self):
+        sources = {
+            "register": (
+                "int f(void) { register int n; "
+                "{ int (*pa)[4]; (void)pa; } n = 3; return n; }\n"
+                "int main(void) { return f(); }\n"
+            ),
+            "plain": (
+                "int f(void) { int n; int m; "
+                "{ int (*pa)[4]; (void)pa; } n = 3; m = n; return m; }\n"
+                "int main(void) { return f(); }\n"
+            ),
+        }
+        with tempfile.TemporaryDirectory(prefix="dcc-var-meta-") as directory:
+            root = Path(directory)
+            for name, text in sources.items():
+                source = root / (name + ".c")
+                output = root / (name + ".mac")
+                source.write_text(text, encoding="ascii")
+                subprocess.run(
+                    [str(REPO_ROOT / "dcc"), "-g", "-I", str(REPO_ROOT),
+                     str(source), "-o", str(output)],
+                    cwd=root, check=True, capture_output=True, text=True,
+                )
+                lines = output.read_text(encoding="ascii").splitlines()
+                scalars = [
+                    line for line in lines
+                    if line.startswith(';@dcc-var "_f" "')
+                    and line.split()[2] in ('"n"', '"m"')
+                ]
+                self.assertTrue(scalars, name)
+                for line in scalars:
+                    # type storage offset size is_array is_vla elem_size
+                    # is_funcptr "dims": a scalar has neither geometry nor dims.
+                    self.assertRegex(line, r' 0 0 0 0 ""$', (name, line))
 
 
 if __name__ == "__main__":

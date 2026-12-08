@@ -1,0 +1,6 @@
+rows 890
+three 90
+bytes 8092
+pointers 9
+levels 96
+file 83

@@ -1576,6 +1576,16 @@ void funcptr_prototype_snapshot_capture(struct FuncptrProtoSnapshot *snap)
     memcpy(snap->typedef_types, g_typedef_proto_types, sizeof(snap->typedef_types));
 }
 
+static void funcptr_direct_prototype_restore(const struct FuncptrProtoSnapshot *snap)
+{
+    g_funcptr_return_type = snap->direct_return_type;
+    g_funcptr_result_prototype = snap->direct_result_prototype;
+    g_funcptr_has_proto = snap->direct_has_proto;
+    g_funcptr_proto_nargs = snap->direct_nargs;
+    g_funcptr_proto_variadic = snap->direct_variadic;
+    memcpy(g_funcptr_proto_types, snap->direct_types, sizeof(g_funcptr_proto_types));
+}
+
 void copy_funcptr_prototype_snapshot_to_sym(struct Sym *s, int direct_declarator,
                                             const struct FuncptrProtoSnapshot *snap)
 {
@@ -2579,16 +2589,18 @@ static struct AstNode *narrow_build_speculative_scope(struct AstArena *ar)
  * geometry, function-pointer declarator flags, VLA bound); capturing and restoring
  * them as one unit keeps every field in lockstep so a newly added piece of
  * speculative state cannot be forgotten at one of the (identical) restore
- * sites. INTENTIONALLY left clobbered, as before, for output parity (g_decl
- * and g_ptr_array_* are verified to change the output when restored; the
- * prototype globals are left alone on the same principle): g_decl beyond the three volatile
- * fields (is_register, is_const, is_extern, ... are reset by the probe's
- * base-type parses; restoring them would make the second declarator of
- * `register int i, j;` narrow too, tests/mm.c; gap s2ax1), the typedef and
- * direct function-pointer prototype globals (g_typedef_*proto*, g_funcptr_*proto*,
- * g_funcptr_return_type; gap s2ax3), and g_ptr_array_* (a nested
- * `int (*pa)[4];` leaves stale dims that a following scalar picks up in -g
- * metadata; gap s2ax3). The lexer cursor is a
+ * sites. The g_ptr_array_* family, the base-type typedef facts (TypedefParseState:
+ * array geometry, base type, prototype) and the direct function-pointer
+ * prototype globals (g_funcptr_*proto*, g_funcptr_return_type)
+ * are restored too, so a probe's nested `int (*pa)[4];` cannot leak its row
+ * geometry into a later scalar's -g metadata (BUG-111), and its nested block
+ * cannot make a later declarator of `row a, b;` (typedef row[4]) a scalar
+ * (BUG-150). g_decl beyond the three
+ * volatile fields (is_register, is_const, is_extern, ...) is INTENTIONALLY still
+ * left clobbered by the probe's base-type parses: restoring it makes the second
+ * declarator of `register int i, j;` narrow too (BUG-110), which loses the exact
+ * schedule of tests/mm.c's fillar/fillbr and regresses its perf row until the
+ * MIR selectors accept a byte inner counter there. The lexer cursor is a
  * separate concern captured by lex_save()/lex_restore().
  */
 typedef struct SpecParseState {
@@ -2606,6 +2618,12 @@ typedef struct SpecParseState {
     int decl_is_volatile;
     int decl_pointee_is_volatile;
     unsigned int decl_volatile_mask;
+    int ptr_array_dim_count;
+    int ptr_array_dims[MAX_ARRAY_DIMS];
+    int ptr_array_elem_size;
+    char ptr_array_runtime_stride_name[64];
+    struct FuncptrProtoSnapshot funcptr_proto;
+    TypedefParseState typedef_state;
     int for_decl_saw_nonobject;
     int current_field_array_elem_size;
     int last_array_dim_count;
@@ -2634,6 +2652,13 @@ static SpecParseState spec_parse_save(void)
     s.decl_is_volatile = g_decl.is_volatile;
     s.decl_pointee_is_volatile = g_decl.pointee_is_volatile;
     s.decl_volatile_mask = g_decl.pointee_volatile_mask;
+    s.ptr_array_dim_count = g_ptr_array_dim_count;
+    memcpy(s.ptr_array_dims, g_ptr_array_dims, sizeof(s.ptr_array_dims));
+    s.ptr_array_elem_size = g_ptr_array_elem_size;
+    memcpy(s.ptr_array_runtime_stride_name, g_ptr_array_runtime_stride_name,
+           sizeof(s.ptr_array_runtime_stride_name));
+    funcptr_prototype_snapshot_capture(&s.funcptr_proto);
+    typedef_parse_save(&s.typedef_state);
     s.for_decl_saw_nonobject = g_for_decl_saw_nonobject;
     s.current_field_array_elem_size = current_field_array_elem_size;
     s.last_array_dim_count = g_last_array_dim_count;
@@ -2666,6 +2691,13 @@ static void spec_parse_restore(const SpecParseState *s)
     g_decl.is_volatile = s->decl_is_volatile;
     g_decl.pointee_is_volatile = s->decl_pointee_is_volatile;
     g_decl.pointee_volatile_mask = s->decl_volatile_mask;
+    g_ptr_array_dim_count = s->ptr_array_dim_count;
+    memcpy(g_ptr_array_dims, s->ptr_array_dims, sizeof(g_ptr_array_dims));
+    g_ptr_array_elem_size = s->ptr_array_elem_size;
+    memcpy(g_ptr_array_runtime_stride_name, s->ptr_array_runtime_stride_name,
+           sizeof(g_ptr_array_runtime_stride_name));
+    funcptr_direct_prototype_restore(&s->funcptr_proto);
+    typedef_parse_restore(&s->typedef_state);
     g_for_decl_saw_nonobject = s->for_decl_saw_nonobject;
     current_field_array_elem_size = s->current_field_array_elem_size;
     g_last_array_dim_count = s->last_array_dim_count;
