@@ -423,31 +423,25 @@ void parse_auto_struct_initializer(struct Sym *s, int baseoff, int type);
 void skip_initializer_or_decl_tail(void);
 static void parse_auto_struct_array_field_initializer(struct Sym *s, int baseoff, struct FieldDef *fd);
 
-int parse_auto_struct_designator_initializer(struct Sym *s, int baseoff, struct FieldDef *fd)
+/* Walks one designator chain (`[i]`, `.m`, in any order) from the object at
+ * OFF of TYPE, then reads `= value` and stores it.  FD describes the member
+ * the walk starts in, or is NULL when it starts at an array element.  The
+ * lexer is on the first `[` or `.` of the chain. */
+static void parse_auto_designator_chain(struct Sym *s, int off, int type, int is_array,
+                                        int count, int elem_size, struct FieldDef *fd)
 {
-    int off;
-    int type;
-    int elem_size;
-    int is_array;
-    int count;
-
-    off = baseoff + fd->offset;
-    type = fd->is_array ? fd->elem_type : fd->type;
-    elem_size = fd->elem_size ? fd->elem_size : type_size(type);
-    if (elem_size <= 0) elem_size = 2;
-    is_array = fd->is_array;
-    count = fd->array_len;
-
-    if (g_lex.tok.kind != '[' && g_lex.tok.kind != '.')
-        return 0;
-
     for (;;) {
         if (g_lex.tok.kind == '[') {
             int idx;
             if (!is_array) {
                 error_here("subscripted initializer designator is not an array");
                 skip_initializer_or_decl_tail();
-                return 1;
+                return;
+            }
+            if (fd != NULL && fd->dim_count > 1) {
+                error_here("multi-dimensional array initializer designator unsupported");
+                skip_initializer_or_decl_tail();
+                return;
             }
             next_token();
             idx = parse_typed_designator_index_expr();
@@ -467,20 +461,20 @@ int parse_auto_struct_designator_initializer(struct Sym *s, int baseoff, struct 
             if (!((type & TYPE_STRUCT) && type_ptr_depth(type) == 0)) {
                 error_here("field initializer designator is not a struct");
                 skip_initializer_or_decl_tail();
-                return 1;
+                return;
             }
             next_token();
             if (g_lex.tok.kind != TOK_ID) {
                 error_here("expected a field designator, such as '.field = value'");
                 skip_initializer_or_decl_tail();
-                return 1;
+                return;
             }
             sid = type_struct_id(type);
             sub = find_field_def(sid, g_lex.tok.text);
             if (sub == NULL) {
                 error_here("unknown field initializer designator");
                 skip_initializer_or_decl_tail();
-                return 1;
+                return;
             }
             off += sub->offset;
             type = sub->is_array ? sub->elem_type : sub->type;
@@ -500,10 +494,25 @@ int parse_auto_struct_designator_initializer(struct Sym *s, int baseoff, struct 
         parse_auto_struct_array_field_initializer(s, off, fd);
     else if ((type & TYPE_STRUCT) && type_ptr_depth(type) == 0)
         parse_auto_struct_initializer(s, off, type);
-    else if (fd->bit_width > 0)
+    else if (fd != NULL && fd->bit_width > 0)
         error_here("bitfield chained initializer designator unsupported");
     else
         parse_auto_struct_scalar_initializer(s, off, type);
+}
+
+int parse_auto_struct_designator_initializer(struct Sym *s, int baseoff, struct FieldDef *fd)
+{
+    int type;
+    int elem_size;
+
+    if (g_lex.tok.kind != '[' && g_lex.tok.kind != '.')
+        return 0;
+
+    type = fd->is_array ? fd->elem_type : fd->type;
+    elem_size = fd->elem_size ? fd->elem_size : type_size(type);
+    if (elem_size <= 0) elem_size = 2;
+    parse_auto_designator_chain(s, baseoff + fd->offset, type, fd->is_array,
+                                fd->array_len, elem_size, fd);
     return 1;
 }
 
@@ -675,6 +684,7 @@ void parse_auto_struct_array_initializer(struct Sym *s, int baseoff, int elem_ty
     int n;
     int maxn;
     int had_brace;
+    int chained;
     unsigned char *initialized = NULL;
 
     if (elem_size <= 0) elem_size = type_size(elem_type);
@@ -704,11 +714,14 @@ void parse_auto_struct_array_initializer(struct Sym *s, int baseoff, int elem_ty
     n = 0;
     maxn = 0;
     while (g_lex.tok.kind != TOK_EOF && g_lex.tok.kind != '}') {
+        chained = 0;
         if (g_lex.tok.kind == '[') {
             next_token();
             n = parse_typed_designator_index_expr();
             expect(']');
-            expect('=');
+            chained = g_lex.tok.kind == '[' || g_lex.tok.kind == '.';
+            if (!chained)
+                expect('=');
         }
         if (n < 0 || (count > 0 && n >= count)) {
             error_here("too many initializer elements");
@@ -721,13 +734,23 @@ void parse_auto_struct_array_initializer(struct Sym *s, int baseoff, int elem_ty
             memset(initialized, 1, (size_t)maxn);
             memset(initialized + maxn, 0, (size_t)(count - maxn));
         }
-        if (initialized != NULL)
-            initialized[n] = 1;
-
-        if ((elem_type & TYPE_STRUCT) && type_ptr_depth(elem_type) == 0)
-            parse_auto_struct_initializer(s, baseoff + n * elem_size, elem_type);
-        else
-            parse_auto_struct_scalar_initializer(s, baseoff + n * elem_size, elem_type);
+        if (chained) {
+            /* A chain sets part of the element: clear it first unless an
+             * earlier entry already initialized it. */
+            if (initialized != NULL ? !initialized[n] : n >= maxn)
+                capture_local_init_zero_bytes(s, baseoff + n * elem_size, elem_size);
+            if (initialized != NULL)
+                initialized[n] = 1;
+            parse_auto_designator_chain(s, baseoff + n * elem_size, elem_type, 0, 0,
+                                        elem_size, NULL);
+        } else {
+            if (initialized != NULL)
+                initialized[n] = 1;
+            if ((elem_type & TYPE_STRUCT) && type_ptr_depth(elem_type) == 0)
+                parse_auto_struct_initializer(s, baseoff + n * elem_size, elem_type);
+            else
+                parse_auto_struct_scalar_initializer(s, baseoff + n * elem_size, elem_type);
+        }
 
         n++;
         if (n > maxn) maxn = n;

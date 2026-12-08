@@ -47,6 +47,7 @@ static int decl_parse_head(const struct DeclBase *base, int allow_paren_array,
     g_decl.pointee_is_volatile = base->pointee_is_volatile;
     g_decl.pointee_volatile_mask = base->pointee_volatile_mask;
     r->direct_funcptr = 0;
+    r->funcret = 0;
     *parenthesized_array = 0;
     *ptotal = 0;
     *pstride = 0;
@@ -59,7 +60,7 @@ static int decl_parse_head(const struct DeclBase *base, int allow_paren_array,
     if (allow_paren_array &&
         parse_parenthesized_array_declarator(type, r->name, sizeof(r->name), ptotal, pstride)) {
         *parenthesized_array = 1;
-    } else if (parse_funcptr_declarator(&type, r->name, sizeof(r->name))) {
+    } else if (parse_block_funcptr_declarator(&type, r->name, sizeof(r->name), &r->funcret)) {
         r->direct_funcptr = 1;
     } else {
         if (g_lex.tok.kind != TOK_ID)
@@ -128,6 +129,13 @@ static enum DeclResolveStatus decl_parse_declarator(const struct DeclBase *base,
         return DECL_RESOLVE_STOP;
     }
 
+    if (r->funcret) {
+        if (capturing && g_func_pass.for_decl_seq >= 0)
+            g_for_decl_saw_nonobject = 1;
+        declare_block_function(r->name, r->type, 1);
+        return DECL_RESOLVE_FUNCTION;
+    }
+
     if (g_lex.tok.kind == '(') {
         if (capturing && g_func_pass.for_decl_seq >= 0 && !r->direct_funcptr)
             g_for_decl_saw_nonobject = 1;
@@ -135,7 +143,7 @@ static enum DeclResolveStatus decl_parse_declarator(const struct DeclBase *base,
             error_here("invalid declarator");
             return DECL_RESOLVE_STOP;
         }
-        declare_block_function(r->name, r->type);
+        declare_block_function(r->name, r->type, 0);
         return DECL_RESOLVE_FUNCTION;
     }
 

@@ -1093,17 +1093,19 @@ struct VlaBoundSnapshot {
 };
 
 /* One resolved declarator. Parsing and resolving are NOT read-only: they
- * consume tokens and run, in this order, parse_funcptr_declarator (writes g_decl
- * and g_funcptr_*), the block/for/static rename (consumes ordinals, pushes the
- * rename stack, may fatal), parse_array_declarator_dims (writes g_last_array_*,
- * g_vla_*, current_field_array_elem_size), declare_block_function (function
- * declarators), the try_narrow_* look-aheads, find_local_decl and
+ * consume tokens and run, in this order, parse_block_funcptr_declarator
+ * (writes g_decl and g_funcptr_*), the block/for/static rename (consumes
+ * ordinals, pushes the rename stack, may fatal), parse_array_declarator_dims
+ * (writes g_last_array_*, g_vla_*, current_field_array_elem_size),
+ * declare_block_function (function declarators, including those returning a
+ * pointer to function), the try_narrow_* look-aheads, find_local_decl and
  * try_const_fold_local (may add a known local and consume the initializer). */
 struct LocalDeclResult {
     char source_name[64];
     char name[64];              /* internal name, after the rename decision */
     int type;
     int direct_funcptr;
+    int funcret;                /* a function returning a pointer to function, not an object */
     int arrlen;
     int total_elems;
     int bytes;                  /* frame bytes (static: storage bytes); 0 when existing != NULL in EMIT */
@@ -1157,7 +1159,8 @@ void process_statement(void);
 int current_void_is_empty_param_list(void);
 void skip_prototype_array_suffixes(int *ptype);
 int adjust_parameter_declarator(int *type, int *direct_funcptr);
-void declare_block_function(const char *name, int type);
+void declare_block_function(const char *name, int type, int is_funcret);
+int parse_block_funcptr_declarator(int *ptype, char *name, int namesz, int *is_funcret);
 void clear_parsed_prototype(void);
 void copy_parsed_prototype_to_sym(struct Sym *s);
 void validate_fastcall_prototype(struct Sym *s);

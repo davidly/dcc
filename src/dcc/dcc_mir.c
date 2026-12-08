@@ -4174,6 +4174,7 @@ static int mir_lower_struct_value_address(const struct AstNode *node)
         return -1;
     if (node->kind == AST_COND) {
         const struct MirInsn *definition;
+        int phi_type;
 
         false_label = mir_new_label();
         end_label = mir_new_label();
@@ -4191,6 +4192,8 @@ static int mir_lower_struct_value_address(const struct AstNode *node)
         if (true_value < 0 || false_value < 0)
             return -1;
         definition = mir_definition(true_value);
+        phi_type = definition != NULL ? definition->type
+                                      : type_add_ptr(node->type);
         value = mir_new_value();
         insn = mir_emit(MIR_PHI);
         insn->dst = value;
@@ -4198,8 +4201,7 @@ static int mir_lower_struct_value_address(const struct AstNode *node)
         insn->src2 = false_value;
         insn->phi_pred1 = then_exit;
         insn->phi_pred2 = else_exit;
-        insn->type = definition != NULL ? definition->type
-                                        : type_add_ptr(node->type);
+        insn->type = phi_type;
         return value;
     }
     if (node->kind == AST_COMMA) {

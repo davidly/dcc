@@ -3357,14 +3357,44 @@ static struct Sym *declare_function_declarator(const char *name, int type,
     return s;
 }
 
-/* Declares the function a block-scope declarator `name(...)` names; the
- * current token is its '('. */
-void declare_block_function(const char *name, int type)
+/* Declares the function a block-scope declarator names.  `name(...)` has its
+ * '(' as the current token; a function returning a pointer to function
+ * (IS_FUNCRET) was already parsed whole by parse_block_funcptr_declarator. */
+void declare_block_function(const char *name, int type, int is_funcret)
 {
-    if (!accept('('))
+    if (!is_funcret && !accept('('))
         return;
-    (void)declare_function_declarator(name, type, 0, g_decl.pointee_is_volatile,
+    (void)declare_function_declarator(name, type, is_funcret, g_decl.pointee_is_volatile,
                                       g_decl.pointee_volatile_mask, 1);
+}
+
+/* parse_funcptr_declarator for a block-scope declarator: the parameters of
+ * `T (*name(params))(...)` are a prototype, so they must not replace the
+ * enclosing function's locals.  *IS_FUNCRET tells the caller the declarator
+ * names a function, not a function-pointer object. */
+int parse_block_funcptr_declarator(int *ptype, char *name, int namesz, int *is_funcret)
+{
+    TypedefParseState saved_typedef;
+    DeclState saved_decl = g_decl;
+    int saved_only = g_prototype_params_only;
+    int saved_vla_bound_count = param_vla_bound_count;
+    int ok;
+
+    typedef_parse_save(&saved_typedef);
+    g_prototype_params_only = 1;
+    ok = parse_funcptr_declarator(ptype, name, namesz);
+    g_prototype_params_only = saved_only;
+    /* Parameter qualifiers and storage classes must not reach later
+     * declarators; the volatile fields are the declarator's own result. */
+    saved_decl.is_volatile = g_decl.is_volatile;
+    saved_decl.pointee_is_volatile = g_decl.pointee_is_volatile;
+    saved_decl.pointee_volatile_mask = g_decl.pointee_volatile_mask;
+    g_decl = saved_decl;
+    typedef_parse_restore(&saved_typedef);
+    param_vla_bound_count = saved_vla_bound_count;
+    *is_funcret = ok && g_funcptr_is_funcret_decl;
+    g_funcptr_is_funcret_decl = 0;
+    return ok;
 }
 
 void parse_function_or_global(int base_type)

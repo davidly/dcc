@@ -2623,9 +2623,10 @@ static void ast_decl_span_bind_tags(const struct AstNode *n)
 
 /* Declares the functions a block declaration names (`int f(int), x;`) while
  * the AST is built, so the calls that follow in the block are typed by the
- * prototype. Replay declares them again, finding the same symbols. Only
- * declarators of the plain `name(` form are walked; objects and
- * parenthesised declarators are skipped over. */
+ * prototype. Replay declares them again, finding the same symbols. Declarators
+ * of the plain `name(` form and functions returning a pointer to function
+ * (`T (*name(params))(...)`) are walked; other objects and parenthesised
+ * declarators are skipped over. */
 static void ast_decl_span_bind_functions(const struct AstNode *n)
 {
     struct DeclSpanSave save;
@@ -2667,7 +2668,14 @@ static void ast_decl_span_bind_functions(const struct AstNode *n)
             name[sizeof(name) - 1] = 0;
             next_token();
             if (g_lex.tok.kind == '(')
-                declare_block_function(name, type);
+                declare_block_function(name, type, 0);
+        } else if (g_lex.tok.kind == '(') {
+            char name[64];
+            int is_funcret;
+
+            if (parse_block_funcptr_declarator(&type, name, sizeof(name), &is_funcret) &&
+                is_funcret)
+                declare_block_function(name, type, 1);
         }
         while (g_lex.tok.kind != TOK_EOF &&
                (depth > 0 || (g_lex.tok.kind != ',' && g_lex.tok.kind != ';'))) {

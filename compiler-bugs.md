@@ -142,6 +142,9 @@ void f(void)
 | Found probing builtins | `va_start`, `va_arg` and `va_end` accepted only a plain local `va_list` (`*q`, `s.ap`, `aps[i]` and `p->ap` failed or were mis-lowered), `va_copy` did not exist, and a struct, pointer or dereferenced `va_arg` result was a recognised macro shape rather than a typed expression. They are now typed AST nodes bound at build (a non-lvalue or non-`va_list` cursor is a diagnostic, [va-arg-lvalue.c](tests/diagnostics/va-arg-lvalue.c)) and are never lowered as a call; a plain frame-local cursor keeps its exact code. A `va_list` declared in a nested block is still declined | [tvatyp.c](tests/tvatyp.c) |
 | Found binding at AST build (BUG-100) | A braced string initializer of a one-dimensional `char` array (`char s[5] = {"abcd"}`, `char u[] = {"abcd"}`, `static char t[5] = {"wxyz"}`, `(char[5]){"wxyz"}`, `(char[]){"abcd"}`, a struct member, a row of a two-dimensional array) was ignored and left garbage, and an unsized one or an unsized literal had extent 1. The one string reader now takes the literal plain or braced for every array context, and the extent comes from the same reader | [tbrstr.c](tests/tbrstr.c) |
 | Found binding at AST build (BUG-101) | `sizeof` of a compound literal in a file-scope constant expression (`static int n = sizeof((struct T[3]){ ... });`, also unsized, scalar and `sizeof (T[]){...}`) was `unsupported sizeof expression`. The file-scope evaluator now binds the literal's extent with the helper the AST build uses | [tszcl.c](tests/tszcl.c) |
+| Found probing designators | A chained designator at the top level of a local struct array initializer (`struct P v[3] = { [1].b = 8, [2].a = 5 };`, `[i].m[j]`, `[i].m.n`) was rejected with `DCC-E1107`; it now shares the designator-chain walker the struct-member form uses, and zero fills only the parts of an element that no entry set | [tdsgn2.c](tests/tdsgn2.c) |
+| Found probing block declarations | A function returning a pointer to a function declared in a body (`int16_t (*pick(int16_t))(int16_t);`) parsed its parameters as the enclosing function's and dropped the locals declared before it; it now declares the function as a prototype | [tfnptrb.c](tests/tfnptrb.c) |
+| Found re-reviewing struct values | A struct-valued `?:` read the type of its first operand after the instruction array could grow while the join was emitted (a use after realloc, invisible in normal builds) | [tcondst.c](tests/tcondst.c) |
 
 For BUG-096 through BUG-099, all reported seeds passed seven compiler
 configurations. The wider campaigns found zero mismatches across 602 seeds,
@@ -157,28 +160,6 @@ count. The default also produced smaller executables in both peephole modes.
 DCC_MIR_PREFER_REGIONAL=1 python3 scripts/runall.py --apps a1 --mode full
 ```
 
-## BUG-102
-
-A chained designator at the top level of a local struct array initializer is
-rejected with `DCC-E1107 expected '='`. The element count already sees it, the
-lowering does not. Reproducer: [bug102.c](tests/known-bugs/bug102.c).
-
-```c
-struct P v[3] = { [1].b = 8, [2].a = 5 };
-```
-
-## BUG-103
-
-Declaring a function that returns a pointer to a function inside a function
-body parses the declaration as a parameter list and discards the enclosing
-locals declared before it, which are then reported undeclared.
-Reproducer: [bug103.c](tests/known-bugs/bug103.c).
-
-```c
-int16_t a = 5;
-int16_t (*pick(int16_t))(int16_t);   /* a is undeclared from here on */
-```
-
 ## Tracking new bugs
 
 Use the [known-bug workflow](tests/known-bugs/README.md) to park a reproducer
@@ -188,5 +169,3 @@ the bug ID to its section and use `—` for an issue number that has yet to be a
 
 | Bug | Issue | Kind | Defect |
 | --- | --- | --- | --- |
-| [BUG-102](#bug-102) | — | compile error | A chained designator in a local struct array initializer is rejected |
-| [BUG-103](#bug-103) | — | compile error | A function-returning-function-pointer declaration in a body drops the enclosing locals |
