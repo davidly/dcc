@@ -467,6 +467,23 @@ for (enum { Q = 1 } B = Q; B < n; ++B)
     r += B;                  /* B reads as 6 */
 ```
 
+## BUG-209
+
+A for-init data pointer does not hide a function-level struct local of the same
+name when a statement precedes the loop: `struct S b = {10, 20}; acc = b.x;
+for (int *b = &g[2]; b < &g[4]; b++) acc += b[1];` is rejected with DCC-E0602
+"subscripted value is not an array or pointer", as if `b` still named the
+struct. With no statement before the loop, a different name, or a for-init
+`int b`, the same program compiles. Found by the S4a0 generated-program hunt.
+Reproducer: [bug209.c](tests/known-bugs/bug209.c).
+
+```c
+struct S b = { 10, 20 };
+acc = b.x;
+for (int *b = &g[2]; b < &g[4]; b++)
+    acc += b[1];             /* DCC-E0602 */
+```
+
 ## Tracking new bugs
 
 Use the [known-bug workflow](tests/known-bugs/README.md) to park a reproducer
@@ -497,3 +514,4 @@ the bug ID to its section and use `—` for an issue number that has yet to be a
 | [BUG-206](#bug-206) | — | compile error | In a `switch`, a case block's initialised `static` followed by a later case block's `static` array is rejected with DCC-E0906 |
 | [BUG-207](#bug-207) | — | compile error | A nested-block declaration whose name has 32 or more characters is rejected with DCC-E0201 at its first use |
 | [BUG-208](#bug-208) | — | wrong result | A for-init object declared together with an enum definition does not hide a file-scope enumerator of the same name in the loop |
+| [BUG-209](#bug-209) | — | compile error | A for-init data pointer does not hide a function-level struct local of the same name when a statement precedes the loop |
