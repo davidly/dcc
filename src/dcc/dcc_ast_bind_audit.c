@@ -27,7 +27,8 @@
  * names an integer-scalar, data-pointer, array, variable-length-array,
  * folded-constant, volatile-scalar, float, struct/union or volatile struct/union
  * local of a nested compound-block
- * declaration or of a for-init gets the
+ * declaration or of a for-init, or a block-scope `static` of a nested compound
+ * block (a plain, array, struct, union or volatile one; S2e7), gets the
  * record's id in AstNode::decl_id (ast_bind_lookup_ident(): innermost record
  * first, so an excluded declaration or a span the bind gave up on shadows an
  * outer slice declaration), lowering names the instruction `#d<id>` (a load,
@@ -42,12 +43,29 @@
  * opcode or volatility to the local's slot, so a pointer, array, variable-length
  * array, folded constant, volatile, float, struct or union local keeps the
  * name-keyed path (S2e5.guard_visible.* counts the volatile, const and float
- * ones, S2e6.guard_visible.* the struct and volatile struct ones).
+ * ones, S2e6.guard_visible.* the struct and volatile struct ones). A static
+ * that hid a visible symbol would be withheld too (it is no integer scalar);
+ * none did over the S2e7 census and hunts, the hidden symbol not being the
+ * one the build froze for the identifier.
  * Function pointers, row pointers, pointee-volatile pointers and volatile arrays
  * are not stamped at all. A struct or union value is stamped by the flags of its
  * record only (never the tag, field list or size); one declared together with
  * its tag, a typedef or a static_assert is a span the bind gives up on (a
  * barrier), so it is not stamped either.
+ * A static is stamped by the flags of its record only too (bind_static_common()),
+ * plus one spelling rule: the alias the declaration files is `name#__sl<n>_<k>`
+ * truncated to the 63 bytes of a symbol name, so a name whose alias could lose
+ * its `#__sl` suffix (bind_static_name_fits(): strlen(name) + 1 + the longest
+ * suffix must stay below 64) is never stamped. The static is published before
+ * decl_finish_static() files the alias, so mir_publish_decl() cannot know the
+ * internal name yet: the slot waits (MirDeclId::await_alias) and the alias note
+ * (mir_note_declared_alias -> mir_link_static_alias) completes it, after
+ * comparing the published and the noted spelling and internal name; a stamped
+ * static that is never linked is fatal in mir_resolve_decl_ids. A static
+ * declared at function top level is installed live without a record and never
+ * stamped; a function-pointer static, a row-pointer static, a pointee-volatile
+ * static and a for-init static stay on M1 (their residue is counted by
+ * M1.rewrite.static.*).
  * Two array residues stay on M1: an operand inside the initializer of a later
  * declaration (parsed before the replay), and the `sizeof` forms whose
  * instruction carries the frozen symbol's spelling instead of the identifier
@@ -88,6 +106,9 @@ static struct AstBoundDecl **s_overlay;
 static int s_overlay_n;
 static int s_overlay_cap;
 static struct AstBindCursor s_cursor;
+/* The record the last install published, for the census of the static note
+ * that follows it; cleared at every publish entry and cursor change. */
+static const struct AstBoundDecl *s_last_published;
 
 /* Tables a bind pass must leave exactly as it found them. A first mention of a
  * tag (`struct Foo *p;`) registers it in the struct table, which the pass
@@ -202,6 +223,7 @@ void ast_bind_function_begin(void)
         s_snaps = next;
     }
     s_cur_snap = NULL;
+    s_last_published = NULL;
     s_next_id = 0;
     s_placeholder_id = 0;
     s_ended = 0;
@@ -307,9 +329,9 @@ static int bind_ptr_eligible(const struct AstBoundDecl *rec)
            !type_is_struct_object(v->type);
 }
 
-/* What array and VLA locals share: a visible local object that is neither
- * static, folded, volatile (itself or through its element pointee) nor a
- * function pointer. */
+/* What the array, VLA, struct and union value locals share: a visible local
+ * object that is neither static, folded, volatile (itself or through its
+ * element pointee) nor a function pointer. */
 static int bind_aggregate_common(const struct AstBoundDecl *rec)
 {
     const struct Sym *v = &rec->view;
@@ -391,13 +413,70 @@ static int bind_volatile_struct_eligible(const struct AstBoundDecl *rec)
            v->pointee_dim_count == 0 && v->runtime_stride_name[0] == 0;
 }
 
+/* Whether the alias name `name#__sl<function>_<seq>` the install gives the
+ * static fits the 64-byte rename and MIR name buffers (RENAME_NAME_SIZE,
+ * mir_copy_name): a longer one is cut, losing the `#__sl` suffix the census
+ * and the alias range logic recognise and the digits that tell two statics of
+ * one spelling apart, so such a static stays on M1. The spelling length and
+ * the function index are all that is read; the sequence is bounded by six
+ * digits. */
+static int bind_static_name_fits(const struct AstBoundDecl *rec)
+{
+    char backing[32];
+
+    snprintf(backing, sizeof(backing), "__sl%d_%d",
+             g_func_pass.static_local_func_index, 999999);
+    return strlen(rec->r.source_name) + 1 + strlen(backing) < 64;
+}
+
+/* What the function-scope static families share: a visible block static that
+ * is no for-init and no function pointer, whose local alias is backed by a
+ * global (SC_GLOBAL) and is not a row pointer. Flags of the record only. */
+static int bind_static_common(const struct AstBoundDecl *rec)
+{
+    const struct Sym *v = &rec->view;
+
+    return rec->visible && rec->is_object && rec->is_static && !rec->for_init &&
+           v->storage == SC_GLOBAL && !v->is_const_value && !v->is_funcptr &&
+           (v->is_array || (v->dim_count == 0 && v->pointee_dim_count == 0 &&
+                            v->runtime_stride_name[0] == 0)) &&
+           bind_static_name_fits(rec);
+}
+
+/* Static integer, enum, float and data pointer objects. */
+static int bind_static_data_eligible(const struct AstBoundDecl *rec)
+{
+    const struct Sym *v = &rec->view;
+
+    return bind_static_common(rec) && !v->is_array && !v->is_vla &&
+           !v->is_volatile && !v->pointee_is_volatile &&
+           v->pointee_volatile_mask == 0 && !type_is_struct_object(v->type);
+}
+
+/* Static arrays, structs and unions. */
+static int bind_static_agg_eligible(const struct AstBoundDecl *rec)
+{
+    const struct Sym *v = &rec->view;
+
+    return bind_static_common(rec) && !v->is_volatile &&
+           !v->pointee_is_volatile && v->pointee_volatile_mask == 0 &&
+           (v->is_array || type_is_struct_object(v->type));
+}
+
+/* A static whose object is volatile (any shape). */
+static int bind_static_volatile_eligible(const struct AstBoundDecl *rec)
+{
+    return bind_static_common(rec) && rec->view.is_volatile;
+}
+
 static int bind_id_eligible(const struct AstBoundDecl *rec)
 {
     return bind_slice_eligible(rec) || bind_ptr_eligible(rec) ||
            bind_vla_eligible(rec) || bind_array_eligible(rec) ||
            bind_const_eligible(rec) || bind_volatile_eligible(rec) ||
            bind_float_eligible(rec) || bind_struct_eligible(rec) ||
-           bind_volatile_struct_eligible(rec);
+           bind_volatile_struct_eligible(rec) || bind_static_data_eligible(rec) ||
+           bind_static_agg_eligible(rec) || bind_static_volatile_eligible(rec);
 }
 
 /* Which family a stamped declaration belongs to, for the identity counters
@@ -411,7 +490,10 @@ static int bind_id_kind(const struct AstBoundDecl *rec)
          : bind_volatile_eligible(rec) ? AST_BIND_CENSUS_VOLATILE
          : bind_float_eligible(rec) ? AST_BIND_CENSUS_FLOAT
          : bind_struct_eligible(rec) ? AST_BIND_CENSUS_STRUCT
-         : bind_volatile_struct_eligible(rec) ? AST_BIND_CENSUS_VSTRUCT : 0;
+         : bind_volatile_struct_eligible(rec) ? AST_BIND_CENSUS_VSTRUCT
+         : bind_static_data_eligible(rec) ? AST_BIND_CENSUS_STATIC
+         : bind_static_agg_eligible(rec) ? AST_BIND_CENSUS_STATIC_AGG
+         : bind_static_volatile_eligible(rec) ? AST_BIND_CENSUS_STATIC_VOL : 0;
 }
 
 /* Innermost first, as find_local resolves under the overlay. The overlay
@@ -469,14 +551,10 @@ int ast_bind_declares_ident(const char *name, int mark)
     return bind_innermost(name, mark) != NULL;
 }
 
-int ast_bind_replay_census(void)
+static int bind_census_bits(const struct AstBoundDecl *rec)
 {
-    const struct AstBoundDecl *rec = s_cursor.next;
-    int bits;
+    int bits = AST_BIND_CENSUS_BOUND;
 
-    if (!s_cursor.active || scan_mode || s_cursor.state != 1 || rec == NULL)
-        return 0;
-    bits = AST_BIND_CENSUS_BOUND;
     if (rec->for_init)
         bits |= AST_BIND_CENSUS_FOR_INIT;
     if (bind_slice_eligible(rec))
@@ -497,7 +575,27 @@ int ast_bind_replay_census(void)
         bits |= AST_BIND_CENSUS_STRUCT;
     if (bind_volatile_struct_eligible(rec))
         bits |= AST_BIND_CENSUS_VSTRUCT;
+    if (bind_static_data_eligible(rec))
+        bits |= AST_BIND_CENSUS_STATIC;
+    if (bind_static_agg_eligible(rec))
+        bits |= AST_BIND_CENSUS_STATIC_AGG;
+    if (bind_static_volatile_eligible(rec))
+        bits |= AST_BIND_CENSUS_STATIC_VOL;
     return bits;
+}
+
+int ast_bind_replay_census(void)
+{
+    const struct AstBoundDecl *rec = s_cursor.next;
+
+    if (!s_cursor.active || scan_mode || s_cursor.state != 1 || rec == NULL)
+        return 0;
+    return bind_census_bits(rec);
+}
+
+int ast_bind_static_census(void)
+{
+    return s_last_published != NULL ? bind_census_bits(s_last_published) : 0;
 }
 
 static void bind_check_residue(const struct BindResidue *r)
@@ -882,6 +980,7 @@ void ast_bind_replay_enter(struct AstBindCursor *save, const struct AstBoundDecl
     if (scan_mode || s_busy)
         bind_internal_error("replay cursor opened by a scan, probe or bind pass");
     *save = s_cursor;
+    s_last_published = NULL;
     s_cursor.next = head;
     s_cursor.state = state;
     s_cursor.line = line;
@@ -892,6 +991,7 @@ void ast_bind_replay_enter(struct AstBindCursor *save, const struct AstBoundDecl
 void ast_bind_replay_leave(const struct AstBindCursor *save)
 {
     s_cursor = *save;
+    s_last_published = NULL;
 }
 
 /* A published record's fields stay what the first install gave them. */
@@ -927,9 +1027,13 @@ static void bind_publish(struct AstBoundDecl *rec, const struct LocalDeclResult 
         rec->installed_type = live->type;
     }
     rec->published = 1;
+    s_last_published = rec;
+    if (rec->is_static && rec->visible && !rec->for_init && !bind_static_name_fits(rec))
+        bind_stat("S2e7.static_name_long");
     bind_stat("S2c2.published");
     mir_publish_decl(rec->decl_id, rec->r.source_name, rec->internal_name,
-                     rec->for_init, bind_id_eligible(rec) ? bind_id_kind(rec) : 0);
+                     rec->for_init, bind_id_eligible(rec) ? bind_id_kind(rec) : 0,
+                     rec->is_static);
 }
 
 static void audit_fail(const char *source, const char *field, long bound, long live)
@@ -1092,19 +1196,27 @@ void ast_bind_publish(const struct LocalDeclResult *live, const struct Sym *s,
     struct AstBoundDecl *rec;
     int audit = ast_bind_audit_enabled();
 
-    if (!s_cursor.active)
+    if (!s_cursor.active) {
+        if (is_static && !scan_mode)
+            bind_stat("S2e7.static_live");
         return;
+    }
     if (scan_mode)
         bind_internal_error("declarator installed by a scan or probe inside a real replay");
+    s_last_published = NULL;
     s_cursor.index++;
     if (s_cursor.state == 0) {
         if (audit)
             bind_stat("S2c1.audit_unbound");
+        if (is_static)
+            bind_stat("S2e7.static_replay_unbound");
         return;
     }
     if (s_cursor.state != 1 || errors > 0) {
         if (audit)
             bind_stat("S2c1.audit_skipped");
+        if (is_static)
+            bind_stat("S2e7.static_replay_unbound");
         return;
     }
     rec = (struct AstBoundDecl *)s_cursor.next;
@@ -1127,6 +1239,8 @@ void ast_bind_publish(const struct LocalDeclResult *live, const struct Sym *s,
     if (live->existing != NULL) {
         if (audit)
             bind_stat("S2c1.audit_skipped");
+        if (is_static)
+            bind_stat("S2e7.static_publish_skipped");
         return;
     }
     bind_publish(rec, live, s);

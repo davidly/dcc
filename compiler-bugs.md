@@ -419,6 +419,39 @@ static unsigned f0(int m) {
 }
 ```
 
+## BUG-206
+
+In a `switch`, a case block that declares a `static` with an initializer,
+followed by a later case block that declares a `static` array, is valid C but
+is rejected with DCC-E0906 "array initializer list expected": the first
+initializer is read as the array's. Related to BUG-195 (a struct instead of
+an array). Found by the S2e7 generated-program hunt. Reproducer:
+[bug206.c](tests/known-bugs/bug206.c).
+
+```c
+switch (k) {
+case 0: { static int g = 7; sink = g; }   /* DCC-E0906 */
+        break;
+default: { static int w[2]; sink += w[1]; }
+}
+```
+
+## BUG-207
+
+A declaration in a nested block whose name has 32 or more characters (an
+automatic or a `static`) is rejected with DCC-E0201 "use of undeclared
+identifier" at its first use; at function level or with 31 or fewer
+characters the same program compiles (C requires 63 significant characters).
+Found by the S2e7 name-length probes. Reproducer:
+[bug207.c](tests/known-bugs/bug207.c).
+
+```c
+{
+    int sssssssssssssssssssssssssssssss1 = 3;   /* 32 characters */
+    sssssssssssssssssssssssssssssss1 += n;      /* DCC-E0201 */
+}
+```
+
 ## Tracking new bugs
 
 Use the [known-bug workflow](tests/known-bugs/README.md) to park a reproducer
@@ -446,3 +479,5 @@ the bug ID to its section and use `—` for an issue number that has yet to be a
 | [BUG-200](#bug-200) | — | compile error | A VLA bound naming a parameter or local that hides a file-scope enumeration constant is rejected with DCC-E0401 |
 | [BUG-201](#bug-201) | — | wrong result | A block enumerator does not hide a same-named parameter in the declaration initializer of a nested block |
 | [BUG-205](#bug-205) | — | wrong result | A function-scope static hidden by a for-init data pointer of the same name is read through the wrong object |
+| [BUG-206](#bug-206) | — | compile error | In a `switch`, a case block's initialised `static` followed by a later case block's `static` array is rejected with DCC-E0906 |
+| [BUG-207](#bug-207) | — | compile error | A nested-block declaration whose name has 32 or more characters is rejected with DCC-E0201 at its first use |

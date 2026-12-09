@@ -1290,14 +1290,16 @@ class BindIdTests(unittest.TestCase):
         done = compile_source(EXCLUDED_SHAPES, audit=True)
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertNotIn("internal error", done.stderr)
-        # Only the volatile and folded-constant locals carry an identity; the
-        # static and the struct (declared with its own tag, a span the bind
-        # gives up on) stay name-keyed.
+        # Only the volatile, folded-constant and static locals carry an
+        # identity; the struct (declared with its own tag, a span the bind
+        # gives up on) stays name-keyed.
         self.assertGreater(counter(done, "S2e5.id_insns_volatile"), 0)
+        self.assertGreater(counter(done, "S2e7.id_insns_static"), 0)
         self.assertEqual(counter(done, "S2c2.id_insns"),
                          counter(done, "S2e5.id_insns_volatile") +
-                         counter(done, "S2e5.id_insns_const"))
-        self.assertGreater(counter(done, "M1.rewrite.static"), 0)
+                         counter(done, "S2e5.id_insns_const") +
+                         counter(done, "S2e7.id_insns_static"))
+        self.assertEqual(counter(done, "M1.rewrite.static"), 0)
         self.assertGreater(counter(done, "M1.rewrite.struct"), 0)
         self.assertEqual(counter(done, "S2c2.id_unpublished_live"), 0)
 
@@ -1553,8 +1555,10 @@ class ArrayVlaIdentity(unittest.TestCase):
             done = self.audited(ARRAY_EXCLUDED, flags)
             self.assertEqual(counter(done, "S2e4.id_insns_array"), 2, flags)   # plain[] only
             for key in ("M1.rewrite.array.volatile", "M1.rewrite.array.funcptr",
-                        "M1.rewrite.pointer.row", "M1.rewrite.static"):
+                        "M1.rewrite.pointer.row"):
                 self.assertGreater(counter(done, key), 0, (key, flags))
+            self.assertGreater(counter(done, "S2e7.id_insns_static_agg"), 0, flags)
+            self.assertEqual(counter(done, "M1.rewrite.static"), 0, flags)
 
     def test_census_sub_keys_partition_each_kind(self):
         for source in (ARRAY_EXCLUDED, ARRAY_FIELD_COLLISION):
@@ -2097,6 +2101,294 @@ class StructIdentity(unittest.TestCase):
     def test_output_is_independent_of_the_audit(self):
         helper = BindIdTests()
         for name, source in STRUCT_PROGRAMS:
+            with self.subTest(name):
+                helper.identical(source)
+
+
+STATIC_DECLS = """\
+struct P { int x; int y; };
+union U { int i; char c[2]; };
+int g;
+int twice(int v) { return v + v; }
+"""
+
+STATIC_SIBLINGS = STATIC_DECLS + """\
+static int siblings(int n)
+{
+    int r = 0;
+    if (n) { static int a = 1; a += n; r += a; }
+    if (n > 1) { static int a = 10; a += n; r += a; }
+    { static int a; a = r; r += a; }
+    return r;
+}
+static int hides(int p)
+{
+    int a = 5;
+    int r = 0;
+    static int t = 1;
+    {
+        static int a = 7;
+        static int p2 = 3;
+        { static int p = 4; r += p + a; a++; }
+        { static int g = 9; r += g; }
+        { static int t = 2; r += t; }
+        r += a + p2;
+    }
+    return r + a + p + g + t;
+}
+static int flow(int n)
+{
+    int r = 0;
+    switch (n) {
+    case 0:
+        { static int s = 1; r += s; s++; }
+        break;
+    case 1:
+    again:
+        { static int t = 2; r += t; t += r; }
+        if (r < 4) goto again;
+        break;
+    default:
+        break;
+    }
+    return r;
+    { static int dead = 3; r = dead; }
+}
+int main(void) { return siblings(2) + hides(1) + flow(1); }
+"""
+
+STATIC_AGGREGATES = STATIC_DECLS + """\
+static int aggs(int n)
+{
+    int r = 0;
+    {
+        static int arr[] = { 1, 2, 3 };
+        static struct P s = { 4, 5 };
+        static union U u;
+        static int *ptr = &g;
+        static int *tab[2];
+        arr[n & 1] += s.x;
+        u.i = n;
+        r += arr[2] + s.y + u.c[0] + (int)sizeof arr + (int)sizeof(arr[0]);
+        *ptr = r;
+        tab[0] = ptr;
+        r += *tab[0];
+    }
+    return r;
+}
+int main(void) { return aggs(1); }
+"""
+
+STATIC_QUALIFIED = STATIC_DECLS + """\
+static int quals(int n)
+{
+    int r = 0;
+    for (n = 0; n < 2; n++) {
+        static volatile int v = 1;
+        static const int c = 5;
+        static float f = 1.5f;
+        static volatile int va[2];
+        volatile int *q = &v;
+        v = v + c;
+        va[1] = v;
+        r += v + va[1] + (int)f + *q;
+        f += 1;
+    }
+    return r;
+}
+int main(void) { return quals(0); }
+"""
+
+STATIC_FUNCPTR = STATIC_DECLS + """\
+static int fp(int n)
+{
+    int r = 0;
+    {
+        static int (*f)(int) = twice;
+        static int (*tab[2])(int);
+        tab[0] = f;
+        r += f(n) + tab[0](1);
+    }
+    return r;
+}
+int main(void) { return fp(2); }
+"""
+
+STATIC_FIELD = STATIC_DECLS + """\
+static int field(int n)
+{
+    {
+        static int x;
+        struct P t;
+        t.x = n;
+        x = t.x;
+        return x + t.x;
+    }
+}
+int main(void) { return field(1); }
+"""
+
+
+def static_names(length):
+    # An outer local of the same spelling keeps the parent from rejecting a name
+    # of 32 or more characters (BUG-207).
+    name = "s" * (length - 1) + "1"
+    return STATIC_DECLS + (
+        "static int longname(int n)\n{\n    int r = 0;\n    int %s = 100;\n    {\n"
+        "        static int %s = 3;\n        %s += n;\n        r += %s;\n    }\n    return r + %s;\n}\n"
+        "int main(void) { return longname(1); }\n" % ((name,) * 5))
+
+
+def static_many(count):
+    decls = "".join("        static int s%d = %d;\n" % (i, i) for i in range(count))
+    uses = "".join("        r += s%d++;\n" % i for i in range(count))
+    return "int main(void)\n{\n    int r = 0;\n    {\n%s%s    }\n    return r;\n}\n" % (decls, uses)
+
+
+STATIC_PROGRAMS = (("siblings", STATIC_SIBLINGS), ("aggregates", STATIC_AGGREGATES),
+                   ("qualified", STATIC_QUALIFIED), ("funcptr", STATIC_FUNCPTR),
+                   ("field", STATIC_FIELD), ("many", static_many(130)),
+                   ("name40", static_names(40)), ("name58", static_names(58)),
+                   ("name62", static_names(62)))
+STATIC_INVALID = (
+    ("redecl_static", "int main(void) { { static int a = 1; int a = 2; return a; } }\n"),
+    ("redecl_after", "int main(void) { { int a = 1; static int a = 2; return a; } }\n"),
+    ("twice", "int main(void) { { static int a; static int a; return a; } }\n"),
+    ("const_assign", "int main(void) { { static const int c = 1; c = 2; return c; } }\n"),
+    ("too_long", static_names(64)),
+)
+
+
+class StaticIdentity(unittest.TestCase):
+    STATIC_SITES = ("load.name", "store.name", "address.name", "unary.name", "memberaddr.base_name")
+    CLEAN = ("siblings", "aggregates", "qualified", "many", "name40")
+
+    def audited(self, source, flags=(), extra_env=None):
+        done = compile_source(source, flags, audit=True, extra_env=extra_env)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertNotIn("internal error", done.stderr)
+        self.assertNotIn("identity pass and M1", done.stderr)
+        self.assertNotIn("bind audit", done.stderr)
+        return done
+
+    @staticmethod
+    def diagnostics(done):
+        return re.sub(r"\S*/t\.c", "t.c", "".join(
+            line + "\n" for line in done.stderr.splitlines() if not line.startswith("; BIND-STATS")))
+
+    def test_statics_carry_identity_and_agree_with_m1(self):
+        for name in self.CLEAN:
+            with self.subTest(name):
+                for flags in FLAGS:
+                    done = self.audited(dict(STATIC_PROGRAMS)[name], flags)
+                    self.assertGreater(counter(done, "S2e7.id_insns_static"), 0, flags)
+                    self.assertEqual(counter(done, "S2c2.id_m1_agree"), counter(done, "S2c2.id_insns"), flags)
+                    self.assertEqual(counter(done, "S2c2.id_unpublished_live"), 0)
+                    self.assertEqual(counter(done, "S2c2.double_publish"), 0)
+
+    def test_every_published_static_is_linked_to_its_alias_note(self):
+        for name, source in STATIC_PROGRAMS:
+            if name in ("name58", "name62"):
+                continue
+            with self.subTest(name):
+                done = self.audited(source)
+                published = counter(done, "S2e7.static_published")
+                self.assertGreater(published, 0)
+                self.assertEqual(counter(done, "S2e7.static_linked"), published)
+                for key in ("S2e7.static_unlinked", "S2e7.static_link_name_mismatch",
+                            "S2e7.static_publish_skipped", "S2e7.static_note_unpublished"):
+                    self.assertEqual(counter(done, key), 0, key)
+
+    def test_stamped_statics_leave_no_m1_rewrite(self):
+        for name in self.CLEAN:
+            with self.subTest(name):
+                done = self.audited(dict(STATIC_PROGRAMS)[name])
+                self.assertEqual(counter(done, "M1.rewrite.static"), 0)
+                for site in self.STATIC_SITES:
+                    self.assertEqual(counter(done, "M1.rewrite_site.static." + site), 0, site)
+
+    def test_data_aggregate_and_volatile_statics_are_counted_apart(self):
+        done = self.audited(STATIC_SIBLINGS)
+        self.assertGreater(counter(done, "S2e7.id_decls_static"), 0)
+        self.assertEqual(counter(done, "S2e7.id_decls_static_agg"), 0)
+        self.assertEqual(counter(done, "S2e7.id_decls_static_vol"), 0)
+        done = self.audited(STATIC_AGGREGATES)
+        self.assertGreater(counter(done, "S2e7.id_decls_static_agg"), 0)
+        done = self.audited(STATIC_QUALIFIED)
+        self.assertGreater(counter(done, "S2e7.id_decls_static_vol"), 0)
+
+    def test_function_pointer_statics_stay_on_m1(self):
+        for flags in FLAGS:
+            done = self.audited(STATIC_FUNCPTR, flags)
+            self.assertGreater(counter(done, "M1.rewrite.static.funcptr"), 0, flags)
+            self.assertEqual(counter(done, "S2e7.id_insns_static"), 0, flags)
+
+    def test_a_name_whose_alias_would_be_truncated_is_not_stamped(self):
+        # 63 bytes cap the alias `name#__sl<function>_<seq>`; it is never stamped when
+        # the suffix could be cut, and a cut alias is not even recognised as a static.
+        for name in ("name58", "name62"):
+            with self.subTest(name):
+                for flags in FLAGS:
+                    done = self.audited(dict(STATIC_PROGRAMS)[name], flags)
+                    self.assertEqual(counter(done, "S2e7.id_insns_static"), 0, flags)
+                    self.assertEqual(counter(done, "S2e7.static_link_name_mismatch"), 0, flags)
+                    self.assertEqual(counter(done, "S2e7.static_linked") + counter(done, "S2e7.static_unlinked"),
+                                     counter(done, "S2e7.static_published"), flags)
+        done = self.audited(dict(STATIC_PROGRAMS)["name58"])
+        self.assertGreater(counter(done, "S2e7.static_name_long"), 0)
+
+    def test_130_statics_in_one_block_resolve_each_to_its_own_object(self):
+        for flags in FLAGS:
+            done = self.audited(static_many(130), flags)
+            self.assertEqual(counter(done, "S2e7.id_decls_static"), 130, flags)
+            self.assertEqual(counter(done, "S2e7.static_linked"), 130, flags)
+
+    @unittest.skipUnless(PARENT.exists(), "build/dcc-parent not present")
+    def test_output_matches_the_parent_compiler(self):
+        for name, source in STATIC_PROGRAMS + STATIC_INVALID:
+            with self.subTest(name):
+                for flags in FLAGS:
+                    old = compile_source(source, flags, compiler=PARENT)
+                    new = compile_source(source, flags)
+                    audited = compile_source(source, flags, audit=True)
+                    self.assertNotIn("internal error", audited.stderr)
+                    self.assertNotIn("bind audit", audited.stderr)
+                    for got in (new, audited):
+                        self.assertEqual(got.returncode, old.returncode, got.stderr)
+                        self.assertEqual(got.mac, old.mac, flags)
+                        self.assertEqual(self.diagnostics(got), self.diagnostics(old))
+                        self.assertEqual(got.stdout, old.stdout)
+
+    @unittest.skipUnless(PARENT.exists(), "build/dcc-parent not present")
+    def test_known_bug_fixtures_keep_the_parents_output(self):
+        # BUG-194 (field name), BUG-195/206 (rejected valid statics) and BUG-205 (hiding for-init
+        # pointer) fail or miscompile in the parent: the new compiler must not change one byte.
+        for name in ("bug194", "bug195", "bug205", "bug206"):
+            source = (ROOT / "tests" / "known-bugs" / (name + ".c")).read_text()
+            with self.subTest(name):
+                for flags in FLAGS:
+                    old = compile_source(source, flags, compiler=PARENT)
+                    new = compile_source(source, flags, audit=True)
+                    self.assertEqual(new.returncode, old.returncode, new.stderr)
+                    self.assertEqual(new.mac, old.mac, flags)
+                    self.assertEqual(self.diagnostics(new), self.diagnostics(old))
+
+    @unittest.skipUnless(PARENT.exists(), "build/dcc-parent not present")
+    def test_reports_match_the_parent_and_carry_no_placeholder(self):
+        env = {"DCC_MIR_REPORT": "1", "DCC_MIR_OBJECT_REPORT": "1", "DCC_MIR_SLOT_REPORT": "1",
+               "DCC_MIR_MACHINE_REPORT": "1"}
+        for name, source in STATIC_PROGRAMS:
+            with self.subTest(name):
+                for flags in ((), ("-g",), ("-fno-narrow",)):
+                    old = compile_source(source, flags, compiler=PARENT, extra_env=env)
+                    new = compile_source(source, flags, audit=True, extra_env=env)
+                    self.assertEqual(self.diagnostics(new), self.diagnostics(old))
+                    self.assertEqual(new.mac, old.mac)
+                    self.assertIsNone(re.search(r"#d\d", new.stderr + new.stdout + new.mac), flags)
+
+    def test_output_is_independent_of_the_audit(self):
+        helper = BindIdTests()
+        for name, source in STATIC_PROGRAMS + STATIC_INVALID:
             with self.subTest(name):
                 helper.identical(source)
 

@@ -1262,7 +1262,8 @@ const struct AstBoundDecl *ast_bind_decl(int decl_id);
 /* The declaration id an identifier spelled `name` denotes while a statement is
  * built, when that declaration is in the identity-keyed slice (a nested-block
  * or for-init integer scalar, data pointer, array, VLA, folded-constant,
- * volatile-scalar, float, struct/union or volatile struct/union local, see bind_id_eligible); 0 otherwise.
+ * volatile-scalar, float, struct/union or volatile struct/union local, or a
+ * nested-block static, see bind_id_eligible); 0 otherwise.
  * `visible` is the symbol the build froze for the identifier: a record other
  * than an integer scalar that hides one is not stamped. */
 int ast_bind_lookup_ident(const char *name, const struct Sym *visible);
@@ -1285,7 +1286,14 @@ int ast_bind_declares_ident(const char *name, int mark);
 #define AST_BIND_CENSUS_CONST 256
 #define AST_BIND_CENSUS_STRUCT 512
 #define AST_BIND_CENSUS_VSTRUCT 1024
+#define AST_BIND_CENSUS_STATIC 2048
+#define AST_BIND_CENSUS_STATIC_AGG 4096
+#define AST_BIND_CENSUS_STATIC_VOL 8192
 int ast_bind_replay_census(void);
+/* The same bits for the record the install of a function-scope static just
+ * published (its alias is noted after the publish, so the replay cursor
+ * already points at the next record); 0 when that install published nothing. */
+int ast_bind_static_census(void);
 /* Marks that a span of the current block could not be bound (see the audit). */
 void ast_bind_barrier(void);
 /* True under DCC_BIND_AUDIT=1, which also runs the shadow checks. */

@@ -6269,6 +6269,8 @@ struct MirDeclId {
     char internal[64];
     int published;
     int aliased;    /* mir_note_declared_alias recorded this declaration */
+    int await_alias; /* a static: published before its alias is noted, which links it */
+    int is_static;   /* a function-scope static: resolves only once linked */
     int for_init;   /* declared by a for-init (census) */
     int kind;       /* AST_BIND_CENSUS_{POINTER,ARRAY,VLA,VOLATILE,CONST,FLOAT,STRUCT,VSTRUCT}, 0 for an integer scalar */
 };
@@ -6276,6 +6278,7 @@ struct MirDeclId {
 static struct MirDeclId *mir_decl_ids;
 static int mir_decl_id_capacity;
 static int mir_decl_id_alias_mark;
+static int mir_decl_id_last_static; /* id of the last published static, 0 after its alias is noted */
 
 /* The identity counter of a stamped family: one per published declaration
  * (insn == 0) or per resolved instruction; scalars of the slice have none. */
@@ -6298,6 +6301,12 @@ static const char *mir_id_kind_key(int kind, int insn)
         return insn ? "S2e6.id_insns_struct" : "S2e6.id_decls_struct";
     case AST_BIND_CENSUS_VSTRUCT:
         return insn ? "S2e6.id_insns_vstruct" : "S2e6.id_decls_vstruct";
+    case AST_BIND_CENSUS_STATIC:
+        return insn ? "S2e7.id_insns_static" : "S2e7.id_decls_static";
+    case AST_BIND_CENSUS_STATIC_AGG:
+        return insn ? "S2e7.id_insns_static_agg" : "S2e7.id_decls_static_agg";
+    case AST_BIND_CENSUS_STATIC_VOL:
+        return insn ? "S2e7.id_insns_static_vol" : "S2e7.id_decls_static_vol";
     default:
         return NULL;
     }
@@ -6309,6 +6318,7 @@ static void mir_reset_decl_ids(void)
         memset(mir_decl_ids, 0,
                (size_t)mir_decl_id_capacity * sizeof(*mir_decl_ids));
     mir_decl_id_alias_mark = 0;
+    mir_decl_id_last_static = 0;
 }
 
 void mir_begin_function(const char *name, const char *assembly_name,
@@ -6631,7 +6641,7 @@ enum {
 #define MIR_ALIAS_FLAG_UNBOUND 0x800
 #define MIR_ALIAS_FLAG_ELIGIBLE 0x1000
 #define MIR_ALIAS_SUB_SHIFT 16
-#define MIR_ALIAS_SUB_MASK 0xf
+#define MIR_ALIAS_SUB_MASK 0x1f
 
 /* Partition of the `pointer` kind and of the `array` and `vla` kinds: the
  * exclusions first, so what the identity pass leaves to M1 is itemised, then
@@ -6642,14 +6652,14 @@ enum {
     MIR_ALIAS_SUB_POINTEE_VOLATILE, MIR_ALIAS_SUB_ARRAY_OF,
     MIR_ALIAS_SUB_MULTI, MIR_ALIAS_SUB_FLOAT, MIR_ALIAS_SUB_VOLATILE,
     MIR_ALIAS_SUB_PLAIN, MIR_ALIAS_SUB_ROWSTRIDE, MIR_ALIAS_SUB_POINTER,
-    MIR_ALIAS_SUB_UNION, MIR_ALIAS_SUB_ANON,
+    MIR_ALIAS_SUB_UNION, MIR_ALIAS_SUB_ANON, MIR_ALIAS_SUB_ARRAY,
     MIR_ALIAS_SUB_COUNT
 };
 
 static const char *const mir_alias_sub_names[MIR_ALIAS_SUB_COUNT] = {
     "", "data", "struct", "funcptr", "row", "vlastride", "pointee_volatile",
     "array_of", "multi", "float", "volatile", "plain", "rowstride", "pointer",
-    "union", "anon"
+    "union", "anon", "array"
 };
 
 static const char *const mir_alias_kind_names[MIR_ALIAS_KIND_COUNT] = {
@@ -6668,6 +6678,7 @@ static int mir_alias_range_cut_kind(int census)
     case MIR_ALIAS_KIND_FLOAT:
     case MIR_ALIAS_KIND_CONST:
     case MIR_ALIAS_KIND_STRUCT:
+    case MIR_ALIAS_KIND_STATIC:
         return 1;
     }
     return 0;
@@ -6733,13 +6744,43 @@ static int mir_alias_volatile_sub(const struct Sym *symbol)
                                             : MIR_ALIAS_SUB_DATA;
 }
 
+/* A function-scope static, by the flags the predicates read (exclusions
+ * first: what the identity pass will leave to M1 is itemised by sub-key). */
+static int mir_alias_static_sub(const struct Sym *symbol)
+{
+    if (symbol->is_funcptr)
+        return MIR_ALIAS_SUB_FUNCPTR;
+    if (!symbol->is_array && (symbol->dim_count > 0 ||
+                              symbol->pointee_dim_count > 0 ||
+                              symbol->runtime_stride_name[0] != 0))
+        return MIR_ALIAS_SUB_ROW;
+    if (symbol->pointee_is_volatile || symbol->pointee_volatile_mask != 0)
+        return MIR_ALIAS_SUB_POINTEE_VOLATILE;
+    if (symbol->is_volatile)
+        return MIR_ALIAS_SUB_VOLATILE;
+    if (type_is_struct_object(symbol->type))
+        return MIR_ALIAS_SUB_STRUCT;
+    if (symbol->is_array)
+        return MIR_ALIAS_SUB_ARRAY;
+    if (type_is_float(symbol->type))
+        return MIR_ALIAS_SUB_FLOAT;
+    return type_ptr_depth(symbol->type) > 0 ? MIR_ALIAS_SUB_POINTER
+                                            : MIR_ALIAS_SUB_DATA;
+}
+
 static int mir_alias_census_word(const struct Sym *symbol)
 {
-    int bound = ast_bind_replay_census();
+    int is_static = strstr(symbol->name, "#__sl") != NULL;
+    int bound = is_static ? ast_bind_static_census() : ast_bind_replay_census();
     int word;
 
-    if (strstr(symbol->name, "#__sl") != NULL)
-        word = MIR_ALIAS_KIND_STATIC;
+    if (is_static) {
+        word = MIR_ALIAS_KIND_STATIC |
+               (mir_alias_static_sub(symbol) << MIR_ALIAS_SUB_SHIFT);
+        if ((bound & (AST_BIND_CENSUS_STATIC | AST_BIND_CENSUS_STATIC_AGG |
+                      AST_BIND_CENSUS_STATIC_VOL)) != 0)
+            word |= MIR_ALIAS_FLAG_ELIGIBLE;
+    }
     else if (symbol->is_const_value) {
         word = MIR_ALIAS_KIND_CONST;
         if ((bound & AST_BIND_CENSUS_CONST) != 0)
@@ -6848,13 +6889,41 @@ static void mir_alias_census_count(const char *what, int word)
         }
 }
 
+/* The alias of a function-scope static is noted after its bind publish (the
+ * install publishes, parses the initializer, then notes): link the slot the
+ * publish left waiting. A note with no waiting publish is counted, and stays
+ * unlinked, so the slot resolves to the source spelling, as M1 leaves it. */
+static void mir_link_static_alias(const char *source_name, const char *internal_name)
+{
+    int id = mir_decl_id_last_static;
+    struct MirDeclId *slot = id >= 1 && id <= mir_decl_id_capacity
+                                 ? &mir_decl_ids[id - 1] : NULL;
+
+    if (slot != NULL && slot->published && slot->await_alias) {
+        if (strcmp(slot->source, source_name) != 0 ||
+            strcmp(slot->internal, internal_name) != 0) {
+            bind_stat("S2e7.static_link_name_mismatch");
+            return;
+        }
+        slot->aliased = 1;
+        slot->await_alias = 0;
+        mir_decl_id_last_static = 0;
+        mir_decl_id_alias_mark = mir.alias_count;
+        bind_stat("S2e7.static_linked");
+    } else
+        bind_stat("S2e7.static_note_unpublished");
+}
+
 void mir_note_declared_alias(const char *source_name, struct Sym *symbol)
 {
     if (!mir.active || source_name == NULL || symbol == NULL ||
         strcmp(source_name, symbol->name) == 0)
         return;
-    if (!mir.declaration_active && strchr(symbol->name, '#') != NULL)
+    if (!mir.declaration_active && strchr(symbol->name, '#') != NULL) {
+        if (strstr(symbol->name, "#__sl") != NULL)
+            bind_stat("S2e7.static_top_level");
         return;
+    }
     mir_reserve_alias(mir.alias_count);
     bind_stat("M1.alias_noted");
     mir.alias_census[mir.alias_count] = 0;
@@ -6867,6 +6936,8 @@ void mir_note_declared_alias(const char *source_name, struct Sym *symbol)
     mir.alias_declaration_indices[mir.alias_count] =
         mir.declaration_active ? mir.declaration_active_index : -1;
     ++mir.alias_count;
+    if (strstr(symbol->name, "#__sl") != NULL)
+        mir_link_static_alias(source_name, symbol->name);
 }
 
 void mir_begin_declaration(const struct AstNode *node)
@@ -12597,11 +12668,13 @@ static void mir_count_alias_rewrite(int census, const struct MirInsn *insn,
     snprintf(head, sizeof(head), "M1.%s", "rewrite_site");
     snprintf(site, sizeof(site), "%s.%s", mir_opcode_name(insn->opcode), field);
     bind_stat_join(head, mir_alias_kind_names[census & MIR_ALIAS_KIND_MASK], site);
-    if ((census & MIR_ALIAS_KIND_MASK) == MIR_ALIAS_KIND_STRUCT &&
+    if (((census & MIR_ALIAS_KIND_MASK) == MIR_ALIAS_KIND_STRUCT ||
+         (census & MIR_ALIAS_KIND_MASK) == MIR_ALIAS_KIND_STATIC) &&
         ((census >> MIR_ALIAS_SUB_SHIFT) & MIR_ALIAS_SUB_MASK) != 0) {
-        char kind[24];
+        char kind[28];
 
-        snprintf(kind, sizeof(kind), "struct.%s",
+        snprintf(kind, sizeof(kind), "%s.%s",
+                 mir_alias_kind_names[census & MIR_ALIAS_KIND_MASK],
                  mir_alias_sub_names[(census >> MIR_ALIAS_SUB_SHIFT) &
                                      MIR_ALIAS_SUB_MASK]);
         bind_stat_join(head, kind, site);
@@ -12706,7 +12779,7 @@ static void mir_rewrite_aliases(struct MirInsn *insns, int count)
 }
 
 void mir_publish_decl(int id, const char *source_name, const char *internal_name,
-                      int for_init, int kind)
+                      int for_init, int kind, int is_static)
 {
     struct MirDeclId *slot;
     int last;
@@ -12740,6 +12813,16 @@ void mir_publish_decl(int id, const char *source_name, const char *internal_name
     slot->kind = kind;
     if (mir_id_kind_key(kind, 0) != NULL)
         bind_stat(mir_id_kind_key(kind, 0));
+    if (is_static) {
+        /* A static installs, publishes, parses its initializer and only then
+         * notes its alias: the note links this slot (mir_note_declared_alias). */
+        bind_stat("S2e7.static_published");
+        slot->is_static = 1;
+        slot->aliased = 0;
+        slot->await_alias = 1;
+        mir_decl_id_last_static = id;
+        return;
+    }
     /* The install noted its alias just before it was published. */
     last = mir.alias_count - 1;
     slot->aliased = mir.alias_count > mir_decl_id_alias_mark &&
@@ -12780,6 +12863,8 @@ static const struct MirDeclId *mir_resolve_decl_id_field(char *field)
         fatal("internal error: declaration binding: a live instruction names an unpublished declaration id");
     }
     slot = &mir_decl_ids[id - 1];
+    if (slot->is_static && !slot->aliased)
+        fatal("internal error: declaration binding: a stamped static was never linked to its alias");
     mir_copy_name(field, slot->aliased ? slot->internal : slot->source);
     return slot;
 }
@@ -12791,6 +12876,10 @@ static void mir_resolve_decl_ids(void)
 {
     int i;
 
+    if (bind_stats_enabled())
+        for (i = 0; i < mir_decl_id_capacity; ++i)
+            if (mir_decl_ids[i].published && mir_decl_ids[i].await_alias)
+                bind_stat("S2e7.static_unlinked");
     for (i = 0; i < mir.count; ++i) {
         struct MirInsn *insn = &mir.insns[i];
         const struct MirDeclId *slot;

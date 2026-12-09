@@ -2946,6 +2946,11 @@ void scan_local_decl_after_type(int base)
  *     static int knight_dir[8] = { 17, 15, ... };
  *
  * and also supports uninitialized local static arrays.
+ *
+ * The install is published before the initializer is parsed, but the MIR alias
+ * note (decl_finish_static, which also needs the final array size) comes after
+ * it: mir_publish_decl() holds a static's id slot until that note links it
+ * (S2e7).
  */
 void scan_static_local_decl_after_type(int base)
 {
