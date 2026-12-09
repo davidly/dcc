@@ -1262,7 +1262,7 @@ const struct AstBoundDecl *ast_bind_decl(int decl_id);
 /* The declaration id an identifier spelled `name` denotes while a statement is
  * built, when that declaration is in the identity-keyed slice (a nested-block
  * or for-init integer scalar, data pointer, array, VLA, folded-constant,
- * volatile-scalar or float local, see bind_id_eligible); 0 otherwise.
+ * volatile-scalar, float, struct/union or volatile struct/union local, see bind_id_eligible); 0 otherwise.
  * `visible` is the symbol the build froze for the identifier: a record other
  * than an integer scalar that hides one is not stamped. */
 int ast_bind_lookup_ident(const char *name, const struct Sym *visible);
@@ -1283,6 +1283,8 @@ int ast_bind_declares_ident(const char *name, int mark);
 #define AST_BIND_CENSUS_VOLATILE 64
 #define AST_BIND_CENSUS_FLOAT 128
 #define AST_BIND_CENSUS_CONST 256
+#define AST_BIND_CENSUS_STRUCT 512
+#define AST_BIND_CENSUS_VSTRUCT 1024
 int ast_bind_replay_census(void);
 /* Marks that a span of the current block could not be bound (see the audit). */
 void ast_bind_barrier(void);

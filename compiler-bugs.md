@@ -303,6 +303,36 @@ reviewing S2e2. Reproducer: [bug194.c](tests/known-bugs/bug194.c).
 }
 ```
 
+## BUG-195
+
+A `static` with an initializer declared in a block after a nested block that
+declares a `static` struct is valid C but is rejected with DCC-E0905
+"struct initializer list expected": the initializer is read as the struct's.
+Found by the S2e6 generated-program hunt. Reproducer:
+[bug195.c](tests/known-bugs/bug195.c).
+
+```c
+if (n) {
+    { static struct P q; q.x = n; }
+    static int z = 6;        /* DCC-E0905 */
+}
+```
+
+## BUG-196
+
+A for-init declaration of a union (or a struct of another type) that hides an
+outer local of the same spelling is typed against the outer object in its
+condition and step, so `for (union U y = { 0 }; y.i < 3; y.i++)` with an
+outer `struct P y` is rejected with DCC-E0509 "unknown struct field". Found
+by the S2e6 generated-program hunt. Reproducer:
+[bug196.c](tests/known-bugs/bug196.c).
+
+```c
+struct P y;
+for (union U y = { 0 }; y.i < 3; y.i++)   /* DCC-E0509 */
+    r += y.i;
+```
+
 ## BUG-197
 
 A local array that is only stored element by element and read through a
@@ -408,6 +438,8 @@ the bug ID to its section and use `—` for an issue number that has yet to be a
 | [BUG-176](#bug-176) | — | compile error | A parenthesised pointer sum over a pointer-to-array local in a nested block is rejected |
 | [BUG-177](#bug-177) | — | wrong result | A pointer-to-array local declared in a nested block indexes the wrong storage |
 | [BUG-194](#bug-194) | — | compile error | A nested-block struct field named like a local (`t.m` with a local `int m`) fails with "MIR emission is required" on valid C |
+| [BUG-195](#bug-195) | — | compile error | A `static` with an initializer after a nested block that declares a `static` struct is rejected with DCC-E0905 |
+| [BUG-196](#bug-196) | — | compile error | A for-init union or struct hiding an outer struct local of another type is typed against the outer object and rejected |
 | [BUG-197](#bug-197) | — | wrong result | A local array read through a pointer local of a nested block is stored as bytes while the pointer reads words |
 | [BUG-198](#bug-198) | — | compile error | A local declared through a typedef of a pointer-to-array type is rejected (nested block or function scope) |
 | [BUG-199](#bug-199) | — | wrong result | A row pointer advanced with `rp++` reads the wrong element through `(*rp)[2]` |

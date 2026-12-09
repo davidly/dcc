@@ -905,7 +905,6 @@ int main(int argc, char **argv)
     { volatile int *volatile vpv = &a; r += *vpv; }
     { int (*volatile rp)[3] = row; r += (*rp)[1]; }
     { int (*volatile fp)(int *) = cb; r += fp(&a); }
-    { volatile struct S vs; vs.a = argc; r += vs.a; }
     { volatile int va[3]; va[0] = argc; r += va[0]; }
     { volatile int va2[2][2]; va2[1][1] = argc; r += va2[1][1]; }
     { volatile int *p = &sink; r += *p + a; }
@@ -1292,7 +1291,8 @@ class BindIdTests(unittest.TestCase):
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertNotIn("internal error", done.stderr)
         # Only the volatile and folded-constant locals carry an identity; the
-        # static and the struct stay name-keyed.
+        # static and the struct (declared with its own tag, a span the bind
+        # gives up on) stay name-keyed.
         self.assertGreater(counter(done, "S2e5.id_insns_volatile"), 0)
         self.assertEqual(counter(done, "S2c2.id_insns"),
                          counter(done, "S2e5.id_insns_volatile") +
@@ -1634,7 +1634,7 @@ class VolatileConstFloatIdentity(unittest.TestCase):
             self.assertEqual(self.stamped(done), 0, flags)
             self.assertEqual(counter(done, "S2c2.id_insns"), 0, flags)
             for key in ("M1.rewrite.pointer.pointee_volatile", "M1.rewrite.volatile.pointer",
-                        "M1.rewrite.volatile.funcptr", "M1.rewrite.volatile.struct"):
+                        "M1.rewrite.volatile.funcptr"):
                 self.assertGreater(counter(done, key), 0, (key, flags))
 
     def test_visible_symbol_guard_withholds_the_record(self):
@@ -1699,6 +1699,406 @@ class VolatileConstFloatIdentity(unittest.TestCase):
                 new = compile_source(source, (), audit=True, extra_env=env)
                 self.assertEqual(self.diagnostics(new), self.diagnostics(old))
                 self.assertEqual(new.mac, old.mac)
+
+
+STRUCT_DECLS = """\
+struct P { int x; int y; };
+struct Q { struct P in; int arr[3]; int *p; };
+union U { int i; char c[2]; };
+struct B { unsigned a : 3; unsigned b : 5; int c; };
+int gsink;
+struct P mk(int a) { struct P r; r.x = a; r.y = a + 1; return r; }
+int take(struct P p) { return p.x + p.y; }
+"""
+
+STRUCT_BASIC = STRUCT_DECLS + """\
+int main(int argc, char **argv)
+{
+    int r = 0, x = 1, arr[2];
+    int *p = &x;
+    struct P outer;
+    arr[0] = 1; arr[1] = 2; outer.x = 7; outer.y = 8;
+    { struct P x; x.y = argc; r += x.y; }
+    { struct P p; p = mk(argc); r += p.x; r += take(p); }
+    { struct P arr; arr.x = 3; arr.y = 4; r += arr.x + sizeof arr; }
+    { struct Q outer; outer.in.x = 1; outer.arr[2] = 5; outer.p = &x; r += outer.in.x + outer.arr[2] + *outer.p; }
+    { struct P s, t, *q; s.x = argc; s.y = 1; t = s; q = &s; r += t.x + q->y + (&s)->x + (*&s).y + sizeof s + sizeof(struct P); }
+    { union U u; u.i = 0x1234; r += u.c[0] + u.c[1]; }
+    { struct B bf; bf.a = 5; bf.b = 17; bf.c = 9; r += bf.a + bf.b + bf.c; }
+    { struct P a, b; a.x = 1; a.y = 2; b = a; if (argc) b = outer; r += b.x; }
+    { struct P s; s.x = 1; s.y = 2; { struct P s; s.x = 3; s.y = 4; r += s.x; } r += s.y; }
+    { struct P p; int *k = &r; p.x = 1; *k += p.x; }
+    p = &r;
+    return r + *p;
+}
+"""
+
+STRUCT_ENUM_PARAM = STRUCT_DECLS + """\
+enum { E = 3, F };
+int g1(struct P s, int n)
+{
+    int r = n;
+    { struct P s; s.x = E; s.y = F; r += s.x + s.y; }
+    { struct P E; E.x = 5; E.y = 6; r += E.x + E.y; }
+    return r + s.x;
+}
+int g2(int a)
+{
+    struct P s;
+    int r = a;
+    s.x = 1; s.y = 2;
+    { struct P s; s.x = 3; s.y = 4; r += s.x + s.y; }
+    { struct Q t; t.in = s; r += t.in.x; }
+    return r + s.y;
+}
+int main(int argc, char **argv) { struct P z; z.x = 1; z.y = 2; return g1(z, argc) + g2(argc); }
+"""
+
+STRUCT_FOR_INIT = STRUCT_DECLS + """\
+int main(int argc, char **argv)
+{
+    int r = 0, i;
+    for (struct P s = { 1, 2 }; s.x < 4; s.x++) r += s.y;
+    for (struct P s = { 3, 4 }; s.x < 5; s.x++) { struct P t; t = s; r += t.y; }
+    for (i = 0; i < 2; i++) for (union U u = { 7 }; u.i < 9; u.i++) r += u.c[0];
+    { struct P s; s.x = argc; r += s.x; }
+    for (struct P s = mk(argc); s.x < 4; s.x++) { for (struct P s = { 5, 6 }; s.x < 7; s.x++) r += s.y; r += s.x; }
+    return r;
+}
+"""
+
+STRUCT_GUARD = STRUCT_DECLS + """\
+int h1(struct P s) { int r = 0; for (struct P s = { 1, 2 }; s.x < 3; s.x++) r += s.y; return r + s.x; }
+int h2(int a)
+{
+    struct P s;
+    s.x = a; s.y = 1;
+    { struct P s; s.x = 2; s.y = 3; a += s.x + s.y; }
+    return a + s.y;
+}
+int h3(int a) { static struct P st; { struct P st; st.x = a; st.y = a; a += st.x; } return a + st.y; }
+int h4(int a) { { struct P gp; gp.x = a; gsink += gp.x; } return a; }
+int main(int argc, char **argv) { struct P z; z.x = 1; z.y = 2; return h1(z) + h2(argc) + h3(argc) + h4(argc); }
+"""
+
+STRUCT_TAGS = """\
+struct T { int a; };
+struct FW;
+struct FW *gfw;
+struct FW { int q; };
+int main(int argc, char **argv)
+{
+    int r = argc;
+    { struct T { int a; int b; } t; t.a = 1; t.b = 2; r += t.a + t.b + sizeof t; }
+    { struct T u; u.a = 3; r += u.a; }
+    { struct T { long z; }; struct T v; v.z = 5; r += (int)v.z; }
+    { struct FW f; struct FW *fp = &f; f.q = 4; r += fp->q; }
+    { typedef struct { int m; } TM; TM t; t.m = 6; r += t.m; }
+    { struct { int a; union { int i; char c; } u; } an; an.a = 1; an.u.i = 2; r += an.u.c; }
+    { struct T { int a; int b; int c; } t; struct T q; q.c = 2; t.a = 1; r += t.a + q.c; }
+    return r;
+}
+"""
+
+STRUCT_FLOW = STRUCT_DECLS + """\
+int fl(int n)
+{
+    int r = 0;
+    switch (n) {
+    case 0: { struct P s; s.x = 1; s.y = 2; r += s.x; break; }
+    case 1: { struct P s; s.x = 3; s.y = 4; r += s.x; }
+    default: r++;
+    }
+    if (n) goto in;
+    { struct P s; s.x = 5; r += s.x; in: r += 1; }
+    n = 2;
+again:
+    { struct P s; s.x = n; s.y = 1; r += s.x; if (--n > 0) goto again; }
+    while (r < 40) { struct P s; s.x = r; if (s.x & 1) { r += 3; continue; } r += s.x; if (r > 100) break; }
+    return r;
+}
+int main(int argc, char **argv) { return fl(argc) + fl(0) + fl(1); }
+"""
+
+STRUCT_UNREACHABLE = STRUCT_DECLS + """\
+int u1(int n)
+{
+    struct P t;
+    t.x = n; t.y = 1;
+    if (0) { struct P s; s = t; s.x = 2; n += s.x; }
+    n += 0 ? take(t) : 1;
+    while (0) { struct P s; s.x = 1; n += s.x; }
+    return n + t.y;
+}
+int u2(int n)
+{
+    goto done;
+    { struct P s; s.x = 3; s.y = 4; n += s.x; }
+done:
+    return n;
+}
+int u3(int n)
+{
+    return n;
+    { struct P s; s.x = 3; n += s.y; }
+}
+int main(int argc, char **argv) { return u1(argc) + u2(argc) + u3(argc); }
+"""
+
+STRUCT_RESIDUE = STRUCT_DECLS + """\
+struct P gar[2];
+int main(int argc, char **argv)
+{
+    int r = 0;
+    static struct P st;
+    { struct P a; a.x = argc; a.y = 2; { struct P b = a; int y = a.x; int z[2]; struct P *q = &a; z[0] = a.x; z[1] = a.y; r += b.x + y + z[1] + q->y + sizeof a; } }
+    { struct P sa[2]; sa[0].x = 1; sa[1].y = 2; r += sa[0].x + sa[1].y; }
+    { struct P *pp = &st; pp->x = 4; r += st.x + pp->x; }
+    { volatile struct P *vp = &gar[0]; r += vp->x; }
+    { struct P (*fp)(int) = mk; r += fp(argc).x; }
+    { struct P t; t = mk(argc); r += t.y; }
+    return r;
+}
+"""
+
+STRUCT_VOLATILE = STRUCT_DECLS + """\
+struct VM { volatile int a; int b; };
+typedef volatile struct P VS;
+int main(int argc, char **argv)
+{
+    int r = 0;
+    { volatile struct P vs; vs.x = argc; vs.y = 2; r += vs.x + vs.y; }
+    { VS v; v.x = 1; v.y = 2; r += v.x; }
+    { const volatile struct P cv = { 1, 2 }; r += cv.x + cv.y; }
+    { volatile union U vu; vu.i = argc; r += vu.c[0]; }
+    { struct VM vm; vm.a = 1; vm.b = 2; r += vm.a + vm.b; }
+    { volatile struct P vs, *pv = &vs; vs.x = 3; vs.y = 4; r += pv->x + (*pv).y; r += take(vs); }
+    { volatile struct P a; struct P b; a.x = 1; a.y = 2; b.x = a.x; b.y = a.y; a.x = b.y; r += a.x + sizeof a; }
+    { struct P const *pc; volatile struct P vs; vs.x = 5; pc = (struct P const *)&vs; r += pc->x; }
+    return r;
+}
+"""
+
+STRUCT_FIELD = """\
+struct F { int x; int y; struct F *next; };
+int fc1(int x)
+{
+    int r = 0;
+    { struct F s; s.x = x; s.y = s.x + 1; r += s.x + s.y; }
+    { struct F s; struct F *p = &s; s.x = 1; s.y = 2; r += p->x + x; }
+    { struct F x; x.x = 1; x.y = 2; r += x.x + x.y; }
+    return r;
+}
+int fc2(int y, int x)
+{
+    int r = 0;
+    { struct F s; int x2 = 4; s.x = y; s.y = x; r += s.x + s.y + x2; }
+    { struct F s, *p = &s; int x = 3; s.x = x; s.y = y; r += p->x + p->y; }
+    return r;
+}
+int main(int argc, char **argv) { return fc1(argc) + fc2(argc, 2); }
+"""
+
+STRUCT_PROGRAMS = (("basic", STRUCT_BASIC), ("enum_param", STRUCT_ENUM_PARAM),
+                   ("for_init", STRUCT_FOR_INIT), ("guard", STRUCT_GUARD),
+                   ("tags", STRUCT_TAGS), ("flow", STRUCT_FLOW),
+                   ("unreachable", STRUCT_UNREACHABLE), ("residue", STRUCT_RESIDUE),
+                   ("volatile", STRUCT_VOLATILE), ("field", STRUCT_FIELD))
+
+STRUCT_INVALID = (
+    ("member_of_int", "int main(void) { { int a = 1; return a.x; } }\n"),
+    ("unknown_member", "struct P { int x; };\nint main(void) { { struct P s; s.x = 1; return s.z; } }\n"),
+    ("struct_to_int", "struct P { int x; };\nint main(void) { { struct P s; int a; s.x = 1; a = s; return a; } }\n"),
+    ("incomplete", "struct I;\nint main(void) { { struct I s; return 0; } }\n"),
+    ("redecl_same_scope", "struct P { int x; };\nint main(void) { struct P a; int a; a = 1; return a; }\n"),
+    ("redecl_nested", "struct P { int x; };\nint main(void) { { struct P a; int a; a = 1; return a; } }\n"),
+    ("dot_on_pointer", "struct P { int x; };\nint main(void) { { struct P s, *p = &s; s.x = 1; return p.x; } }\n"),
+    ("arrow_on_value", "struct P { int x; };\nint main(void) { { struct P s; s.x = 1; return s->x; } }\n"),
+    ("after_block", "struct P { int x; };\nint main(void) { { struct P s; s.x = 1; } return s.x; }\n"),
+    ("assign_mismatch", "struct P { int x; };\nstruct Q { int y; };\nint main(void) { { struct P s; struct Q t; t.y = 1; s = t; return s.x; } }\n"),
+    ("struct_union_clash", "struct S { int a; };\nunion S { int a; };\nint main(void) { { struct S s; s.a = 1; return s.a; } }\n"),
+)
+
+
+class StructIdentity(unittest.TestCase):
+    STRUCT_SITES = ("address.name", "load.name", "store.name", "unary.name",
+                    "memberaddr.base_name", "vlasize.name")
+    # What the declarations of each program leave on M1 for a reason other than the
+    # predicate: an initializer-built identifier, a tag-defining span, a static.
+    CLEAN = ("basic", "enum_param", "for_init", "guard", "flow", "unreachable", "volatile")
+
+    def audited(self, source, flags=(), extra_env=None):
+        done = compile_source(source, flags, audit=True, extra_env=extra_env)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertNotIn("internal error", done.stderr)
+        self.assertNotIn("identity pass and M1", done.stderr)
+        self.assertNotIn("bind audit", done.stderr)
+        return done
+
+    @staticmethod
+    def diagnostics(done):
+        return re.sub(r"\S*/t\.c", "t.c", "".join(
+            line + "\n" for line in done.stderr.splitlines() if not line.startswith("; BIND-STATS")))
+
+    @staticmethod
+    def stamped(done):
+        return counter(done, "S2e6.id_insns_struct") + counter(done, "S2e6.id_insns_vstruct")
+
+    def test_locals_carry_identity_and_agree_with_m1(self):
+        for name, source in STRUCT_PROGRAMS:
+            if name in ("tags", "residue", "field"):
+                continue
+            with self.subTest(name):
+                for flags in FLAGS:
+                    done = self.audited(source, flags)
+                    self.assertGreater(self.stamped(done), 0, flags)
+                    self.assertEqual(counter(done, "S2c2.id_unpublished_live"), 0)
+                    self.assertEqual(counter(done, "S2c2.double_publish"), 0)
+                    self.assertEqual(counter(done, "S2c2.id_m1_agree"),
+                                     counter(done, "S2c2.id_insns"), flags)
+
+    def test_stamped_struct_sites_leave_no_m1_rewrite(self):
+        # `guard` keeps the struct hiding a symbol the build sees on M1 by design.
+        for name in ("basic", "enum_param", "for_init", "flow", "unreachable"):
+            with self.subTest(name):
+                done = self.audited(dict(STRUCT_PROGRAMS)[name])
+                for site in self.STRUCT_SITES:
+                    self.assertEqual(counter(done, "M1.rewrite_site.struct." + site), 0, site)
+                self.assertEqual(counter(done, "M1.rewrite.struct"), 0)
+                self.assertEqual(counter(done, "M1.rewrite.volatile"), 0)
+
+    def test_struct_and_volatile_struct_are_counted_apart(self):
+        done = self.audited(STRUCT_BASIC)
+        self.assertGreater(counter(done, "S2e6.id_insns_struct"), 0)
+        self.assertEqual(counter(done, "S2e6.id_insns_vstruct"), 0)
+        self.assertEqual(counter(done, "S2e6.id_decls_vstruct"), 0)
+        done = self.audited(STRUCT_VOLATILE)
+        self.assertGreater(counter(done, "S2e6.id_insns_vstruct"), 0)
+        self.assertGreater(counter(done, "S2e6.id_decls_vstruct"), 0)
+        # `struct VM` (volatile member, plain object) is a plain struct.
+        self.assertGreater(counter(done, "S2e6.id_insns_struct"), 0)
+        self.assertEqual(counter(done, "S2e5.id_insns_volatile"), 0)
+
+    def test_volatile_struct_shapes_are_stamped_as_volatile_structs(self):
+        shapes = (
+            "volatile struct P vs; vs.x = 1; return vs.x;",
+            "VS v; v.x = 1; return v.y;",
+            "const volatile struct P cv = { 1, 2 }; return cv.x;",
+            "volatile union U vu; vu.i = 1; return vu.c[0];",
+        )
+        for shape in shapes:
+            source = STRUCT_DECLS + "typedef volatile struct P VS;\nint main(void) { { %s } }\n" % shape
+            with self.subTest(shape):
+                for flags in FLAGS:
+                    done = self.audited(source, flags)
+                    self.assertGreater(counter(done, "S2e6.id_insns_vstruct"), 0, flags)
+                    self.assertEqual(counter(done, "S2e6.id_insns_struct"), 0, flags)
+        done = self.audited(STRUCT_DECLS + "struct VM { volatile int a; int b; };\n"
+                            "int main(void) { { struct VM m; m.a = 1; return m.b; } }\n")
+        self.assertGreater(counter(done, "S2e6.id_insns_struct"), 0)
+        self.assertEqual(counter(done, "S2e6.id_insns_vstruct"), 0)
+
+    def test_pointer_to_volatile_struct_and_other_families_are_unchanged(self):
+        done = self.audited(STRUCT_RESIDUE)
+        for key in ("M1.rewrite.struct", "M1.rewrite.pointer.pointee_volatile"):
+            self.assertGreater(counter(done, key), 0, key)
+        self.assertEqual(counter(done, "S2e6.id_insns_vstruct"), 0)
+        parent = PARENT
+        if parent.exists():
+            old = compile_source(STRUCT_RESIDUE, compiler=parent)
+            for key in ("M1.rewrite.pointer", "M1.rewrite.pointer.struct", "M1.rewrite.static",
+                        "M1.rewrite.array", "M1.rewrite.array.struct", "M1.rewrite.pointer.pointee_volatile"):
+                self.assertEqual(counter(done, key), counter(old, key), key)
+
+    def test_visible_symbol_guard_withholds_the_record(self):
+        for flags in FLAGS:
+            done = self.audited(STRUCT_GUARD, flags)
+            self.assertGreater(counter(done, "S2e6.guard_visible.struct"), 0, flags)
+            self.assertGreater(counter(done, "M1.rewrite.struct"), 0, flags)
+        done = self.audited(STRUCT_DECLS + "int main(void)\n{\n    int r = 0;\n"
+                            "    volatile struct P vs;\n    vs.x = 1;\n"
+                            "    for (volatile struct P vs = { 1, 2 }; vs.x < 3; vs.x++) r += vs.y;\n"
+                            "    return r + vs.x;\n}\n")
+        self.assertGreater(counter(done, "S2e6.guard_visible.vstruct"), 0)
+
+    def test_census_partitions_the_struct_population(self):
+        for name in ("basic", "tags", "residue", "guard", "for_init", "volatile"):
+            done = compile_source(dict(STRUCT_PROGRAMS)[name])
+            self.assertEqual(done.returncode, 0, done.stderr)
+            total = counter(done, "M1.rewrite.struct")
+            eligible = counter(done, "M1.rewrite.struct.eligible")
+            unbound = counter(done, "M1.rewrite.struct.flag_unbound")
+            self.assertEqual(total, eligible + unbound, name)
+            parts = sum(counter(done, "M1.rewrite_site.struct." + site) for site in self.STRUCT_SITES)
+            self.assertEqual(total, parts, name)
+            vtotal = counter(done, "M1.rewrite.volatile.struct")
+            self.assertEqual(vtotal, counter(done, "M1.rewrite.volatile.struct.eligible") +
+                             counter(done, "M1.rewrite.volatile.struct.flag_unbound"), name)
+
+    def test_tag_defining_spans_and_typedefs_are_not_stamped(self):
+        for flags in FLAGS:
+            done = self.audited(STRUCT_TAGS, flags)
+            self.assertGreater(counter(done, "M1.rewrite.struct.flag_unbound"), 0, flags)
+            self.assertGreater(counter(done, "M1.rewrite.struct.anon"), 0, flags)
+            self.assertGreater(counter(done, "S2e6.id_insns_struct"), 0, flags)   # `struct T u;`
+
+    @unittest.skipUnless(PARENT.exists(), "build/dcc-parent not present")
+    def test_output_matches_the_parent_compiler(self):
+        for name, source in STRUCT_PROGRAMS + STRUCT_INVALID:
+            with self.subTest(name):
+                for flags in FLAGS:
+                    old = compile_source(source, flags, compiler=PARENT)
+                    new = compile_source(source, flags)
+                    audited = compile_source(source, flags, audit=True)
+                    self.assertNotIn("internal error", audited.stderr)
+                    self.assertNotIn("bind audit", audited.stderr)
+                    for got in (new, audited):
+                        self.assertEqual(got.returncode, old.returncode, got.stderr)
+                        self.assertEqual(got.mac, old.mac, flags)
+                        self.assertEqual(self.diagnostics(got), self.diagnostics(old))
+                        self.assertEqual(got.stdout, old.stdout)
+                    for key in ("M1.rewrite_site.struct.objmerge.name", "M1.rewrite_site.scalar.objmerge.name",
+                                "M1.rewrite_site.slice.objmerge.name"):
+                        self.assertEqual(counter(new, key), counter(old, key), (key, flags))
+
+    @unittest.skipUnless(PARENT.exists(), "build/dcc-parent not present")
+    def test_reports_match_the_parent_and_carry_no_placeholder(self):
+        env = {"DCC_MIR_REPORT": "1", "DCC_MIR_OBJECT_REPORT": "1", "DCC_MIR_SLOT_REPORT": "1",
+               "DCC_MIR_MACHINE_REPORT": "1"}
+        for name, source in STRUCT_PROGRAMS:
+            with self.subTest(name):
+                for flags in ((), ("-g",), ("-fno-narrow",)):
+                    old = compile_source(source, flags, compiler=PARENT, extra_env=env)
+                    new = compile_source(source, flags, audit=True, extra_env=env)
+                    self.assertEqual(self.diagnostics(new), self.diagnostics(old))
+                    self.assertEqual(new.mac, old.mac)
+                    self.assertIsNone(re.search(r"#d\d", new.stderr + new.stdout + new.mac), flags)
+
+    @unittest.skipUnless(PARENT.exists(), "build/dcc-parent not present")
+    def test_field_name_collisions_and_the_bug194_fixture_keep_the_parents_output(self):
+        fixture = (ROOT / "tests" / "known-bugs" / "bug194.c").read_text()
+        for source in (STRUCT_FIELD, fixture):
+            for flags in FLAGS:
+                old = compile_source(source, flags, compiler=PARENT)
+                new = compile_source(source, flags, audit=True)
+                self.assertEqual(new.returncode, old.returncode, new.stderr)
+                self.assertEqual(new.mac, old.mac, flags)
+                self.assertEqual(self.diagnostics(new), self.diagnostics(old))
+        done = compile_source(fixture)
+        self.assertEqual(done.returncode, 1)
+        self.assertIn("dcc: fatal: MIR emission is required", done.stderr)
+
+    def test_unreachable_struct_stores_keep_their_names_in_the_reports(self):
+        for flags in ((), ("-g",), ("-fno-narrow",)):
+            done = self.audited(STRUCT_UNREACHABLE, flags, {"DCC_MIR_REPORT": "1"})
+            self.assertIsNone(re.search(r"#d\d", done.stderr + done.mac), flags)
+            self.assertGreater(counter(done, "S2e6.id_insns_struct"), 0, flags)
+
+    def test_output_is_independent_of_the_audit(self):
+        helper = BindIdTests()
+        for name, source in STRUCT_PROGRAMS:
+            with self.subTest(name):
+                helper.identical(source)
 
 
 if __name__ == "__main__":

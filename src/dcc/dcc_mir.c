@@ -6270,7 +6270,7 @@ struct MirDeclId {
     int published;
     int aliased;    /* mir_note_declared_alias recorded this declaration */
     int for_init;   /* declared by a for-init (census) */
-    int kind;       /* AST_BIND_CENSUS_{POINTER,ARRAY,VLA,VOLATILE,CONST,FLOAT}, 0 for an integer scalar */
+    int kind;       /* AST_BIND_CENSUS_{POINTER,ARRAY,VLA,VOLATILE,CONST,FLOAT,STRUCT,VSTRUCT}, 0 for an integer scalar */
 };
 
 static struct MirDeclId *mir_decl_ids;
@@ -6294,6 +6294,10 @@ static const char *mir_id_kind_key(int kind, int insn)
         return insn ? "S2e5.id_insns_const" : "S2e5.id_decls_const";
     case AST_BIND_CENSUS_FLOAT:
         return insn ? "S2e5.id_insns_float" : "S2e5.id_decls_float";
+    case AST_BIND_CENSUS_STRUCT:
+        return insn ? "S2e6.id_insns_struct" : "S2e6.id_decls_struct";
+    case AST_BIND_CENSUS_VSTRUCT:
+        return insn ? "S2e6.id_insns_vstruct" : "S2e6.id_decls_vstruct";
     default:
         return NULL;
     }
@@ -6638,12 +6642,14 @@ enum {
     MIR_ALIAS_SUB_POINTEE_VOLATILE, MIR_ALIAS_SUB_ARRAY_OF,
     MIR_ALIAS_SUB_MULTI, MIR_ALIAS_SUB_FLOAT, MIR_ALIAS_SUB_VOLATILE,
     MIR_ALIAS_SUB_PLAIN, MIR_ALIAS_SUB_ROWSTRIDE, MIR_ALIAS_SUB_POINTER,
+    MIR_ALIAS_SUB_UNION, MIR_ALIAS_SUB_ANON,
     MIR_ALIAS_SUB_COUNT
 };
 
 static const char *const mir_alias_sub_names[MIR_ALIAS_SUB_COUNT] = {
     "", "data", "struct", "funcptr", "row", "vlastride", "pointee_volatile",
-    "array_of", "multi", "float", "volatile", "plain", "rowstride", "pointer"
+    "array_of", "multi", "float", "volatile", "plain", "rowstride", "pointer",
+    "union", "anon"
 };
 
 static const char *const mir_alias_kind_names[MIR_ALIAS_KIND_COUNT] = {
@@ -6661,9 +6667,25 @@ static int mir_alias_range_cut_kind(int census)
     case MIR_ALIAS_KIND_VOLATILE:
     case MIR_ALIAS_KIND_FLOAT:
     case MIR_ALIAS_KIND_CONST:
+    case MIR_ALIAS_KIND_STRUCT:
         return 1;
     }
     return 0;
+}
+
+/* A struct local: `union` or `anon` (an anonymous aggregate: the tag
+ * allocator names it __anon_<n>), else none. */
+static int mir_alias_struct_sub(const struct Sym *symbol)
+{
+    int id = type_struct_id(symbol->type);
+
+    if (id >= 1 && id <= nstruct_defs) {
+        if (struct_defs[id - 1].is_union)
+            return MIR_ALIAS_SUB_UNION;
+        if (strncmp(struct_defs[id - 1].name, "__anon_", 7) == 0)
+            return MIR_ALIAS_SUB_ANON;
+    }
+    return MIR_ALIAS_SUB_NONE;
 }
 
 static int mir_alias_pointer_sub(const struct Sym *symbol)
@@ -6738,11 +6760,17 @@ static int mir_alias_census_word(const struct Sym *symbol)
     else if (symbol->is_volatile) {
         word = MIR_ALIAS_KIND_VOLATILE |
                (mir_alias_volatile_sub(symbol) << MIR_ALIAS_SUB_SHIFT);
-        if ((bound & AST_BIND_CENSUS_VOLATILE) != 0)
+        if (symbol->is_volatile && type_is_struct_object(symbol->type)
+                ? (bound & AST_BIND_CENSUS_VSTRUCT) != 0
+                : (bound & AST_BIND_CENSUS_VOLATILE) != 0)
             word |= MIR_ALIAS_FLAG_ELIGIBLE;
     }
-    else if (type_is_struct_object(symbol->type))
-        word = MIR_ALIAS_KIND_STRUCT;
+    else if (type_is_struct_object(symbol->type)) {
+        word = MIR_ALIAS_KIND_STRUCT |
+               (mir_alias_struct_sub(symbol) << MIR_ALIAS_SUB_SHIFT);
+        if ((bound & AST_BIND_CENSUS_STRUCT) != 0)
+            word |= MIR_ALIAS_FLAG_ELIGIBLE;
+    }
     else if (type_is_float(symbol->type)) {
         word = MIR_ALIAS_KIND_FLOAT;
         if ((bound & AST_BIND_CENSUS_FLOAT) != 0)
@@ -6800,6 +6828,12 @@ static void mir_alias_census_count(const char *what, int word)
         snprintf(kind, sizeof(kind), "%s.eligible",
                  mir_alias_kind_names[word & MIR_ALIAS_KIND_MASK]);
         bind_stat_join(head, kind, NULL);
+        if (sub != MIR_ALIAS_SUB_NONE) {
+            snprintf(kind, sizeof(kind), "%s.%s.eligible",
+                     mir_alias_kind_names[word & MIR_ALIAS_KIND_MASK],
+                     mir_alias_sub_names[sub]);
+            bind_stat_join(head, kind, NULL);
+        }
     }
     for (i = 0; i < sizeof(flags) / sizeof(flags[0]); ++i)
         if ((word & flags[i].bit) != 0) {
@@ -12563,6 +12597,15 @@ static void mir_count_alias_rewrite(int census, const struct MirInsn *insn,
     snprintf(head, sizeof(head), "M1.%s", "rewrite_site");
     snprintf(site, sizeof(site), "%s.%s", mir_opcode_name(insn->opcode), field);
     bind_stat_join(head, mir_alias_kind_names[census & MIR_ALIAS_KIND_MASK], site);
+    if ((census & MIR_ALIAS_KIND_MASK) == MIR_ALIAS_KIND_STRUCT &&
+        ((census >> MIR_ALIAS_SUB_SHIFT) & MIR_ALIAS_SUB_MASK) != 0) {
+        char kind[24];
+
+        snprintf(kind, sizeof(kind), "struct.%s",
+                 mir_alias_sub_names[(census >> MIR_ALIAS_SUB_SHIFT) &
+                                     MIR_ALIAS_SUB_MASK]);
+        bind_stat_join(head, kind, site);
+    }
 }
 
 /* M1: rewrites the source spellings of block locals declared under an alias
