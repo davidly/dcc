@@ -1040,11 +1040,11 @@ static void reserve_inline_temp_locals(void)
  *      name is read/written directly via cheap ix-relative access without
  *      ever calling emit_load_frame_addr_hl, so a bare occurrence count would
  *      be a poor proxy for "how many times is its address actually taken".
- *   2. When a local array's own declaration is later processed (in all three
- *      passes over the function body - two frame-sizing scans plus the real
+ *   2. When a local array's own declaration is later processed (in both
+ *      passes over the function body - the frame-sizing scan plus the real
  *      codegen pass - the pattern already used by everything else in this
  *      file), if its name's count clears the threshold, reserve a 2-byte
- *      cache slot right there via add_local_alloc (identically in all three
+ *      cache slot right there via add_local_alloc (identically in both
  *      passes, since they replay the same declarations in the same order
  *      from the same starting local_size) and record the (array offset,
  *      cache slot offset) pair in g_addr_cache_arrays so the prologue -
@@ -1063,7 +1063,7 @@ struct AddrCacheArrayInfo { int array_offset; int cache_slot_offset; };
 static struct AddrCacheArrayInfo g_addr_cache_arrays[MAX_ADDR_CACHE_ARRAYS];
 static int g_addr_cache_array_count;
 
-/* Set for the duration of the current function's three passes when its body
+/* Set for the duration of the current function's two passes when its body
  * directly calls exec()/execv(). Both are hand-written RTL (DCCRTL.MAC,
  * __xmain) that computes a scratch "trampoline" region at a fixed offset (67
  * bytes) below the BDOS entry point and zero-fills it - if the calling
@@ -1188,7 +1188,7 @@ int local_name_address_taken_or_unknown(const char *name)
  * table when the other's got recorded later - its cache slot would then never
  * be populated by the prologue while its use sites still unconditionally read
  * from it (has_addr_cache is set independently per-Sym), reading garbage.
- * Idempotent across the three passes over the same function body for the
+ * Idempotent across the two passes over the same function body for the
  * SAME instance: each pass computes identical offsets for it (array_offset
  * comes from add_local_alloc's monotonic local_size counter, deterministic
  * given identical declaration order each pass), so re-finding it and
@@ -1213,7 +1213,7 @@ static void record_addr_cache_array(int array_offset, int cache_slot_offset)
 /* Give a local array a cache slot if its name's bare occurrence count (from
  * the pre-scan below) clears the threshold. Called from the ordinary local
  * array declaration path, once per pass; add_local_alloc's own local_size
- * bookkeeping keeps the reserved slot's offset identical across all three
+ * bookkeeping keeps the reserved slot's offset identical across both
  * passes, exactly like every other per-declaration frame reservation in this
  * file. */
 void maybe_reserve_addr_cache_for_array(struct Sym *s, const char *name)
@@ -1250,7 +1250,7 @@ void maybe_reserve_addr_cache_for_array(struct Sym *s, const char *name)
 /* Token-scan pre-pass (read-only, saves/restores lexer position exactly like
  * function_body_may_need_inline_temps): count every identifier's bare
  * occurrences in the function body, and reset the per-function address-cache
- * table for the upcoming three passes over this function; also sets
+ * table for the upcoming two passes over this function; also sets
  * g_addr_cache_calls_exec (declared above) when the body directly calls
  * exec()/execv(). */
 static void scan_function_body_ident_counts(void)
@@ -3513,7 +3513,7 @@ void parse_function_or_global(int base_type)
         int saved_local_size;
         int saved_param_offset;
         int saved_nenum_consts;
-        int saved_nulabels;
+        int saved_label_id;
         int saved_stack_check;
 
         int base_is_func_typedef;
@@ -3652,7 +3652,7 @@ void parse_function_or_global(int base_type)
                              def->is_union ? "union" : "struct", def->name);
                     error_here(msg);
                 }
-                /* Set once here, covering both frame-sizing scan passes below
+                /* Set once here, covering the frame-sizing scan below
                  * and the real codegen pass later in this same block, so a
                  * hoist decision keyed on "am I compiling function X" (see
                  * ast_for_hoist_global_member_value_supported) is identical
@@ -3679,8 +3679,8 @@ void parse_function_or_global(int base_type)
                  * opt_stack_check as a side effect. Sizing/metadata work
                  * emits no runtime calls, so a
                  * single restore after the group re-synchronizes the flag with
-                 * the rewound source position; the two rewind blocks further
-                 * below each restore it again alongside posi/tok/nlocals. */
+                 * the rewound source position; the rewind block further
+                 * below restores it again alongside posi/tok/nlocals. */
                 saved_stack_check = opt_stack_check;
                 record_inline_function_if_simple(s);
                 record_narrow_return_expr_if_simple(s);
@@ -3694,7 +3694,7 @@ void parse_function_or_global(int base_type)
                 saved_local_size = g_frame.local_size;
                 saved_param_offset = g_frame.param_offset;
                 saved_nenum_consts = nenum_consts;
-                saved_nulabels = nulabels;
+                saved_label_id = label_id;
 
                 current_return_type = type;
                 current_function_has_call = 0;
@@ -3715,24 +3715,12 @@ void parse_function_or_global(int base_type)
                 g_frame.param_offset = saved_param_offset;
                 nenum_consts = saved_nenum_consts;
                 opt_stack_check = saved_stack_check;
-                /* ast_scan_for_stmt (called by scan_function_body via the AST
-                 * builder/emitter for for-loops) can now reach a labeled
-                 * statement inside a loop body and call define_user_label,
-                 * which the old hand-walked scanner never did. Reset nulabels
-                 * before the second scan pass so it does not see the first
-                 * scan's labels as already-defined duplicates - matching how
-                 * nlocals/local_size are reset here for the same reason. */
-                nulabels = saved_nulabels;
-
-                g_func_pass.static_local_func_index = (int)(s - globals);
-                g_func_pass.static_local_seq = 0;
-                asm_suppress_depth++;
-                scan_function_body();
-                asm_suppress_depth--;
-
-                lex_restore(&_ls);
-                nenum_consts = saved_nenum_consts;
-                opt_stack_check = saved_stack_check;
+                /* The frame-sizing scan allocates internal labels (for-loop
+                 * bodies via ast_scan_for_stmt, labeled statements) that the
+                 * real pass then numbers on top of.  A second scan used to
+                 * consume exactly as many again; keep the label numbering of
+                 * the emitted code by advancing label_id by that amount. */
+                label_id += label_id - saved_label_id;
 
                 s->is_defined = 1;
                 s->needs_extrn = 0;
