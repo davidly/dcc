@@ -1277,6 +1277,8 @@ int ast_bind_declares_ident(const char *name, int mark);
 #define AST_BIND_CENSUS_FOR_INIT 2
 #define AST_BIND_CENSUS_SLICE 4
 #define AST_BIND_CENSUS_POINTER 8
+#define AST_BIND_CENSUS_ARRAY 16
+#define AST_BIND_CENSUS_VLA 32
 int ast_bind_replay_census(void);
 /* Marks that a span of the current block could not be bound (see the audit). */
 void ast_bind_barrier(void);

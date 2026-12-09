@@ -125,11 +125,9 @@ int main(int argc, char **argv)
 {
     int r = 0;
     { static int s = 1; s += argc; r += s; }
-    { int arr[3]; arr[0] = argc; r += arr[0]; }
     { volatile int v = argc; r += v; }
     { const int c = 4; r += c; }
     { struct { int a; int b; } st; st.a = argc; r += st.a; }
-    { int n = argc + 2; int vla[n]; vla[0] = 1; r += vla[0]; }
     return r;
 }
 """
@@ -505,6 +503,332 @@ SIZEOF_PROGRAMS = (("sizeof", SIZEOF_HIDE), ("member_base", MEMBER_BASE),
                    ("callee", CALLEE_HIDE), ("initializer", SIZEOF_INIT))
 POINTER_PROGRAMS = (("hide", POINTER_HIDE), ("forms", POINTER_FORMS),
                     ("flow", POINTER_FLOW))
+
+ARRAY_HIDE = """\
+struct S { int a; int b; };
+enum { EN = 3 };
+int garr[2];
+int hide(int par, int n)
+{
+    int sc = n;
+    int ar[2];
+    int *pt = &sc;
+    struct S st;
+    int r = 0;
+    ar[0] = 1;
+    st.a = 2;
+    {
+        int sc[4];
+        int ar[3];
+        int pt[2];
+        int st[5];
+        int par[2];
+        int EN[3];
+        sc[0] = 1; ar[1] = 2; pt[0] = 3; st[4] = 4; par[1] = 5; EN[2] = 6;
+        r += sc[0] + ar[1] + pt[0] + st[4] + par[1] + EN[2];
+        r += (int)sizeof sc + (int)sizeof ar + (int)sizeof(pt) + (int)sizeof st;
+        {
+            char sc[7];
+            sc[6] = 9;
+            r += sc[6] + (int)(sizeof sc / sizeof sc[0]);
+        }
+        r += sc[0];
+    }
+    {
+        int garr[3];
+        garr[2] = 7;
+        r += garr[2];
+    }
+    return r + sc + ar[0] + *pt + st.a + par + garr[0];
+}
+int main(int argc, char **argv) { return hide(argc, argc + 2); }
+"""
+
+VLA_HIDE = """\
+struct S { int a; int b; };
+enum { EN = 3 };
+int hide(int par, int n)
+{
+    int sc = n;
+    int ar[2];
+    int *pt = &sc;
+    struct S st;
+    int r = 0;
+    ar[0] = 1;
+    st.a = 2;
+    {
+        int sc[n];
+        int ar[n + 1];
+        int pt[n];
+        int par[n];
+        int EN[n];
+        sc[0] = 1; ar[1] = 2; pt[0] = 3; par[1] = 5; EN[2] = 6;
+        r += sc[0] + ar[1] + pt[0] + par[1] + EN[2];
+        r += (int)sizeof sc + (int)sizeof(ar) + (int)(sizeof pt / sizeof pt[0]);
+        {
+            long sc[n];
+            sc[1] = 70000L;
+            r += (int)(sc[1] / 1000L) + (int)sizeof sc;
+        }
+        r += sc[0];
+    }
+    return r + sc + ar[0] + *pt + st.a + par;
+}
+int main(int argc, char **argv) { return hide(argc, argc + 2); }
+"""
+
+ARRAY_ROWS = """\
+int rows(int n)
+{
+    int r = 0, i, j;
+    {
+        int a[n][3];
+        int (*p)[3];
+        char c[n][2];
+        int d[2][3];
+        for (i = 0; i < n; i++)
+            for (j = 0; j < 3; j++) a[i][j] = i * 3 + j;
+        p = a;
+        c[0][1] = 3;
+        d[1][2] = 4;
+        r += (*p)[1] + a[n - 1][2] + (int)sizeof a + c[0][1] + d[1][2];
+        r += (int)(sizeof a / sizeof a[0]) + (int)sizeof a[0] + (int)sizeof d[1];
+    }
+    return r;
+}
+int main(int argc, char **argv) { return rows(argc + 2); }
+"""
+
+ARRAY_ELEMENTS = """\
+struct S { int x; int y; };
+union U { int i; char c; };
+int elems(int n)
+{
+    int r = 0, q = n;
+    {
+        int *pa[3];
+        struct S sv[2];
+        union U uv[2];
+        float fv[2];
+        pa[0] = &q; pa[1] = &q;
+        sv[0].x = 3; sv[1].y = n; uv[1].i = 4;
+        fv[0] = 1.5f; fv[1] = 2.5f;
+        r += *pa[0] + *pa[1] + sv[0].x + sv[1].y + uv[1].i + (int)(fv[0] + fv[1]);
+        {
+            struct S vs[n + 1];
+            float vf[n];
+            int *vp[n];
+            vs[0].x = 8; vf[0] = 1.0f; vp[0] = &q;
+            r += vs[0].x + (int)vf[0] + *vp[0] + (int)sizeof vs;
+        }
+    }
+    return r;
+}
+int main(int argc, char **argv) { return elems(argc + 2); }
+"""
+
+ARRAY_USES = """\
+int sink(int *p, int k);
+int uses(int n)
+{
+    int r = 0, i;
+    {
+        int a[4];
+        int v[n];
+        for (i = 0; i < 4; i++) a[i] = i;
+        for (i = 0; i < n; i++) v[i] = i + 1;
+        r += sink(a, 4) + sink(v, n) + sink(&a[1], 2) + sink(&v[1], 2);
+        r += *a + *v + *(a + 2) + *(v + 2) + a[1] + v[1];
+        r += (int)(sizeof a / sizeof *a) + (int)(sizeof v / sizeof *v);
+        {
+            char s[] = "hey";
+            int b[5] = {1, 2};
+            int c[n + 1];
+            c[0] = 1;
+            r += s[1] + b[1] + c[0] + (int)sizeof s + (int)sizeof b;
+        }
+    }
+    return r;
+}
+int sink(int *p, int k) { return p[0] + k; }
+int main(int argc, char **argv) { return uses(argc + 2); }
+"""
+
+ARRAY_FLOW = """\
+int flow(int n)
+{
+    int r = 0, i;
+    for (i = 0; i < 5; i++) {
+        int v[n + 1];
+        int a[3];
+        v[0] = i; a[0] = i;
+        if (i == 1) continue;
+        if (i == 4) break;
+        r += v[0] + a[0] + (int)sizeof v;
+        if (i == 2) goto out;
+    }
+out:
+    {
+        int w[n + 2];
+        w[0] = r;
+        if (r > 1000) return w[0];
+        switch (r & 3) {
+        case 0: { int s[2]; s[0] = 1; r += s[0]; }
+        case 1: { int t[n]; t[0] = 2; r += t[0]; break; }
+        default: { int s[2]; s[1] = 3; r += s[1]; }
+        }
+        r += w[0];
+    }
+    {
+back:
+        {
+            int z[n];
+            int zz[2];
+            z[0] = r; zz[0] = 1;
+            r += z[0] + zz[0];
+            if (r < 20) goto back;
+        }
+    }
+    return r;
+}
+int main(int argc, char **argv) { return flow(argc + 2); }
+"""
+
+ARRAY_BUG197 = """\
+int main(int argc, char **argv)
+{
+    int r = 0;
+    int arr[3];
+    arr[0] = 1;
+    arr[1] = 2;
+    arr[2] = 3;
+    {
+        int *p = arr;
+        r += p[1];
+    }
+    {
+        int *arr2 = arr;
+        int arr[3];
+        arr[0] = argc; arr[1] = 4;
+        r += arr[1] + arr2[0];
+    }
+    return r;
+}
+"""
+
+ARRAY_FIELD_COLLISION = """\
+struct S { int a; int b; };
+int collide(int n)
+{
+    int r = 0;
+    struct S s[2];
+    {
+        int a[3];
+        struct S *a2 = s;
+        s[0].a = 1; s[1].a = n; s[1].b = 2;
+        a[0] = 5; a[2] = n;
+        r += a[0] + a[2] + a2->a + a2[1].a + a2[1].b;
+        {
+            struct S a[2];
+            a[0].a = 7; a[1].b = 8;
+            r += a[0].a + a[1].b + (int)sizeof a;
+        }
+        {
+            int a[n];
+            struct S *p = s;
+            a[0] = 3;
+            r += a[0] + p->a + p[1].a;
+        }
+    }
+    return r;
+}
+int main(int argc, char **argv) { return collide(argc + 2); }
+"""
+
+ARRAY_EXCLUDED = """\
+int sink(int v);
+int fn1(int v) { return v + 1; }
+int fn2(int v) { return v + 2; }
+int excl(int n)
+{
+    int r = 0;
+    int g3[2][3];
+    g3[1][1] = 4;
+    {
+        volatile int va[3];
+        int (*rp)[3] = g3;
+        int (*fa[2])(int);
+        static int sa[3];
+        int plain[3];
+        va[0] = n; fa[0] = fn1; fa[1] = fn2; sa[1] = 2; plain[2] = 3;
+        r += va[0] + (*rp)[1] + fa[1](n) + sa[1] + plain[2];
+    }
+    return r;
+}
+int main(int argc, char **argv) { return excl(argc + 2); }
+"""
+
+ARRAY_MERGE = """\
+short g;
+int merge(int n)
+{
+    short m = 0;
+    int r = 0, k;
+    {
+        char m[(n & 3) + 8];
+        for (k = 0; k < 8; k++) m[k] = k;
+        g = sizeof(m);
+        r += m[3];
+    }
+    for (char i = 2; i < 5; ++i) {
+        m = (n & 3) + 4;
+        do { m--; r += m; } while (m > 0);
+    }
+    return r;
+}
+int main(int argc, char **argv) { return merge(argc + 2); }
+"""
+
+ARRAY_SYMNAME = """\
+typedef int T3[3];
+int f(int n)
+{
+    int i = 0, k = 0, r = 0;
+    unsigned char x[n][3];
+    r += (int)(sizeof x / sizeof x[0]);
+    for (T3 x; k < 2; k++) {
+        r += (int)(sizeof x / sizeof x[0]);
+        r += x[1] + (int)sizeof(x);
+        for (i = 0; i < 2; i++) x[i] = i;
+    }
+    r += (int)sizeof(x[0]);
+    return r;
+}
+int main(int argc, char **argv) { return f(argc + 2); }
+"""
+
+# Misuse shapes of arrays and VLAs: rejected or accepted exactly as before.
+ARRAY_MISUSE = (
+    "{ int a[3]; a = g; }", "{ int a[3]; a++; }", "{ int a[3]; ++a; }",
+    "{ int a[3]; a += 1; }", "{ int a[3]; a[0]++; r += a[0]; }",
+    "{ int a[3]; int *q = &a; r += q != 0; }", "{ int a[3]; r += (int)sizeof a; }",
+    "{ int a[n]; a = g; }", "{ int a[n]; a++; }", "{ int a[n]; ++a; }",
+    "{ int a[n]; a += 1; }", "{ int a[n]; a[0]++; r += a[0]; }",
+    "{ int a[n]; int (*q)[3] = &a; r += q != 0; }", "{ int a[n]; r += (int)sizeof a; }",
+    "{ char a[] = \"abc\"; r += (int)sizeof a + a[1]; }", "{ char a[3] = \"abcd\"; r += a[1]; }",
+    "{ int a[3] = {1, 2, 3, 4}; r += a[1]; }", "{ int a[2] = {1}; r += a[1]; }",
+    "{ int a[n] = {1}; r += a[0]; }", "{ int a[3] = g; r += a[0]; }",
+)
+ARRAY_MISUSE_WRAPS = ("%s", "for (r = 0; r < 2; r++) { %s }", "goto l1; l1: { %s }")
+ARRAY_MISUSE_PROGRAMS = tuple(
+    ("misuse%d_%d" % (i, j),
+     "int g;\nint f(int n)\n{\n    int r = 0;\n    %s\n    return r;\n}\n"
+     "int main(int c, char **v) { return f(c + 2); }\n" % (wrap % body))
+    for i, body in enumerate(ARRAY_MISUSE) for j, wrap in enumerate(ARRAY_MISUSE_WRAPS))
+ARRAY_PROGRAMS = (("hide", ARRAY_HIDE), ("vla_hide", VLA_HIDE), ("rows", ARRAY_ROWS),
+                  ("elements", ARRAY_ELEMENTS), ("uses", ARRAY_USES),
+                  ("flow", ARRAY_FLOW), ("bug197", ARRAY_BUG197),
+                  ("field", ARRAY_FIELD_COLLISION), ("merge", ARRAY_MERGE))
 PARENT = ROOT / "build" / "dcc-parent"
 
 
@@ -723,8 +1047,7 @@ class BindIdTests(unittest.TestCase):
             self.assertNotIn("identity pass and M1", done.stderr)
             self.assertEqual(counter(done, "S2e3.id_ptr_decls"), 2, flags)
             for key in ("M1.rewrite.pointer.row", "M1.rewrite.pointer.funcptr",
-                        "M1.rewrite.pointer.pointee_volatile", "M1.rewrite.volatile",
-                        "M1.rewrite.array.array_of"):
+                        "M1.rewrite.pointer.pointee_volatile", "M1.rewrite.volatile"):
                 self.assertGreater(counter(done, key), 0, (key, flags))
             self.assertEqual(counter(done, "M1.rewrite.pointer.data"), 0, flags)
             self.assertEqual(counter(done, "M1.rewrite.pointer.struct"), 0, flags)
@@ -793,6 +1116,141 @@ class BindIdTests(unittest.TestCase):
                     new = compile_source(source, flags)
                     self.assertEqual(new.returncode, old.returncode, new.stderr)
                     self.assertEqual(new.mac, old.mac, flags)
+
+
+class ArrayVlaIdentity(unittest.TestCase):
+    OBJMERGE = ("M1.rewrite_site.array.objmerge.name", "M1.rewrite_site.vla.objmerge.name")
+
+    def audited(self, source, flags):
+        done = compile_source(source, flags, audit=True)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertNotIn("internal error", done.stderr)
+        self.assertNotIn("identity pass and M1", done.stderr)
+        return done
+
+    @staticmethod
+    def diagnostics(done):
+        return re.sub(r"\S*/t\.c", "t.c", "".join(
+            line + "\n" for line in done.stderr.splitlines() if not line.startswith("; BIND-STATS")))
+
+    def test_array_and_vla_locals_carry_identity_and_agree_with_m1(self):
+        for name, source in ARRAY_PROGRAMS:
+            with self.subTest(name):
+                for flags in FLAGS:
+                    done = self.audited(source, flags)
+                    self.assertGreater(counter(done, "S2e4.id_insns_array") +
+                                       counter(done, "S2e4.id_insns_vla"), 0, flags)
+                    self.assertEqual(counter(done, "S2c2.id_unpublished_live"), 0)
+                    self.assertEqual(counter(done, "S2c2.double_publish"), 0)
+                    self.assertEqual(counter(done, "S2c2.id_m1_agree"),
+                                     counter(done, "S2c2.id_insns"), flags)
+                    for key in ("M1.rewrite_site.array.load.name",
+                                "M1.rewrite_site.vla.load.name",
+                                "M1.rewrite_site.array.vlasize.name",
+                                "M1.rewrite_site.vla.vlasize.name"):
+                        self.assertEqual(counter(done, key), 0, (key, flags))
+
+    def test_both_families_are_counted_apart(self):
+        done = self.audited(ARRAY_HIDE, ())
+        self.assertGreater(counter(done, "S2e4.id_insns_array"), 0)
+        self.assertEqual(counter(done, "S2e4.id_insns_vla"), 0)
+        done = self.audited(VLA_HIDE, ())
+        self.assertGreater(counter(done, "S2e4.id_insns_vla"), 0)
+        self.assertEqual(counter(done, "S2e4.id_insns_array"), 0)
+        done = self.audited(ARRAY_ROWS, ())
+        self.assertGreater(counter(done, "S2e4.id_insns_array"), 0)
+        self.assertGreater(counter(done, "S2e4.id_insns_vla"), 0)
+
+    def test_output_is_independent_of_the_audit(self):
+        helper = BindIdTests()
+        for name, source in ARRAY_PROGRAMS + (("excluded", ARRAY_EXCLUDED),
+                                              ("symname", ARRAY_SYMNAME)):
+            with self.subTest(name):
+                helper.identical(source)
+
+    @unittest.skipUnless(PARENT.exists(), "build/dcc-parent not present")
+    def test_output_matches_the_parent_compiler(self):
+        for name, source in ARRAY_PROGRAMS + (("excluded", ARRAY_EXCLUDED),
+                                              ("symname", ARRAY_SYMNAME)):
+            with self.subTest(name):
+                for flags in FLAGS:
+                    old = compile_source(source, flags, compiler=PARENT)
+                    new = compile_source(source, flags)
+                    audited = compile_source(source, flags, audit=True)
+                    self.assertEqual(new.returncode, old.returncode, new.stderr)
+                    self.assertEqual(new.mac, old.mac, flags)
+                    self.assertEqual(audited.mac, old.mac, flags)
+                    self.assertEqual(self.diagnostics(new), self.diagnostics(old))
+                    for key in self.OBJMERGE:
+                        self.assertEqual(counter(new, key), counter(old, key), (key, flags))
+
+    @unittest.skipUnless(PARENT.exists(), "build/dcc-parent not present")
+    def test_misuse_shapes_match_the_parent_compiler(self):
+        for name, source in ARRAY_MISUSE_PROGRAMS:
+            with self.subTest(name):
+                for flags in ((), ("-fno-narrow",)):
+                    old = compile_source(source, flags, compiler=PARENT)
+                    new = compile_source(source, flags, audit=True)
+                    self.assertNotIn("internal error", new.stderr)
+                    self.assertNotIn("bind audit", new.stderr)
+                    self.assertEqual(new.returncode, old.returncode, new.stderr)
+                    self.assertEqual(new.mac, old.mac, flags)
+                    self.assertEqual(self.diagnostics(new), self.diagnostics(old))
+
+    @unittest.skipUnless(PARENT.exists(), "build/dcc-parent not present")
+    def test_known_bug_fixtures_keep_the_parents_output(self):
+        for name in ("bug197.c", "bug198.c", "bug199.c"):
+            path = ROOT / "tests" / "known-bugs" / name
+            if not path.exists():
+                continue
+            with self.subTest(name):
+                for flags in FLAGS:
+                    old = compile_source(path.read_text(), flags, compiler=PARENT)
+                    new = compile_source(path.read_text(), flags, audit=True)
+                    self.assertEqual(new.returncode, old.returncode, new.stderr)
+                    self.assertEqual(new.mac, old.mac, flags)
+                    self.assertEqual(self.diagnostics(new), self.diagnostics(old))
+
+    def test_field_name_collisions_stay_name_keyed(self):
+        # `a->a`, `a[i].a`: a member operand spelled like the hiding array is
+        # still matched by name; it is the S2e2x1 field-operand collision.
+        for flags in FLAGS:
+            done = self.audited(ARRAY_FIELD_COLLISION, flags)
+            self.assertGreater(counter(done, "M1.rewrite_site.array.memberaddr.name"), 0, flags)
+            self.assertGreater(counter(done, "M1.rewrite.array") +
+                               counter(done, "M1.rewrite.vla"), 0, flags)
+
+    def test_sizeof_of_a_symbol_name_stays_name_keyed(self):
+        # The whole-VLA and index-root `sizeof` forms carry the frozen
+        # symbol's spelling, so a hiding inner declaration renames them.
+        done = self.audited(ARRAY_SYMNAME, ())
+        self.assertGreater(counter(done, "S2e4.vlasize_symname"), 0)
+        self.assertGreater(counter(done, "S2e4.vlasize_root_symname"), 0)
+        self.assertGreater(counter(done, "M1.rewrite_note.vlasize_symname.array"), 0)
+
+    def test_excluded_families_stay_name_keyed(self):
+        for flags in FLAGS:
+            done = self.audited(ARRAY_EXCLUDED, flags)
+            self.assertEqual(counter(done, "S2e4.id_insns_array"), 2, flags)   # plain[] only
+            for key in ("M1.rewrite.array.volatile", "M1.rewrite.array.funcptr",
+                        "M1.rewrite.pointer.row", "M1.rewrite.static"):
+                self.assertGreater(counter(done, key), 0, (key, flags))
+
+    def test_census_sub_keys_partition_each_kind(self):
+        for source in (ARRAY_EXCLUDED, ARRAY_FIELD_COLLISION):
+            done = compile_source(source)
+            self.assertEqual(done.returncode, 0, done.stderr)
+            array = sum(counter(done, "M1.rewrite.array." + sub) for sub in (
+                "data", "multi", "struct", "float", "array_of", "volatile", "funcptr"))
+            vla = sum(counter(done, "M1.rewrite.vla." + sub) for sub in ("plain", "rowstride"))
+            self.assertEqual(counter(done, "M1.rewrite.array"), array)
+            self.assertEqual(counter(done, "M1.rewrite.vla"), vla)
+            self.assertGreater(array + vla, 0)
+
+    def test_hidden_outer_loop_object_keeps_the_objmerge_keys(self):
+        done = self.audited(ARRAY_MERGE, ())
+        self.assertGreater(counter(done, "S2e4.id_insns_vla"), 0)
+        self.assertGreater(counter(done, "M1.rewrite_site.vla.objmerge.name"), 0)
 
 
 if __name__ == "__main__":

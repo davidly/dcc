@@ -24,7 +24,8 @@
  * and S2c2.double_publish.
  *
  * The first consumer is the identity pass of MIR (S2c2b). An identifier that
- * names an integer-scalar or data-pointer local of a nested compound-block
+ * names an integer-scalar, data-pointer, array or variable-length-array local
+ * of a nested compound-block
  * declaration or of a for-init gets the
  * record's id in AstNode::decl_id (ast_bind_lookup_ident(): innermost record
  * first, so an excluded declaration or a span the bind gave up on shadows an
@@ -37,6 +38,11 @@
  * A pointer that hides a symbol the build still sees (a function-scope static
  * hidden by a for-init pointer) is not stamped and stays on M1: the frozen
  * symbol would give its type to the pointer's slot.
+ * Two array residues stay on M1: an operand inside the initializer of a later
+ * declaration (parsed before the replay), and the `sizeof` forms whose
+ * instruction carries the frozen symbol's spelling instead of the identifier
+ * (the whole-VLA and index-root forms); so does a member operand spelled like
+ * the array (`a->a`).
  * An identifier that no symbol resolves yet but that spells an enumeration
  * constant is marked AstNode::hides_enum when the innermost visible record of
  * the spelling is a nested declaration of any kind (ast_bind_declares_ident()),
@@ -291,9 +297,43 @@ static int bind_ptr_eligible(const struct AstBoundDecl *rec)
            !type_is_struct_object(v->type);
 }
 
+/* What array and VLA locals share: a visible local object that is neither
+ * static, folded, volatile (itself or through its element pointee) nor a
+ * function pointer. */
+static int bind_aggregate_common(const struct AstBoundDecl *rec)
+{
+    const struct Sym *v = &rec->view;
+
+    return rec->visible && rec->is_object && !rec->is_static &&
+           v->storage == SC_LOCAL && !v->is_const_value && !v->is_volatile &&
+           !v->pointee_is_volatile && v->pointee_volatile_mask == 0 &&
+           !v->is_funcptr;
+}
+
+static int bind_array_eligible(const struct AstBoundDecl *rec)
+{
+    return bind_aggregate_common(rec) && rec->view.is_array &&
+           !rec->view.is_vla;
+}
+
+static int bind_vla_eligible(const struct AstBoundDecl *rec)
+{
+    return bind_aggregate_common(rec) && rec->view.is_vla;
+}
+
 static int bind_id_eligible(const struct AstBoundDecl *rec)
 {
-    return bind_slice_eligible(rec) || bind_ptr_eligible(rec);
+    return bind_slice_eligible(rec) || bind_ptr_eligible(rec) ||
+           bind_vla_eligible(rec) || bind_array_eligible(rec);
+}
+
+/* Which aggregate or pointer family a stamped declaration belongs to, for the
+ * identity counters (0 for a scalar). */
+static int bind_id_kind(const struct AstBoundDecl *rec)
+{
+    return bind_ptr_eligible(rec) ? AST_BIND_CENSUS_POINTER
+         : bind_array_eligible(rec) ? AST_BIND_CENSUS_ARRAY
+         : bind_vla_eligible(rec) ? AST_BIND_CENSUS_VLA : 0;
 }
 
 /* Innermost first, as find_local resolves under the overlay. The overlay
@@ -352,6 +392,10 @@ int ast_bind_replay_census(void)
         bits |= AST_BIND_CENSUS_SLICE;
     if (bind_ptr_eligible(rec))
         bits |= AST_BIND_CENSUS_POINTER;
+    if (bind_array_eligible(rec))
+        bits |= AST_BIND_CENSUS_ARRAY;
+    if (bind_vla_eligible(rec))
+        bits |= AST_BIND_CENSUS_VLA;
     return bits;
 }
 
@@ -784,7 +828,7 @@ static void bind_publish(struct AstBoundDecl *rec, const struct LocalDeclResult 
     rec->published = 1;
     bind_stat("S2c2.published");
     mir_publish_decl(rec->decl_id, rec->r.source_name, rec->internal_name,
-                     rec->for_init, bind_ptr_eligible(rec));
+                     rec->for_init, bind_id_eligible(rec) ? bind_id_kind(rec) : 0);
 }
 
 static void audit_fail(const char *source, const char *field, long bound, long live)
