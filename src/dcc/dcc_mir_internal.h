@@ -271,6 +271,10 @@ struct MirFunction {
     int *declaration_scope_ends;
     int *declaration_scope_labels;
     const struct AstNode **declaration_nodes;
+    /* The bind's records of each declaration (their head, not the node,
+     * which a statement's arena reset can reuse); NULL for a span never
+     * bound or given up on. */
+    const struct AstBoundDecl **declaration_bound;
     unsigned char *declaration_consumed;
     int declaration_count;
     int declaration_capacity;

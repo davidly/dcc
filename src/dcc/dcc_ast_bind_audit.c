@@ -83,6 +83,17 @@
  * the spelling is a nested declaration of any kind (ast_bind_declares_ident()),
  * so no later pass reads the constant for it; that test sees the innermost
  * record whatever its kind, the pointer rule above only withholds the id.
+ * The loop-header object merges (MIR_OBJECT_MERGE, S4a0) are stamped the same
+ * way: mir_emit_object_merges() asks ast_bound_hider() for the innermost open
+ * bound declaration of the merged object's spelling (the records of the open
+ * AST_DECL spans, newest first; a function declarator or pruned declarator never
+ * hides) and names the merge `#d<id>` of it. An eligible hider is retargeted by
+ * the identity pass; the legacy M1 objmerge branch remains for what carries no
+ * identity: a hider that is no eligible record (function pointer, row pointer,
+ * pointee-volatile pointer, ...; counted by OM.hider_ineligible.*) and a hider
+ * in a span the bind gives up on (anonymous tag, multi-tag, typedef or
+ * static_assert span; OM.id_unbound). The audit compares each stamped merge
+ * with the shadow M1 like any other stamped instruction.
  *
  * @par Key entry points
  * ast_build_stmt_bound(), ast_bind_begin()/ast_bind_end(), ast_bind_record_new(),
@@ -558,6 +569,22 @@ int ast_bind_lookup_ident(const char *name, const struct Sym *visible)
 int ast_bind_declares_ident(const char *name, int mark)
 {
     return bind_innermost(name, mark, 1) != NULL;
+}
+
+int ast_bound_hider(const struct AstBoundDecl *head, const char *name, int *kind,
+                    int *for_init)
+{
+    const struct AstBoundDecl *rec;
+    const struct AstBoundDecl *hider = NULL;
+
+    for (rec = head; rec != NULL; rec = rec->next)
+        if (!rec->barrier && rec->visible && !strcmp(rec->r.source_name, name))
+            hider = rec;
+    if (hider == NULL)
+        return 0;
+    *kind = bind_id_kind(hider);
+    *for_init = hider->for_init;
+    return bind_id_eligible(hider) ? hider->decl_id : -1;
 }
 
 static int bind_census_bits(const struct AstBoundDecl *rec)

@@ -285,7 +285,7 @@ static int column_capacity_after(int capacity, int needed)
 void mir_reserve_declaration(int index)
 {
     int capacity = mir.declaration_capacity;
-    int c1 = capacity, c2 = capacity, c3 = capacity, c4 = capacity;
+    int c1 = capacity, c2 = capacity, c3 = capacity, c4 = capacity, c5 = capacity;
 
     if (index < capacity)
         return;
@@ -301,6 +301,9 @@ void mir_reserve_declaration(int index)
     mir.declaration_nodes = (const struct AstNode **)mir_grow_table(
         (void *)mir.declaration_nodes, &c3, index,
         sizeof(*mir.declaration_nodes), "block declarations");
+    mir.declaration_bound = (const struct AstBoundDecl **)mir_grow_table(
+        (void *)mir.declaration_bound, &c5, index,
+        sizeof(*mir.declaration_bound), "block declarations");
     mir.declaration_consumed = (unsigned char *)mir_grow_table(
         mir.declaration_consumed, &c4, index, 1, "block declarations");
     mir.declaration_capacity = capacity;
@@ -392,11 +395,13 @@ void mir_free_function_tables(void)
     free(mir.declaration_scope_ends);
     free(mir.declaration_scope_labels);
     free((void *)mir.declaration_nodes);
+    free((void *)mir.declaration_bound);
     free(mir.declaration_consumed);
     mir.declaration_placeholders = NULL;
     mir.declaration_scope_ends = NULL;
     mir.declaration_scope_labels = NULL;
     mir.declaration_nodes = NULL;
+    mir.declaration_bound = NULL;
     mir.declaration_consumed = NULL;
     mir.declaration_capacity = 0;
     free((void *)mir.deferred_sizeof_nodes);
@@ -1595,6 +1600,61 @@ static void mir_emit_jump(int label)
         insn->label = label;
 }
 
+/* The family of a hiding declaration for the OM counters. */
+static const char *om_kind_name(int kind, int for_init)
+{
+    if (for_init)
+        return "for_init";
+    switch (kind) {
+    case AST_BIND_CENSUS_POINTER: return "pointer";
+    case AST_BIND_CENSUS_ARRAY: return "array";
+    case AST_BIND_CENSUS_VLA: return "vla";
+    case AST_BIND_CENSUS_VOLATILE: return "volatile";
+    case AST_BIND_CENSUS_CONST: return "const";
+    case AST_BIND_CENSUS_FLOAT: return "float";
+    case AST_BIND_CENSUS_STRUCT: return "struct";
+    case AST_BIND_CENSUS_VSTRUCT: return "vstruct";
+    case AST_BIND_CENSUS_STATIC:
+    case AST_BIND_CENSUS_STATIC_AGG:
+    case AST_BIND_CENSUS_STATIC_VOL: return "static";
+    default: return "slice";
+    }
+}
+
+/* The innermost open declaration that hides the object spelled `name` at a
+ * loop header: the newest declaration whose block (or for statement) has not
+ * ended and whose bound records declare an object of that spelling. Returns
+ * its declaration id, 0 when none hides it or when an open span the bind gave
+ * up on declares the spelling (OM.id_unbound; the merge keeps the name), -1
+ * when the hider carries no identity. A declaration is read only while its
+ * scope is open (closed scopes are skipped first), so declaration_nodes[d] is
+ * a node of the function being lowered and cannot be stale. */
+static int om_hider_id(const char *name, int *kind, int *for_init)
+{
+    int d;
+
+    for (d = mir.declaration_count - 1; d >= 0; --d) {
+        const struct AstBoundDecl *head;
+        int id;
+
+        if (mir.declaration_scope_ends[d] >= 0 ||
+            mir.declaration_scope_labels[d] >= 0)
+            continue;
+        head = mir.declaration_bound[d];
+        if (head == NULL) {
+            if (ast_decl_unbound_may_declare(mir.declaration_nodes[d], name)) {
+                bind_stat("OM.id_unbound");
+                return 0;
+            }
+            continue;
+        }
+        id = ast_bound_hider(head, name, kind, for_init);
+        if (id != 0)
+            return id;
+    }
+    return 0;
+}
+
 static void mir_emit_object_merges(void)
 {
     int object;
@@ -1605,6 +1665,27 @@ static void mir_emit_object_merges(void)
         merge->type = mir.objects[object].type;
         merge->object = object;
         mir_copy_name(merge->name, mir.objects[object].name);
+        {
+            int kind = 0, for_init = 0;
+            int hider = om_hider_id(mir.objects[object].name, &kind, &for_init);
+
+            if (bind_stats_enabled()) {
+                bind_stat("OM.merge");
+                if (hider < 0) {
+                    bind_stat("OM.hider_ineligible");
+                    bind_stat_join("OM.hider_ineligible", om_kind_name(kind, for_init), NULL);
+                }
+            }
+            /* A block alias `name#b<id>#<n>` is cut to 63 characters; with a
+             * name longer than 61 it loses `#b` and M1 treats it as a for-init
+             * alias with a cut range, which the identity does not model. */
+            if (hider > 0 && !for_init && strlen(mir.objects[object].name) > 61) {
+                bind_stat("OM.long_name_skipped");
+                hider = 0;
+            }
+            if (hider > 0)
+                snprintf(merge->name, sizeof(merge->name), "#d%d", hider);
+        }
     }
 }
 
@@ -5956,6 +6037,8 @@ static void mir_lower_stmt(const struct AstNode *node)
         mir.declaration_scope_ends[mir.declaration_count] = -1;
         mir.declaration_scope_labels[mir.declaration_count] = -1;
         mir.declaration_nodes[mir.declaration_count] = node;
+        mir.declaration_bound[mir.declaration_count] =
+            ast_decl_bound_records(node);
         mir.declaration_consumed[mir.declaration_count] = 0;
         ++mir.declaration_count;
         return;
@@ -12722,6 +12805,16 @@ static void mir_rewrite_aliases(struct MirInsn *insns, int count)
                         int target =
                             mir_find_label(mir.insns[instruction].label);
                         if (target > instruction) {
+                            if (bind_stats_enabled()) {
+                                int cut;
+
+                                for (cut = target; cut < last; ++cut)
+                                    if (insns[cut].opcode == MIR_OBJECT_MERGE &&
+                                        strcmp(insns[cut].name,
+                                               mir.alias_source_names[i]) == 0)
+                                        bind_stat(count ? "OM.range_cut"
+                                                        : "OM.range_cut_shadow");
+                            }
                             if (bind_stats_enabled() &&
                                 mir_alias_range_cut_kind(mir.alias_census[i])) {
                                 int cut;
@@ -12894,6 +12987,17 @@ static void mir_resolve_decl_ids(void)
             named = 1;
             if (slot->aliased)
                 insn->object = mir_find_replayed_object(slot->internal);
+            if (insn->opcode == MIR_OBJECT_MERGE && bind_stats_enabled()) {
+                char key[40];
+
+                bind_stat("OM.id_stamped");
+                if (slot->aliased)
+                    bind_stat("OM.id_rewrite");
+                snprintf(key, sizeof(key), "%s.%s",
+                         om_kind_name(slot->kind, slot->for_init),
+                         !slot->aliased ? "U" : insn->object >= 0 ? "A" : "B");
+                bind_stat_join("OM.id_stamped", key, NULL);
+            }
         }
         base_slot = mir_resolve_decl_id_field(insn->base_name);
         if (base_slot != NULL)

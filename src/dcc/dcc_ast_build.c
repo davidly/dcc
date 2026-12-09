@@ -2420,6 +2420,34 @@ int ast_decl_span_declares_name(const struct AstNode *n, const char *name)
            decl_span_has_name(sp->declared, sp->declared_count, name);
 }
 
+const struct AstBoundDecl *ast_decl_bound_records(const struct AstNode *n)
+{
+    const struct DeclSpan *sp;
+
+    if (n == NULL || n->kind != AST_DECL || (sp = n->aux) == NULL ||
+        sp->bind_state != 1)
+        return NULL;
+    return sp->bound;
+}
+
+int ast_decl_unbound_may_declare(const struct AstNode *n, const char *name)
+{
+    const struct DeclSpan *sp;
+    char clipped[DECL_SPAN_NAME_LEN];
+
+    if (n == NULL || n->kind != AST_DECL || (sp = n->aux) == NULL ||
+        sp->bind_state != 2)
+        return 0;
+    if (sp->names_overflow)
+        return 1;
+    /* The scanner records declared names clipped to DECL_SPAN_NAME_LEN - 1
+     * characters without raising the overflow flag, so a longer name is
+     * matched by its clipped prefix, which can only over-approximate. */
+    strncpy(clipped, name, sizeof(clipped) - 1);
+    clipped[sizeof(clipped) - 1] = 0;
+    return decl_span_has_name(sp->declared, sp->declared_count, clipped);
+}
+
 const char *ast_decl_span_int_counter(const struct AstNode *n, long *init)
 {
     const struct DeclSpan *sp;

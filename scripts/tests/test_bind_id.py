@@ -1503,8 +1503,9 @@ class ArrayVlaIdentity(unittest.TestCase):
                     self.assertEqual(new.mac, old.mac, flags)
                     self.assertEqual(audited.mac, old.mac, flags)
                     self.assertEqual(self.diagnostics(new), self.diagnostics(old))
+                    # A merge the identity pass retargets no longer reaches the M1 objmerge branch.
                     for key in self.OBJMERGE:
-                        self.assertEqual(counter(new, key), counter(old, key), (key, flags))
+                        self.assertLessEqual(counter(new, key), counter(old, key), (key, flags))
 
     @unittest.skipUnless(PARENT.exists(), "build/dcc-parent not present")
     def test_misuse_shapes_match_the_parent_compiler(self):
@@ -1571,10 +1572,11 @@ class ArrayVlaIdentity(unittest.TestCase):
             self.assertEqual(counter(done, "M1.rewrite.vla"), vla)
             self.assertGreater(array + vla, 0)
 
-    def test_hidden_outer_loop_object_keeps_the_objmerge_keys(self):
+    def test_hidden_outer_loop_object_is_retargeted_by_declaration_id(self):
         done = self.audited(ARRAY_MERGE, ())
         self.assertGreater(counter(done, "S2e4.id_insns_vla"), 0)
-        self.assertGreater(counter(done, "M1.rewrite_site.vla.objmerge.name"), 0)
+        self.assertGreater(counter(done, "OM.id_stamped.vla.B"), 0)
+        self.assertEqual(counter(done, "M1.rewrite_site.vla.objmerge.name"), 0)
 
 
 class VolatileConstFloatIdentity(unittest.TestCase):
@@ -1691,8 +1693,9 @@ class VolatileConstFloatIdentity(unittest.TestCase):
                     self.assertEqual(audited.mac, old.mac, flags)
                     self.assertEqual(self.diagnostics(new), self.diagnostics(old))
                     self.assertEqual(self.diagnostics(audited), self.diagnostics(old))
+                    # A merge the identity pass retargets no longer reaches the M1 objmerge branch.
                     for key in self.OBJMERGE:
-                        self.assertEqual(counter(new, key), counter(old, key), (key, flags))
+                        self.assertLessEqual(counter(new, key), counter(old, key), (key, flags))
 
     @unittest.skipUnless(PARENT.exists(), "build/dcc-parent not present")
     def test_reports_match_the_parent_compiler(self):
@@ -2606,6 +2609,359 @@ class BarrierSpanIdentity(unittest.TestCase):
         for name, source in BARRIER_PROGRAMS + BARRIER_INVALID:
             with self.subTest(name):
                 helper.identical(source)
+
+OBJMERGE_SLICE = """\
+#include <stdio.h>
+
+int g[8];
+
+int f1(int n)
+{
+    int x = 1, s = 0, i;
+    int *p = g;
+    for (i = 0; i < n; i++) s += x + *p;
+    {
+        int x = 5;
+        int *p = g + 1;
+        i = 0;
+        while (i < n) { s += x + *p; x++; i++; }
+        do { s += x; x--; } while (x > 3);
+    }
+    i = 0;
+    while (i < n) { s += x; i++; }
+    while (s > 100) { int x = 2; s -= x; }
+    return s;
+}
+
+int f2(int n)
+{
+    int x = 1, s = 0, j;
+    for (int x = 0; x < n; x++) {
+        j = 0;
+        while (j < n) { s += x + j; j++; }
+        for (int j = 0; j < x; j++) s += j;
+    }
+    j = 0;
+    while (j < n) { s += x; j++; }
+    return s;
+}
+
+int f3(int n)
+{
+    int x = 1, s = 0, k = 0;
+    {
+        int x = 2;
+        {
+            int x = 3;
+            while (k < n) {
+                switch (k) {
+                case 0: s += x; break;
+                case 1: s += x * 2; goto next;
+                default: s += 1;
+                }
+                s++;
+            next:
+                k++;
+            }
+        }
+        k = 0;
+        while (k < n) { s += x; k++; }
+    }
+    {
+        int x = 9;
+        k = 0;
+        while (k < n) { s += x; k++; }
+    }
+    k = 0;
+    while (k < n) { s += x; k++; }
+    return s;
+}
+
+int main(void)
+{
+    g[0] = 1; g[1] = 2;
+    printf("%d %d %d\\n", f1(4), f2(3), f3(3));
+    return 0;
+}
+"""
+
+OBJMERGE_FAMILIES = """\
+#include <stdio.h>
+
+struct S { int a; int b; };
+int grow[2][3];
+
+int f5(int n)
+{
+    int x = 1, y = 2, z = 3, w = 4, v = 5, q = 6, r = 7, s = 0, i;
+    struct S st = { 1, 2 };
+    volatile int vo = 1;
+    float fl = 1.0f;
+    int *pt = grow[0];
+    int ar[3] = { 1, 2, 3 };
+    {
+        int x[3] = { 1, 2, 3 };
+        int *y = grow[1];
+        const int z = 9;
+        volatile int w = 2;
+        float v = 2.0f;
+        struct S q = { 3, 4 };
+        static int r = 5;
+        int st = 7;
+        float fl = 0;
+        int vo = 8;
+        i = 0;
+        while (i < n) { s += x[0] + *y + z + w + (int)v + q.a + r + st + vo + (int)fl; i++; }
+    }
+    i = 0;
+    while (i < n) { s += x + y + z + w + (int)v + q + r + pt[0] + ar[0] + st.a + vo + (int)fl; i++; }
+    return s;
+}
+
+int fv(int n)
+{
+    int a = 1, s = 0, i = 0;
+    {
+        int a[n];
+        a[0] = 2;
+        while (i < n) { s += a[0]; i++; }
+    }
+    return s + a;
+}
+
+int main(void)
+{
+    grow[1][0] = 3;
+    printf("%d %d\\n", f5(3), fv(4));
+    return 0;
+}
+"""
+
+OBJMERGE_NO_HIDER = """\
+#include <stdio.h>
+
+int f(int n)
+{
+    int x = 1, s = 0, i;
+    {
+        int x = 4;
+        for (i = 0; i < 1; i++) s += x;
+    }
+    i = 0;
+    {
+        while (i < n) { s += x; i++; }
+        int x = 2;
+        s += x;
+    }
+    while (s > 100) { int x = 2; s -= x; }
+    return s;
+}
+
+int main(void)
+{
+    printf("%d\\n", f(5));
+    return 0;
+}
+"""
+
+OBJMERGE_ROW_FUNCTION_POINTER = """\
+#include <stdio.h>
+
+int garr[2][4] = { { 1, 2, 3, 4 }, { 5, 6, 7, 8 } };
+int fnh(int v) { return v + 1; }
+
+int f(int n)
+{
+    int d = 1, a = 2, s = 0, i = 0;
+    {
+        int (*d)[4] = &garr[1];
+        int (*a)(int) = fnh;
+        while (i < n) { s += (*d)[1] + a(i); i++; }
+    }
+    return s + d + a;
+}
+
+int main(void)
+{
+    printf("%d\\n", f(3));
+    return 0;
+}
+"""
+
+OBJMERGE_ANONYMOUS_STRUCT = """\
+#include <stdio.h>
+
+int g(int n)
+{
+    int b = 1, s = 0, i = 0;
+    {
+        struct { int q; } b = { 3 };
+        while (i < n) { s += b.q; i++; }
+    }
+    return s + b;
+}
+
+int main(void)
+{
+    printf("%d\\n", g(3));
+    return 0;
+}
+"""
+
+OBJMERGE_ELIGIBLE = (("slice", OBJMERGE_SLICE), ("families", OBJMERGE_FAMILIES))
+OBJMERGE_RESIDUE = (("row_function_pointer", OBJMERGE_ROW_FUNCTION_POINTER),
+                    ("anonymous_struct", OBJMERGE_ANONYMOUS_STRUCT))
+
+# A block alias `name#b<id>#<n>` is cut to 63 characters, so a name of 62 or
+# more loses `#b` and M1 cuts its range at the first forward branch.
+OBJMERGE_LONG_NAME = """\
+int g(int n)
+{
+    int %(N)s = 1, s = 0, i = 0;
+    {
+        int %(N)s = 5;
+        if (n > 2) s++; else s--;
+        while (i < n) { s += i; i++; }
+    }
+    return s + %(N)s;
+}
+
+int main(void) { return g(3); }
+"""
+
+# An eligible outer hider and a same-named inner hider whose span the bind gave
+# up on; the scanner clips the span's declared names to 31 characters.
+OBJMERGE_NESTED_BARRIER = """\
+int g(int n)
+{
+    int %(N)s = 1, s = 0, i = 0;
+    {
+        int *%(N)s = &s;
+        {
+            %(INNER)s
+            while (i < n) { s += i; i++; }
+        }
+        while (i < n + 2) { s += 2; i++; }
+    }
+    return s + %(N)s;
+}
+
+int main(void) { return g(3); }
+"""
+OBJMERGE_BARRIER_INNER = (("anonymous_struct", "struct { int q; } %(N)s = { 3 };"),
+                          ("anonymous_union", "union { int q; char c; } %(N)s = { 3 };"))
+OM_NAME_LENGTHS = (30, 31, 32, 40, 61, 62)
+
+
+def objmerge_name(length):
+    return "n" * (length - 2) + "_x"
+
+
+OBJMERGE_RESIDUE += (
+    ("long_name_62", OBJMERGE_LONG_NAME % {"N": objmerge_name(62)}),
+    ("nested_barrier_40", OBJMERGE_NESTED_BARRIER % {
+        "N": objmerge_name(40), "INNER": OBJMERGE_BARRIER_INNER[0][1] % {"N": objmerge_name(40)}}),
+)
+
+def objmerge_m1_sites(done):
+    return sum(int(v) for v in re.findall(
+        r"\bM1\.rewrite_site\.[a-z_.]*objmerge[a-z_.]*=(\d+)", done.stderr))
+
+
+def objmerge_ineligible(done):
+    return sum(int(v) for v in re.findall(r"\bOM\.hider_ineligible\.[a-z_]+=(\d+)", done.stderr))
+
+
+# -g lowers no MIR, so there is no merge to stamp.
+OM_FLAGS = ((), ("-gline",), ("-fno-narrow",))
+
+
+class ObjectMergeIdentity(unittest.TestCase):
+    def audited(self, source, flags=()):
+        done = compile_source(source, flags, audit=True)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertNotIn("internal error", done.stderr)
+        self.assertNotIn("identity pass and M1", done.stderr)
+        self.assertNotIn("bind audit", done.stderr)
+        return done
+
+    def test_eligible_hiders_are_retargeted_by_declaration_id(self):
+        for name, source in OBJMERGE_ELIGIBLE:
+            with self.subTest(name):
+                for flags in OM_FLAGS:
+                    done = self.audited(source, flags)
+                    self.assertGreater(counter(done, "OM.id_rewrite"), 0, flags)
+                    self.assertEqual(objmerge_m1_sites(done), 0, flags)
+                    self.assertEqual(counter(done, "OM.id_unbound"), 0, flags)
+                    self.assertEqual(objmerge_ineligible(done), 0, flags)
+                    self.assertEqual(counter(done, "OM.range_cut"), 0, flags)
+                    self.assertEqual(counter(done, "S2c2.id_m1_agree"), counter(done, "S2c2.id_insns"), flags)
+
+    def test_every_hider_kind_and_class_is_stamped(self):
+        slice_done = self.audited(OBJMERGE_SLICE)
+        self.assertGreater(counter(slice_done, "OM.id_stamped.slice.A"), 0)
+        self.assertGreater(counter(slice_done, "OM.id_stamped.for_init.A"), 0)
+        done = self.audited(OBJMERGE_FAMILIES)
+        for key in ("float.A", "pointer.B", "array.B", "volatile.B", "const.B", "struct.B",
+                    "static.B", "vla.B"):
+            self.assertGreater(counter(done, "OM.id_stamped." + key), 0, key)
+
+    def test_a_hider_declared_after_the_loop_or_an_unrolled_for_stamps_nothing(self):
+        for flags in OM_FLAGS:
+            done = self.audited(OBJMERGE_NO_HIDER, flags)
+            self.assertEqual(counter(done, "OM.id_stamped"), 0, flags)
+            self.assertEqual(objmerge_m1_sites(done), 0, flags)
+
+    def test_row_pointer_function_pointer_and_anonymous_struct_hiders_stay_on_m1(self):
+        done = self.audited(OBJMERGE_ROW_FUNCTION_POINTER)
+        self.assertGreater(objmerge_ineligible(done), 0)
+        self.assertGreater(objmerge_m1_sites(done), 0)
+        self.assertEqual(counter(done, "OM.id_stamped"), 0)
+        done = self.audited(OBJMERGE_ANONYMOUS_STRUCT)
+        self.assertGreater(counter(done, "OM.id_unbound"), 0)
+        self.assertGreater(objmerge_m1_sites(done), 0)
+        self.assertEqual(counter(done, "OM.id_stamped"), 0)
+
+    def test_a_hider_whose_block_alias_loses_its_marker_stays_on_m1(self):
+        for length, stamped in ((61, True), (62, False)):
+            with self.subTest(length):
+                source = OBJMERGE_LONG_NAME % {"N": objmerge_name(length)}
+                for flags in OM_FLAGS:
+                    done = self.audited(source, flags)
+                    self.assertEqual(counter(done, "OM.long_name_skipped") == 0, stamped, flags)
+                    self.assertEqual(counter(done, "OM.id_stamped") > 0, stamped, flags)
+
+    def test_a_nested_hider_the_scanner_clips_is_never_passed_over(self):
+        for length in OM_NAME_LENGTHS:
+            for label, inner in OBJMERGE_BARRIER_INNER:
+                with self.subTest(length=length, inner=label):
+                    names = {"N": objmerge_name(length)}
+                    source = OBJMERGE_NESTED_BARRIER % dict(names, INNER=inner % names)
+                    done = self.audited(source)
+                    self.assertGreater(counter(done, "OM.id_unbound"), 0)
+
+    def test_no_placeholder_leaks_into_the_output(self):
+        env = {"DCC_MIR_REPORT": "1", "DCC_MIR_OBJECT_REPORT": "1", "DCC_MIR_SLOT_REPORT": "1",
+               "DCC_MIR_MACHINE_REPORT": "1"}
+        for name, source in OBJMERGE_ELIGIBLE + OBJMERGE_RESIDUE:
+            with self.subTest(name):
+                for flags in FLAGS:
+                    done = compile_source(source, flags, audit=True, extra_env=env)
+                    self.assertEqual(done.returncode, 0, done.stderr)
+                    self.assertIsNone(re.search(r"#d\d", done.stderr + done.stdout + done.mac), flags)
+
+    @unittest.skipUnless(PARENT.exists(), "build/dcc-parent not present")
+    def test_output_matches_the_parent_compiler(self):
+        for name, source in OBJMERGE_ELIGIBLE + OBJMERGE_RESIDUE + (("no_hider", OBJMERGE_NO_HIDER),):
+            with self.subTest(name):
+                for flags in FLAGS:
+                    old = compile_source(source, flags, compiler=PARENT)
+                    for audit in (False, True):
+                        new = compile_source(source, flags, audit=audit)
+                        self.assertEqual(new.returncode, old.returncode, new.stderr)
+                        self.assertEqual(new.mac, old.mac, flags)
+                        self.assertEqual(new.stdout, old.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()

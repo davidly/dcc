@@ -1263,6 +1263,21 @@ struct Sym *ast_bind_overlay_find(const char *name);
 /* The record of a declaration id of the current function, NULL for 0 or an id
  * not allocated. */
 const struct AstBoundDecl *ast_bind_decl(int decl_id);
+/* The declarators the bind recorded for an AST_DECL span: the head of the list
+ * (AstBoundDecl::next) when the span was bound, else NULL. */
+const struct AstBoundDecl *ast_decl_bound_records(const struct AstNode *n);
+/* 1 when the span was given up on (state 2) and may declare `name`: its
+ * declared names overflowed, or `name` (clipped as the scanner clips) is among
+ * them. Never answers 0 for a name the span declares. */
+int ast_decl_unbound_may_declare(const struct AstNode *n, const char *name);
+/* The innermost declarator of a bound span's list spelled `name` that an
+ * object install makes (a visible object record: not a function declarator,
+ * not pruned). Returns 0 when the span declares none, else its declaration id
+ * if it carries identity (bind_id_eligible()) or -1 if it stays on M1. *kind
+ * (AST_BIND_CENSUS_*, 0 for an integer scalar) and *for_init describe it, for
+ * the counters only. */
+int ast_bound_hider(const struct AstBoundDecl *head, const char *name, int *kind,
+                    int *for_init);
 /* The declaration id an identifier spelled `name` denotes while a statement is
  * built, when that declaration is in the identity-keyed slice (a nested-block
  * or for-init integer scalar, data pointer, array, VLA, folded-constant,
