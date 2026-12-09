@@ -4099,6 +4099,54 @@ static void verify_deferred_binary_conversion(void)
     opt_debug = saved_debug;
 }
 
+/* Repair must not widen a shift to its count's width: a long count typed
+ * after lowering leaves a word shift a word shift, and a byte shift an int
+ * shift as a count narrowed at lowering does. */
+static void setup_shift_with_late_long_count(int left_type)
+{
+    setup(5, 3, 1);
+    mir.insns[1].opcode = MIR_CONST;
+    mir.insns[1].dst = 0;
+    mir.insns[1].type = left_type;
+    mir.insns[1].immediate = 5;
+    mir.insns[2].opcode = MIR_CONST;
+    mir.insns[2].dst = 1;
+    mir.insns[2].type = TYPE_LONG;
+    mir.insns[2].immediate = 3;
+    mir.insns[3].opcode = MIR_BINARY;
+    mir.insns[3].dst = 2;
+    mir.insns[3].src1 = 0;
+    mir.insns[3].src2 = 1;
+    mir.insns[3].type = left_type;
+    mir.insns[3].secondary_offset = left_type;
+    mir.insns[3].immediate = TOK_SHL;
+    mir.insns[4].src1 = 2;
+}
+
+static void verify_shift_count_never_widens_result(void)
+{
+    static const int left_types[2] = { TYPE_INT | TYPE_UNSIGNED, TYPE_CHAR };
+    static const int result_types[2] = { TYPE_INT | TYPE_UNSIGNED, TYPE_INT };
+    int shape;
+
+    for (shape = 0; shape < 2; ++shape) {
+        int ok;
+
+        setup_shift_with_late_long_count(left_types[shape]);
+        mir_resolve_deferred_metadata();
+        ok = mir.count == 5 && mir.insns[3].opcode == MIR_BINARY;
+        ok = ok && mir.insns[3].type == result_types[shape];
+        ok = ok && mir.insns[3].secondary_offset == result_types[shape];
+        ok = ok && mir_verify_and_dump();
+        if (!ok) {
+            fprintf(stderr, "FAIL shift count widened shift result %d\n",
+                    shape);
+            ++failures;
+        }
+        clear_liveness();
+    }
+}
+
 static void verify_deferred_metadata_coordinates(void)
 {
     int ok = 1;
@@ -9855,6 +9903,7 @@ int main(int argc, char **argv)
     verify_deferred_function_pointer_metadata();
     verify_deferred_direct_call_conversion();
     verify_deferred_binary_conversion();
+    verify_shift_count_never_widens_result();
     verify_deferred_metadata_coordinates();
     verify_deferred_subscript_probe_cleanup();
     verify_deferred_metadata_alias_bounds();

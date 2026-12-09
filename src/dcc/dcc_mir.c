@@ -13300,11 +13300,14 @@ void mir_resolve_deferred_metadata(void)
         struct MirInsn *left;
         struct MirInsn *right;
         int comparison;
+        int is_shift;
+        int right_type;
         if (insn->opcode != MIR_BINARY || insn->src1 < 0 || insn->src2 < 0)
             continue;
         comparison = insn->immediate == TOK_EQ || insn->immediate == TOK_NE ||
                      insn->immediate == '<' || insn->immediate == '>' ||
                      insn->immediate == TOK_LE || insn->immediate == TOK_GE;
+        is_shift = insn->immediate == TOK_SHL || insn->immediate == TOK_SHR;
         left = mir_mutable_definition(insn->src1);
         right = mir_mutable_definition(insn->src2);
         /* A block-local offset can acquire its long type during replay.
@@ -13366,18 +13369,24 @@ void mir_resolve_deferred_metadata(void)
             if (!comparison)
                 insn->type = left->type;
         }
-        /* A shift has its left operand's type whatever its count's is; a
-         * deferred-type shift's count was narrowed after repair above. */
+        /* A shift has the type of its promoted left operand, never the
+         * count's. Lowering narrows a long count to int, so a count typed only
+         * after lowering (a nested-block local, a comma count) must give the
+         * same result. A deferred-type shift's count was narrowed after repair
+         * above. */
+        right_type = right != NULL ? right->type : 0;
+        if (right != NULL && is_shift && type_size(right_type) > 2 &&
+            type_ptr_depth(right_type) == 0 && !type_is_float(right_type))
+            right_type = TYPE_INT;
         if (right != NULL &&
-            !(insn->deferred_operand_types &&
-              (insn->immediate == TOK_SHL || insn->immediate == TOK_SHR)) &&
-            type_size(right->type) > type_size(insn->secondary_offset) &&
+            !(insn->deferred_operand_types && is_shift) &&
+            type_size(right_type) > type_size(insn->secondary_offset) &&
             !(insn->deferred_operand_types &&
               type_size(mir_repaired_wide_operand_type(right)) <=
                   type_size(insn->secondary_offset))) {
-            insn->secondary_offset = right->type;
+            insn->secondary_offset = right_type;
             if (!comparison)
-                insn->type = right->type;
+                insn->type = right_type;
         }
         /*
          * Full debug restores a named load's declared type after AST
