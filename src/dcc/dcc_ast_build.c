@@ -898,6 +898,9 @@ static struct AstNode *p_primary(struct AstArena *ar)
 
             if (ast_block_enum_value(g_lex.tok.text, &enum_value)) {
                 bind_stat("A10.block_enum_value");
+                if (g_s3p1_verify)
+                    s3p1_use(g_lex.tok.text, g_lex.tok_start_pos, NULL, NULL,
+                             ast_bind_building(ar), 1, 0);
                 next_token();
                 return ast_int_lit(ar, enum_value, TYPE_INT);
             }
@@ -927,6 +930,9 @@ static struct AstNode *p_primary(struct AstArena *ar)
                 n->decl_id = 0;
             }
         }
+        if (g_s3p1_verify)
+            s3p1_use(g_lex.tok.text, g_lex.tok_start_pos, n->sym, n->hidden_sym,
+                     ast_bind_building(ar), 0, n->decl_id);
         next_token();
         return n;
     case '(':
@@ -2008,6 +2014,7 @@ static struct AstNode *ast_build_for_stmt(struct AstArena *ar)
     int enum_scope = enum_scope_base;
     int enum_floor = ast_block_enum_floor;
     int bind_mark = ast_bind_scope_mark();
+    long open_pos = g_lex.tok_start_pos;
 
     /* Enumerators the init declares fold to their values as the statement is
      * built, as a block's do, even when the for is not inside a built block. */
@@ -2016,6 +2023,8 @@ static struct AstNode *ast_build_for_stmt(struct AstArena *ar)
     enum_scope_base = nenum_consts;
     enter_tag_scope();
     n = ast_build_for_stmt_scoped(ar);
+    if (n != NULL)
+        s3p1_span(open_pos, g_lex.tok_start_pos);
     leave_tag_scope();
     ast_bind_scope_release(bind_mark);
     nenum_consts = enum_base;
@@ -3228,6 +3237,7 @@ static struct AstNode *ast_build_compound_stmt(struct AstArena *ar)
     int enum_floor = ast_block_enum_floor;
     int enum_scope = enum_scope_base;
     int bind_mark = ast_bind_scope_mark();
+    long open_pos = g_lex.tok_start_pos;
 
     if (ast_block_enum_floor < 0)
         ast_block_enum_floor = nenum_consts;
@@ -3274,6 +3284,7 @@ static struct AstNode *ast_build_compound_stmt(struct AstArena *ar)
     n->end_file = ast_arena_strdup(ar, g_lex.tok.file[0] ? g_lex.tok.file :
                                    (input_name ? input_name : "<input>"));
     n->end_line = g_lex.tok_line;
+    s3p1_span(open_pos, g_lex.tok_start_pos);
     next_token();                        /* consume '}' */
     leave_tag_scope();
     leave_typedef_scope(typedef_base);

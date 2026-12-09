@@ -1804,15 +1804,22 @@ void parse_old_style_param_id_list(void)
     char name[64];
 
     for (;;) {
+        long name_pos;
+
         if (g_lex.tok.kind != TOK_ID) {
             error_here("parameter name expected");
             break;
         }
+        name_pos = g_lex.tok_start_pos;
         strncpy(name, g_lex.tok.text, sizeof(name) - 1);
         name[sizeof(name) - 1] = 0;
         next_token();
-        if (!g_prototype_params_only)
-            add_param_alloc(name, TYPE_INT);
+        if (!g_prototype_params_only) {
+            struct Sym *kp = add_param_alloc(name, TYPE_INT);
+
+            kp->s3p1_pos = name_pos;
+            s3p1_param(name, TYPE_INT, 1, name_pos);
+        }
         if (!accept(','))
             break;
     }
@@ -1869,6 +1876,7 @@ void parse_old_style_param_declarations(void)
             } else {
                 int pi;
                 s->type = type;
+                s3p1_kr_type(name, type);
                 s->is_register = base_is_register;
                 s->is_volatile = g_decl.is_volatile;
                 s->pointee_is_volatile = g_decl.pointee_is_volatile;
@@ -1905,6 +1913,7 @@ void parse_param_list(void)
     int typedef_array_elem_size;
     int bank_base_const;
     int bank_function_parameter;
+    long param_pos = 0;
 
     if (!g_prototype_params_only) {
         g_frame.nlocals = 0;
@@ -1965,11 +1974,14 @@ void parse_param_list(void)
 
         if (parse_funcptr_declarator(&type, name, sizeof(name))) {
             direct_funcptr = 1;
+            param_pos = g_s3p1_name_pos;
         } else if (parse_abstract_funcptr_declarator(&type)) {
             direct_funcptr = g_funcptr_return_type != 0;
             sprintf(name, "__p%d", g_frame.param_offset);
             unnamed_id = 1;
+            param_pos = g_lex.tok_start_pos;
         } else if (g_lex.tok.kind == TOK_ID) {
+            param_pos = g_lex.tok_start_pos;
             strncpy(name, g_lex.tok.text, sizeof(name) - 1);
             name[sizeof(name) - 1] = 0;
             next_token();
@@ -1979,6 +1991,7 @@ void parse_param_list(void)
              * Give such parameters private dummy names so function
              * definitions using named parameters continue to work exactly
              * as before, while header prototypes are accepted. */
+            param_pos = g_lex.tok_start_pos;
             sprintf(name, "__p%d", g_frame.param_offset);
             unnamed_id = 1;
         }
@@ -1997,6 +2010,9 @@ void parse_param_list(void)
             if (!g_prototype_params_only) {
                 add_param_alloc(name, type);
                 ps = find_local(name);
+                if (ps != NULL)
+                    ps->s3p1_pos = param_pos;
+                s3p1_param(name, type, 0, param_pos);
             }
             if (ps != NULL) {
                 ps->bank_pointee_const = bank_base_const;
@@ -2763,7 +2779,9 @@ int try_narrow_local_int_array(const char *name, int type, int arrlen, int total
      * reference to one can misresolve and trip a false-positive diagnostic;
      * asm_suppress_depth marks the parse as inert so dcc_error_at drops it. */
     asm_suppress_depth++;
+    g_s3p1_narrow++;
     seq = narrow_build_speculative_scope(&narrow_scratch_arena);
+    g_s3p1_narrow--;
     asm_suppress_depth--;
     win.end = g_lex.tok_start_pos;
     result = (seq != NULL) ? narrow_array_is_byte_safe(seq, name, &win) : 0;
@@ -2857,7 +2875,9 @@ int try_narrow_register_scalar(const char *name, int type, int is_register,
     win.start = g_lex.tok_start_pos;
 
     asm_suppress_depth++;
+    g_s3p1_narrow++;
     seq = narrow_build_speculative_scope(&narrow_scalar_scratch_arena);
+    g_s3p1_narrow--;
     asm_suppress_depth--;
     win.end = g_lex.tok_start_pos;
     result = (seq != NULL) ? narrow_scalar_is_byte_safe(seq, name, &win) : 0;
@@ -2903,7 +2923,9 @@ int try_narrow_for_counter(const char *name, int type, int arrlen, int total_ele
     _sp = spec_parse_save();
 
     asm_suppress_depth++;
+    g_s3p1_narrow++;
     seq = narrow_build_speculative_scope(&narrow_for_scratch_arena);
+    g_s3p1_narrow--;
     asm_suppress_depth--;
     result = (seq != NULL) ? narrow_for_counter_is_byte_safe(seq, name, (type & TYPE_UNSIGNED) != 0) : 0;
 
@@ -2983,6 +3005,7 @@ void scan_function_body(void)
 {
     int brace;
     int can_decl;
+    long body_open;
 
     /* Restart the per-function for-loop counter so the frame-sizing scan and
      * the real codegen agree on which for-loop is which. */
@@ -2997,6 +3020,7 @@ void scan_function_body(void)
     g_func_pass.licm_seq = 0;
     g_vla_fwd_ngoto = 0;
 
+    body_open = g_lex.tok_start_pos;
     expect('{');
     enter_scope();              /* function body block */
     brace = 1;
@@ -3008,6 +3032,8 @@ void scan_function_body(void)
             can_decl = 1;
         } else if (g_lex.tok.kind == '}') {
             brace--;
+            if (brace == 0)
+                s3p1_body_span(body_open, g_lex.tok_start_pos);
             next_token();
             leave_scope();
             can_decl = 1;
@@ -3106,6 +3132,7 @@ void parse_typedef_decl(void)
         int pointee_is_volatile;
         unsigned int volatile_mask;
         char name[64];
+        long typedef_name_pos;
 
         type = base_type;
         typedef_array_len = 0;
@@ -3146,10 +3173,12 @@ void parse_typedef_decl(void)
                 expect(';');
                 return;
             }
+            g_s3p1_name_pos = g_lex.tok_start_pos;
             strncpy(name, g_lex.tok.text, sizeof(name) - 1);
             name[sizeof(name) - 1] = 0;
             next_token();
         }
+        typedef_name_pos = g_s3p1_name_pos;
 
         if (g_lex.tok.kind == '[') {
             while (g_lex.tok.kind == '[') {
@@ -3187,6 +3216,7 @@ void parse_typedef_decl(void)
             typedef_array_len = typedef_dim_count > 0 ? product : 0;
             add_typedef_name_ex(name, type, typedef_array_len, is_func,
                     is_volatile, pointee_is_volatile);
+            s3p1_typedef(name, type, typedef_name_pos);
             ti = find_typedef(name);
             if (ti >= 0) {
                 typedefs[ti].bank_is_const = bank_base_const;
@@ -3534,6 +3564,7 @@ void parse_function_or_global(int base_type)
         object_is_volatile = base_is_volatile;
         pointee_is_volatile = base_pointee_is_volatile;
         volatile_mask = base_volatile_mask;
+        s3p1_header_begin();
         base_is_func_typedef = g_typedef_is_func;
         is_funcret_funcptr_decl = 0;
         direct_funcptr_decl = 0;
@@ -3688,6 +3719,7 @@ void parse_function_or_global(int base_type)
                  * the rewound source position; the rewind block further
                  * below restores it again alongside posi/tok/nlocals. */
                 saved_stack_check = opt_stack_check;
+                s3p1_body_begin(name);
                 record_inline_function_if_simple(s);
                 record_narrow_return_expr_if_simple(s);
                 if (function_body_may_need_inline_temps())
@@ -3708,7 +3740,9 @@ void parse_function_or_global(int base_type)
                 g_func_pass.static_local_func_index = (int)(s - globals);
                 g_func_pass.static_local_seq = 0;
                 asm_suppress_depth++;
+                g_s3p1_pass = S3P1_SCAN1;
                 scan_function_body();
+                g_s3p1_pass = S3P1_OUT;
                 asm_suppress_depth--;
                 _le = lex_save();
                 current_local_bytes = g_frame.local_size;
@@ -3755,6 +3789,7 @@ void parse_function_or_global(int base_type)
                 g_func_pass.compound_literal_seq = 0;
                 g_func_pass.licm_seq = 0;
                 opt_stack_check = s->stack_check_enabled;
+                g_s3p1_pass = S3P1_GEN;
                 if (static_inline_body_can_be_buffered(s) ||
                     plain_static_body_can_be_buffered(s, name)) {
                     EmitSink saved_sink;
@@ -3781,6 +3816,8 @@ void parse_function_or_global(int base_type)
                                            (type & 15) == TYPE_INT &&
                                            type_ptr_depth(type) == 0);
                 }
+                g_s3p1_pass = S3P1_OUT;
+                s3p1_func_end();
                 nenum_consts = saved_nenum_consts;
                 enum_file_count = 0;
 

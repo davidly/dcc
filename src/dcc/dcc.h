@@ -299,6 +299,7 @@ typedef struct EmitSink {
 struct AstNode;
 
 struct Sym {
+    long s3p1_pos;              /* source position of the declarator name, 0 if none (S3p1) */
     char name[64];
     char link_name[64];
     int type;
@@ -1196,6 +1197,7 @@ struct LocalDeclResult {
     int ptr_elem_size;
     int ptr_dims[MAX_ARRAY_DIMS];
     int vla_pending;            /* g_vla_pending */
+    long s3p1_pos;              /* source position of the declarator name (S3p1) */
     struct VlaBoundSnapshot vla_bound;  /* g_vla_dim_* */
     struct FuncptrProtoSnapshot funcptr;    /* g_funcptr_* and g_typedef_*proto */
     int is_extern;              /* g_decl.is_extern/is_register/volatile*; decide_const_fold_local reads g_decl.is_const live */
@@ -1262,6 +1264,32 @@ struct AstBoundDecl {
 };
 
 extern int g_bind_overlay_on;
+
+/* ---- S3p1: the declarations of a function body, recorded by source position.
+ * Scan 1 (the frame-sizing scan) records every declarator, enumerator, block
+ * typedef and tag, and the extent of every block and for statement; the
+ * parameters are recorded as the header is parsed. Nothing reads the table
+ * unless DCC_S3P1_VERIFY is set (a test build), when the generation pass is
+ * checked against it and every identifier build against a range lookup. */
+enum { S3P1_OUT = 0, S3P1_SCAN1 = 1, S3P1_GEN = 2 };
+extern int g_s3p1_pass;         /* which pass of the function body is parsing */
+extern int g_s3p1_narrow;       /* inside a speculative narrowing parse */
+extern long g_s3p1_name_pos;    /* start of the last declarator name read */
+extern int g_s3p1_verify;       /* DCC_S3P1_VERIFY is set: check the passes against the record */
+void s3p1_header_begin(void);
+void s3p1_body_begin(const char *name);
+void s3p1_func_end(void);
+void s3p1_decl(int mode, int is_static, int status_function, int declared_type,
+               const struct LocalDeclResult *r, long end, int has_init);
+void s3p1_enum(const char *name, long pos);
+void s3p1_typedef(const char *name, int type, long pos);
+void s3p1_tag(const char *name, long pos);
+void s3p1_param(const char *name, int type, int kr, long pos);
+void s3p1_kr_type(const char *name, int type);
+void s3p1_span(long open, long end);
+void s3p1_body_span(long open, long end);
+void s3p1_use(const char *name, long pos, const struct Sym *sym, const struct Sym *hidden,
+              int bind_arena, int is_enum, int decl_id);
 struct Sym *ast_bind_overlay_find(const char *name);
 /* The record of a declaration id of the current function, NULL for 0 or an id
  * not allocated. */

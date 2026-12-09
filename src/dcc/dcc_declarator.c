@@ -75,10 +75,12 @@ static int decl_parse_head(const struct DeclBase *base, int allow_paren_array,
     } else {
         if (g_lex.tok.kind != TOK_ID)
             return 0;
+        g_s3p1_name_pos = g_lex.tok_start_pos;
         strncpy(r->name, g_lex.tok.text, sizeof(r->name) - 1);
         r->name[sizeof(r->name) - 1] = 0;
         next_token();
     }
+    r->s3p1_pos = g_s3p1_name_pos;
     r->type = type;
     strncpy(r->source_name, r->name, sizeof(r->source_name) - 1);
     r->source_name[sizeof(r->source_name) - 1] = 0;
@@ -414,12 +416,20 @@ enum DeclResolveStatus decl_resolve_declarator(const struct DeclEnv *env,
     int bytes = 0;
     int has_array;
     struct Sym *s;
+    long s3_end;
+    int s3_init;
+    int s3_declared;
 
     memset(r, 0, sizeof(*r));
     status = decl_parse_declarator(env, base, mode, r);
+    s3_end = g_lex.tok_start_pos;
+    s3_init = g_lex.tok.kind == '=';
+    if (status == DECL_RESOLVE_FUNCTION)
+        s3p1_decl((int)mode, 0, 1, r->type, r, s3_end, 0);
     if (status != DECL_RESOLVE_OBJECT)
         return status;
     type = r->type;
+    s3_declared = type;
 
     /* Scan and capture must reach the same conclusion for the same declarator:
      * both re-run the same speculative parse over the same source text. */
@@ -484,6 +494,7 @@ enum DeclResolveStatus decl_resolve_declarator(const struct DeclEnv *env,
 
         r->pruned = !is_vla && !local_name_used_ahead(r->source_name);
     }
+    s3p1_decl((int)mode, 0, 0, s3_declared, r, s3_end, s3_init);
     return DECL_RESOLVE_OBJECT;
 }
 
@@ -501,11 +512,15 @@ enum DeclResolveStatus decl_resolve_static_declarator(const struct DeclEnv *env,
     int type;
     int arrlen;
     int bytes;
+    long s3_end;
+    int s3_init;
 
     memset(r, 0, sizeof(*r));
     status = decl_parse_static_declarator(base, r);
     if (status != DECL_RESOLVE_OBJECT)
         return status;
+    s3_end = g_lex.tok_start_pos;
+    s3_init = g_lex.tok.kind == '=';
     type = r->type;
     arrlen = r->arrlen;
 
@@ -531,6 +546,7 @@ enum DeclResolveStatus decl_resolve_static_declarator(const struct DeclEnv *env,
     r->name[sizeof(r->name) - 1] = 0;
     r->existing = env->find_local(r->name);
     decl_snapshot_globals(r);
+    s3p1_decl(-1, 1, 0, type, r, s3_end, s3_init);
     return DECL_RESOLVE_OBJECT;
 }
 
@@ -590,6 +606,7 @@ struct Sym *decl_install_local(struct LocalDeclResult *r, enum DeclMode mode)
     r->freshly_allocated = 0;
     if (s == NULL && r->is_const_folded) {
         s = add_local_known(r->name, r->type, SC_LOCAL, 0, 0);
+        s->s3p1_pos = r->s3p1_pos;
         s->is_const_value = 1;
         s->const_value = r->const_value;
     }
@@ -606,6 +623,7 @@ struct Sym *decl_install_local(struct LocalDeclResult *r, enum DeclMode mode)
         s->is_narrowed_for_counter = r->narrowed_as_counter;
         r->freshly_allocated = 1;
         s->decl_pos = g_lex.tok_start_pos;
+        s->s3p1_pos = r->s3p1_pos;
         if (r->arrlen > 0 || r->dim_count > 0) {
             int i;
 
@@ -692,6 +710,7 @@ void decl_fill_sym_view(struct Sym *s, const struct LocalDeclResult *r)
     int is_array = r->arrlen != 0 || r->dim_count > 0;
 
     memset(s, 0, sizeof(*s));
+    s->s3p1_pos = r->s3p1_pos;
     snprintf(s->name, sizeof(s->name), "%s", r->source_name);
     s->type = r->type;
     s->size = r->bytes;
@@ -786,6 +805,7 @@ void decl_install_static(struct LocalDeclResult *r)
 
     if (!l) {
         l = add_local_known(r->name, r->type, SC_GLOBAL, 0, r->bytes);
+        l->s3p1_pos = r->s3p1_pos;
         copy_funcptr_prototype_snapshot_to_sym(l, r->direct_funcptr, &r->funcptr);
         l->is_volatile = r->is_volatile;
         l->pointee_is_volatile = r->pointee_is_volatile;

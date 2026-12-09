@@ -1244,8 +1244,12 @@ int parse_base_type(void)
             is_union_kw = (g_lex.tok.kind == TOK_UNION);
             next_token();
             if (g_lex.tok.kind == TOK_ID) {
+                long tag_pos = g_lex.tok_start_pos;
+
                 dcc_copy_str(sname, sizeof(sname), g_lex.tok.text);
                 next_token();
+                if (g_lex.tok.kind == '{' || g_lex.tok.kind == ';')
+                    s3p1_tag(sname, tag_pos);
                 if (g_bind_tag_skip && g_lex.tok.kind == '{') {
                     /* The bind of a span whose tags the tags pass registered:
                      * the registered entry stands for the body, which is
@@ -1262,6 +1266,7 @@ int parse_base_type(void)
                 sid = add_struct_def(sname, g_lex.tok.kind == '{' ||
                                             g_lex.tok.kind == ';', 0);
             } else if (g_lex.tok.kind == '{') {
+                s3p1_tag("", g_lex.tok_start_pos);
                 if (g_bind_tag_skip) {
                     (void)ast_bind_skip_struct_body(NULL, is_union_kw);
                     t = TYPE_INT;
@@ -1300,7 +1305,15 @@ int parse_base_type(void)
             int cur_val;
             cur_val = 0;
             next_token();
-            if (g_lex.tok.kind == TOK_ID) next_token();
+            if (g_lex.tok.kind == TOK_ID) {
+                long tag_pos = g_lex.tok_start_pos;
+                char etag[64];
+
+                dcc_copy_str(etag, sizeof(etag), g_lex.tok.text);
+                next_token();
+                if (g_lex.tok.kind == '{')
+                    s3p1_tag(etag, tag_pos);
+            }
             if (g_lex.tok.kind == '{' && g_bind_tag_skip) {
                 (void)ast_bind_skip_enum_body();
             } else if (g_lex.tok.kind == '{') {
@@ -1309,12 +1322,14 @@ int parse_base_type(void)
                     char ename[64];
                     int ei;
                     int dup;
+                    long epos;
                     if (g_lex.tok.kind != TOK_ID) {
                         error_here("enum constant name expected");
                         while (g_lex.tok.kind != TOK_EOF && g_lex.tok.kind != '}')
                             next_token();
                         break;
                     }
+                    epos = g_lex.tok_start_pos;
                     dcc_copy_str(ename, sizeof(ename), g_lex.tok.text);
                     next_token();
 
@@ -1348,6 +1363,7 @@ int parse_base_type(void)
                         dcc_copy_str(enum_const_names[nenum_consts], sizeof(enum_const_names[nenum_consts]), ename);
                         enum_const_values[nenum_consts] = cur_val;
                         nenum_consts++;
+                        s3p1_enum(ename, epos);
                     }
                     cur_val++;
                     if (!accept(',')) break;

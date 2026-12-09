@@ -221,6 +221,7 @@ int parse_funcptr_declarator(int *ptype, char *name, int namesz)
     int object_is_volatile;
     int pointee_is_volatile;
     int function_suffix = 0;
+    long name_pos = 0;
     LexState _ls;
 
     g_funcptr_decl_array_len = 0;
@@ -271,6 +272,7 @@ int parse_funcptr_declarator(int *ptype, char *name, int namesz)
         }
         if (g_lex.tok.kind == TOK_ID) {
             if (name != NULL) {
+                name_pos = g_lex.tok_start_pos;
                 strncpy(name, g_lex.tok.text, namesz - 1);
                 name[namesz - 1] = 0;
             }
@@ -317,6 +319,7 @@ int parse_funcptr_declarator(int *ptype, char *name, int namesz)
         g_funcptr_proto_nargs = outer_prototype.proto_nargs;
         g_funcptr_proto_variadic = outer_prototype.proto_variadic;
         memcpy(g_funcptr_proto_types, outer_prototype.proto_types, sizeof(g_funcptr_proto_types));
+        g_s3p1_name_pos = name_pos;
         return 1;
     }
 
@@ -330,6 +333,7 @@ int parse_funcptr_declarator(int *ptype, char *name, int namesz)
 
     if (g_lex.tok.kind == TOK_ID) {
         if (name != NULL) {
+            name_pos = g_lex.tok_start_pos;
             strncpy(name, g_lex.tok.text, namesz - 1);
             name[namesz - 1] = 0;
         }
@@ -391,6 +395,7 @@ int parse_funcptr_declarator(int *ptype, char *name, int namesz)
                 (unsigned int)(pointee_is_volatile != 0);
             g_funcptr_return_type = return_type;
             g_funcptr_result_prototype = result_prototype;
+            g_s3p1_name_pos = name_pos;
             return 1;
         }
 
@@ -420,6 +425,7 @@ int parse_funcptr_declarator(int *ptype, char *name, int namesz)
         (unsigned int)(pointee_is_volatile != 0);
     g_funcptr_return_type = function_suffix ? return_type : 0;
     g_funcptr_result_prototype = function_suffix ? result_prototype : NULL;
+    g_s3p1_name_pos = name_pos;
     return 1;
 }
 
@@ -768,6 +774,7 @@ int parse_parenthesized_array_declarator(int base_type, char *name, int namesz,
                                          int *first_stride_bytes)
 {
     LexState saved;
+    long name_pos;
 
     if (g_lex.tok.kind != '(')
         return 0;
@@ -777,6 +784,7 @@ int parse_parenthesized_array_declarator(int base_type, char *name, int namesz,
         lex_restore(&saved);
         return 0;
     }
+    name_pos = g_lex.tok_start_pos;
     strncpy(name, g_lex.tok.text, (size_t)namesz - 1);
     name[namesz - 1] = 0;
     next_token();
@@ -786,6 +794,7 @@ int parse_parenthesized_array_declarator(int base_type, char *name, int namesz,
     }
     parse_array_declarator_dims(base_type, total_len, first_stride_bytes, 1);
     expect(')');
+    g_s3p1_name_pos = name_pos;
     return 1;
 }
 
