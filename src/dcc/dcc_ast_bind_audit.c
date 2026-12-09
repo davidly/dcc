@@ -24,7 +24,8 @@
  * and S2c2.double_publish.
  *
  * The first consumer is the identity pass of MIR (S2c2b). An identifier that
- * names an integer-scalar, data-pointer, array or variable-length-array local
+ * names an integer-scalar, data-pointer, array, variable-length-array,
+ * folded-constant, volatile-scalar or float local
  * of a nested compound-block
  * declaration or of a for-init gets the
  * record's id in AstNode::decl_id (ast_bind_lookup_ident(): innermost record
@@ -35,9 +36,14 @@
  * overlay with find_local, which only sees the visible records; function
  * declarators, pruned declarators and give-up barriers ride along invisible.
  * DCC_BIND_AUDIT=1 also checks the identity pass against the legacy M1 pass.
- * A pointer that hides a symbol the build still sees (a function-scope static
- * hidden by a for-init pointer) is not stamped and stays on M1: the frozen
- * symbol would give its type to the pointer's slot.
+ * A pointer, array, variable-length array, folded constant, volatile or float
+ * local that hides a symbol the build still sees (a function-scope static or
+ * a parameter hidden by a for-init pointer, say) is not stamped and stays on
+ * M1: the frozen symbol would give its type, opcode or volatility to the
+ * local's slot (S2e5.guard_visible.* counts the volatile, const and float
+ * ones). Only an integer scalar is stamped under a visible symbol.
+ * Volatile structs and unions, function pointers, row pointers, pointee-volatile
+ * pointers and volatile arrays are not stamped at all.
  * Two array residues stay on M1: an operand inside the initializer of a later
  * declaration (parsed before the replay), and the `sizeof` forms whose
  * instruction carries the frozen symbol's spelling instead of the identifier
@@ -321,19 +327,62 @@ static int bind_vla_eligible(const struct AstBoundDecl *rec)
     return bind_aggregate_common(rec) && rec->view.is_vla;
 }
 
+/* What the folded-constant, volatile and float locals share: a visible local
+ * object that is neither static, array, VLA nor function pointer. */
+static int bind_scalar_common(const struct AstBoundDecl *rec)
+{
+    const struct Sym *v = &rec->view;
+
+    return rec->visible && rec->is_object && !rec->is_static &&
+           v->storage == SC_LOCAL && !v->is_array && !v->is_vla &&
+           !v->is_funcptr;
+}
+
+static int bind_const_eligible(const struct AstBoundDecl *rec)
+{
+    return bind_scalar_common(rec) && rec->view.is_const_value &&
+           !rec->view.is_volatile;
+}
+
+/* Volatile data and `T *volatile p` (the pointer itself volatile, what it
+ * points to not): the pointee-volatile pointers, row pointers, structs and
+ * unions, function pointers and volatile arrays stay on the name-keyed path. */
+static int bind_volatile_eligible(const struct AstBoundDecl *rec)
+{
+    const struct Sym *v = &rec->view;
+
+    return bind_scalar_common(rec) && v->is_volatile && !v->is_const_value &&
+           !type_is_struct_object(v->type) && !v->pointee_is_volatile &&
+           v->pointee_volatile_mask == 0 && v->dim_count == 0 &&
+           v->pointee_dim_count == 0 && v->runtime_stride_name[0] == 0;
+}
+
+static int bind_float_eligible(const struct AstBoundDecl *rec)
+{
+    const struct Sym *v = &rec->view;
+
+    return bind_scalar_common(rec) && !v->is_const_value && !v->is_volatile &&
+           type_is_float(v->type) && type_ptr_depth(v->type) == 0;
+}
+
 static int bind_id_eligible(const struct AstBoundDecl *rec)
 {
     return bind_slice_eligible(rec) || bind_ptr_eligible(rec) ||
-           bind_vla_eligible(rec) || bind_array_eligible(rec);
+           bind_vla_eligible(rec) || bind_array_eligible(rec) ||
+           bind_const_eligible(rec) || bind_volatile_eligible(rec) ||
+           bind_float_eligible(rec);
 }
 
-/* Which aggregate or pointer family a stamped declaration belongs to, for the
- * identity counters (0 for a scalar). */
+/* Which family a stamped declaration belongs to, for the identity counters
+ * (0 for an integer scalar). */
 static int bind_id_kind(const struct AstBoundDecl *rec)
 {
     return bind_ptr_eligible(rec) ? AST_BIND_CENSUS_POINTER
          : bind_array_eligible(rec) ? AST_BIND_CENSUS_ARRAY
-         : bind_vla_eligible(rec) ? AST_BIND_CENSUS_VLA : 0;
+         : bind_vla_eligible(rec) ? AST_BIND_CENSUS_VLA
+         : bind_const_eligible(rec) ? AST_BIND_CENSUS_CONST
+         : bind_volatile_eligible(rec) ? AST_BIND_CENSUS_VOLATILE
+         : bind_float_eligible(rec) ? AST_BIND_CENSUS_FLOAT : 0;
 }
 
 /* Innermost first, as find_local resolves under the overlay. The overlay
@@ -368,8 +417,17 @@ int ast_bind_lookup_ident(const char *name, const struct Sym *visible)
     /* A pointer that hides a symbol the build still sees (a function-scope
      * static, say) keeps the name-keyed path: the frozen symbol would give
      * opcode and type of the hidden one to the pointer's slot. */
-    if (visible != NULL && !bind_slice_eligible(rec))
+    if (visible != NULL && !bind_slice_eligible(rec)) {
+        if (bind_stats_enabled()) {
+            if (bind_volatile_eligible(rec))
+                bind_stat("S2e5.guard_visible.volatile");
+            else if (bind_const_eligible(rec))
+                bind_stat("S2e5.guard_visible.const");
+            else if (bind_float_eligible(rec))
+                bind_stat("S2e5.guard_visible.float");
+        }
         return 0;
+    }
     return bind_id_eligible(rec) ? rec->decl_id : 0;
 }
 
@@ -396,6 +454,12 @@ int ast_bind_replay_census(void)
         bits |= AST_BIND_CENSUS_ARRAY;
     if (bind_vla_eligible(rec))
         bits |= AST_BIND_CENSUS_VLA;
+    if (bind_volatile_eligible(rec))
+        bits |= AST_BIND_CENSUS_VOLATILE;
+    if (bind_float_eligible(rec))
+        bits |= AST_BIND_CENSUS_FLOAT;
+    if (bind_const_eligible(rec))
+        bits |= AST_BIND_CENSUS_CONST;
     return bits;
 }
 

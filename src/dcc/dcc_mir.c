@@ -6270,12 +6270,34 @@ struct MirDeclId {
     int published;
     int aliased;    /* mir_note_declared_alias recorded this declaration */
     int for_init;   /* declared by a for-init (census) */
-    int kind;       /* AST_BIND_CENSUS_{POINTER,ARRAY,VLA}, 0 for a scalar */
+    int kind;       /* AST_BIND_CENSUS_{POINTER,ARRAY,VLA,VOLATILE,CONST,FLOAT}, 0 for an integer scalar */
 };
 
 static struct MirDeclId *mir_decl_ids;
 static int mir_decl_id_capacity;
 static int mir_decl_id_alias_mark;
+
+/* The identity counter of a stamped family: one per published declaration
+ * (insn == 0) or per resolved instruction; scalars of the slice have none. */
+static const char *mir_id_kind_key(int kind, int insn)
+{
+    switch (kind) {
+    case AST_BIND_CENSUS_POINTER:
+        return insn ? "S2e3.id_insns_ptr" : "S2e3.id_ptr_decls";
+    case AST_BIND_CENSUS_ARRAY:
+        return insn ? "S2e4.id_insns_array" : "S2e4.id_decls_array";
+    case AST_BIND_CENSUS_VLA:
+        return insn ? "S2e4.id_insns_vla" : "S2e4.id_decls_vla";
+    case AST_BIND_CENSUS_VOLATILE:
+        return insn ? "S2e5.id_insns_volatile" : "S2e5.id_decls_volatile";
+    case AST_BIND_CENSUS_CONST:
+        return insn ? "S2e5.id_insns_const" : "S2e5.id_decls_const";
+    case AST_BIND_CENSUS_FLOAT:
+        return insn ? "S2e5.id_insns_float" : "S2e5.id_decls_float";
+    default:
+        return NULL;
+    }
+}
 
 static void mir_reset_decl_ids(void)
 {
@@ -6615,18 +6637,34 @@ enum {
     MIR_ALIAS_SUB_FUNCPTR, MIR_ALIAS_SUB_ROW, MIR_ALIAS_SUB_VLASTRIDE,
     MIR_ALIAS_SUB_POINTEE_VOLATILE, MIR_ALIAS_SUB_ARRAY_OF,
     MIR_ALIAS_SUB_MULTI, MIR_ALIAS_SUB_FLOAT, MIR_ALIAS_SUB_VOLATILE,
-    MIR_ALIAS_SUB_PLAIN, MIR_ALIAS_SUB_ROWSTRIDE, MIR_ALIAS_SUB_COUNT
+    MIR_ALIAS_SUB_PLAIN, MIR_ALIAS_SUB_ROWSTRIDE, MIR_ALIAS_SUB_POINTER,
+    MIR_ALIAS_SUB_COUNT
 };
 
 static const char *const mir_alias_sub_names[MIR_ALIAS_SUB_COUNT] = {
     "", "data", "struct", "funcptr", "row", "vlastride", "pointee_volatile",
-    "array_of", "multi", "float", "volatile", "plain", "rowstride"
+    "array_of", "multi", "float", "volatile", "plain", "rowstride", "pointer"
 };
 
 static const char *const mir_alias_kind_names[MIR_ALIAS_KIND_COUNT] = {
     "slice", "for_init", "scalar", "pointer", "array", "vla",
     "struct", "float", "volatile", "const", "static", "other"
 };
+
+/* The kinds whose identity pass has no range: the A11 cut counters watch them. */
+static int mir_alias_range_cut_kind(int census)
+{
+    switch (census & MIR_ALIAS_KIND_MASK) {
+    case MIR_ALIAS_KIND_POINTER:
+    case MIR_ALIAS_KIND_ARRAY:
+    case MIR_ALIAS_KIND_VLA:
+    case MIR_ALIAS_KIND_VOLATILE:
+    case MIR_ALIAS_KIND_FLOAT:
+    case MIR_ALIAS_KIND_CONST:
+        return 1;
+    }
+    return 0;
+}
 
 static int mir_alias_pointer_sub(const struct Sym *symbol)
 {
@@ -6661,6 +6699,18 @@ static int mir_alias_array_sub(const struct Sym *symbol, int vla)
     return symbol->dim_count > 1 ? MIR_ALIAS_SUB_MULTI : MIR_ALIAS_SUB_DATA;
 }
 
+static int mir_alias_volatile_sub(const struct Sym *symbol)
+{
+    if (symbol->is_funcptr)
+        return MIR_ALIAS_SUB_FUNCPTR;
+    if (type_is_struct_object(symbol->type))
+        return MIR_ALIAS_SUB_STRUCT;
+    if (symbol->dim_count > 0 || symbol->pointee_dim_count > 0)
+        return MIR_ALIAS_SUB_ROW;
+    return type_ptr_depth(symbol->type) > 0 ? MIR_ALIAS_SUB_POINTER
+                                            : MIR_ALIAS_SUB_DATA;
+}
+
 static int mir_alias_census_word(const struct Sym *symbol)
 {
     int bound = ast_bind_replay_census();
@@ -6668,8 +6718,11 @@ static int mir_alias_census_word(const struct Sym *symbol)
 
     if (strstr(symbol->name, "#__sl") != NULL)
         word = MIR_ALIAS_KIND_STATIC;
-    else if (symbol->is_const_value)
+    else if (symbol->is_const_value) {
         word = MIR_ALIAS_KIND_CONST;
+        if ((bound & AST_BIND_CENSUS_CONST) != 0)
+            word |= MIR_ALIAS_FLAG_ELIGIBLE;
+    }
     else if (symbol->is_vla) {
         word = MIR_ALIAS_KIND_VLA |
                (mir_alias_array_sub(symbol, 1) << MIR_ALIAS_SUB_SHIFT);
@@ -6682,12 +6735,19 @@ static int mir_alias_census_word(const struct Sym *symbol)
         if ((bound & AST_BIND_CENSUS_ARRAY) != 0)
             word |= MIR_ALIAS_FLAG_ELIGIBLE;
     }
-    else if (symbol->is_volatile)
-        word = MIR_ALIAS_KIND_VOLATILE;
+    else if (symbol->is_volatile) {
+        word = MIR_ALIAS_KIND_VOLATILE |
+               (mir_alias_volatile_sub(symbol) << MIR_ALIAS_SUB_SHIFT);
+        if ((bound & AST_BIND_CENSUS_VOLATILE) != 0)
+            word |= MIR_ALIAS_FLAG_ELIGIBLE;
+    }
     else if (type_is_struct_object(symbol->type))
         word = MIR_ALIAS_KIND_STRUCT;
-    else if (type_is_float(symbol->type))
+    else if (type_is_float(symbol->type)) {
         word = MIR_ALIAS_KIND_FLOAT;
+        if ((bound & AST_BIND_CENSUS_FLOAT) != 0)
+            word |= MIR_ALIAS_FLAG_ELIGIBLE;
+    }
     else if (type_ptr_depth(symbol->type) > 0 || symbol->is_funcptr) {
         word = MIR_ALIAS_KIND_POINTER |
                (mir_alias_pointer_sub(symbol) << MIR_ALIAS_SUB_SHIFT);
@@ -6745,6 +6805,12 @@ static void mir_alias_census_count(const char *what, int word)
         if ((word & flags[i].bit) != 0) {
             snprintf(flag, sizeof(flag), "flag_%s", flags[i].name);
             bind_stat_join(head, flag, NULL);
+            if (mir_alias_range_cut_kind(word)) {
+                snprintf(kind, sizeof(kind), "%s.flag_%s",
+                         mir_alias_kind_names[word & MIR_ALIAS_KIND_MASK],
+                         flags[i].name);
+                bind_stat_join(head, kind, NULL);
+            }
         }
 }
 
@@ -12541,12 +12607,7 @@ static void mir_rewrite_aliases(struct MirInsn *insns, int count)
                             mir_find_label(mir.insns[instruction].label);
                         if (target > instruction) {
                             if (bind_stats_enabled() &&
-                                ((mir.alias_census[i] & MIR_ALIAS_KIND_MASK) ==
-                                     MIR_ALIAS_KIND_POINTER ||
-                                 (mir.alias_census[i] & MIR_ALIAS_KIND_MASK) ==
-                                     MIR_ALIAS_KIND_ARRAY ||
-                                 (mir.alias_census[i] & MIR_ALIAS_KIND_MASK) ==
-                                     MIR_ALIAS_KIND_VLA)) {
+                                mir_alias_range_cut_kind(mir.alias_census[i])) {
                                 int cut;
 
                                 /* The real run sees only what the identity
@@ -12634,12 +12695,8 @@ void mir_publish_decl(int id, const char *source_name, const char *internal_name
     slot->published = 1;
     slot->for_init = for_init;
     slot->kind = kind;
-    if (kind == AST_BIND_CENSUS_POINTER)
-        bind_stat("S2e3.id_ptr_decls");
-    else if (kind == AST_BIND_CENSUS_ARRAY)
-        bind_stat("S2e4.id_decls_array");
-    else if (kind == AST_BIND_CENSUS_VLA)
-        bind_stat("S2e4.id_decls_vla");
+    if (mir_id_kind_key(kind, 0) != NULL)
+        bind_stat(mir_id_kind_key(kind, 0));
     /* The install noted its alias just before it was published. */
     last = mir.alias_count - 1;
     slot->aliased = mir.alias_count > mir_decl_id_alias_mark &&
@@ -12698,8 +12755,8 @@ static void mir_resolve_decl_ids(void)
         int named = 0;
         int for_init;
 
-        if (insn->opcode == MIR_NOP)
-            continue;
+        /* A NOP keeps the name of the instruction it replaced, and the
+         * reports and fingerprints read it, so it resolves like the rest. */
         slot = mir_resolve_decl_id_field(insn->name);
         if (slot != NULL) {
             named = 1;
@@ -12722,18 +12779,11 @@ static void mir_resolve_decl_ids(void)
             if (slot != NULL && (insn->opcode == MIR_CALL ||
                                  insn->opcode == MIR_CALL_AGGREGATE))
                 bind_stat("S2e2.id_callee");
-            if ((slot != NULL && slot->kind == AST_BIND_CENSUS_POINTER) ||
-                (base_slot != NULL &&
-                 base_slot->kind == AST_BIND_CENSUS_POINTER))
-                bind_stat("S2e3.id_insns_ptr");
-            if ((slot != NULL && slot->kind == AST_BIND_CENSUS_ARRAY) ||
-                (base_slot != NULL &&
-                 base_slot->kind == AST_BIND_CENSUS_ARRAY))
-                bind_stat("S2e4.id_insns_array");
-            if ((slot != NULL && slot->kind == AST_BIND_CENSUS_VLA) ||
-                (base_slot != NULL &&
-                 base_slot->kind == AST_BIND_CENSUS_VLA))
-                bind_stat("S2e4.id_insns_vla");
+            if (mir_id_kind_key(slot != NULL ? slot->kind : 0, 1) != NULL)
+                bind_stat(mir_id_kind_key(slot->kind, 1));
+            else if (base_slot != NULL &&
+                     mir_id_kind_key(base_slot->kind, 1) != NULL)
+                bind_stat(mir_id_kind_key(base_slot->kind, 1));
         }
     }
 }
@@ -12763,8 +12813,6 @@ static void mir_decl_id_shadow_begin(struct MirDeclIdShadow *shadow)
         struct MirInsn *insn = &shadow->insns[i];
         int id;
 
-        if (insn->opcode == MIR_NOP)
-            continue;
         id = mir_decl_id_of(insn->name);
         if (id > 0 && id <= mir_decl_id_capacity && mir_decl_ids[id - 1].published) {
             mir_copy_name(insn->name, mir_decl_ids[id - 1].source);
