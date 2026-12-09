@@ -400,6 +400,7 @@ graph TB
 | Shared | `dcc.h`, `dcc_state.c`, subsystem `*_internal.h` files | Target model, shared contracts, and lifecycle-owned compiler state |
 | Front end | `dcc.c`, `dcc_preproc.c`, `dcc_pp_expr.c`, `dcc_func.c`, `dcc_stmt.c`, `dcc_diag_emit.c`, `dcc_global_scan.c` | Driver, preprocessing/lexing, declarations/statements, conservative global-use prepass, frame scan, and diagnostics |
 | Types / symbols | `dcc_types.c`, `dcc_symbols.c`, `dcc_constexpr.c`, `dcc_fold.c`, `dcc_asmname.c` | Type system, symbol tables, constant evaluation/folding, and M80-safe assembly-name mapping |
+| Declaration records | `dcc_s3p1.c` | Per-function table of every local declaration by source position, filled while the sizing scan parses the body; `DCC_S3P1_VERIFY=1` checks the generation pass and identifier resolution against it (no effect on output) |
 | Typed AST / metadata | `dcc_ast.c`, `dcc_ast_build.c`, `dcc_ast_*.c`, `dcc_ast_metadata.c`, `dcc_ast_stmt_meta.c`, `dcc_licm.c` | Transient typed trees, semantic classifiers, and non-emitting LICM/CSE planning and declaration/scope replay |
 | Frontend helpers | `dcc_expr.c`, `dcc_decl.c`, `dcc_declarator.c`, `dcc_array_narrow.c` | Declarator/type lookahead, initializer MIR capture, and conservative source proofs; no direct body instruction emission |
 | MIR core | `dcc_mir.c`, `dcc_mir_stream.c` | Persistent IR, metadata repair, CFG/verifier, liveness, baseline allocation, and isolated candidate streams |

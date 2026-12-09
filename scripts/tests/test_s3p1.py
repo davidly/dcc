@@ -12,7 +12,8 @@ TESTS = ROOT / "tests"
 
 # The only name-keyed barriers the identity binding keeps for a declaration of
 # the bind arena that carries no id; a new class must be classified on purpose.
-KNOWN_BARRIERS = {"extern", "funcptr", "rowptr", "array", "tagblock", "unscanned_enum"}
+KNOWN_BARRIERS = {"extern", "funcptr", "rowptr", "array", "tagblock", "unscanned_enum",
+                  "static_assert", "enum_shadow", "invalid_redecl", "incomplete_scan1"}
 
 SHAPES = {
     "extern_in_block": "int g; int main(void){ int r=1; { int g=2; { extern int g; r+=g; } r+=g; } return r; }\n",
@@ -25,6 +26,15 @@ SHAPES = {
     "kr_function": "int f(a,b) int a; int b; { { int a=b; return a; } } int main(void){ return f(1,2); }\n",
     "goto_over_decl": "int main(void){ int r=0; goto L; { int x=1; r+=x; } L: { int x=2; r+=x; } return r; }\n",
     "dead_span": "int main(void){ int r=0; if (0) { int x=1; r+=x; } else r=2; return r; }\n",
+    "static_assert_in_block": "int main(void){ { int t=2; _Static_assert(sizeof(int)==2,\"i\"); { int u=t; return u; } } }\n",
+    "enum_shadows_global": "int a=1000; int main(void){ { enum { a=36 }; int c=a+1; return c; } }\n",
+    "enum_shadows_local": "int main(void){ int a=1000; { enum { a=36 }; int c=a+1; return c; } }\n",
+    "redeclaration": "int main(void){ int x=1; int x=2; return x; }\n",
+    "enum_for_while": "int main(void){ int n=2,r=0; while(n--){ enum{a=3}; for(int a=0;a<2;a++) r+=a; int d=4; r+=d; } return r; }\n",
+    "enum_for_switch": "int main(void){ int r=0; switch(1){ case 1: { enum{a=3}; for(int a=0;a<2;a++) r+=a; int d=4; r+=d; } } return r; }\n",
+    "enum_for_label": "int main(void){ int r=0; L: { enum{a=3}; for(int a=0;a<2;a++) r+=a; int d=4; r+=d; } if(r<0) goto L; return r; }\n",
+    "enum_for_else": "int main(void){ int r=0; if(r) r=1; else { enum{a=3}; for(int a=0;a<2;a++) r+=a; int d=4; r+=d; } return r; }\n",
+    "enum_for_types": "int gx; int main(void){ long r=0; { enum{a=3}; for(long a=0;a<2;a++){ struct {int p;} s1; typedef int TI; extern int gx; static int st=5; struct N {char c;} nm; TI t=2; s1.p=1; nm.c=1; r+=a+s1.p+t+st+gx+nm.c; } struct {long z;} s2; typedef long TL; TL u=4; s2.z=u; r+=s2.z; } { struct {int w;} s3; s3.w=7; r+=s3.w; } return (int)r; }\n",
 }
 
 
@@ -83,9 +93,40 @@ class ScanPositionRecordTests(unittest.TestCase):
                     self.assertEqual(done.returncode, 0, done.stderr)
                     self.assertEqual(done.stderr, "")
                     counters = counter_map(done.counters)
+                    self.assertEqual([k for k in counters if k.startswith("FAIL.")], [])
+                    self.assertFalse(any(k.startswith("incomplete.") for k in counters))
                     for key in counters:
                         if key.startswith("use.barrier."):
                             self.assertIn(key.split(".", 2)[2], KNOWN_BARRIERS)
+
+    def test_a_statement_the_ast_build_declines_marks_the_function_incomplete(self):
+        source = "int main(void){ int r=0; { r = 1 +; } { int x=2; r+=x; } return r; }\n"
+        with tempfile.TemporaryDirectory(dir=str(ROOT / "build")) as work:
+            path = Path(work) / "inc.c"
+            path.write_text(source)
+            plain = compile_source(path, False)
+            checked = compile_source(path, True)
+        self.assertNotEqual(plain.returncode, 0)
+        self.assertEqual(checked.returncode, plain.returncode)
+        self.assertEqual(checked.stderr, plain.stderr)
+        self.assertIn("incomplete.build", counter_map(checked.counters))
+
+    def test_invalid_for_init_storage_leaves_the_output_unchanged(self):
+        source = ("int g;\nint main(void){ int r=0;\n"
+                  "  for (static int s = 0; s < 1; s++) { int a = 1; r += a; }\n"
+                  "  for (extern int g; g < 1; g++) ;\n"
+                  "  for (typedef int T; 0; ) ;\n"
+                  "  { int d = 4; r += d; }\n  return r; }\n")
+        with tempfile.TemporaryDirectory(dir=str(ROOT / "build")) as work:
+            path = Path(work) / "inv.c"
+            path.write_text(source)
+            plain = compile_source(path, False)
+            checked = compile_source(path, True)
+        self.assertNotEqual(plain.returncode, 0)
+        self.assertEqual(checked.returncode, plain.returncode)
+        self.assertEqual(checked.stderr, plain.stderr)
+        self.assertEqual(checked.mac.splitlines()[1:], plain.mac.splitlines()[1:])
+        self.assertNotIn("_Z0", plain.mac)
 
     def test_output_is_independent_of_the_verify(self):
         for flags in ((), ("-g",), ("-gline",)):

@@ -1284,9 +1284,12 @@ void s3p1_decl(int mode, int is_static, int status_function, int declared_type,
 void s3p1_enum(const char *name, long pos);
 void s3p1_typedef(const char *name, int type, long pos);
 void s3p1_tag(const char *name, long pos);
+void s3p1_assert(long pos);
 void s3p1_param(const char *name, int type, int kr, long pos);
 void s3p1_kr_type(const char *name, int type);
 void s3p1_span(long open, long end);
+void s3p1_incomplete(const char *why);
+void s3p1_replayed(void);
 void s3p1_body_span(long open, long end);
 void s3p1_use(const char *name, long pos, const struct Sym *sym, const struct Sym *hidden,
               int bind_arena, int is_enum, int decl_id);

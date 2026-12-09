@@ -196,6 +196,164 @@ void ast_plan_for_metadata(const struct AstNode *n)
         (void)ast_licm_plan_invariants(n);
 }
 
+/* Replays only the declarations of a statement the gate rejected, in source
+ * order and with the scopes they live in, so that the declaration record of
+ * the function (S3p1) holds every declaration whether or not the statement is
+ * AST-emittable. The generation pass builds the same statement with the bound
+ * AST and may accept it. */
+static void ast_scan_decls_only(const struct AstNode *n)
+{
+    int i;
+
+    if (n == NULL)
+        return;
+    switch (n->kind) {
+    case AST_DECL:
+        ast_scan_decl_span(n);
+        return;
+    case AST_COMPOUND:
+        enter_scope();
+        for (i = 0; i < n->list_len; ++i)
+            ast_scan_decls_only(n->list[i]);
+        leave_scope();
+        return;
+    case AST_SWITCH:
+        enter_scope();
+        ast_scan_decls_only(n->b);
+        leave_scope();
+        return;
+    case AST_IF:
+        ast_scan_decls_only(n->b);
+        ast_scan_decls_only(n->c);
+        return;
+    case AST_WHILE:
+    case AST_DOWHILE:
+    case AST_LABEL:
+    case AST_CASE:
+    case AST_DEFAULT:
+        ast_scan_decls_only(n->b);
+        return;
+    case AST_FOR: {
+        int for_seq = g_func_pass.for_seq++;
+        int rename_count = 0;
+        int enum_base = nenum_consts;
+        int enum_scope = enum_scope_base;
+
+        for_scope_rename_reset(for_seq);
+        if (n->a != NULL && n->a->kind == AST_DECL && ast_for_decl_storage_supported(n->a)) {
+            int old_seq = g_func_pass.for_decl_seq;
+            int old_index = g_func_pass.for_decl_rename_index;
+            int old_recording = g_func_pass.for_decl_recording;
+
+            g_func_pass.for_decl_seq = for_seq;
+            g_func_pass.for_decl_rename_index = 0;
+            g_func_pass.for_decl_recording = 1;
+            enum_scope_base = nenum_consts;
+            enter_for_init_tags();
+            ast_scan_decl_span(n->a);
+            exit_for_init_tags(for_seq);
+            rename_count = g_func_pass.for_decl_rename_index;
+            g_func_pass.for_decl_seq = old_seq;
+            g_func_pass.for_decl_rename_index = old_index;
+            g_func_pass.for_decl_recording = old_recording;
+        }
+        ast_scan_decls_only(n->d);
+        while (rename_count-- > 0)
+            pop_for_rename();
+        leave_for_tags(for_seq);
+        nenum_consts = enum_base;
+        enum_scope_base = enum_scope;
+        return;
+    }
+    default:
+        return;
+    }
+}
+
+/* The record-only walk leaves every counter and table the sizing scan keeps as
+ * the gate left them, so the output does not depend on it. The tag, member and
+ * typedef tables are restored from a copy: the generation pass defines the
+ * statement's types itself, in its own order, exactly as it did before the
+ * walk existed. */
+static void ast_scan_rejected_stmt(const struct AstNode *n)
+{
+    int s_nlocals = g_frame.nlocals;
+    int s_local_size = g_frame.local_size;
+    int s_scope_depth = g_func_pass.scope_depth;
+    int s_forren_n = g_func_pass.forren_n;
+    int s_for_seq = g_func_pass.for_seq;
+    int s_block_seq = g_func_pass.block_seq;
+    int s_static_seq = g_func_pass.static_local_seq;
+    int s_literal_seq = g_func_pass.compound_literal_seq;
+    int s_licm_seq = g_func_pass.licm_seq;
+    int s_nulabels = nulabels;
+    int s_label_id = label_id;
+    int s_has_call = current_function_has_call;
+    int s_has_vla = current_function_has_vla;
+    int s_nenum_consts = nenum_consts;
+    int s_enum_scope = enum_scope_base;
+    int s_scan_mode = scan_mode;
+    int s_nstruct = nstruct_defs;
+    int s_nfield = nfield_defs;
+    int s_ntypedefs = ntypedefs;
+    int s_anon = g_anon_struct_counter;
+    struct StructDef *c_struct = NULL;
+    struct FieldDef *c_field = NULL;
+    struct TypeDef *c_typedef = NULL;
+
+    if (s_nstruct > 0) {
+        c_struct = (struct StructDef *)malloc((size_t)s_nstruct * sizeof(*c_struct));
+        if (c_struct == NULL)
+            fatal("out of memory");
+        memcpy(c_struct, struct_defs, (size_t)s_nstruct * sizeof(*c_struct));
+    }
+    if (s_nfield > 0) {
+        c_field = (struct FieldDef *)malloc((size_t)s_nfield * sizeof(*c_field));
+        if (c_field == NULL)
+            fatal("out of memory");
+        memcpy(c_field, field_defs, (size_t)s_nfield * sizeof(*c_field));
+    }
+    if (s_ntypedefs > 0) {
+        c_typedef = (struct TypeDef *)malloc((size_t)s_ntypedefs * sizeof(*c_typedef));
+        if (c_typedef == NULL)
+            fatal("out of memory");
+        memcpy(c_typedef, typedefs, (size_t)s_ntypedefs * sizeof(*c_typedef));
+    }
+
+    scan_mode = 1;
+    s3p1_replayed();
+    ast_scan_decls_only(n);
+    scan_mode = s_scan_mode;
+    nstruct_defs = s_nstruct;
+    nfield_defs = s_nfield;
+    ntypedefs = s_ntypedefs;
+    g_anon_struct_counter = s_anon;
+    if (c_struct != NULL)
+        memcpy(struct_defs, c_struct, (size_t)s_nstruct * sizeof(*c_struct));
+    if (c_field != NULL)
+        memcpy(field_defs, c_field, (size_t)s_nfield * sizeof(*c_field));
+    if (c_typedef != NULL)
+        memcpy(typedefs, c_typedef, (size_t)s_ntypedefs * sizeof(*c_typedef));
+    free(c_struct);
+    free(c_field);
+    free(c_typedef);
+    g_frame.nlocals = s_nlocals;
+    g_frame.local_size = s_local_size;
+    g_func_pass.scope_depth = s_scope_depth;
+    g_func_pass.forren_n = s_forren_n;
+    g_func_pass.for_seq = s_for_seq;
+    g_func_pass.block_seq = s_block_seq;
+    g_func_pass.static_local_seq = s_static_seq;
+    g_func_pass.compound_literal_seq = s_literal_seq;
+    g_func_pass.licm_seq = s_licm_seq;
+    nulabels = s_nulabels;
+    label_id = s_label_id;
+    current_function_has_call = s_has_call;
+    current_function_has_vla = s_has_vla;
+    nenum_consts = s_nenum_consts;
+    enum_scope_base = s_enum_scope;
+}
+
 /* Build and size one nested statement without producing target code. */
 int ast_scan_for_stmt(void)
 {
@@ -210,6 +368,10 @@ int ast_scan_for_stmt(void)
         ast_support_cache_begin();
         if (ast_stmt_supported(n))
             ast_process_stmt_metadata(n);
+        else
+            ast_scan_rejected_stmt(n);
+    } else {
+        s3p1_incomplete("build");
     }
 
     ast_arena_reset(&g_ast_arena);

@@ -156,6 +156,105 @@ static int32_t same_name_everywhere(int32_t gv)
     return r;
 }
 
+/* A for-init variable shadows a same-block enumerator: the statement is
+ * rejected by the sizing scan's gate, yet every later declaration of the
+ * block and of the enclosing blocks has to be recorded. */
+static int32_t enum_for_shadow(int32_t n)
+{
+    int32_t r = 0;
+
+    {
+        enum { a = 3 };
+        for (int32_t a = 0; a < 2; a++) { r += a; }
+        int32_t d = 4;
+        r += d + a;
+    }
+    while (n > 0) {
+        enum { a = 5 };
+        for (int32_t a = 0; a < 2; a++) r += a * 3;
+        int32_t d = 6;
+        { int32_t d2 = d * 2; r += d2 + a; }
+        n--;
+    }
+    if (n == 0) {
+        enum { a = 7 };
+        for (int32_t a = 0; a < 2; a++) r += a * 5;
+        { int32_t d = 8; r += d; }
+        int32_t e = 9;
+        r += e + a;
+    } else {
+        enum { a = 11 };
+        for (int32_t a = 0; a < 2; a++) r += a * 7;
+        int32_t e = 12;
+        r += e + a;
+    }
+    do {
+        enum { a = 13 };
+        for (int32_t a = 0; a < 2; a++) { r += a * 11; }
+        int32_t d = 14;
+        r += d + a;
+    } while (0);
+    switch (n) {
+    case 0:
+    {
+        enum { a = 15 };
+        for (int32_t a = 0; a < 2; a++) r += a * 13;
+        int32_t d = 16;
+        r += d + a;
+    }
+    break;
+    default:
+        r += 1000;
+    }
+shadow_label:
+    {
+        enum { a = 17 };
+        for (int32_t a = 0; a < 2; a++) r += a * 17;
+        int32_t d = 18;
+        r += d + a;
+    }
+    for (int32_t k = 0; k < 2; k++) {
+        enum { a = 19 };
+        for (int32_t a = 0; a < 2; a++) for (int32_t b = 0; b < 2; b++) r += a * 19 + b;
+        int32_t d = 20 + k;
+        r += d + a;
+    }
+    {
+        enum { a = 21 };
+        {
+            enum { b = 22 };
+            for (int32_t a = 0; a < 2; a++) { for (int32_t b = 0; b < 2; b++) r += a + b * 23; }
+            int32_t d = 24;
+            r += d + b;
+        }
+        int32_t d = 25;
+        r += d + a;
+    }
+    if (r < 0)
+        goto shadow_label;
+    return r;
+}
+
+/* The same-named for-init variable is declared again after the loop, and a
+ * static assertion and a typedef sit between the declarations. */
+static int32_t enum_for_shadow_barriers(int32_t n)
+{
+    int32_t r = 0;
+
+    {
+        enum { a = 30 };
+        for (int32_t a = 0; a < 2; a++) r += a;
+        _Static_assert(sizeof(int32_t) == 4, "int32_t");
+        typedef int32_t W;
+        W d = 31 + n;
+        r += d + a;
+        for (W a = 0; a < 3; a++) r += a;
+        W e = 32;
+        r += e + a;
+    }
+    return r;
+}
+
 int main(void)
 {
     printf("%ld\n", (long)macro_braces());
@@ -168,5 +267,7 @@ int main(void)
     printf("%ld\n", (long)storage_in_blocks(4));
     printf("%ld\n", (long)kr_function(3L, 4L));
     printf("%ld\n", (long)same_name_everywhere(9));
+    printf("%ld %ld\n", (long)enum_for_shadow(0), (long)enum_for_shadow(2));
+    printf("%ld\n", (long)enum_for_shadow_barriers(3));
     return 0;
 }

@@ -22,8 +22,23 @@
  * (bind, capture and probe visits alike) against the record, makes every
  * identifier the AST build resolves answer to a lookup by position, and checks
  * the intervals and declaration extents for consistency. Any disagreement is
- * fatal (abort) and names the function. Without the variable the table is only
+ * fatal (abort) and names the function, except the counted known classes: the
+ * name-keyed barriers of the identity binding, an enumerator that hides a
+ * variable the parent's live lookup still finds (enum_shadow), a same-block
+ * redeclaration (invalid_redecl) and an incomplete function. Without the
+ * variable the table is only
  * filled and costs one hashed insert per declarator.
+ *
+ * @par Completeness
+ * The scan walks every declaration of a valid program: a statement the gate of
+ * the sizing scan rejects (it builds the unbound AST, which can disagree with
+ * the generation pass's bound AST) still has its declarations replayed
+ * record-only (ast_scan_rejected_stmt), restoring every counter it touches. A
+ * statement the AST build declines outright leaves the token stream at an
+ * arbitrary point; the function is then flagged incomplete
+ * (s3p1_incomplete, counter incomplete.<why>) and a consumer of the record must
+ * ignore that function's record. dcc rejects such statements in the generation
+ * pass too, so valid programs never trigger it.
  *
  * @par Not recorded
  * Labels (one function-wide namespace) and struct or union members (scoped by
@@ -37,7 +52,7 @@
 #include <string.h>
 
 enum { NS_ORD = 1, NS_TAG = 2 };
-enum { K_PARAM = 1, K_KR, K_LOCAL, K_STATIC, K_EXTERN, K_ENUM, K_TYPEDEF, K_BLOCKFN, K_TAG, K_N };
+enum { K_PARAM = 1, K_KR, K_LOCAL, K_STATIC, K_EXTERN, K_ENUM, K_TYPEDEF, K_BLOCKFN, K_TAG, K_ASSERT, K_N };
 enum { F_FPTR = 1, F_ARRAY = 2, F_PTRDIM = 4, F_REG = 8, F_VLA = 16, F_FUNCRET = 32 };
 enum { C_BIND, C_CAP, C_PROBE, C_OTHER };
 
@@ -52,6 +67,7 @@ struct S3Row {
     int type;
     int has_init;
     int seen_gen;
+    int redecl;                 /* an earlier declaration of the name lies in the same block */
     int knext;
     int nnext;
     int iv;                     /* innermost interval, resolved lazily */
@@ -144,6 +160,26 @@ static void dump_counts(void)
 
 static char s_pending[512];
 static int s_unscanned_enum;
+static int s_incomplete;
+
+/* Scan 1 could not walk a statement of this function (the AST build declined
+ * it and left the token stream at an arbitrary point), so the record may lack
+ * declarations after it. The function is counted, and the checks that need a
+ * complete record skip it; a consumer of the record must do the same. */
+void s3p1_incomplete(const char *why)
+{
+    if (g_s3p1_pass != S3P1_SCAN1 || s_incomplete)
+        return;
+    s_incomplete = 1;
+    countf("incomplete", why, "");
+}
+
+/* Counts a statement scan 1's gate rejected whose declarations were replayed. */
+void s3p1_replayed(void)
+{
+    if (g_s3p1_pass == S3P1_SCAN1)
+        countf("scan1", "replayed_rejected", "");
+}
 
 /* A disagreement is remembered and becomes fatal when the function ends
  * without a diagnostic: the passes of an invalid function may legitimately
@@ -263,7 +299,8 @@ static int same_content(const struct S3Row *a, const struct S3Row *b)
 static const char *kind_name(int k)
 {
     static const char *const n[K_N] = {"?",       "param",   "kr",     "local",  "static",
-                                       "extern",  "enum",    "typedef", "blockfn", "tag"};
+                                       "extern",  "enum",    "typedef", "blockfn", "tag",
+                                       "assert"};
 
     return k > 0 && k < K_N ? n[k] : "?";
 }
@@ -305,10 +342,12 @@ static void gen_row(const struct S3Row *in, int cls)
         /* Scan 1 skips over expression statements, so a tag or enumerator
          * defined inside an expression (sizeof, cast, compound literal) is
          * only ever met by the generation pass. */
-        if (in->kind == K_TAG || in->kind == K_ENUM) {
+        if (in->kind == K_TAG || in->kind == K_ENUM || in->kind == K_ASSERT) {
             countf("gen.unscanned", kind_name(in->kind), "");
             if (in->kind == K_ENUM)
                 s_unscanned_enum = 1;
+        } else if (s_incomplete) {
+            count("gen.incomplete_scan1");
         } else {
             fail("generation pass declares what scan 1 did not", in->name, in->pos);
         }
@@ -370,6 +409,7 @@ void s3p1_header_begin(void)
     s_fn[0] = 0;
     s_pending[0] = 0;
     s_unscanned_enum = 0;
+    s_incomplete = 0;
 }
 
 void s3p1_body_begin(const char *name)
@@ -454,6 +494,15 @@ void s3p1_tag(const char *name, long pos)
     simple_row(name, pos, NS_TAG, K_TAG, 0, pos);
 }
 
+/* A block-scope _Static_assert makes the identity binding give up on the
+ * block (a barrier), like a tag or an enumerator does. */
+void s3p1_assert(long pos)
+{
+    if (!recording() || g_func_pass.scope_depth <= 0)
+        return;
+    simple_row("_Static_assert", pos, NS_TAG, K_ASSERT, 0, pos);
+}
+
 void s3p1_param(const char *name, int type, int kr, long pos)
 {
     struct S3Row in;
@@ -522,7 +571,10 @@ static void check_iv(long open, long end)
         else
             hi = mid - 1;
     }
-    fail("generation pass builds a block scan 1 did not", NULL, open);
+    if (s_incomplete)
+        count("iv.incomplete_scan1");
+    else
+        fail("generation pass builds a block scan 1 did not", NULL, open);
 }
 
 void s3p1_span(long open, long end)
@@ -566,6 +618,28 @@ static int cmp_rowpos(const void *a, const void *b)
     return x < y ? -1 : x > y ? 1 : 0;
 }
 
+/* A second object of the same name in one block is invalid C that the
+ * compiler accepts; its live binding is the first, the record's is the
+ * latest. */
+static void mark_redecl(struct S3Row *r)
+{
+    struct S3Bucket *b = &s_nb[hash_name(r->name) & (unsigned)s_hmask];
+    int i;
+
+    if (b->stamp != s_stamp)
+        return;
+    for (i = b->head; i >= 0; i = s_row[i].nnext) {
+        const struct S3Row *o = &s_row[i];
+
+        if (o->iv == r->iv && o->pos < r->pos && o->ns == NS_ORD &&
+            (o->kind == K_LOCAL || o->kind == K_STATIC) && !strcmp(o->name, r->name)) {
+            r->redecl = 1;
+            count("invalid_redecl");
+            return;
+        }
+    }
+}
+
 /* Dedupes the intervals (a same-open pair with another end is a failure),
  * checks they nest, and gives every record the end of its innermost interval. */
 static void resolve(void)
@@ -578,7 +652,8 @@ static void resolve(void)
         return;
     s_resolved_rows = s_nrow;
     s_resolved_ivs = s_niv;
-    qsort(s_iv, (size_t)s_niv, sizeof(s_iv[0]), cmp_iv);
+    if (s_niv > 0)
+        qsort(s_iv, (size_t)s_niv, sizeof(s_iv[0]), cmp_iv);
     n = 0;
     for (i = 0; i < s_niv; ++i) {
         if (n > 0 && s_iv[n - 1].open == s_iv[i].open) {
@@ -610,9 +685,11 @@ static void resolve(void)
     for (i = 0; i < s_nrow; ++i) {
         order[i] = i;
         s_row[i].iv = s_row[i].par = -1;
+        s_row[i].redecl = 0;
     }
     s_sort_rows = s_row;
-    qsort(order, (size_t)s_nrow, sizeof(order[0]), cmp_rowpos);
+    if (s_nrow > 0)
+        qsort(order, (size_t)s_nrow, sizeof(order[0]), cmp_rowpos);
     ii = 0;
     sp = 0;
     for (i = 0; i < s_nrow; ++i) {
@@ -636,10 +713,12 @@ static void resolve(void)
             r->iv = (int)(stk[sp - 1] - s_iv);
             r->par = sp > 1 ? (int)(stk[sp - 2] - s_iv) : -1;
         }
-        if (r->kind != K_TAG && r->decl_end <= r->pos)
+        if (r->kind != K_TAG && r->kind != K_ASSERT && r->decl_end <= r->pos)
             fail("a declaration ends before it starts", r->name, r->pos);
         else if (r->decl_end > r->scope_end)
             fail("a declaration outlives its block", r->name, r->pos);
+        if (r->iv >= 0 && (r->kind == K_LOCAL || r->kind == K_STATIC))
+            mark_redecl(r);
     }
     free(stk);
     free(order);
@@ -677,14 +756,14 @@ static int sym_in(const struct Sym *s, const struct Sym *arr, int n)
 }
 
 /* True when the block of the row, the one around it or anything inside its
- * scope declares a tag or an enumerator: such spans keep the name-keyed barrier
- * of the identity binding. */
-static int tag_block(const struct S3Row *rr)
+ * scope holds a row of kind a or b (a tag and an enumerator, or a static
+ * assertion): such spans keep the name-keyed barrier of the identity binding. */
+static int block_holds(const struct S3Row *rr, int a, int b)
 {
     int i;
 
     for (i = 0; i < s_nrow; ++i)
-        if ((s_row[i].kind == K_TAG || s_row[i].kind == K_ENUM) &&
+        if ((s_row[i].kind == a || s_row[i].kind == b) &&
             (s_row[i].iv == rr->iv || s_row[i].iv == rr->par ||
              (s_row[i].pos >= rr->pos && s_row[i].pos < rr->scope_end)))
             return 1;
@@ -703,8 +782,10 @@ static const char *barrier_class(const struct S3Row *rr)
         return "rowptr";
     if (rr->flags & F_ARRAY)
         return "array";
-    if (tag_block(rr))
+    if (block_holds(rr, K_TAG, K_ENUM))
         return "tagblock";
+    if (block_holds(rr, K_ASSERT, K_ASSERT))
+        return "static_assert";
     return NULL;
 }
 
@@ -767,6 +848,14 @@ void s3p1_use(const char *name, long pos, const struct Sym *sym, const struct Sy
         cause = barrier_class(rr);
     if (is_enum && s_unscanned_enum)
         cause = "unscanned_enum";
+    /* The record is right: a block enumerator hides the variable, but the
+     * live lookup of the parent still finds the variable. */
+    if (!is_enum && rr != NULL && rr->kind == K_ENUM)
+        cause = "enum_shadow";
+    if (rr != NULL && rr->redecl)
+        cause = "invalid_redecl";
+    if (s_incomplete)
+        cause = "incomplete_scan1";
     if (cause != NULL) {
         countf("use.barrier", cause, "");
         return;

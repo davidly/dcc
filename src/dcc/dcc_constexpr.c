@@ -157,6 +157,7 @@ void parse_static_assert_decl(void)
     assert_line = g_lex.tok_line;
     assert_pos = g_lex.tok_start_pos;
     expect(TOK_STATIC_ASSERT);
+    s3p1_assert(assert_pos);
     if (g_lex.tok.kind != '(') {
         error_here("expected '(' in static assertion");
         recover_static_assert_decl();
