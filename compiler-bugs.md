@@ -485,6 +485,62 @@ for (int *b = &g[2]; b < &g[4]; b++)
     acc += b[1];             /* DCC-E0602 */
 ```
 
+## BUG-210
+
+At function level, a use that precedes a later declaration of the same name
+reads the later local instead of the outer object: `r = gd; int32_t gd = 100;`
+stores the new local's value (0 before its initializer) in `r`, and a use
+inside a `for` before the declaration does the same. The same shape inside a
+nested block is correct. Found while measuring scope boundaries for the
+declaration pre-pass design. Reproducer: [bug210.c](tests/known-bugs/bug210.c).
+
+```c
+int32_t gd = 7;
+...
+r = gd;                      /* reads the local below: r is 0, not 7 */
+int32_t gd = 100;
+return r + gd;               /* 100, not 107 */
+```
+
+## BUG-211
+
+A small `static inline` callee that reads a file-scope object is inlined with
+the caller's same-named local: the clone's identifier is re-resolved by name in
+the caller's scope. With a global `a` (5) and a caller local `a` (10),
+`addg(x)` returning `x + a` and `shad(a)` returning `a * 2 + a` give 44
+instead of 34. Found while tracing inline clones for the declaration
+pre-pass design. Reproducer: [bug211.c](tests/known-bugs/bug211.c).
+
+```c
+int16_t a;                                 /* global, 5 */
+static inline int16_t addg(int16_t x) { return x + a; }
+int16_t f(int16_t n)
+{
+    int16_t a = 10;                        /* caller local */
+    ...
+    r += addg(3);                          /* 3 + 10, not 3 + 5 */
+}
+```
+
+## BUG-213
+
+A signed byte right-shifted in place by an unsigned word-sized count that is
+typed only after lowering (a nested-block local reached through a comma
+expression, `v >>= (y, y)`) is shifted logically: `-128 >>= 9` gives 127
+instead of -1, and the code uses `srl h` / `rr l` where `sra` is needed. The
+same shift by a count read directly (`v >>= y`) is correct. The count's type
+leaks into the shift's result type; the BUG-212 fix clamps only counts wider
+than a word. Found by the T2a code review. Reproducer:
+[bug213.c](tests/known-bugs/bug213.c).
+
+```c
+int8_t v = a;
+{
+    uint16_t y = b;
+    v >>= (y, y);            /* logical shift: 127, not -1 for a = -128 */
+}
+```
+
 ## Tracking new bugs
 
 Use the [known-bug workflow](tests/known-bugs/README.md) to park a reproducer
@@ -516,3 +572,6 @@ the bug ID to its section and use `—` for an issue number that has yet to be a
 | [BUG-207](#bug-207) | — | compile error | A nested-block declaration whose name has 32 or more characters is rejected with DCC-E0201 at its first use |
 | [BUG-208](#bug-208) | — | wrong result | A for-init object declared together with an enum definition does not hide a file-scope enumerator of the same name in the loop |
 | [BUG-209](#bug-209) | — | compile error | A for-init data pointer does not hide a function-level struct local of the same name when a statement precedes the loop |
+| [BUG-210](#bug-210) | — | wrong result | At function level, a use before a later same-named local reads the later local instead of the outer object |
+| [BUG-211](#bug-211) | — | wrong result | A `static inline` callee reading a file-scope object is inlined against the caller's same-named local |
+| [BUG-213](#bug-213) | — | wrong result | A signed byte shifted right in place by an unsigned word count typed only after lowering (`v >>= (y, y)`) is shifted logically |
