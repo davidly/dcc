@@ -88,6 +88,7 @@ set(DCC_SOURCES
     dcc_ast_stmt_meta.c     # AST statement parsing/sizing metadata
     dcc_ast_bind_audit.c    # nested declarations bound at build, persistent ids, published at install; DCC_BIND_AUDIT audit
     dcc_s3p1.c              # per-function declaration records by source position (scan 1), scope ends; DCC_S3P1_VERIFY check
+    dcc_s3p4.c              # callee identity of every cloned inline-body identifier, shadow-checked against the name path; DCC_S3P4_VERIFY
     dcc_ast_sizeof.c        # proven int demotion of sizeof-derived terms
     dcc_mir.c               # MIR lowering, metadata repair, and analysis
     dcc_mir_verify.c

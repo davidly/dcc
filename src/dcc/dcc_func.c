@@ -404,6 +404,7 @@ static int try_scan_inline_local_decl(struct Sym *fn, struct AstNode *body)
     char name[64];
     struct AstNode *init_expr;
     int ok;
+    long name_pos = 0;
     size_t namelen;
 
     if (fn->proto_nargs >= MAX_PROTO_PARAMS - 1)
@@ -424,6 +425,7 @@ static int try_scan_inline_local_decl(struct Sym *fn, struct AstNode *body)
     while (accept('*'))
         type = type_add_ptr(type);
     if (g_lex.tok.kind == TOK_ID && type_size(type) == 2) {
+        name_pos = g_lex.tok_start_pos;
         strncpy(name, g_lex.tok.text, sizeof(name) - 1);
         name[sizeof(name) - 1] = 0;
         next_token();
@@ -449,6 +451,7 @@ static int try_scan_inline_local_decl(struct Sym *fn, struct AstNode *body)
     fn->inline_local_init = init_expr;
     fn->inline_local_type = type;
     fn->has_inline_local = 1;
+    s3p4_note_local(name_pos);
     return 1;
 }
 
@@ -640,6 +643,7 @@ static void record_inline_function_if_simple(struct Sym *s)
                 namelen = sizeof(s->inline_param_names[nparams]) - 1;
             memcpy(s->inline_param_names[nparams], locals[i].name, namelen);
             s->inline_param_names[nparams][namelen] = 0;
+            s3p4_note_param(nparams, locals[i].s3p1_pos);
             nparams++;
         }
     }
@@ -3746,6 +3750,7 @@ void parse_function_or_global(int base_type)
                  * below restores it again alongside posi/tok/nlocals. */
                 saved_stack_check = opt_stack_check;
                 s3p1_body_begin(name);
+                s3p4_begin();
                 record_inline_function_if_simple(s);
                 record_narrow_return_expr_if_simple(s);
                 if (function_body_may_need_inline_temps())
@@ -3769,6 +3774,7 @@ void parse_function_or_global(int base_type)
                 g_s3p1_pass = S3P1_SCAN1;
                 scan_function_body();
                 g_s3p1_pass = S3P1_OUT;
+                s3p4_capture(s);
                 asm_suppress_depth--;
                 _le = lex_save();
                 current_local_bytes = g_frame.local_size;

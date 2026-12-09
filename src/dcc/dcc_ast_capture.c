@@ -339,6 +339,9 @@ static unsigned long g_inline_live_temp_mask;
  * it at all. */
 static const char *g_inline_local_src_name;
 static const char *g_inline_local_temp_name;
+static int g_inline_expand_depth;
+/* Cloning the local's initializer: S3p4 counts it apart. */
+static int g_s3p4_in_init;
 
 static int prepare_inline_arg_temps(
     const struct AstNode *n, struct Sym *fn,
@@ -448,7 +451,12 @@ static struct AstNode *clone_inline_expr(struct AstArena *ar, struct Sym *fn,
     if (src == NULL)
         return NULL;
     if (src->kind == AST_IDENT) {
-        if (g_inline_local_src_name != NULL && !strcmp(src->sval, g_inline_local_src_name)) {
+        int is_local = g_inline_local_src_name != NULL && !strcmp(src->sval, g_inline_local_src_name);
+
+        i = is_local ? -1 : inline_param_index_for_call(fn, src->sval);
+        s3p4_ident(0, fn, src, is_local ? 2 : i >= 0 && i < call->list_len ? 1 : 0, i,
+                   g_s3p4_in_init, g_inline_expand_depth);
+        if (is_local) {
             dst = ast_new(ar, AST_IDENT);
             dst->type = src->type;
             dst->sval = ast_arena_strdup(ar, g_inline_local_temp_name);
@@ -456,7 +464,6 @@ static struct AstNode *clone_inline_expr(struct AstArena *ar, struct Sym *fn,
             ast_row_copy(dst, src);
             return dst;
         }
-        i = inline_param_index_for_call(fn, src->sval);
         if (i >= 0 && i < call->list_len && temp_names != NULL && temp_names[i] != NULL) {
             dst = ast_new(ar, AST_IDENT);
             dst->type = src->type;
@@ -537,7 +544,9 @@ static int prepare_inline_local_temp(
     save_temp_name = g_inline_local_temp_name;
     g_inline_local_src_name = NULL;
     g_inline_local_temp_name = NULL;
+    g_s3p4_in_init = 1;
     init_substituted = clone_inline_expr(&g_ast_arena, fn, fn->inline_local_init, call, temp_names);
+    g_s3p4_in_init = 0;
     g_inline_local_src_name = save_src_name;
     g_inline_local_temp_name = save_temp_name;
 
@@ -551,8 +560,6 @@ static int prepare_inline_local_temp(
     ast_process_expr_metadata(init_substituted);
     return 1;
 }
-
-static int g_inline_expand_depth;
 
 int ast_process_inline_call_metadata(
     const struct AstNode *n, int result_dead)

@@ -141,6 +141,8 @@ static int mir_inline_temp_ids[MAX_PROTO_PARAMS];
 static const char *mir_inline_local_src_name;
 static const char *mir_inline_local_temp_name;
 static int mir_inline_expand_depth;
+/* Cloning the local's initializer: S3p4 counts it apart. */
+static int g_mir_s3p4_in_init;
 
 struct MirInlineCallScope {
     unsigned long live_temp_mask;
@@ -2026,15 +2028,19 @@ static struct AstNode *mir_clone_inline_expr(struct AstArena *arena,
     if (src == NULL)
         return NULL;
     if (src->kind == AST_IDENT) {
-        if (mir_inline_local_src_name != NULL &&
-            !strcmp(src->sval, mir_inline_local_src_name)) {
+        int is_local = mir_inline_local_src_name != NULL &&
+                       !strcmp(src->sval, mir_inline_local_src_name);
+
+        i = is_local ? -1 : mir_inline_param_index_for_call(fn, src->sval);
+        s3p4_ident(1, fn, src, is_local ? 2 : i >= 0 && i < call->list_len ? 1 : 0, i,
+                   g_mir_s3p4_in_init, mir_inline_expand_depth);
+        if (is_local) {
             dst = ast_new(arena, AST_IDENT);
             dst->type = src->type;
             dst->sval = ast_arena_strdup(arena, mir_inline_local_temp_name);
             dst->line = src->line;
             return dst;
         }
-        i = mir_inline_param_index_for_call(fn, src->sval);
         if (i >= 0 && i < call->list_len && temp_names != NULL &&
             temp_names[i] != NULL) {
             dst = ast_new(arena, AST_IDENT);
@@ -2227,9 +2233,11 @@ static int mir_emit_inline_local_temp(struct Sym *fn_sym,
     saved_temp_name = mir_inline_local_temp_name;
     mir_inline_local_src_name = NULL;
     mir_inline_local_temp_name = NULL;
+    g_mir_s3p4_in_init = 1;
     init_substituted = mir_clone_inline_expr(&g_ast_arena, fn_sym,
                                              fn_sym->inline_local_init,
                                              call, temp_names);
+    g_mir_s3p4_in_init = 0;
     mir_inline_local_src_name = saved_src_name;
     mir_inline_local_temp_name = saved_temp_name;
     tmp->type = fn_sym->inline_local_type;

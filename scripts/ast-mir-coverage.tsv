@@ -35,4 +35,5 @@ active-owner	src/dcc/dcc_mir_stream.c	Transactional production streams
 optional-diagnostic	src/dcc/dcc_mir_target.c	Shadow target model not used for production selection
 active-owner	src/dcc/dcc_ast_bind_audit.c	Build-time declaration binding, persistent declaration ids and publication by id
 active-owner	src/dcc/dcc_s3p1.c	Per-function local declaration records keyed by source position and block scope ends (verified under DCC_S3P1_VERIFY)
+active-owner	src/dcc/dcc_s3p4.c	Declaration records of kept inline callee bodies and the shadow check of the identity of every cloned callee identifier (DCC_S3P4_VERIFY; no effect on output)
 active-owner	src/dcc/dcc_mir_verify.c	Production dominance verification

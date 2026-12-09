@@ -14,7 +14,8 @@
  * declared type and its kind. A block is an interval of source positions, so the
  * extent of a declaration is the end of the innermost interval around it
  * (parameters: the function body). Nothing in the compiler reads the table
- * except the verification below, so the output is unchanged.
+ * except the verification below and the export of the ordinary-namespace
+ * rows to dcc_s3p4.c (itself only a shadow check), so the output is unchanged.
  *
  * @par Verification
  * DCC_S3P1_VERIFY=1 (or a file name, to which each process appends its
@@ -753,6 +754,31 @@ static const struct S3Row *range_lookup(const char *name, long pos)
 static int sym_in(const struct Sym *s, const struct Sym *arr, int n)
 {
     return s >= arr && s < arr + n;
+}
+
+int s3p1_ordinary_decls(struct S3p4Rec *out, int max)
+{
+    int i, n = 0;
+
+    resolve();
+    for (i = 0; i < s_nrow; ++i) {
+        const struct S3Row *r = &s_row[i];
+
+        if (r->ns != NS_ORD || r->kind == K_TYPEDEF)
+            continue;
+        if (out != NULL && n < max) {
+            out[n].pos = r->pos;
+            out[n].decl_end = r->decl_end;
+            out[n].scope_end = r->scope_end;
+            out[n].kind = r->kind == K_PARAM || r->kind == K_KR ? S3P4_PARAM
+                          : r->kind == K_LOCAL                  ? S3P4_LOCAL
+                                                                : S3P4_OTHER;
+            out[n].index = -1;
+            snprintf(out[n].name, sizeof(out[n].name), "%s", r->name);
+        }
+        n++;
+    }
+    return n;
 }
 
 /* True when the block of the row, the one around it or anything inside its

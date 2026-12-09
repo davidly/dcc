@@ -385,6 +385,9 @@ struct Sym {
     char inline_local_name[64];
     struct AstNode *inline_local_init;
     int inline_local_type;
+    struct S3p4Rec *s3p4_rec;           /* records of the kept inline body's parameters and
+                                         * local, set only under DCC_S3P4_VERIFY (S3p4) */
+    int s3p4_nrec;
     struct AstNode *narrow_return_expr; /* captured return expr of a zero-arg,
                                          * single-return function - independent
                                          * of is_inline, used only to bound
@@ -1304,6 +1307,29 @@ void s3p1_replayed(void);
 void s3p1_body_span(long open, long end);
 void s3p1_use(const char *name, long pos, const struct Sym *sym, const struct Sym *hidden,
               int bind_arena, int is_enum, int decl_id);
+/* What the callee identity map knows of a declaration of an inline callee (S3p4). */
+enum { S3P4_PARAM = 1, S3P4_LOCAL, S3P4_OTHER };
+struct S3p4Rec {
+    long pos;       /* source position of the declarator name */
+    long decl_end;
+    long scope_end;
+    int kind;       /* S3P4_* */
+    int index;      /* parameter index, else -1 */
+    char name[64];
+};
+/* Copies the ordinary-namespace declarations (typedefs excepted) of the function
+ * scan 1 just parsed into out (at most max, any number counted); no effect on
+ * the output. */
+int s3p1_ordinary_decls(struct S3p4Rec *out, int max);
+extern int g_s3p4;              /* DCC_S3P4_VERIFY is set: shadow the inline clones against the records */
+void s3p4_begin(void);
+void s3p4_note_param(int index, long pos);
+void s3p4_note_local(long pos);
+void s3p4_capture(struct Sym *fn);
+/* path 0 AST clone, 1 MIR clone. old_kind 0 left to the name path, 1 parameter
+ * old_index, 2 the leading local. depth is the inline nesting of the clone. */
+void s3p4_ident(int path, const struct Sym *fn, const struct AstNode *src, int old_kind,
+                int old_index, int in_local_init, int depth);
 struct Sym *ast_bind_overlay_find(const char *name);
 /* The record of a declaration id of the current function, NULL for 0 or an id
  * not allocated. */
