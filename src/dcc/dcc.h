@@ -1270,10 +1270,11 @@ const struct AstBoundDecl *ast_decl_bound_records(const struct AstNode *n);
  * declared names overflowed, or `name` (clipped as the scanner clips) is among
  * them. Never answers 0 for a name the span declares. */
 int ast_decl_unbound_may_declare(const struct AstNode *n, const char *name);
-/* The innermost declarator of a bound span's list spelled `name` that an
- * object install makes (a visible object record: not a function declarator,
- * not pruned). Returns 0 when the span declares none, else its declaration id
- * if it carries identity (bind_id_eligible()) or -1 if it stays on M1. *kind
+/* The innermost object declarator of a bound span's list spelled `name`
+ * (a block function declarator never hides). Returns 0 when the span declares
+ * none, else its declaration id if it is visible and carries identity
+ * (bind_id_eligible()), or -1 if it stays on M1 (not eligible, or pruned /
+ * extern / register: M1 still gives it a block alias). *kind
  * (AST_BIND_CENSUS_*, 0 for an integer scalar) and *for_init describe it, for
  * the counters only. */
 int ast_bound_hider(const struct AstBoundDecl *head, const char *name, int *kind,

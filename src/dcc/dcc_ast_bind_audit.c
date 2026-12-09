@@ -86,11 +86,12 @@
  * The loop-header object merges (MIR_OBJECT_MERGE, S4a0) are stamped the same
  * way: mir_emit_object_merges() asks ast_bound_hider() for the innermost open
  * bound declaration of the merged object's spelling (the records of the open
- * AST_DECL spans, newest first; a function declarator or pruned declarator never
- * hides) and names the merge `#d<id>` of it. An eligible hider is retargeted by
+ * AST_DECL spans, newest first; a function declarator never hides, a pruned
+ * object declarator hides for M1 and so counts as a hider without identity)
+ * and names the merge `#d<id>` of it. An eligible hider is retargeted by
  * the identity pass; the legacy M1 objmerge branch remains for what carries no
  * identity: a hider that is no eligible record (function pointer, row pointer,
- * pointee-volatile pointer, ...; counted by OM.hider_ineligible.*) and a hider
+ * pointee-volatile pointer, a pruned declarator, ...; counted by OM.hider_ineligible.*) and a hider
  * in a span the bind gives up on (anonymous tag, multi-tag, typedef or
  * static_assert span; OM.id_unbound). The audit compares each stamped merge
  * with the shadow M1 like any other stamped instruction.
@@ -578,12 +579,16 @@ int ast_bound_hider(const struct AstBoundDecl *head, const char *name, int *kind
     const struct AstBoundDecl *hider = NULL;
 
     for (rec = head; rec != NULL; rec = rec->next)
-        if (!rec->barrier && rec->visible && !strcmp(rec->r.source_name, name))
+        if (!rec->barrier && rec->is_object && !strcmp(rec->r.source_name, name))
             hider = rec;
     if (hider == NULL)
         return 0;
     *kind = bind_id_kind(hider);
     *for_init = hider->for_init;
+    /* A pruned declarator has no slot and no published id, but M1 still gives
+     * it a block alias that hides older ones: it is the hider, without identity. */
+    if (!hider->visible)
+        return -1;
     return bind_id_eligible(hider) ? hider->decl_id : -1;
 }
 

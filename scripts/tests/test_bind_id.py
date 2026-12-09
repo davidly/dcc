@@ -1163,6 +1163,13 @@ def counter(done, key):
     return sum(int(v) for v in re.findall(r"\b%s=(\d+)" % re.escape(key), done.stderr))
 
 
+def merge_sites(done):
+    """The merges the identity pass stamped plus those left to the M1 objmerge branch."""
+    m1 = sum(int(v) for v in re.findall(
+        r"\bM1\.rewrite_site\.[a-z_.]*objmerge[a-z_.]*=(\d+)", done.stderr))
+    return counter(done, "OM.id_stamped") + m1
+
+
 class BindIdTests(unittest.TestCase):
     def counters(self, source, flags=()):
         done = compile_source(source, flags)
@@ -1503,9 +1510,8 @@ class ArrayVlaIdentity(unittest.TestCase):
                     self.assertEqual(new.mac, old.mac, flags)
                     self.assertEqual(audited.mac, old.mac, flags)
                     self.assertEqual(self.diagnostics(new), self.diagnostics(old))
-                    # A merge the identity pass retargets no longer reaches the M1 objmerge branch.
-                    for key in self.OBJMERGE:
-                        self.assertLessEqual(counter(new, key), counter(old, key), (key, flags))
+                    # Every merge the parent sent to the M1 objmerge branch is stamped or still there.
+                    self.assertEqual(merge_sites(new), merge_sites(old), flags)
 
     @unittest.skipUnless(PARENT.exists(), "build/dcc-parent not present")
     def test_misuse_shapes_match_the_parent_compiler(self):
@@ -1693,9 +1699,8 @@ class VolatileConstFloatIdentity(unittest.TestCase):
                     self.assertEqual(audited.mac, old.mac, flags)
                     self.assertEqual(self.diagnostics(new), self.diagnostics(old))
                     self.assertEqual(self.diagnostics(audited), self.diagnostics(old))
-                    # A merge the identity pass retargets no longer reaches the M1 objmerge branch.
-                    for key in self.OBJMERGE:
-                        self.assertLessEqual(counter(new, key), counter(old, key), (key, flags))
+                    # Every merge the parent sent to the M1 objmerge branch is stamped or still there.
+                    self.assertEqual(merge_sites(new), merge_sites(old), flags)
 
     @unittest.skipUnless(PARENT.exists(), "build/dcc-parent not present")
     def test_reports_match_the_parent_compiler(self):
@@ -2852,6 +2857,37 @@ OBJMERGE_BARRIER_INNER = (("anonymous_struct", "struct { int q; } %(N)s = { 3 };
                           ("anonymous_union", "union { int q; char c; } %(N)s = { 3 };"))
 OM_NAME_LENGTHS = (30, 31, 32, 40, 61, 62)
 
+# An older eligible block hider, then a newer open declaration of the same
+# spelling that has no slot (pruned) or no identity; M1 still aliases it.
+OBJMERGE_PRUNED_HIDER = """\
+struct S { int x; };
+int g[8];
+int acc;
+
+int f(int n, char d)
+{
+    int i;
+    {
+        struct S d = { 8 };
+        {
+            %(DECL)s
+            i = 0;
+            while (i < n) {
+                i++;
+                acc += g[i & 3];
+            }
+        }
+        acc += d.x;
+    }
+    return acc + i;
+}
+
+int main(void) { return f(3, 1); }
+"""
+OBJMERGE_PRUNED_DECLS = (("unused_int", "int d;"), ("extern", "extern int d;"),
+                         ("register", "register int d;"), ("two_declarators", "int d, e;"),
+                         ("twice", "int d; int d;"))
+
 
 def objmerge_name(length):
     return "n" * (length - 2) + "_x"
@@ -2861,7 +2897,8 @@ OBJMERGE_RESIDUE += (
     ("long_name_62", OBJMERGE_LONG_NAME % {"N": objmerge_name(62)}),
     ("nested_barrier_40", OBJMERGE_NESTED_BARRIER % {
         "N": objmerge_name(40), "INNER": OBJMERGE_BARRIER_INNER[0][1] % {"N": objmerge_name(40)}}),
-)
+) + tuple(("pruned_" + label, OBJMERGE_PRUNED_HIDER % {"DECL": decl})
+          for label, decl in OBJMERGE_PRUNED_DECLS)
 
 def objmerge_m1_sites(done):
     return sum(int(v) for v in re.findall(
@@ -2939,6 +2976,16 @@ class ObjectMergeIdentity(unittest.TestCase):
                     source = OBJMERGE_NESTED_BARRIER % dict(names, INNER=inner % names)
                     done = self.audited(source)
                     self.assertGreater(counter(done, "OM.id_unbound"), 0)
+
+    def test_a_newer_pruned_or_invisible_declaration_is_the_hider_without_identity(self):
+        for label, decl in OBJMERGE_PRUNED_DECLS:
+            with self.subTest(label):
+                source = OBJMERGE_PRUNED_HIDER % {"DECL": decl}
+                for flags in OM_FLAGS:
+                    done = self.audited(source, flags)
+                    self.assertGreater(objmerge_ineligible(done), 0, flags)
+                    self.assertGreater(objmerge_m1_sites(done), 0, flags)
+                    self.assertEqual(counter(done, "OM.id_stamped"), 0, flags)
 
     def test_no_placeholder_leaks_into_the_output(self):
         env = {"DCC_MIR_REPORT": "1", "DCC_MIR_OBJECT_REPORT": "1", "DCC_MIR_SLOT_REPORT": "1",
