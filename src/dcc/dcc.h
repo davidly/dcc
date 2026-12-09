@@ -475,6 +475,7 @@ struct StructDef {
     int scope_depth;
     int for_depth; /* block depth of a for-init tag, whose scope_depth is its loop's */
     int definition_had_errors;
+    int local_anon; /* anonymous struct/union defined inside a function body; merge_local_anon_struct() folds equal re-parses of one definition into one entry */
     long definition_pos;
     long definition_generation;
 };

@@ -634,6 +634,84 @@ static void parse_tag_definition(int sid)
     tag->is_complete = 1;
 }
 
+static int field_defs_same(const struct FieldDef *a, const struct FieldDef *b)
+{
+    int i;
+
+    if (strcmp(a->name, b->name) != 0 || a->type != b->type ||
+        a->funcptr_prototype != b->funcptr_prototype ||
+        a->is_const != b->is_const || a->is_volatile != b->is_volatile ||
+        a->pointee_volatile_mask != b->pointee_volatile_mask ||
+        a->offset != b->offset || a->size != b->size ||
+        a->is_array != b->is_array || a->array_len != b->array_len ||
+        a->elem_type != b->elem_type || a->elem_size != b->elem_size ||
+        a->dim_count != b->dim_count || a->is_anonymous != b->is_anonymous ||
+        a->is_promoted != b->is_promoted || a->bit_width != b->bit_width ||
+        a->bit_shift != b->bit_shift || a->bit_mask != b->bit_mask)
+        return 0;
+    for (i = 0; i < 4; ++i)
+        if (a->dims[i] != b->dims[i])
+            return 0;
+    return 1;
+}
+
+/* Every pass over a function parses its local anonymous struct/union again
+ * into a new entry (the parse and every diagnostic stay exactly as they
+ * are).  When the entry just parsed is the last one in the table and has
+ * the same members as the entry an earlier pass made for the same source
+ * position, drop it and return the earlier entry, so one definition owns one
+ * struct id and one set of fields.  Definitions that differ between passes
+ * (a member width naming a block-local that only the later pass has
+ * declared) keep their own entry, as does any body that registered another
+ * struct or had errors.  The earlier entry takes the new __anon_N name so
+ * diagnostics print the name each pass gives it. */
+static int merge_local_anon_struct(int sid)
+{
+    struct StructDef *fresh = &struct_defs[sid - 1];
+    int i;
+
+    if (sid != nstruct_defs || !fresh->is_complete || fresh->definition_had_errors ||
+        fresh->first_field < 0 || fresh->first_field > nfield_defs)
+        return sid;
+    for (i = fresh->first_field; i < nfield_defs; ++i)
+        if (field_defs[i].parent_struct_id != sid)
+            return sid;
+    for (i = sid - 2; i >= 0; --i) {
+        struct StructDef *old = &struct_defs[i];
+        int j;
+        int k;
+
+        if (!old->local_anon || !old->is_complete || old->definition_had_errors ||
+            old->definition_generation != fresh->definition_generation ||
+            old->definition_pos != fresh->definition_pos ||
+            old->size != fresh->size || old->is_union != fresh->is_union ||
+            old->field_count != fresh->field_count ||
+            old->scope_depth != fresh->scope_depth ||
+            old->for_depth != fresh->for_depth)
+            continue;
+        k = fresh->first_field;
+        for (j = 0; j < fresh->first_field && k < nfield_defs; ++j) {
+            if (field_defs[j].parent_struct_id != i + 1)
+                continue;
+            if (!field_defs_same(&field_defs[j], &field_defs[k]))
+                break;
+            ++k;
+        }
+        if (k != nfield_defs)
+            continue;
+        for (; j < fresh->first_field; ++j)
+            if (field_defs[j].parent_struct_id == i + 1)
+                break;
+        if (j < fresh->first_field)
+            continue;
+        dcc_copy_str(old->name, sizeof(old->name), fresh->name);
+        nfield_defs = fresh->first_field;
+        nstruct_defs = sid - 1;
+        return i + 1;
+    }
+    return sid;
+}
+
 struct FieldDef *find_field_def(int struct_id, const char *field_name)
 {
     int i;
@@ -1193,6 +1271,7 @@ int parse_base_type(void)
                 }
                 sprintf(sname, "__anon_%d", ++g_anon_struct_counter);
                 sid = add_struct_def(sname, 1, 1);
+                struct_defs[sid - 1].local_anon = tag_scope_depth() > 0;
             } else {
                 error_here("struct/union name or '{' expected");
                 sprintf(sname, "__anon_%d", ++g_anon_struct_counter);
@@ -1201,6 +1280,8 @@ int parse_base_type(void)
             if (is_union_kw) struct_defs[sid - 1].is_union = 1;
             if (g_lex.tok.kind == '{') {
                 parse_tag_definition(sid);
+                if (struct_defs[sid - 1].local_anon)
+                    sid = merge_local_anon_struct(sid);
                 g_decl.is_volatile = struct_is_volatile;
                 g_decl.pointee_is_volatile = struct_pointee_is_volatile;
                 g_decl.pointee_volatile_mask = struct_volatile_mask;

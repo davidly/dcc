@@ -1992,7 +1992,14 @@ struct FieldDef *ast_unique_field_by_name(const char *name)
     match = NULL;
     for (i = 0; i < nfield_defs; ++i) {
         if (!strcmp(field_defs[i].name, name)) {
-            if (match != NULL) {
+            int parent = field_defs[i].parent_struct_id;
+
+            /* Conservative: a member of a function-local anonymous struct
+             * counts as two matches, as it did while every pass of the
+             * function appended its own copy of that struct.  Delete once
+             * member types come from bound types (Track T / S3p7). */
+            if (match != NULL ||
+                (parent > 0 && parent <= nstruct_defs && struct_defs[parent - 1].local_anon)) {
                 bind_stat("A13.unique_field_ambiguous");
                 return NULL;
             }
