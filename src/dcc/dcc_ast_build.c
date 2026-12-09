@@ -917,6 +917,15 @@ static struct AstNode *p_primary(struct AstArena *ar)
             n->decl_id = ast_bind_lookup_ident(n->sval, n->sym);
             n->hides_enum = n->sym == NULL && find_enum_const(n->sval) >= 0 &&
                             ast_bind_declares_ident(n->sval, 0);
+            /* A declarator of a span that used to be a barrier, named like an
+             * enum constant the build resolves to the constant: before such
+             * spans were bound the identifier was left to the name, and the
+             * constant still answers. */
+            if (n->decl_id != 0 && n->sym == NULL && !n->hides_enum &&
+                find_enum_const(n->sval) >= 0) {
+                bind_stat("S2e8.enum_hidden_pin");
+                n->decl_id = 0;
+            }
         }
         next_token();
         return n;
@@ -2603,6 +2612,72 @@ static void ast_block_decl_push(const struct AstNode *decl)
     ast_block_decls[ast_block_decl_count++] = decl;
 }
 
+/* What the tags pass registered for each tag body of the declaration span it
+ * walked, so the bind can skip the body and bind the declarators. Enumerators
+ * have no definition entry to find by position, so the proof is recorded here,
+ * where they are registered: the generation and token position of the body's
+ * brace, the tag or the range of enumerators it registered, and whether it
+ * stands where a base type does and registered without a diagnostic. */
+struct AstBodyProof {
+    long pos;
+    long gen;
+    int kind;                   /* 0 struct, 1 union, 2 enum */
+    int plain;                  /* the base type of the declaration, not nested */
+    int clean;                  /* no diagnostic while registering */
+    int sid;
+    int first;
+    int count;
+    int type_names;             /* base types the body parsed: they reset g_decl */
+    DeclState after;            /* g_decl once they have, with the base type read */
+    int was_enum;
+    char name[64];              /* empty: anonymous */
+};
+
+#define AST_BODY_PROOF_MAX 8
+static struct {
+    const struct AstNode *owner;
+    int n;
+    int overflow;
+    int used;
+    int failed;
+    struct AstBodyProof e[AST_BODY_PROOF_MAX];
+} s_proof;
+
+int g_bind_tag_skip;
+
+static int ast_lead_token(int kind)
+{
+    return kind == TOK_STATIC || kind == TOK_EXTERN || kind == TOK_CONST ||
+           kind == TOK_VOLATILE || kind == TOK_REGISTER || kind == TOK_AUTO ||
+           kind == TOK_INLINE;
+}
+
+static void ast_proof_note(long pos, int kind, const char *name, int plain,
+                           int clean, int type, int first, int count, int type_names,
+                           const DeclState *after, int was_enum)
+{
+    struct AstBodyProof *p;
+
+    if (s_proof.n >= AST_BODY_PROOF_MAX) {
+        s_proof.overflow = 1;
+        return;
+    }
+    p = &s_proof.e[s_proof.n++];
+    p->pos = pos;
+    p->gen = g_src_generation;
+    p->kind = kind;
+    p->plain = plain;
+    p->clean = clean;
+    p->sid = kind != 2 && (type & TYPE_STRUCT) && type_ptr_depth(type) == 0
+                 ? type_struct_id(type) : 0;
+    p->first = first;
+    p->count = count;
+    p->type_names = type_names;
+    p->after = *after;
+    p->was_enum = was_enum;
+    dcc_copy_str(p->name, sizeof(p->name), name);
+}
+
 /* Binds the tags and enum constants a block declaration defines. Replay does
  * so again later, finding each tag by its definition position, but type names
  * and constant expressions built before then must already see them. */
@@ -2610,28 +2685,55 @@ static void ast_decl_span_bind_tags(const struct AstNode *n)
 {
     struct DeclSpanSave save;
     int depth = 0;
+    int lead = 1;
     int first = nenum_consts;
     int i;
 
+    s_proof.owner = NULL;
+    s_proof.n = 0;
+    s_proof.overflow = 0;
     if (!ast_decl_span_seek(n, &save))
         return;
+    s_proof.owner = n;
     while (g_lex.tok.kind != TOK_EOF) {
         if (g_lex.tok.kind == TOK_ENUM || g_lex.tok.kind == TOK_STRUCT ||
             g_lex.tok.kind == TOK_UNION) {
             LexState at = lex_save();
+            int kw = g_lex.tok.kind;
+            char tname[64];
 
+            tname[0] = 0;
             next_token();
-            if (g_lex.tok.kind == TOK_ID)
+            if (g_lex.tok.kind == TOK_ID) {
+                dcc_copy_str(tname, sizeof(tname), g_lex.tok.text);
                 next_token();
+            }
             if (g_lex.tok.kind == '{') {
                 DeclState saved_decl = g_decl;
+                long body_pos = g_lex.tok_start_pos;
+                int diagnostics = g_diag_error_count;
+                int enum_first = nenum_consts;
+                int calls = g_base_type_calls;
+                int was_enum;
+                DeclState after;
+                int base;
 
                 lex_restore(&at);
-                (void)parse_base_type();
+                base = parse_base_type();
+                after = g_decl;
+                was_enum = g_parse_type_was_enum;
                 g_decl = saved_decl;
+                ast_proof_note(body_pos, kw == TOK_ENUM ? 2 : kw == TOK_UNION,
+                               tname, depth == 0 && lead,
+                               g_diag_error_count == diagnostics, base,
+                               enum_first, nenum_consts - enum_first,
+                               g_base_type_calls - calls - 1, &after, was_enum);
+                lead = 0;
                 continue;
             }
         }
+        if (lead && !ast_lead_token(g_lex.tok.kind))
+            lead = 0;
         if (g_lex.tok.kind == '(' || g_lex.tok.kind == '[' ||
             g_lex.tok.kind == '{')
             depth++;
@@ -2724,11 +2826,181 @@ done:
     ast_decl_span_restore(&save);
 }
 
+/* The proof entry for the tag body whose brace is the current token, NULL
+ * unless the tags pass noted exactly one body there in this generation. */
+static const struct AstBodyProof *ast_proof_find(void)
+{
+    const struct AstBodyProof *found = NULL;
+    int i;
+
+    for (i = 0; i < s_proof.n; ++i)
+        if (s_proof.e[i].pos == g_lex.tok_start_pos &&
+            s_proof.e[i].gen == g_src_generation) {
+            if (found != NULL)
+                return NULL;
+            found = &s_proof.e[i];
+        }
+    return found;
+}
+
+/* Consumes a tag body, from its '{' through the token after its '}', and says
+ * whether it holds nothing a bind may not skip: no body of another tag, no
+ * static assertion, and for an enum exactly the enumerators the proof
+ * registered, in order. */
+static int ast_skip_tag_body(const struct AstBodyProof *p)
+{
+    int depth = 0;
+    int paren = 0;
+    int named = 0;
+    int want_name = 0;
+    int ok = p != NULL;
+
+    for (;;) {
+        int kind = g_lex.tok.kind;
+        int was_name = want_name;
+
+        if (kind == TOK_EOF) {
+            ok = 0;
+            break;
+        }
+        want_name = 0;
+        if (kind == '{') {
+            depth++;
+            want_name = depth == 1;
+            if (p != NULL && p->kind == 2 && depth > 1)
+                ok = 0;
+        } else if (kind == '}') {
+            if (--depth == 0) {
+                next_token();
+                break;
+            }
+        } else if (kind == '(' || kind == '[')
+            paren++;
+        else if (kind == ')' || kind == ']')
+            paren--;
+        else if (kind == ',' && depth == 1 && paren == 0)
+            want_name = 1;
+        else if (kind == TOK_STATIC_ASSERT)
+            ok = 0;
+        else if (kind == TOK_STRUCT || kind == TOK_UNION || kind == TOK_ENUM) {
+            LexState at = lex_save();
+
+            next_token();
+            if (g_lex.tok.kind == TOK_ID)
+                next_token();
+            if (g_lex.tok.kind == '{')
+                ok = 0;
+            lex_restore(&at);
+        } else if (kind == TOK_ID && was_name && depth == 1 && paren == 0 &&
+                   p != NULL && p->kind == 2) {
+            if (named >= p->count || p->first + named >= nenum_consts ||
+                strcmp(enum_const_names[p->first + named], g_lex.tok.text) != 0)
+                ok = 0;
+            named++;
+        }
+        next_token();
+    }
+    if (ok && p->kind == 2 && named != p->count)
+        ok = 0;
+    return ok;
+}
+
+/* The struct id the tags pass registered for the body at the current '{', or
+ * 0, and the body consumed either way (see g_bind_tag_skip). The entry is
+ * found by definition position and checked against everything the proof and
+ * the replay would otherwise establish; nothing is written. */
+int ast_bind_skip_struct_body(const char *name, int is_union)
+{
+    const struct AstBodyProof *p = ast_proof_find();
+    int sid = 0;
+
+    if (p != NULL && name != NULL && p->kind == (is_union ? 1 : 0) && p->plain &&
+        p->clean && p->sid > 0 && p->sid <= nstruct_defs) {
+        const struct StructDef *sd = &struct_defs[p->sid - 1];
+        int hits = 0;
+        int i;
+
+        for (i = 0; i < nstruct_defs; ++i)
+            if (struct_defs[i].definition_generation == g_src_generation &&
+                struct_defs[i].definition_pos == g_lex.tok_start_pos)
+                hits++;
+        if (hits == 1 && sd->definition_generation == g_src_generation &&
+            sd->definition_pos == g_lex.tok_start_pos && sd->is_complete &&
+            !sd->definition_had_errors && sd->is_union == is_union &&
+            sd->scope_depth == current_tag_scope_depth() &&
+            strcmp(sd->name, name) == 0)
+            sid = p->sid;
+    }
+    if (!ast_skip_tag_body(sid > 0 ? p : NULL))
+        sid = 0;
+    if (sid > 0 && p->type_names > 0) {
+        /* The members' base types reset the declaration's flags, which a
+         * parsed body leaves as the last of them set. */
+        g_decl.is_inline = p->after.is_inline;
+        g_decl.is_noreturn = p->after.is_noreturn;
+        g_decl.is_fastcall = p->after.is_fastcall;
+        g_decl.is_const = p->after.is_const;
+        g_decl.bank_typedef_const = p->after.bank_typedef_const;
+        g_decl.is_register = p->after.is_register;
+        g_parse_type_was_enum = p->was_enum;
+    }
+    s_proof.used++;
+    if (sid == 0)
+        s_proof.failed = 1;
+    return sid;
+}
+
+int ast_bind_skip_enum_body(void)
+{
+    const struct AstBodyProof *p = ast_proof_find();
+    /* An enumerator that names a type (sizeof, a cast) resets the
+     * declaration's qualifiers when parsed; skipping cannot reproduce that. */
+    int ok = p != NULL && p->kind == 2 && p->plain && p->clean &&
+             p->type_names == 0 &&
+             p->count >= 0 && p->first + p->count <= nenum_consts;
+
+    if (!ast_skip_tag_body(ok ? p : NULL))
+        ok = 0;
+    s_proof.used++;
+    if (!ok)
+        s_proof.failed = 1;
+    return ok;
+}
+
+/* Why a span that defines tags is not bound, NULL when the tags pass left
+ * proof the bind can rely on. */
+static const char *ast_tag_span_cause(const struct AstNode *n)
+{
+    int i;
+
+    if (s_proof.owner != n || s_proof.n == 0)
+        return "no_proof";
+    if (s_proof.overflow)
+        return "overflow";
+    for (i = 0; i < s_proof.n; ++i)
+        if (s_proof.e[i].kind != 2 && s_proof.e[i].name[0] == 0)
+            return "anon";
+    for (i = 0; i < s_proof.n; ++i)
+        if (!s_proof.e[i].clean)
+            return "unclean";
+    for (i = 0; i < s_proof.n; ++i)
+        if (!s_proof.e[i].plain)
+            return "nested";
+    if (s_proof.n != 1)
+        return "multi";
+    if (s_proof.e[0].gen != g_src_generation)
+        return "generation";
+    return NULL;
+}
+
 /* Resolves the declarators of a block or for-init declaration once, at AST
  * build, and keeps the results on the span for the replay to publish under
  * their ids (dcc_ast_bind_audit.c). The parser state, the lexer and the
  * symbol tables are left exactly as found: initializers are skipped without
- * being parsed, a tag-defining declaration and typedefs are not bound. */
+ * being parsed, typedefs and static assertions are not bound. A span that
+ * defines one enum or named struct or union tag is: the tags pass registered
+ * it, so its body is skipped (g_bind_tag_skip) instead of parsed, and any
+ * doubt abandons the span to the barrier it was before. */
 static void ast_decl_span_bind(struct AstArena *ar, const struct AstNode *n, int scope_mark,
                                int for_init)
 {
@@ -2745,6 +3017,10 @@ static void ast_decl_span_bind(struct AstArena *ar, const struct AstNode *n, int
     int saved_decl_count = ast_block_decl_count;
     int saved_enum_floor = ast_block_enum_floor;
     const struct AstNode **saved_decls = NULL;
+    const char *cause = NULL;
+    int tag_pre = -1;
+    int enum_span = 0;
+    unsigned long digest = 0;
 
     if (!ast_bind_building(ar))
         return;
@@ -2753,13 +3029,25 @@ static void ast_decl_span_bind(struct AstArena *ar, const struct AstNode *n, int
         return;
     }
     sp = (struct DeclSpan *)n->aux;
+    if (sp->defines_tag && g_lex.tok.kind != TOK_STATIC_ASSERT &&
+        g_lex.tok.kind != TOK_TYPEDEF) {
+        cause = ast_tag_span_cause(n);
+        if (cause != NULL)
+            bind_stat_join("S2e8", "span_fallback", cause);
+    }
     if (g_lex.tok.kind == TOK_STATIC_ASSERT || g_lex.tok.kind == TOK_TYPEDEF ||
-        sp->defines_tag) {
+        (sp->defines_tag && cause != NULL)) {
         sp->bind_state = 2;
         ast_bind_barrier();
         bind_stat("S2c1.bind_skipped_span");
         ast_decl_span_restore(&save);
         return;
+    }
+    if (sp->defines_tag) {
+        tag_pre = ast_bind_scope_mark();
+        enum_span = s_proof.e[0].kind == 2;
+        s_proof.used = 0;
+        s_proof.failed = 0;
     }
     /* The narrowing probes build statements while this block is still being
      * built; replay runs them with no block open, so hide the open block state
@@ -2779,8 +3067,24 @@ static void ast_decl_span_bind(struct AstArena *ar, const struct AstNode *n, int
     tail = &sp->bound;
     g_decl.is_extern = 0;
     is_static = g_lex.tok.kind == TOK_STATIC;
+    if (tag_pre >= 0) {
+        digest = ast_bind_audit_enabled() ? ast_bind_tables_digest() : 0;
+        g_bind_tag_skip = 1;
+    }
     base = parse_base_type();
-    if (g_lex.tok.kind != ';') {
+    if (tag_pre >= 0) {
+        g_bind_tag_skip = 0;
+        if (ast_bind_audit_enabled() && digest != ast_bind_tables_digest())
+            fatal("bind audit: skipping a tag body changed the tag, field or enum tables");
+        if (s_proof.failed || s_proof.used != 1) {
+            ok = 0;
+            bind_stat("S2e8.span_fallback.skip_failed");
+        } else if (g_lex.tok.kind == ';') {
+            ok = 0;
+            bind_stat("S2e8.span_fallback.tag_only");
+        }
+    }
+    if (ok && g_lex.tok.kind != ';') {
         decl_base_capture(&decl_base, base);
         for (;;) {
             enum DeclResolveStatus status = is_static
@@ -2821,7 +3125,13 @@ static void ast_decl_span_bind(struct AstArena *ar, const struct AstNode *n, int
     ast_block_enum_floor = saved_enum_floor;
     ast_switch_depth = saved_switch_depth;
     sp->bind_state = ok ? 1 : 2;
-    if (!ok)
+    if (tag_pre >= 0) {
+        if (ok) {
+            ast_bind_span_commit(tag_pre);
+            bind_stat(enum_span ? "S2e8.span_bound_enum" : "S2e8.span_bound_struct");
+        } else
+            ast_bind_span_abandon(tag_pre);
+    } else if (!ok)
         ast_bind_barrier();
     bind_stat(ok ? "S2c1.bind_spans" : "S2c1.bind_gave_up");
     ast_decl_span_restore(&save);

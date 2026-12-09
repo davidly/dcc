@@ -51,7 +51,14 @@
  * are not stamped at all. A struct or union value is stamped by the flags of its
  * record only (never the tag, field list or size); one declared together with
  * its tag, a typedef or a static_assert is a span the bind gives up on (a
- * barrier), so it is not stamped either.
+ * barrier), so it is not stamped either, except (S2e8a) a span that defines
+ * exactly one enum or one named struct or union tag with a plain body: the
+ * tags pass proved what it registered (AstBodyProof, dcc_ast_build.c), the
+ * bind skips the body without touching a table (g_bind_tag_skip) and the span
+ * is stamped like any other. Its records carry legacy_barrier: they look like
+ * the old barrier to ast_bind_declares_ident() and hides_enum, so no consumer
+ * but the identity pass sees a change. Anonymous tags, nested bodies, an
+ * enumerator that names a type, tag-only spans and any doubt keep the barrier.
  * A static is stamped by the flags of its record only too (bind_static_common()),
  * plus one spelling rule: the alias the declaration files is `name#__sl<n>_<k>`
  * truncated to the 63 bytes of a symbol name, so a name whose alias could lose
@@ -501,8 +508,10 @@ static int bind_id_kind(const struct AstBoundDecl *rec)
  * declarators, barriers for spans the bind gave up on), so the first record of
  * the spelling is the declaration the identifier names, slice or not: an
  * excluded one must not let an outer slice declaration answer, and a barrier
- * means the nesting is not fully known. */
-static const struct AstBoundDecl *bind_innermost(const char *name, int mark)
+ * means the nesting is not fully known. With old_barriers, a record of a span
+ * that used to be a barrier answers as the barrier did, for the consumers
+ * that must see the nesting as it was before such spans were bound. */
+static const struct AstBoundDecl *bind_innermost(const char *name, int mark, int old_barriers)
 {
     int i;
 
@@ -511,7 +520,7 @@ static const struct AstBoundDecl *bind_innermost(const char *name, int mark)
     for (i = s_overlay_n - 1; i >= mark; --i) {
         const struct AstBoundDecl *rec = s_overlay[i];
 
-        if (rec->barrier)
+        if (rec->barrier || (old_barriers && rec->legacy_barrier))
             return NULL;
         if (!strcmp(rec->r.source_name, name))
             return rec;
@@ -521,7 +530,7 @@ static const struct AstBoundDecl *bind_innermost(const char *name, int mark)
 
 int ast_bind_lookup_ident(const char *name, const struct Sym *visible)
 {
-    const struct AstBoundDecl *rec = bind_innermost(name, 0);
+    const struct AstBoundDecl *rec = bind_innermost(name, 0, 0);
 
     if (rec == NULL)
         return 0;
@@ -548,7 +557,7 @@ int ast_bind_lookup_ident(const char *name, const struct Sym *visible)
 
 int ast_bind_declares_ident(const char *name, int mark)
 {
-    return bind_innermost(name, mark) != NULL;
+    return bind_innermost(name, mark, 1) != NULL;
 }
 
 static int bind_census_bits(const struct AstBoundDecl *rec)
@@ -970,6 +979,62 @@ void ast_bind_barrier(void)
     s_all = rec;
     rec->barrier = 1;
     bind_overlay_push(rec);
+}
+
+/* The span bound at overlay index pre onward declares what a barrier there
+ * used to hide: the barrier goes below its records, and they keep answering
+ * as the barrier did to what asks about the nesting rather than for an id. */
+void ast_bind_span_commit(int pre)
+{
+    int i;
+
+    ast_bind_barrier();
+    for (i = s_overlay_n - 1; i > pre; --i) {
+        struct AstBoundDecl *rec = s_overlay[i - 1];
+
+        s_overlay[i - 1] = s_overlay[i];
+        s_overlay[i] = rec;
+    }
+    for (i = pre + 1; i < s_overlay_n; ++i)
+        s_overlay[i]->legacy_barrier = 1;
+}
+
+/* The records stay on the function's lists, as those of any span the bind
+ * gave up on, but nothing looks them up. */
+void ast_bind_span_abandon(int pre)
+{
+    ast_bind_scope_release(pre);
+    ast_bind_barrier();
+}
+
+unsigned long ast_bind_tables_digest(void)
+{
+    unsigned long h = 1469598103UL;
+    const unsigned char *p;
+    size_t i;
+    size_t n;
+
+    p = (const unsigned char *)struct_defs;
+    n = (size_t)nstruct_defs * sizeof(struct_defs[0]);
+    for (i = 0; i < n; ++i)
+        h = (h ^ p[i]) * 16777619UL;
+    p = (const unsigned char *)field_defs;
+    n = (size_t)nfield_defs * sizeof(field_defs[0]);
+    for (i = 0; i < n; ++i)
+        h = (h ^ p[i]) * 16777619UL;
+    p = (const unsigned char *)enum_const_names;
+    n = (size_t)nenum_consts * sizeof(enum_const_names[0]);
+    for (i = 0; i < n; ++i)
+        h = (h ^ p[i]) * 16777619UL;
+    p = (const unsigned char *)enum_const_values;
+    n = (size_t)nenum_consts * sizeof(enum_const_values[0]);
+    for (i = 0; i < n; ++i)
+        h = (h ^ p[i]) * 16777619UL;
+    h = (h ^ (unsigned long)nstruct_defs) * 16777619UL;
+    h = (h ^ (unsigned long)nfield_defs) * 16777619UL;
+    h = (h ^ (unsigned long)nenum_consts) * 16777619UL;
+    h = (h ^ (unsigned long)g_anon_struct_counter) * 16777619UL;
+    return h;
 }
 
 /* ---- replay: publish and audit ------------------------------------------ */

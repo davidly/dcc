@@ -2393,5 +2393,219 @@ class StaticIdentity(unittest.TestCase):
                 helper.identical(source)
 
 
+BARRIER_STRUCT = """\
+int sink;
+static int f(int n)
+{
+    int r = 0;
+    {
+        struct S { int a; char b; } v, w[2], *p = &v;
+        const struct C { int c; } k = { 3 };
+        volatile struct V { int x; } vv;
+        v.a = n; w[1].a = n + 1; p->b = 2; vv.x = k.c;
+        r += v.a + w[1].a + p->b + vv.x;
+    }
+    {
+        union U { int i; char c[2]; } u;
+        struct S { long l; } v;
+        u.i = n; v.l = u.c[0];
+        r += (int)v.l;
+    }
+    return r;
+}
+int main(void) { return f(2); }
+"""
+
+BARRIER_ENUM = """\
+static int f(int n)
+{
+    int r = 0;
+    {
+        enum { A = 1, B = A + 2, C = 2 } e = B, *pe = &e;
+        enum E { X, Y = 5 } ex = Y, ey[2];
+        ey[1] = X; r += e + *pe + ex + ey[1] + C;
+    }
+    for (enum { Q = 1, R } i = Q; i < R + n; i++) r += i;
+    for (enum F { M = 3 } m = M; m < 5; m++) r += m;
+    return r;
+}
+int main(void) { return f(2); }
+"""
+
+BARRIER_HIDES = """\
+enum { E = 6, G = 7 };
+int g;
+static int f(int n)
+{
+    int r = 0;
+    { enum { Q = 1 } E = Q; r += E + n; }
+    { int B = 4; { enum { B = 2 } z = B; r += z + B; } r += B; }
+    { enum { H = 5 } G = H, w = G; r += G + w; }
+    r += E + G;
+    return r;
+}
+int main(void) { return f(1) + g; }
+"""
+
+BARRIER_FOR_HIDES = """\
+enum { B = 6 };
+int g(int n)
+{
+    int r = 0;
+    for (enum { Q = 1 } B = Q; B < n; ++B) r += B;
+    return r;
+}
+int main(void) { return g(3); }
+"""
+
+BARRIER_FALLBACKS = """\
+typedef int T;
+static int f(int n)
+{
+    int r = 0;
+    { struct Only { int a; }; struct Only o; o.a = n; r += o.a; }
+    { enum { OnlyE = 3 }; r += OnlyE; }
+    { typedef struct TS { int a; } TD; TD d; d.a = n; r += d.a; }
+    { _Static_assert(sizeof(struct SA { int a; }) == 2, "x"); r += 1; }
+    { struct { int a; } an; an.a = n; r += an.a; }
+    { union { int i; char c; } au = { 1 }; r += au.i; }
+    { struct Outer { struct Inner { int i; } in; int o; } ov; ov.in.i = n; ov.o = 1; r += ov.in.i + ov.o; }
+    { struct Holder { enum { HK = 2 } k; } h; h.k = HK; r += h.k; }
+    { char buf[sizeof(struct Dim { int a; int b; })]; r += sizeof(buf); }
+    { enum { SZ = sizeof(int) } sz = SZ; r += sz; }
+    return r;
+}
+int main(void) { return f(2); }
+"""
+
+BARRIER_REPLAYS = """\
+#define DECL struct M { int a; int b; } mv;
+#define DECLE enum { MQ = 4 } me = MQ;
+static int inl(int a) { struct S { int x; } s; s.x = a; return s.x; }
+static int f(int n)
+{
+    int r = 0;
+    { DECL mv.a = n; r += mv.a; }
+    { DECL mv.b = n; r += mv.b; }
+    { DECLE r += me; }
+    { DECLE r += me; }
+    switch (n) { case 0: ; struct Sw { int a; } sw; sw.a = 1; r += sw.a; break; default: break; }
+    return r + inl(1) + inl(n);
+}
+int main(void) { return f(2); }
+"""
+
+BARRIER_INVALID = (
+    ("tag_clash", "int main(void) { struct S { int a; } v; struct S { int b; } w; return 0; }\n"),
+    ("enum_clash", "int main(void) { enum { Q } v; enum { Q } w; return 0; }\n"),
+    ("dup_enumerator", "int main(void) { enum { Q = 1, Q = 2 } v; return 0; }\n"),
+    ("dup_field", "int main(void) { struct S { int a; int a; } v; return 0; }\n"),
+    ("bad_value", "int main(int n) { enum { Q = n } v; return 0; }\n"),
+    ("bad_declarator", "int main(void) { struct S { int a; } v, w[0]; return 0; }\n"),
+    ("bad_init", "int main(void) { struct S { int a; } v = 1, w; return 0; }\n"),
+    ("object_then_tag_var", "int main(void) { struct S { int a; } v; int v; return 0; }\n"),
+    ("unknown_member", "int main(void) { struct S { int a; } v; return v.zz; }\n"),
+    ("recursive", "int main(void) { struct S { struct S x; } v; return 0; }\n"),
+)
+
+BARRIER_PROGRAMS = (("struct", BARRIER_STRUCT), ("enum", BARRIER_ENUM), ("hides", BARRIER_HIDES),
+                    ("for_hides", BARRIER_FOR_HIDES), ("fallbacks", BARRIER_FALLBACKS),
+                    ("replays", BARRIER_REPLAYS))
+
+
+class BarrierSpanIdentity(unittest.TestCase):
+    def audited(self, source, flags=()):
+        done = compile_source(source, flags, audit=True)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertNotIn("internal error", done.stderr)
+        self.assertNotIn("identity pass and M1", done.stderr)
+        self.assertNotIn("bind audit", done.stderr)
+        return done
+
+    @staticmethod
+    def diagnostics(done):
+        return re.sub(r"\S*/t\.c", "t.c", "".join(
+            line + "\n" for line in done.stderr.splitlines() if not line.startswith("; BIND-STATS")))
+
+    def test_enum_and_named_tag_defining_spans_are_bound(self):
+        for flags in FLAGS:
+            done = self.audited(BARRIER_STRUCT, flags)
+            self.assertGreaterEqual(counter(done, "S2e8.span_bound_struct"), 5, flags)
+            self.assertEqual(counter(done, "M1.rewrite.struct.flag_unbound"), 0, flags)
+            self.assertEqual(counter(done, "S2c2.id_m1_agree"), counter(done, "S2c2.id_insns"), flags)
+            done = self.audited(BARRIER_ENUM, flags)
+            self.assertGreaterEqual(counter(done, "S2e8.span_bound_enum"), 4, flags)
+            self.assertEqual(counter(done, "S2c2.id_m1_agree"), counter(done, "S2c2.id_insns"), flags)
+            self.assertEqual(counter(done, "S2c2.id_unpublished_live"), 0, flags)
+            self.assertEqual(counter(done, "S2c2.double_publish"), 0, flags)
+
+    def test_anonymous_nested_and_tag_only_spans_keep_the_barrier(self):
+        done = self.audited(BARRIER_FALLBACKS)
+        self.assertGreaterEqual(counter(done, "S2e8.span_fallback.anon"), 2)
+        self.assertGreaterEqual(counter(done, "S2e8.span_fallback.tag_only"), 2)
+        self.assertGreaterEqual(counter(done, "S2e8.span_fallback.skip_failed"), 3)
+        self.assertGreaterEqual(counter(done, "S2e8.span_fallback.nested"), 1)
+        self.assertEqual(counter(done, "S2e8.span_bound_struct") + counter(done, "S2e8.span_bound_enum"), 0)
+        self.assertGreater(counter(done, "M1.rewrite.struct.flag_unbound"), 0)
+
+    def test_objects_and_enumerators_hide_each_other_as_before(self):
+        for flags in FLAGS:
+            done = self.audited(BARRIER_HIDES, flags)
+            self.assertGreater(counter(done, "S2e8.span_bound_enum"), 0, flags)
+            done = self.audited(BARRIER_FOR_HIDES, flags)
+            self.assertGreater(counter(done, "S2e8.enum_hidden_pin"), 0, flags)
+
+    def test_replays_bind_each_replayed_span(self):
+        for flags in FLAGS:
+            done = self.audited(BARRIER_REPLAYS, flags)
+            self.assertGreaterEqual(counter(done, "S2e8.span_bound_struct"), 3, flags)
+            self.assertGreaterEqual(counter(done, "S2e8.span_bound_enum"), 2, flags)
+
+    def test_no_placeholder_leaks_into_the_output(self):
+        env = {"DCC_MIR_REPORT": "1", "DCC_MIR_OBJECT_REPORT": "1", "DCC_MIR_SLOT_REPORT": "1",
+               "DCC_MIR_MACHINE_REPORT": "1"}
+        for name, source in BARRIER_PROGRAMS:
+            with self.subTest(name):
+                for flags in FLAGS:
+                    done = compile_source(source, flags, audit=True, extra_env=env)
+                    self.assertEqual(done.returncode, 0, done.stderr)
+                    self.assertIsNone(re.search(r"#d\d", done.stderr + done.stdout + done.mac), flags)
+
+    @unittest.skipUnless(PARENT.exists(), "build/dcc-parent not present")
+    def test_output_and_diagnostics_match_the_parent_compiler(self):
+        # BUG-208 (`for (enum { Q = 1 } B = Q; ...)` with a file-scope enumerator B) miscompiles in the
+        # parent and is pinned: for_hides must still match it byte for byte.
+        for name, source in BARRIER_PROGRAMS + BARRIER_INVALID:
+            with self.subTest(name):
+                for flags in FLAGS:
+                    old = compile_source(source, flags, compiler=PARENT)
+                    new = compile_source(source, flags)
+                    audited = compile_source(source, flags, audit=True)
+                    self.assertNotIn("internal error", audited.stderr)
+                    self.assertNotIn("bind audit", audited.stderr)
+                    for got in (new, audited):
+                        self.assertEqual(got.returncode, old.returncode, got.stderr)
+                        self.assertEqual(got.mac, old.mac, flags)
+                        self.assertEqual(self.diagnostics(got), self.diagnostics(old))
+                        self.assertEqual(got.stdout, old.stdout)
+
+    @unittest.skipUnless(PARENT.exists(), "build/dcc-parent not present")
+    def test_reports_match_the_parent_compiler(self):
+        env = {"DCC_MIR_REPORT": "1", "DCC_MIR_OBJECT_REPORT": "1", "DCC_MIR_SLOT_REPORT": "1",
+               "DCC_MIR_MACHINE_REPORT": "1"}
+        for name, source in BARRIER_PROGRAMS:
+            with self.subTest(name):
+                for flags in ((), ("-g",), ("-fno-narrow",)):
+                    old = compile_source(source, flags, compiler=PARENT, extra_env=env)
+                    new = compile_source(source, flags, audit=True, extra_env=env)
+                    self.assertEqual(self.diagnostics(new), self.diagnostics(old))
+                    self.assertEqual(new.mac, old.mac)
+
+    def test_output_is_independent_of_the_audit(self):
+        helper = BindIdTests()
+        for name, source in BARRIER_PROGRAMS + BARRIER_INVALID:
+            with self.subTest(name):
+                helper.identical(source)
+
 if __name__ == "__main__":
     unittest.main()

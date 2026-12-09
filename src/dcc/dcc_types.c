@@ -457,6 +457,11 @@ static int tag_scope_depth(void)
     return g_func_pass.scope_depth + g_ast_tag_scope_bias;
 }
 
+int current_tag_scope_depth(void)
+{
+    return tag_scope_depth();
+}
+
 /* Opens a block whose tag definitions the AST build binds ahead of replay. */
 void enter_tag_scope(void)
 {
@@ -1002,6 +1007,8 @@ void add_typedef_name(const char *name, int type, int array_len)
     add_typedef_name_ex(name, type, array_len, 0, 0, 0);
 }
 
+int g_base_type_calls;
+
 int parse_base_type(void)
 {
     int t;
@@ -1020,6 +1027,7 @@ int parse_base_type(void)
     int saw_tag;
     int storage_class_seen;
 
+    g_base_type_calls++;
     t = 0;
     saw_any = 0;
     saw_unsigned = 0;
@@ -1160,9 +1168,29 @@ int parse_base_type(void)
             if (g_lex.tok.kind == TOK_ID) {
                 dcc_copy_str(sname, sizeof(sname), g_lex.tok.text);
                 next_token();
+                if (g_bind_tag_skip && g_lex.tok.kind == '{') {
+                    /* The bind of a span whose tags the tags pass registered:
+                     * the registered entry stands for the body, which is
+                     * skipped and changes no table. */
+                    sid = ast_bind_skip_struct_body(sname, is_union_kw);
+                    g_decl.is_volatile = struct_is_volatile;
+                    g_decl.pointee_is_volatile = struct_pointee_is_volatile;
+                    g_decl.pointee_volatile_mask = struct_volatile_mask;
+                    t = sid > 0 ? make_struct_type(sid) : TYPE_INT;
+                    saw_any = 1;
+                    saw_tag = 1;
+                    continue;
+                }
                 sid = add_struct_def(sname, g_lex.tok.kind == '{' ||
                                             g_lex.tok.kind == ';', 0);
             } else if (g_lex.tok.kind == '{') {
+                if (g_bind_tag_skip) {
+                    (void)ast_bind_skip_struct_body(NULL, is_union_kw);
+                    t = TYPE_INT;
+                    saw_any = 1;
+                    saw_tag = 1;
+                    continue;
+                }
                 sprintf(sname, "__anon_%d", ++g_anon_struct_counter);
                 sid = add_struct_def(sname, 1, 1);
             } else {
@@ -1192,7 +1220,9 @@ int parse_base_type(void)
             cur_val = 0;
             next_token();
             if (g_lex.tok.kind == TOK_ID) next_token();
-            if (g_lex.tok.kind == '{') {
+            if (g_lex.tok.kind == '{' && g_bind_tag_skip) {
+                (void)ast_bind_skip_enum_body();
+            } else if (g_lex.tok.kind == '{') {
                 next_token();
                 while (g_lex.tok.kind != '}' && g_lex.tok.kind != TOK_EOF) {
                     char ename[64];

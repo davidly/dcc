@@ -1246,6 +1246,10 @@ struct AstBoundDecl {
     int for_init;               /* declared by a for-init, never a slice declaration */
     int visible;                /* an object declarator a lookup at bind time finds */
     int barrier;                /* stands for a span the bind gave up on; no id */
+    int legacy_barrier;         /* declared by a span that used to be a barrier: an
+                                 * ordinary record to the id lookup, still a barrier to
+                                 * ast_bind_declares_ident, as the span was before it
+                                 * was bound */
     struct LocalDeclResult r;   /* semantic result; name and backing_name cleared */
     struct Sym view;            /* what a lookup at bind time sees */
     int published;              /* the real install filled the fields below */
@@ -1296,6 +1300,23 @@ int ast_bind_replay_census(void);
 int ast_bind_static_census(void);
 /* Marks that a span of the current block could not be bound (see the audit). */
 void ast_bind_barrier(void);
+/* A span that defines enum or named struct/union tags and was bound anyway:
+ * pre is ast_bind_scope_mark() from before its bind. Commit puts the barrier
+ * below the span's records and marks them legacy_barrier; abandon drops them
+ * and leaves the barrier the span had before it could be bound. */
+void ast_bind_span_commit(int pre);
+void ast_bind_span_abandon(int pre);
+/* A digest of the tag, field and enum tables, for the check that a skipped
+ * tag body changed none of them (DCC_BIND_AUDIT=1). */
+unsigned long ast_bind_tables_digest(void);
+/* Set while the bind parses the base type of a tag-defining span: struct and
+ * enum bodies are skipped, as the tags pass registered them already. The
+ * hooks return the registered struct id (0 on doubt) and 1/0 for an enum. */
+extern int g_bind_tag_skip;
+extern int g_base_type_calls;
+int ast_bind_skip_struct_body(const char *name, int is_union);
+int ast_bind_skip_enum_body(void);
+int current_tag_scope_depth(void);
 /* True under DCC_BIND_AUDIT=1, which also runs the shadow checks. */
 int ast_bind_audit_enabled(void);
 /* Function end bookkeeping for the DCC_BIND_STATS counters. */
