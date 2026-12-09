@@ -162,6 +162,7 @@ void f(void)
 | Found reviewing the for-init identity (BUG-191) | A local declared in a nested block or a `for` initializer with the name of a file-scope or outer enumeration constant (`enum { n = 6 };` then `{ int n = 1; if (n < 4) r = 1; }`, `for (int n = 1; n < 2; n++)`, also unsigned char, long, pointer, array, struct, float, `static` and typedef locals) was read as the constant, so the test folded and the loop never ran. The identifier is bound when it is built: a nested declaration of its spelling hides the constant for every later pass. An enumerator declared in a block nearer than a function-scope variable also hides it now, a for-init declaration hides such an enumerator in turn, and a `const` initializer naming a parameter or local reads it rather than a same-spelled file-scope enumerator | [tenumshd.c](tests/tenumshd.c), [tenumsh1.c](tests/tenumsh1.c) |
 | Found reviewing the for-init identity (BUG-192) | The `f31075` form of BUG-191: an inner `for (unsigned int n = 1; n < 4; ++n)` with `enum { n = 6 };` in scope never ran | [tenumsh2.c](tests/tenumsh2.c) |
 | Found probing shift counts (BUG-212) | The used value of a compound shift of a 16-bit memory lvalue (array element, pointer dereference, struct member) by a count wider than a word that was typed only after lowering (`{ long y = n; r = (long)(a[1] <<= (y, y)); }`: a nested-block `long` or `unsigned long` reached through a comma expression or another non-deferred shape) was the untruncated 32-bit shifted value (`a5a50` instead of `5a50`), because the deferred-type resolution widened the shift to the count's type. A shift now never takes a type wider than a word from its count, so such a shift stays a word shift: the value is right and the code and the COM are smaller | [tshlcnt.c](tests/tshlcnt.c) |
+| Found probing inline functions (BUG-211) | A small `static inline` callee that reads a file-scope object, calls a function, or takes `sizeof` of a global was inlined against the caller's same-named local, parameter, `static`, nested-block local or function pointer, because the MIR inline clone re-resolved each callee identifier by name in the caller's scope (`int a = 10; addg(3)` read the local `a`; a caller `int (*helper)(int)` took the call `helper(x)`; `sizeof(garr)` measured the caller's `int garr`). The clone now binds an identifier that is neither a parameter nor the callee's local to the file-scope symbol the callee was parsed with whenever the caller's scope would resolve it differently, so output is unchanged otherwise | [tinlcap1.c](tests/tinlcap1.c), [tinlcap2.c](tests/tinlcap2.c), [tinlcap3.c](tests/tinlcap3.c), [tinlcap4.c](tests/tinlcap4.c) |
 | Found probing function-local anonymous structs (BUG-214) | A valid program with well over a hundred functions (tests/tanonmax.c has 180) that each declare one function-local anonymous `struct`/`union` stopped with `dcc: fatal: too many structs`: every pass over a function (the scan before code generation and the real parse) created its own struct-table entry for each such definition, so every one cost two or more of the 256 entries and none was ever reused. Each pass still parses the body exactly as before, but when the entry just made has the same members as the one an earlier pass made for the same source position it is folded into that one, so a definition costs one entry. `-g`/`-gline` output loses the dead duplicate `;@dcc-struct`/`;@dcc-field` records and renumbers the struct ids, nothing else | [tanonmax.c](tests/tanonmax.c), [tlocanon.c](tests/tlocanon.c), [tlocansz.c](tests/tlocansz.c) |
 | Found probing narrowing windows (BUG-270) | A local `int` array or scalar was narrowed to an unsigned byte although a wide value reached it through a write the narrowing scan never sees, so the byte store truncated it (`int e; e = 300; { int a[10]; a[0] = e; ... }`). The scan reads only the text from the declaration to the end of the block, so a dependency assigned before that window, in an enclosing scope or the same scope, was taken as trusted. A local dependency now declines the narrowing when its name is mentioned between its own declaration and the window, and a `static` or other non-local dependency declines unless it is an unsigned byte, which bounds every write by type. Corpus output is unchanged | [tnarwin1.c](tests/tnarwin1.c), [tnarwin2.c](tests/tnarwin2.c), [tnarwin3.c](tests/tnarwin3.c) |
 | Found probing narrowing windows (BUG-271) | The same blind spot for a write that lies after the window but runs before it: inside an enclosing loop (the read guarded on the first pass), through a backward `goto`, or for a `static` that keeps the previous call's value (`gt1` returned 45 instead of 301). When the window sits in a nested block of the dependency's block, any mention of the dependency, or of a macro that could name it, in the rest of that block now declines the narrowing, so a later write is no longer hidden. Corpus output is unchanged | [tnarwin2.c](tests/tnarwin2.c) |
@@ -505,26 +506,6 @@ int32_t gd = 100;
 return r + gd;               /* 100, not 107 */
 ```
 
-## BUG-211
-
-A small `static inline` callee that reads a file-scope object is inlined with
-the caller's same-named local: the clone's identifier is re-resolved by name in
-the caller's scope. With a global `a` (5) and a caller local `a` (10),
-`addg(x)` returning `x + a` and `shad(a)` returning `a * 2 + a` give 44
-instead of 34. Found while tracing inline clones for the declaration
-pre-pass design. Reproducer: [bug211.c](tests/known-bugs/bug211.c).
-
-```c
-int16_t a;                                 /* global, 5 */
-static inline int16_t addg(int16_t x) { return x + a; }
-int16_t f(int16_t n)
-{
-    int16_t a = 10;                        /* caller local */
-    ...
-    r += addg(3);                          /* 3 + 10, not 3 + 5 */
-}
-```
-
 ## BUG-213
 
 A signed byte right-shifted in place by an unsigned word-sized count that is
@@ -576,5 +557,4 @@ the bug ID to its section and use `—` for an issue number that has yet to be a
 | [BUG-208](#bug-208) | — | wrong result | A for-init object declared together with an enum definition does not hide a file-scope enumerator of the same name in the loop |
 | [BUG-209](#bug-209) | — | compile error | A for-init data pointer does not hide a function-level struct local of the same name when a statement precedes the loop |
 | [BUG-210](#bug-210) | — | wrong result | At function level, a use before a later same-named local reads the later local instead of the outer object |
-| [BUG-211](#bug-211) | — | wrong result | A `static inline` callee reading a file-scope object is inlined against the caller's same-named local |
 | [BUG-213](#bug-213) | — | wrong result | A signed byte shifted right in place by an unsigned word count typed only after lowering (`v >>= (y, y)`) is shifted logically |

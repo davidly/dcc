@@ -2076,6 +2076,15 @@ static struct AstNode *mir_clone_inline_expr(struct AstArena *arena,
         dst->sval = ast_arena_memdup(arena, src->sval, (int)src->uval);
     else
         dst->sval = ast_arena_strdup(arena, src->sval);
+    /* A callee global, function or sizeof operand keeps the file-scope
+     * symbol the callee was parsed with; a same-named caller local,
+     * parameter or function pointer must not capture it, including a block
+     * local the caller's replay has not declared yet. */
+    if (!dst->bound_global && src->kind == AST_IDENT && src->sval != NULL &&
+        src->sym != NULL && src->sym == find_global(src->sval) &&
+        (mir_ident_symbol(dst) != src->sym ||
+         local_name_declared_in_function(src->sval)))
+        dst->bound_global = 1;
     if (dst->bound_global) {
         char qualified[80];
         snprintf(qualified, sizeof(qualified), "#global#%s", dst->sym->name);
