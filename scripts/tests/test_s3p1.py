@@ -154,6 +154,42 @@ TWO_FUNCTIONS_WITH_STATICS = (
     "int main(void)\n{\n    return one(1);\n}\n")
 
 
+class RowOverflowTests(unittest.TestCase):
+    """An identifier keeps its row in a short: a function with more rows than
+    that holds is incomplete, so every reader keeps the name answer."""
+
+    @staticmethod
+    def source(blocks):
+        typedefs = ", ".join("T%d" % k for k in range(100))
+        return ("int main(int n)\n{\n    int s = n, i;\n    for (i = 0; i < n; i++)\n"
+                "        s += sizeof(s) + i;\n" +
+                "    { typedef int %s; }\n" % typedefs * blocks +
+                "    return s;\n}\n")
+
+    def compile_blocks(self, blocks, verify):
+        with tempfile.TemporaryDirectory(dir=str(ROOT / "build")) as work:
+            path = Path(work) / "rows.c"
+            path.write_text(self.source(blocks))
+            return compile_source(path, verify)
+
+    def test_a_function_with_too_many_rows_is_incomplete_and_unchanged(self):
+        plain = self.compile_blocks(330, False)
+        checked = self.compile_blocks(330, True)
+        self.assertEqual(plain.returncode, 0, plain.stderr)
+        self.assertEqual(checked.returncode, 0, checked.stderr)
+        self.assertEqual(checked.mac, plain.mac)
+        counters = counter_map(checked.counters)
+        self.assertEqual(counters.get("incomplete.rows"), 1)
+        self.assertFalse([k for k in counters if k.startswith("FAIL")])
+
+    def test_a_function_just_below_the_limit_is_complete(self):
+        checked = self.compile_blocks(326, True)
+        self.assertEqual(checked.returncode, 0, checked.stderr)
+        counters = counter_map(checked.counters)
+        self.assertNotIn("incomplete.rows", counters)
+        self.assertFalse([k for k in counters if k.startswith("FAIL")])
+
+
 class RecordOnlyWalkLeavesNoTraceTests(unittest.TestCase):
     """The expected values were taken from the compiler before the record-only
     walk existed (dfc5696d): the walk must not change what is emitted."""
