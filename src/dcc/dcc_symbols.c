@@ -676,6 +676,17 @@ struct Sym *add_global(const char *name, int type, int storage)
     return s;
 }
 
+/* Forget the globals added since the table held `first` entries (newest
+ * first, so each is still the head of its hash chain). */
+void drop_globals_from(int first)
+{
+    while (nglobals > first) {
+        int index = --nglobals;
+        global_hash_buckets[global_name_hash(globals[index].name)] =
+            global_hash_next[index];
+    }
+}
+
 struct Sym *add_local_known(const char *name, int type, int storage,
                                    int offset, int bytes)
 {

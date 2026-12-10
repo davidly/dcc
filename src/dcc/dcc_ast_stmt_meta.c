@@ -274,7 +274,9 @@ static void ast_scan_decls_only(const struct AstNode *n)
  * the gate left them, so the output does not depend on it. The tag, member and
  * typedef tables are restored from a copy: the generation pass defines the
  * statement's types itself, in its own order, exactly as it did before the
- * walk existed. */
+ * walk existed. The globals the walk added (backing storage of a block static,
+ * a block extern) are dropped for the same reason: a program the generation
+ * pass never reaches because it fails must not emit their data. */
 static void ast_scan_rejected_stmt(const struct AstNode *n)
 {
     int s_nlocals = g_frame.nlocals;
@@ -297,6 +299,7 @@ static void ast_scan_rejected_stmt(const struct AstNode *n)
     int s_nfield = nfield_defs;
     int s_ntypedefs = ntypedefs;
     int s_anon = g_anon_struct_counter;
+    int s_nglobals = nglobals;
     struct StructDef *c_struct = NULL;
     struct FieldDef *c_field = NULL;
     struct TypeDef *c_typedef = NULL;
@@ -328,6 +331,7 @@ static void ast_scan_rejected_stmt(const struct AstNode *n)
     nfield_defs = s_nfield;
     ntypedefs = s_ntypedefs;
     g_anon_struct_counter = s_anon;
+    drop_globals_from(s_nglobals);
     if (c_struct != NULL)
         memcpy(struct_defs, c_struct, (size_t)s_nstruct * sizeof(*c_struct));
     if (c_field != NULL)

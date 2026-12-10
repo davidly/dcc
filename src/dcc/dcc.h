@@ -936,6 +936,7 @@ struct Sym *find_global(const char *name);
 struct Sym *find_sym(const char *name);
 int is_global_char_array_sym(struct Sym *s);
 struct Sym *add_global(const char *name, int type, int storage);
+void drop_globals_from(int first);
 struct Sym *add_local_known(const char *name, int type, int storage, int offset, int bytes);
 struct Sym *add_block_extern_alias(const char *name, const char *link_name,
                                    int type, int bytes);

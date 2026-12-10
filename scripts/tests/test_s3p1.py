@@ -63,8 +63,7 @@ class ScanPositionRecordTests(unittest.TestCase):
         done = compile_source(TESTS / "ts3p1.c", True)
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertEqual(done.stderr, "")
-        golden = (TESTS / "baselines" / "ts3p1.cnt").read_text()
-        self.assertEqual(done.counters.split("--")[0].strip(), golden.strip())
+        self.assertEqual(done.counters, (TESTS / "baselines" / "ts3p1.cnt").read_text())
 
     def test_fixture_has_no_failing_class(self):
         done = compile_source(TESTS / "ts3p1.c", True)
@@ -136,6 +135,55 @@ class ScanPositionRecordTests(unittest.TestCase):
                 self.assertEqual(checked.returncode, plain.returncode)
                 self.assertEqual(checked.stderr, plain.stderr)
                 self.assertEqual(checked.mac, plain.mac)
+
+
+REPLAYED_ANON = (
+    "int f(int n)\n{\n    int acc = 0;\n    {\n        enum { a = 1 };\n"
+    "        for (long a = 0; a < n; a++) { struct { char w; } an8; acc += (int)sizeof(an8); }\n"
+    "    }\n%s    return acc;\n}\n\n"
+    "struct { int p; int q; } gx;\n\n"
+    "int main(void)\n{\n    gx.p = f(2);\n    return gx.p;\n}\n")
+
+TWO_FUNCTIONS_WITH_STATICS = (
+    "static int one(int n)\n{\n    enum { a = 1 };\n    int acc = 0;\n"
+    "    for (long a = 0; a < n; a++) {\n        static int st1 = 7;\n        acc += st1;\n    }\n"
+    "    return acc;\n}\n\n"
+    "static int two(int )\n{\n    enum { a = 1 };\n    int acc = 0;\n"
+    "    for (long a = 0; a < n; a++) {\n        static int st2 = 3;\n        acc += st2;\n    }\n"
+    "    return acc;\n}\n\n"
+    "int main(void)\n{\n    return one(1);\n}\n")
+
+
+class RecordOnlyWalkLeavesNoTraceTests(unittest.TestCase):
+    """The expected values were taken from the compiler before the record-only
+    walk existed (dfc5696d): the walk must not change what is emitted."""
+
+    def compile_text(self, name, source, flags=()):
+        with tempfile.TemporaryDirectory(dir=str(ROOT / "build")) as work:
+            path = Path(work) / name
+            path.write_text(source)
+            return compile_source(path, False, flags=flags)
+
+    def test_anonymous_struct_in_a_rejected_statement_keeps_its_debug_number(self):
+        for flags in (("-g",), ("-gline",)):
+            with self.subTest(flags=flags):
+                done = self.compile_text("anon.c", REPLAYED_ANON % "", flags)
+                self.assertEqual(done.returncode, 0, done.stderr)
+                records = [line for line in done.mac.splitlines() if ";@dcc-struct" in line]
+                self.assertEqual(records, [';@dcc-struct 1 1 0 "__anon_1"'])
+
+    def test_diagnostic_names_the_anonymous_struct_the_parent_numbered(self):
+        done = self.compile_text("anondiag.c", REPLAYED_ANON % "    { struct  long z; } an9;\n")
+        self.assertEqual(done.returncode, 1)
+        self.assertIn("variable 'z' has incomplete type 'struct __anon_10'", done.stderr)
+        self.assertNotIn("__anon_11", done.stderr)
+        self.assertEqual(done.stderr.count("error DCC-"), 8)
+
+    def test_failed_compile_does_not_emit_the_statics_of_a_rejected_statement(self):
+        done = self.compile_text("statics.c", TWO_FUNCTIONS_WITH_STATICS)
+        self.assertEqual(done.returncode, 1)
+        self.assertIn("\tdw 7\n", done.mac)
+        self.assertNotIn("\tdw 3\n", done.mac)
 
 
 if __name__ == "__main__":
