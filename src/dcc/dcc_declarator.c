@@ -605,6 +605,7 @@ struct Sym *decl_install_local(struct LocalDeclResult *r, enum DeclMode mode)
             s->is_register = r->is_register;
         s->is_narrowed_for_counter = r->narrowed_as_counter;
         r->freshly_allocated = 1;
+        s->decl_pos = g_lex.tok_start_pos;
         if (r->arrlen > 0 || r->dim_count > 0) {
             int i;
 

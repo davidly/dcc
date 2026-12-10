@@ -2738,6 +2738,7 @@ int try_narrow_local_int_array(const char *name, int type, int arrlen, int total
     static struct AstArena narrow_scratch_arena;
     static int narrow_scratch_inited;
     struct AstNode *seq;
+    struct NarrowWindow win;
     int result;
 
     if (opt_no_narrow)
@@ -2754,6 +2755,7 @@ int try_narrow_local_int_array(const char *name, int type, int arrlen, int total
 
     _ls = lex_save();
     _sp = spec_parse_save();
+    win.start = g_lex.tok_start_pos;
 
     /* Same rationale as record_narrow_return_expr_if_simple: this walks
      * forward through code whose later declarations (if any follow) have
@@ -2763,7 +2765,8 @@ int try_narrow_local_int_array(const char *name, int type, int arrlen, int total
     asm_suppress_depth++;
     seq = narrow_build_speculative_scope(&narrow_scratch_arena);
     asm_suppress_depth--;
-    result = (seq != NULL) ? narrow_array_is_byte_safe(seq, name) : 0;
+    win.end = g_lex.tok_start_pos;
+    result = (seq != NULL) ? narrow_array_is_byte_safe(seq, name, &win) : 0;
 
     lex_restore(&_ls);
     spec_parse_restore(&_sp);
@@ -2834,6 +2837,7 @@ int try_narrow_register_scalar(const char *name, int type, int is_register,
     static struct AstArena narrow_scalar_scratch_arena;
     static int narrow_scalar_scratch_inited;
     struct AstNode *seq;
+    struct NarrowWindow win;
     int result;
 
     if (opt_no_narrow)
@@ -2850,11 +2854,13 @@ int try_narrow_register_scalar(const char *name, int type, int is_register,
 
     _ls = lex_save();
     _sp = spec_parse_save();
+    win.start = g_lex.tok_start_pos;
 
     asm_suppress_depth++;
     seq = narrow_build_speculative_scope(&narrow_scalar_scratch_arena);
     asm_suppress_depth--;
-    result = (seq != NULL) ? narrow_scalar_is_byte_safe(seq, name) : 0;
+    win.end = g_lex.tok_start_pos;
+    result = (seq != NULL) ? narrow_scalar_is_byte_safe(seq, name, &win) : 0;
 
     lex_restore(&_ls);
     spec_parse_restore(&_sp);

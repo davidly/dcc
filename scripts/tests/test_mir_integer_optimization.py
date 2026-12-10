@@ -1308,6 +1308,47 @@ int main(void) {
                     self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                     self.assertIn(b"PASS integer optimizations", result.stdout)
 
+    def test_narrowing_declines_dependency_written_outside_window(self):
+        # BUG-270: a wide value assigned before the array's declaration (or
+        # to a static) flows into the array, so it must stay 16 bits wide.
+        declined = {
+            "same scope": "int f(void) { int e; e = 300; int a[10];"
+                          " a[0] = e; a[1] = 7; return a[0] + a[1]; }",
+            "inner block": "int f(void) { int e; e = 300; { int a[10];"
+                           " a[0] = e; a[1] = 7; return a[0] + a[1]; } }",
+            "expression": "int f(int n) { int e; e = n * 100;"
+                          " if (n > 0) { int a[4]; a[0] = e; a[1] = 1;"
+                          " return a[0] + a[1]; } return 0; }",
+            "static": "int f(void) { static int e = 300; int a[10];"
+                      " a[0] = e; a[1] = 7; return a[0] + a[1]; }",
+            "later write": "int f(int n) { int e, i, r; r = 0; i = 0;"
+                           " while (i < 3) { if (i > 0) { int a[8];"
+                           " a[0] = e; a[1] = 7; r += a[0] + a[1]; }"
+                           " e = 300 + n + i; i++; } return r; }",
+        }
+        for name, source in declined.items():
+            for options in ((), ("-fstack-check",)):
+                with self.subTest(name=name, options=options):
+                    self.assertEqual(self.compile(source, options),
+                                     self.compile(source, ("-fno-narrow",) + options))
+
+    def test_narrowing_keeps_byte_proofs_outside_window(self):
+        # The unsigned-byte dependency is bounded by its type, and a block
+        # with its own counters has no outside dependency: both stay narrowed.
+        kept = {
+            "unsigned byte": "int f(int n) { unsigned char e; e = 200 + n;"
+                             " { int a[8]; a[0] = e; a[1] = 7;"
+                             " return a[0] + a[1]; } }",
+            "block counter": "int f(int n) { int r; r = 0; { int i; int a[16];"
+                             " for (i = 15; i > 0; --i) a[i] = i; a[0] = 0;"
+                             " for (i = 0; i < 16; i++) r += a[i] ^ n; }"
+                             " return r; }",
+        }
+        for name, source in kept.items():
+            with self.subTest(name=name):
+                self.assertNotEqual(self.compile(source),
+                                    self.compile(source, ("-fno-narrow",)))
+
 
 if __name__ == "__main__":
     unittest.main()

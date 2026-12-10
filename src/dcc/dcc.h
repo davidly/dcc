@@ -344,6 +344,8 @@ struct Sym {
     int bank_function_parameter;
     int is_narrowed_for_counter; /* source int represented as an unsigned byte
                                   * after a counting-loop range proof */
+    long decl_pos;   /* source offset just past the local's declarator, 0 if unknown;
+                      * lets the narrowing proof see writes before its scan window */
     int is_inline;   /* function declared with inline specifier */
     int is_noreturn; /* function declared with _Noreturn: licm_scan_modified
                       * (dcc_licm.c) tolerates a call to it in an otherwise-
@@ -1393,8 +1395,17 @@ int local_name_declared_in_function(const char *name);
 int local_name_address_taken_in_function(const char *name);
 int local_name_address_taken_or_unknown(const char *name);
 int local_name_used_ahead(const char *name);
-int narrow_array_is_byte_safe(const struct AstNode *scope, const char *arr_name);
-int narrow_scalar_is_byte_safe(const struct AstNode *scope, const char *name);
+/* Source span of the speculative scope handed to the narrowing proofs: the
+ * offset just past the declarator being proved and the offset of the block's
+ * closing brace. */
+struct NarrowWindow {
+    long start;
+    long end;
+};
+int narrow_array_is_byte_safe(const struct AstNode *scope, const char *arr_name,
+                              const struct NarrowWindow *win);
+int narrow_scalar_is_byte_safe(const struct AstNode *scope, const char *name,
+                               const struct NarrowWindow *win);
 int narrow_for_counter_is_byte_safe(const struct AstNode *scope, const char *name, int allow_sequence);
 int try_narrow_local_int_array(const char *name, int type, int arrlen, int total_elems);
 int try_narrow_register_scalar(const char *name, int type, int is_register,

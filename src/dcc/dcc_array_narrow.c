@@ -21,6 +21,7 @@
 #include "dcc.h"
 #include "dcc_ast.h"
 #include "dcc_ast_internal.h"
+#include "dcc_preproc_internal.h"
 
 #define MAX_NARROW_GROUP 16
 #define MAX_NARROW_CALL_DEPTH 16
@@ -982,8 +983,138 @@ static int narrow_dep_is_unsigned_byte(const struct Sym *s, int is_array)
            type_ptr_depth(type) == 0;
 }
 
+enum NarrowTextHit {
+    NARROW_TEXT_NONE,
+    NARROW_TEXT_MENTION,
+    NARROW_TEXT_MACRO,
+    NARROW_TEXT_END
+};
+
+/* Reads raw source text in [from, to) as code, skipping comments, literals and
+ * directives, and reports the first mention of `name` as an identifier (not a
+ * member name). *depth tracks the braces crossed; with `stop_at_close` the walk
+ * ends where *depth would drop below zero (NARROW_TEXT_END). With
+ * `check_macros` a defined macro name is reported instead, because text the
+ * lexer has not reached yet is not macro-expanded and cannot be trusted. */
+static enum NarrowTextHit narrow_scan_text(const char *name, long from, long to, int *depth,
+                                           int stop_at_close, int check_macros)
+{
+    size_t n = strlen(name);
+    long lim = to < 0 || to > src_len ? src_len : to;
+    long p = from;
+    int bol = 0;
+    char prev = 0;
+
+    while (p < lim) {
+        unsigned char c = (unsigned char)src[p];
+
+        if (c == '\n') {
+            bol = 1;
+            ++p;
+            continue;
+        }
+        if (c == ' ' || c == '\t' || c == '\r' || c == '\f' || c == '\v') {
+            ++p;
+            continue;
+        }
+        if (c == '#' && bol) {
+            while (p < lim && src[p] != '\n') {
+                if (src[p] == '\\' && p + 1 < lim)
+                    ++p;
+                ++p;
+            }
+            continue;
+        }
+        bol = 0;
+        if (c == '/' && p + 1 < lim && (src[p + 1] == '*' || src[p + 1] == '/')) {
+            if (src[p + 1] == '/') {
+                while (p < lim && src[p] != '\n')
+                    ++p;
+            } else {
+                p += 2;
+                while (p + 1 < lim && !(src[p] == '*' && src[p + 1] == '/'))
+                    ++p;
+                p += 2;
+            }
+            continue;
+        }
+        if (c == '"' || c == '\'') {
+            ++p;
+            while (p < lim && src[p] != (char)c && src[p] != '\n') {
+                if (src[p] == '\\')
+                    ++p;
+                ++p;
+            }
+            ++p;
+            prev = (char)c;
+            continue;
+        }
+        if (isalnum(c) || c == '_') {
+            long q = p;
+            int is_number = isdigit(c);
+
+            while (q < lim && (isalnum((unsigned char)src[q]) || src[q] == '_' ||
+                               (is_number && src[q] == '.')))
+                ++q;
+            if (!is_number) {
+                size_t len = (size_t)(q - p);
+
+                if (len == n && prev != '.' && memcmp(src + p, name, n) == 0)
+                    return NARROW_TEXT_MENTION;
+                if (check_macros && len < 64) {
+                    char id[64];
+
+                    memcpy(id, src + p, len);
+                    id[len] = 0;
+                    if (find_define(id) >= 0)
+                        return NARROW_TEXT_MACRO;
+                }
+            }
+            prev = 'a';
+            p = q;
+            continue;
+        }
+        if (c == '{') {
+            ++*depth;
+        } else if (c == '}') {
+            --*depth;
+            if (stop_at_close && *depth < 0)
+                return NARROW_TEXT_END;
+        }
+        prev = (c == '>' && prev == '-') ? '.' : (char)c;
+        ++p;
+    }
+    return NARROW_TEXT_NONE;
+}
+
+/* The speculative scan sees only writes inside its own window, so a local that
+ * flows into the narrowed object is trusted only if every use of its name lies
+ * in that window: an earlier assignment (`e = 300;` above the block), a later
+ * one reached through a loop or a goto, or a static that keeps a value from a
+ * previous call would all be invisible. Statics and block externs are therefore
+ * accepted only as unsigned bytes. */
+static int narrow_dep_has_unseen_write(const struct Sym *dep, const char *name, int is_array,
+                                       const struct NarrowWindow *win)
+{
+    int depth = 0;
+
+    if (narrow_dep_is_unsigned_byte(dep, is_array))
+        return 0;
+    if (dep->storage != SC_LOCAL)
+        return 1;
+    if (dep->is_const_value || dep->decl_pos <= 0 || win == NULL || win->start <= dep->decl_pos)
+        return 0;
+    if (narrow_scan_text(name, dep->decl_pos, win->start, &depth, 0, 0) != NARROW_TEXT_NONE)
+        return 1;
+    if (depth <= 0)
+        return depth < 0;
+    /* The site is in a nested block of the dependency's block: the rest of
+     * that block is not part of the window. */
+    return narrow_scan_text(name, win->end, -1, &depth, 1, 1) != NARROW_TEXT_END;
+}
+
 static int narrow_is_byte_safe_impl(const struct AstNode *scope, const char *name,
-                                    int is_array)
+                                    int is_array, const struct NarrowWindow *win)
 {
     struct NarrowGroup group;
     struct NarrowWalkState st;
@@ -1048,7 +1179,8 @@ static int narrow_is_byte_safe_impl(const struct AstNode *scope, const char *nam
              * tpromo32's gap; has_init is the precise distinguishing fact. */
             dep_sym = find_local(deps[j]);
             if (dep_sym != NULL && dep_sym->storage != SC_PARAM) {
-                if (dep_sym->has_init)
+                if (dep_sym->has_init ||
+                    narrow_dep_has_unseen_write(dep_sym, deps[j], dep_is_array[j], win))
                     return 0;
             } else {
                 /* A parameter or static object takes values this scan never
@@ -1112,9 +1244,10 @@ static int narrow_is_byte_safe_impl(const struct AstNode *scope, const char *nam
 /* Proves all visible writes preserve [0,255] and no writable alias escapes.
  * Returns 0 conservatively for any unsupported, recursive, or over-limit
  * shape; callers must then keep the original 16-bit representation. */
-int narrow_array_is_byte_safe(const struct AstNode *scope, const char *arr_name)
+int narrow_array_is_byte_safe(const struct AstNode *scope, const char *arr_name,
+                              const struct NarrowWindow *win)
 {
-    return narrow_is_byte_safe_impl(scope, arr_name, 1);
+    return narrow_is_byte_safe_impl(scope, arr_name, 1, win);
 }
 
 /* Same proof, seeded with a plain scalar instead of an array - e.g. e.c's
@@ -1123,9 +1256,10 @@ int narrow_array_is_byte_safe(const struct AstNode *scope, const char *arr_name)
  * needs the same nonneg-and-<=255 property). Exposed separately so a
  * scalar can be proven byte-safe on its own, without requiring some other
  * array in the same scope to be the one asking. */
-int narrow_scalar_is_byte_safe(const struct AstNode *scope, const char *name)
+int narrow_scalar_is_byte_safe(const struct AstNode *scope, const char *name,
+                               const struct NarrowWindow *win)
 {
-    return narrow_is_byte_safe_impl(scope, name, 0);
+    return narrow_is_byte_safe_impl(scope, name, 0, win);
 }
 
 /* ------------------------------------------------------------------------- *
