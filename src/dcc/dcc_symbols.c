@@ -682,11 +682,16 @@ int is_global_char_array_sym(struct Sym *s)
     return 1;
 }
 
+static struct SymTablesSave *g_sym_save_top;
+static void sym_claim_init_buffers(const struct Sym *s);
+
 struct Sym *add_global(const char *name, int type, int storage)
 {
     struct Sym *s;
     s = find_global(name);
     if (s) {
+        if (g_sym_save_top != NULL)
+            sym_claim_init_buffers(s);
         if (storage == SC_FUNC) s->storage = SC_FUNC;
         return s;
     }
@@ -718,24 +723,39 @@ void drop_globals_from(int first)
     }
 }
 
-/* The symbols the table held when a record-only walk started. add_global
- * hands out an existing entry of the same name (a block static whose backing
- * name the generation pass numbers differently, a redeclared function) and the
- * walk's parse then rewrites it, so the entries themselves are copied, with
- * their initializer buffers, which an initializer parse grows by realloc. */
+/* The symbols the table held when a record-only walk started. The Sym entries
+ * are copied whole (scalars and the two buffer pointers), which is O(globals).
+ * The initializer buffers behind them are not: only the walk's parse of a
+ * block static or compound literal writes them, and it reaches the entry
+ * through add_global, so add_global claims the buffers of an existing entry
+ * (sym_claim_init_buffers) before anything is written, and only claimed
+ * buffers are copied. An entry that is never claimed keeps its buffers
+ * untouched, so the pointers saved in the Sym copy stay valid for it; for a
+ * claimed one the saved pointer is never used again (the walk may have
+ * reallocated and so freed it) and the claim's own copy replaces whatever the
+ * entry owns at the end. A new writer of init_labels/init_sizes that does not
+ * get its Sym from add_global must claim first. */
+struct SymClaim {
+    int index;
+    char (*labels)[64];
+    int *sizes;
+};
+
 struct SymTablesSave {
+    struct SymTablesSave *prev;
     int nglobals;
     int nlocals;
     struct Sym *globals;
     struct Sym *locals;
-    void **labels;
-    void **sizes;
+    unsigned char *claimed;
+    struct SymClaim *claims;
+    int nclaims;
+    int cap_claims;
 };
 
 struct SymTablesSave *sym_tables_save(void)
 {
     struct SymTablesSave *s = (struct SymTablesSave *)calloc(1, sizeof(*s));
-    int i;
 
     if (s == NULL)
         fatal("out of memory");
@@ -743,42 +763,52 @@ struct SymTablesSave *sym_tables_save(void)
     s->nlocals = g_frame.nlocals;
     s->globals = (struct Sym *)malloc((size_t)(nglobals + 1) * sizeof(struct Sym));
     s->locals = (struct Sym *)malloc((size_t)(g_frame.nlocals + 1) * sizeof(struct Sym));
-    s->labels = (void **)calloc((size_t)nglobals + 1, sizeof(void *));
-    s->sizes = (void **)calloc((size_t)nglobals + 1, sizeof(void *));
-    if (s->globals == NULL || s->locals == NULL || s->labels == NULL || s->sizes == NULL)
+    s->claimed = (unsigned char *)calloc((size_t)nglobals + 1, 1);
+    if (s->globals == NULL || s->locals == NULL || s->claimed == NULL)
         fatal("out of memory");
     memcpy(s->globals, globals, (size_t)nglobals * sizeof(struct Sym));
     memcpy(s->locals, locals, (size_t)g_frame.nlocals * sizeof(struct Sym));
-    for (i = 0; i < nglobals; ++i) {
-        const struct Sym *g = &globals[i];
-
-        if (g->init_labels != NULL && g->init_cap > 0) {
-            s->labels[i] = malloc((size_t)g->init_cap * sizeof(g->init_labels[0]));
-            if (s->labels[i] == NULL)
-                fatal("out of memory");
-            memcpy(s->labels[i], g->init_labels, (size_t)g->init_cap * sizeof(g->init_labels[0]));
-        }
-        if (g->init_sizes != NULL && g->init_cap > 0) {
-            s->sizes[i] = malloc((size_t)g->init_cap * sizeof(g->init_sizes[0]));
-            if (s->sizes[i] == NULL)
-                fatal("out of memory");
-            memcpy(s->sizes[i], g->init_sizes, (size_t)g->init_cap * sizeof(g->init_sizes[0]));
-        }
-    }
+    s->prev = g_sym_save_top;
+    g_sym_save_top = s;
     return s;
 }
 
-/* A buffer the walk reallocated is gone (the allocator freed the old block),
- * so the saved copy becomes the live one; an unmoved buffer gets its bytes
- * back. */
-static void sym_buffer_restore(void **live, void *old, void **copy, size_t bytes)
+/* Called by add_global for an entry that already exists, in every walk that
+ * is open: copy the initializer the entry holds now, once per walk. */
+static void sym_claim_init_buffers(const struct Sym *sym)
 {
-    if (*live != old) {
-        free(*live);
-        *live = *copy;
-        *copy = NULL;
-    } else if (*copy != NULL) {
-        memcpy(*live, *copy, bytes);
+    int index = (int)(sym - globals);
+    struct SymTablesSave *s;
+
+    for (s = g_sym_save_top; s != NULL; s = s->prev) {
+        const struct Sym *saved;
+        struct SymClaim *claim;
+        int count;
+
+        if (index >= s->nglobals || s->claimed[index])
+            continue;
+        s->claimed[index] = 1;
+        if (s->nclaims == s->cap_claims) {
+            s->cap_claims = s->cap_claims ? s->cap_claims * 2 : 4;
+            s->claims = (struct SymClaim *)realloc(s->claims,
+                                                   (size_t)s->cap_claims * sizeof(s->claims[0]));
+            if (s->claims == NULL)
+                fatal("out of memory");
+        }
+        claim = &s->claims[s->nclaims++];
+        claim->index = index;
+        claim->labels = NULL;
+        claim->sizes = NULL;
+        saved = &s->globals[index];
+        count = saved->init_count;
+        if (saved->init_labels != NULL && saved->init_sizes != NULL && saved->init_cap > 0) {
+            claim->labels = (char (*)[64])malloc((size_t)saved->init_cap * sizeof(claim->labels[0]));
+            claim->sizes = (int *)malloc((size_t)saved->init_cap * sizeof(claim->sizes[0]));
+            if (claim->labels == NULL || claim->sizes == NULL)
+                fatal("out of memory");
+            memcpy(claim->labels, saved->init_labels, (size_t)count * sizeof(claim->labels[0]));
+            memcpy(claim->sizes, saved->init_sizes, (size_t)count * sizeof(claim->sizes[0]));
+        }
     }
 }
 
@@ -786,32 +816,26 @@ void sym_tables_restore(struct SymTablesSave *s)
 {
     int i;
 
+    g_sym_save_top = s->prev;
     drop_globals_from(s->nglobals);
-    for (i = 0; i < s->nglobals; ++i) {
-        struct Sym *g = &globals[i];
-        const struct Sym *o = &s->globals[i];
-        size_t cap = (size_t)(o->init_cap > 0 ? o->init_cap : 0);
+    for (i = 0; i < s->nclaims; ++i) {
+        struct Sym *live = &globals[s->claims[i].index];
 
-        sym_buffer_restore((void **)&g->init_labels, o->init_labels, &s->labels[i],
-                           cap * sizeof(g->init_labels[0]));
-        sym_buffer_restore((void **)&g->init_sizes, o->init_sizes, &s->sizes[i],
-                           cap * sizeof(g->init_sizes[0]));
-        {
-            char (*labels)[64] = g->init_labels;
-            int *sizes = g->init_sizes;
+        free(live->init_labels);
+        free(live->init_sizes);
+    }
+    memcpy(globals, s->globals, (size_t)s->nglobals * sizeof(struct Sym));
+    for (i = 0; i < s->nclaims; ++i) {
+        struct Sym *live = &globals[s->claims[i].index];
 
-            *g = *o;
-            g->init_labels = labels;
-            g->init_sizes = sizes;
-        }
-        free(s->labels[i]);
-        free(s->sizes[i]);
+        live->init_labels = s->claims[i].labels;
+        live->init_sizes = s->claims[i].sizes;
     }
     memcpy(locals, s->locals, (size_t)s->nlocals * sizeof(struct Sym));
     free(s->globals);
     free(s->locals);
-    free(s->labels);
-    free(s->sizes);
+    free(s->claimed);
+    free(s->claims);
     free(s);
 }
 

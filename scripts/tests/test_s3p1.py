@@ -35,6 +35,9 @@ SHAPES = {
     "enum_for_label": "int main(void){ int r=0; L: { enum{a=3}; for(int a=0;a<2;a++) r+=a; int d=4; r+=d; } if(r<0) goto L; return r; }\n",
     "enum_for_else": "int main(void){ int r=0; if(r) r=1; else { enum{a=3}; for(int a=0;a<2;a++) r+=a; int d=4; r+=d; } return r; }\n",
     "enum_for_types": "int gx; int main(void){ long r=0; { enum{a=3}; for(long a=0;a<2;a++){ struct {int p;} s1; typedef int TI; extern int gx; static int st=5; struct N {char c;} nm; TI t=2; s1.p=1; nm.c=1; r+=a+s1.p+t+st+gx+nm.c; } struct {long z;} s2; typedef long TL; TL u=4; s2.z=u; r+=s2.z; } { struct {int w;} s3; s3.w=7; r+=s3.w; } return (int)r; }\n",
+    "clm_static_first": "int f(int n){ int acc=0; { static int x[3]={1,2,3}; enum{a=1}; for(long a=0;a<n;a++){ acc+=x[a]; } } return acc; }\nint main(void){ return f(2); }\n",
+    "clm_enum_first": "int f(int n){ int acc=0; { enum{a=1}; static int x[3]={1,2,3}; for(long a=0;a<n;a++){ acc+=x[a]; } } return acc; }\nint main(void){ return f(2); }\n",
+    "clm_clit": "int f(int n){ int acc=0; { static int *p=(int[]){1,2,3}; static int q[2]={5,6}; enum{a=1}; for(long a=0;a<n;a++){ acc+=p[a]+q[a]; } } return acc; }\nint main(void){ return f(2); }\n",
 }
 
 
@@ -255,6 +258,29 @@ class RecordOnlyWalkRestoresTheTablesTests(unittest.TestCase):
         self.assertIn("\tld (_Z0002),hl\n", done.mac)
         self.assertNotIn("_Z0001", done.mac)
         self.assertIn("_Z0002:\n\tdw 4\n", done.mac)
+
+    def test_a_static_the_replay_redeclares_keeps_its_initializer(self):
+        # The replayed block statics reuse the backing names of the statics of
+        # the same block, so the record-only walk rewrites initializers that
+        # already hold data (expected data from the compiler before S3p1b).
+        source = ("int f(int n)\n{\n    int acc = 0;\n    {\n"
+                  "        static int *p = (int[]){1, 2, 3};\n"
+                  "        static int *r = (int[]){40, 50, 60, 70};\n"
+                  "        static int x[20] = {%s};\n"
+                  "        enum { a = 1 };\n"
+                  "        for (long a = 0; a < n; a++) { acc += p[a] + r[a] + x[19]; }\n"
+                  "    }\n    return acc;\n}\n\nint main(void)\n{\n    return f(2);\n}\n"
+                  % ", ".join(str(i) for i in range(1, 21)))
+        with tempfile.TemporaryDirectory(dir=str(ROOT / "build")) as work:
+            path = Path(work) / "claim.c"
+            path.write_text(source)
+            done = compile_source(path, True)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertGreaterEqual(counter_map(done.counters).get("scan1.replayed_rejected", 0), 1)
+        self.assertIn("_Z0004:\n" + "".join("\tdw %d\n" % i for i in range(1, 21)), done.mac)
+        self.assertIn("_Z0007:\n\tdb 1\n\tdb 0\n\tdb 2\n\tdb 0\n\tdb 3\n\tdb 0\n", done.mac)
+        self.assertIn("_Z0009:\n\tdb 40\n\tdb 0\n\tdb 50\n\tdb 0\n\tdb 60\n\tdb 0\n\tdb 70\n\tdb 0\n",
+                      done.mac)
 
 
 if __name__ == "__main__":
