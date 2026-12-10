@@ -2083,12 +2083,14 @@ static struct AstNode *mir_clone_inline_expr(struct AstArena *arena,
     if (!dst->bound_global && src->kind == AST_IDENT && src->sval != NULL &&
         src->sym != NULL && src->sym == find_global(src->sval) &&
         (mir_ident_symbol(dst) != src->sym ||
-         local_name_declared_in_function(src->sval)))
+         local_name_declared_exact(src->sval)))
         dst->bound_global = 1;
     if (dst->bound_global) {
-        char qualified[80];
-        snprintf(qualified, sizeof(qualified), "#global#%s", dst->sym->name);
-        dst->sval = ast_arena_strdup(arena, qualified);
+        char qualified[24];
+
+        if (dst->sym != NULL &&
+            global_bound_name(dst->sym, qualified, sizeof(qualified)))
+            dst->sval = ast_arena_strdup(arena, qualified);
     }
     dst->peek_type = src->peek_type;
     dst->operand_type = src->operand_type;
@@ -8208,7 +8210,9 @@ static int mir_block_local_load_reusable_between(
             return 0;
         if (insn->opcode == MIR_STORE &&
             ((load->object >= 0 && insn->object == load->object) ||
-             (insn->name[0] != 0 && !strcmp(insn->name, name))))
+             (insn->name[0] != 0 &&
+              (!strcmp(insn->name, name) ||
+               find_global(insn->name) == symbol))))
             return 0;
     }
     return 1;

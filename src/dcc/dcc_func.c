@@ -1149,12 +1149,56 @@ static int ident_addr_taken_for(const char *name)
     return 0;
 }
 
+/* The identifier-count table above is full in a function with more than
+ * MAX_IDENT_COUNTS distinct identifiers, and then cannot say whether a name
+ * is declared (local_name_declared_in_function answers yes for every name).
+ * S3p4's inline-callee binding needs the exact answer, so such a function
+ * also keeps the names it declares here (the lookup answers yes for every
+ * name only once this list itself overflows). */
+#define MAX_DECL_OVERFLOW 4096
+static char (*g_decl_overflow)[64];
+static int g_decl_overflow_n;
+static int g_decl_overflow_cap;
+static int g_decl_overflow_full;
+
+static void note_declared_overflow(const char *name, size_t length)
+{
+    char key[64];
+    int i;
+
+    if (length > sizeof(key) - 1)
+        length = sizeof(key) - 1;
+    memcpy(key, name, length);
+    key[length] = 0;
+    for (i = 0; i < g_decl_overflow_n; ++i)
+        if (strcmp(g_decl_overflow[i], key) == 0)
+            return;
+    if (g_decl_overflow_n >= MAX_DECL_OVERFLOW) {
+        g_decl_overflow_full = 1;
+        return;
+    }
+    if (g_decl_overflow_n >= g_decl_overflow_cap) {
+        int cap = g_decl_overflow_cap ? g_decl_overflow_cap * 2 : 64;
+        char (*grown)[64] = realloc(g_decl_overflow, (size_t)cap * sizeof(*grown));
+
+        if (grown == NULL) {
+            g_decl_overflow_full = 1;
+            return;
+        }
+        g_decl_overflow = grown;
+        g_decl_overflow_cap = cap;
+    }
+    memcpy(g_decl_overflow[g_decl_overflow_n++], key, length + 1);
+}
+
 /* The per-function identifier table as the replay of a rejected statement
  * found it: its `declared` marks are read by local_name_declared_in_function
  * and must not run ahead of the pass that really declares the names. */
 struct IdentCountsSave {
     struct IdentCount counts[MAX_IDENT_COUNTS];
     int n;
+    int decl_overflow_n;
+    int decl_overflow_full;
 };
 
 struct IdentCountsSave *ident_counts_save(void)
@@ -1165,6 +1209,8 @@ struct IdentCountsSave *ident_counts_save(void)
         fatal("out of memory");
     memcpy(s->counts, g_ident_counts, sizeof(s->counts));
     s->n = g_ident_count_n;
+    s->decl_overflow_n = g_decl_overflow_n;
+    s->decl_overflow_full = g_decl_overflow_full;
     return s;
 }
 
@@ -1172,6 +1218,10 @@ void ident_counts_restore(struct IdentCountsSave *s)
 {
     memcpy(g_ident_counts, s->counts, sizeof(s->counts));
     g_ident_count_n = s->n;
+    /* The overflow list only grows, so truncating it forgets the names the
+     * replay declared. */
+    g_decl_overflow_n = s->decl_overflow_n;
+    g_decl_overflow_full = s->decl_overflow_full;
     free(s);
 }
 
@@ -1179,11 +1229,16 @@ void note_local_name_declared(const char *name)
 {
     size_t length=strcspn(name,"#");
     int i;
+    int found=0;
     if (length==0) return;
     for (i=0;i<g_ident_count_n;++i)
         if (strlen(g_ident_counts[i].name)==length &&
-            !strncmp(g_ident_counts[i].name,name,length))
+            !strncmp(g_ident_counts[i].name,name,length)) {
             g_ident_counts[i].declared=1;
+            found=1;
+        }
+    if (!found && g_ident_count_n >= MAX_IDENT_COUNTS)
+        note_declared_overflow(name, length);
 }
 
 int local_name_declared_in_function(const char *name)
@@ -1192,6 +1247,24 @@ int local_name_declared_in_function(const char *name)
     if (g_ident_count_n>=MAX_IDENT_COUNTS) return 1;
     for (i=0;i<g_ident_count_n;++i)
         if (!strcmp(g_ident_counts[i].name,name)) return g_ident_counts[i].declared;
+    return 0;
+}
+
+/* local_name_declared_in_function without the answer-yes-when-full rule. */
+int local_name_declared_exact(const char *name)
+{
+    int i;
+
+    for (i = 0; i < g_ident_count_n; ++i)
+        if (!strcmp(g_ident_counts[i].name, name))
+            return g_ident_counts[i].declared;
+    if (g_ident_count_n < MAX_IDENT_COUNTS)
+        return 0;
+    if (g_decl_overflow_full)
+        return 1;
+    for (i = 0; i < g_decl_overflow_n; ++i)
+        if (!strcmp(g_decl_overflow[i], name))
+            return 1;
     return 0;
 }
 
@@ -1290,6 +1363,8 @@ static void scan_function_body_ident_counts(void)
     int address_pending;
 
     g_ident_count_n = 0;
+    g_decl_overflow_n = 0;
+    g_decl_overflow_full = 0;
     g_addr_cache_array_count = 0;
     g_addr_cache_calls_exec = 0;
 

@@ -618,12 +618,39 @@ static void global_hash_insert(int index)
     global_hash_buckets[h] = index + 1;
 }
 
+/* "#G<index>" never collides with a source name and always fits MirInsn.name,
+ * unlike a spelling-based qualification, which a 56..63-character global
+ * overflows. */
+static struct Sym *bound_global_by_name(const char *name)
+{
+    long index = 0;
+    const char *digit;
+
+    if (name[0] != '#' || name[1] != 'G' || name[2] == 0)
+        return NULL;
+    for (digit = name + 2; *digit != 0; ++digit) {
+        if (*digit < '0' || *digit > '9' || index >= MAX_SYMS)
+            return NULL;
+        index = index * 10 + (*digit - '0');
+    }
+    return index < nglobals ? &globals[index] : NULL;
+}
+
+int global_bound_name(const struct Sym *symbol, char *out, size_t size)
+{
+    if (symbol < globals || symbol >= globals + nglobals)
+        return 0;
+    snprintf(out, size, "#G%d", (int)(symbol - globals));
+    return 1;
+}
+
 struct Sym *find_global(const char *name)
 {
     unsigned h;
     int slot;
     /* Compiler-only qualification used by inlined callee global references. */
-    if (!strncmp(name, "#global#", 8)) name += 8;
+    if (name[0] == '#' && name[1] == 'G')
+        return bound_global_by_name(name);
     h = global_name_hash(name);
     slot = global_hash_buckets[h];
 

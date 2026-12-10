@@ -936,6 +936,10 @@ int starts_type(void);
 /* ---- symbols ---- */
 struct Sym *find_local(const char *name);
 struct Sym *find_global(const char *name);
+/* The compiler-only name "#G<index>" of a file-scope symbol: find_global and
+ * find_sym resolve it to that symbol whatever local the current scope
+ * declares under the spelling; 0 when `symbol` is not in globals[]. */
+int global_bound_name(const struct Sym *symbol, char *out, size_t size);
 struct Sym *find_sym(const char *name);
 int is_global_char_array_sym(struct Sym *s);
 struct Sym *add_global(const char *name, int type, int storage);
@@ -1460,6 +1464,7 @@ void skip_initializer_or_decl_tail(void);
 int local_name_address_taken_ahead(const char *name);
 void note_local_name_declared(const char *name);
 int local_name_declared_in_function(const char *name);
+int local_name_declared_exact(const char *name);
 int local_name_address_taken_in_function(const char *name);
 int local_name_address_taken_or_unknown(const char *name);
 int local_name_used_ahead(const char *name);
