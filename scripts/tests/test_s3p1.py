@@ -186,5 +186,40 @@ class RecordOnlyWalkLeavesNoTraceTests(unittest.TestCase):
         self.assertNotIn("\tdw 3\n", done.mac)
 
 
+REJECTED_WITH_STATIC = (
+    "extern int puts(const char *);\n"
+    "static int sg = 4;\n"
+    "int f(int n)\n{\n    int acc = 0;\n    puts(\"first-string\");\n    sg = n;\n"
+    "    {\n        enum { a = 1 };\n"
+    "        for (long a = 0; a < n; a++) {\n%s"
+    "            acc += (int)a;\n        }\n    }\n    return acc;\n}\n\n"
+    "int main(void)\n{\n    return f(2);\n}\n")
+
+
+class RecordOnlyWalkRestoresTheTablesTests(unittest.TestCase):
+    """Expected fragments taken from dfc5696d: a string, a mangled name or a
+    global the walk adds or rewrites must not outlive it."""
+
+    compile_text = RecordOnlyWalkLeavesNoTraceTests.compile_text
+
+    def test_string_of_a_rejected_static_keeps_the_pool_order(self):
+        done = self.compile_text("pool.c", REJECTED_WITH_STATIC %
+                                 "            static const char *sp = \"static-pool-string\";\n"
+                                 "            acc += sp[0];\n", ())
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("\tld hl,S0\n", done.mac)
+        self.assertIn("S0:\n\tdb 102,105,114,115,116,45,115,116,114,105,110,103,0\nS1:\n",
+                      done.mac)
+
+    def test_mangled_names_do_not_shift_after_a_rejected_static(self):
+        done = self.compile_text("mangle.c", REJECTED_WITH_STATIC %
+                                 "            static int *pi = &sg;\n"
+                                 "            acc += *pi;\n", ())
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("\tld (_Z0002),hl\n", done.mac)
+        self.assertNotIn("_Z0001", done.mac)
+        self.assertIn("_Z0002:\n\tdw 4\n", done.mac)
+
+
 if __name__ == "__main__":
     unittest.main()

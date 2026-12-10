@@ -145,8 +145,10 @@ struct BindResidue {
 
 /* Everything resolving a declarator can write besides the lexer (restored by
  * the caller) and the symbol tables (the struct table is rewound, the rest
- * checked: see BindResidue). */
-struct BindParserState {
+ * checked: see BindResidue). The record-only walk of a rejected statement
+ * (ast_scan_rejected_stmt) restores the same set through
+ * ast_parser_state_save/_restore. */
+struct ParserState {
     DeclState decl;
     FunctionPassState pass;
     int nulabels;
@@ -183,10 +185,14 @@ struct BindParserState {
     int proto_variadic;
     int proto_types[MAX_PROTO_PARAMS];
     FrameState frame;
+    struct FuncptrProtoSnapshot funcptr;
+};
+
+struct BindParserState {
+    struct ParserState parser;
     int nstruct_defs;
     int nfield_defs;
     struct BindResidue residue;
-    struct FuncptrProtoSnapshot funcptr;
 };
 
 static struct BindParserState s_saved;
@@ -747,10 +753,8 @@ static void bind_snapshot_tags(struct BindTagSnap *snap)
     }
 }
 
-void ast_bind_begin(int scope_mark)
+static void parser_state_capture(struct ParserState *st)
 {
-    struct BindParserState *st = &s_saved;
-
     st->decl = g_decl;
     st->pass = g_func_pass;
     st->nulabels = nulabels;
@@ -787,39 +791,13 @@ void ast_bind_begin(int scope_mark)
     st->proto_variadic = g_proto_variadic;
     memcpy(st->proto_types, g_proto_types, sizeof(st->proto_types));
     st->frame = g_frame;
-    s_cur_snap = NULL;
-    if (ast_bind_audit_enabled()) {
-        s_cur_snap = (struct BindTagSnap *)calloc(1, sizeof(*s_cur_snap));
-        if (s_cur_snap == NULL)
-            fatal("out of memory binding declarations");
-        s_cur_snap->next = s_snaps;
-        s_snaps = s_cur_snap;
-    }
-    st->nstruct_defs = nstruct_defs;
-    st->nfield_defs = nfield_defs;
-    st->residue.ntypedefs = ntypedefs;
-    st->residue.nenum_consts = nenum_consts;
-    st->residue.nglobals = nglobals;
-    st->residue.ndefs = ndefs;
-    st->residue.nstrings = nstrings;
-    st->residue.nused_extrns = nused_extrns;
-    st->residue.label_id = label_id;
     funcptr_prototype_snapshot_capture(&st->funcptr);
-
-    s_busy = 1;
-    s_scope_mark = scope_mark;
-    g_bind_overlay_on = 1;
-    s_placeholder_id = 0;
-    asm_suppress_depth++;
 }
 
-void ast_bind_end(void)
+static void parser_state_apply(const struct ParserState *st)
 {
-    struct BindParserState *st = &s_saved;
     const struct FuncptrProtoSnapshot *fp = &st->funcptr;
 
-    g_bind_overlay_on = 0;
-    s_busy = 0;
     g_decl = st->decl;
     g_func_pass = st->pass;
     nulabels = st->nulabels;
@@ -856,11 +834,6 @@ void ast_bind_end(void)
     g_proto_variadic = st->proto_variadic;
     memcpy(g_proto_types, st->proto_types, sizeof(g_proto_types));
     g_frame = st->frame;
-    if (s_cur_snap != NULL)
-        bind_snapshot_tags(s_cur_snap);
-    nstruct_defs = st->nstruct_defs;
-    nfield_defs = st->nfield_defs;
-    bind_check_residue(&st->residue);
     g_funcptr_return_type = fp->direct_return_type;
     g_funcptr_result_prototype = fp->direct_result_prototype;
     g_funcptr_has_proto = fp->direct_has_proto;
@@ -873,6 +846,66 @@ void ast_bind_end(void)
     g_typedef_proto_nargs = fp->typedef_nargs;
     g_typedef_proto_variadic = fp->typedef_variadic;
     memcpy(g_typedef_proto_types, fp->typedef_types, sizeof(g_typedef_proto_types));
+}
+
+struct ParserState *ast_parser_state_save(void)
+{
+    struct ParserState *st = (struct ParserState *)malloc(sizeof(*st));
+
+    if (st == NULL)
+        fatal("out of memory");
+    parser_state_capture(st);
+    return st;
+}
+
+void ast_parser_state_restore(struct ParserState *st)
+{
+    parser_state_apply(st);
+    free(st);
+}
+
+void ast_bind_begin(int scope_mark)
+{
+    struct BindParserState *st = &s_saved;
+
+    parser_state_capture(&st->parser);
+    s_cur_snap = NULL;
+    if (ast_bind_audit_enabled()) {
+        s_cur_snap = (struct BindTagSnap *)calloc(1, sizeof(*s_cur_snap));
+        if (s_cur_snap == NULL)
+            fatal("out of memory binding declarations");
+        s_cur_snap->next = s_snaps;
+        s_snaps = s_cur_snap;
+    }
+    st->nstruct_defs = nstruct_defs;
+    st->nfield_defs = nfield_defs;
+    st->residue.ntypedefs = ntypedefs;
+    st->residue.nenum_consts = nenum_consts;
+    st->residue.nglobals = nglobals;
+    st->residue.ndefs = ndefs;
+    st->residue.nstrings = nstrings;
+    st->residue.nused_extrns = nused_extrns;
+    st->residue.label_id = label_id;
+
+    s_busy = 1;
+    s_scope_mark = scope_mark;
+    g_bind_overlay_on = 1;
+    s_placeholder_id = 0;
+    asm_suppress_depth++;
+}
+
+void ast_bind_end(void)
+{
+    struct BindParserState *st = &s_saved;
+
+    g_bind_overlay_on = 0;
+    s_busy = 0;
+    parser_state_apply(&st->parser);
+    if (s_cur_snap != NULL)
+        bind_snapshot_tags(s_cur_snap);
+    nstruct_defs = st->nstruct_defs;
+    nfield_defs = st->nfield_defs;
+    bind_check_residue(&st->residue);
 }
 
 /* ---- DECL_ENV_BIND ------------------------------------------------------ */

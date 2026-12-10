@@ -1145,6 +1145,32 @@ static int ident_addr_taken_for(const char *name)
     return 0;
 }
 
+/* The per-function identifier table as the replay of a rejected statement
+ * found it: its `declared` marks are read by local_name_declared_in_function
+ * and must not run ahead of the pass that really declares the names. */
+struct IdentCountsSave {
+    struct IdentCount counts[MAX_IDENT_COUNTS];
+    int n;
+};
+
+struct IdentCountsSave *ident_counts_save(void)
+{
+    struct IdentCountsSave *s = (struct IdentCountsSave *)malloc(sizeof(*s));
+
+    if (s == NULL)
+        fatal("out of memory");
+    memcpy(s->counts, g_ident_counts, sizeof(s->counts));
+    s->n = g_ident_count_n;
+    return s;
+}
+
+void ident_counts_restore(struct IdentCountsSave *s)
+{
+    memcpy(g_ident_counts, s->counts, sizeof(s->counts));
+    g_ident_count_n = s->n;
+    free(s);
+}
+
 void note_local_name_declared(const char *name)
 {
     size_t length=strcspn(name,"#");

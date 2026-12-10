@@ -434,6 +434,11 @@ void ast_bind_scope_release(int mark);
 /* Bind driver bracket and one bound declarator (dcc_ast_bind_audit.c). */
 void ast_bind_begin(int scope_mark);
 void ast_bind_end(void);
+/* The scalar parser state a declarator parse can write, copied out and put
+ * back (the copy is freed by the restore). */
+struct ParserState;
+struct ParserState *ast_parser_state_save(void);
+void ast_parser_state_restore(struct ParserState *st);
 struct AstBoundDecl *ast_bind_record_new(int declarator, const struct LocalDeclResult *r,
                                          enum DeclResolveStatus status, int is_static,
                                          int for_init);

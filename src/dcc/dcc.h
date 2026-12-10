@@ -937,6 +937,16 @@ struct Sym *find_sym(const char *name);
 int is_global_char_array_sym(struct Sym *s);
 struct Sym *add_global(const char *name, int type, int storage);
 void drop_globals_from(int first);
+void drop_strings_from(int first);
+struct SymTablesSave;
+struct SymTablesSave *sym_tables_save(void);
+void sym_tables_restore(struct SymTablesSave *s);
+struct ScopeTables;
+struct ScopeTables *scope_tables_save(void);
+void scope_tables_restore(struct ScopeTables *t);
+struct IdentCountsSave;
+struct IdentCountsSave *ident_counts_save(void);
+void ident_counts_restore(struct IdentCountsSave *s);
 struct Sym *add_local_known(const char *name, int type, int storage, int offset, int bytes);
 struct Sym *add_block_extern_alias(const char *name, const char *link_name,
                                    int type, int bytes);

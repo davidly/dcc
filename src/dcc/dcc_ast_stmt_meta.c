@@ -277,85 +277,112 @@ static void ast_scan_decls_only(const struct AstNode *n)
  * walk existed. The globals the walk added (backing storage of a block static,
  * a block extern) are dropped for the same reason: a program the generation
  * pass never reaches because it fails must not emit their data. */
+struct ReplaySave {
+    struct ParserState *parser;
+    struct ScopeTables *scopes;
+    struct IdentCountsSave *idents;
+    struct SymTablesSave *syms;
+    int label_id;
+    int has_call;
+    int has_vla;
+    int nenum_consts;
+    int enum_scope_base;
+    int scan_mode;
+    int nstruct;
+    int nfield;
+    int ntypedefs;
+    int nstrings;
+    int nasm_names;
+    int type_was_enum;
+    int base_type_calls;
+    struct StructDef *structs;
+    struct FieldDef *fields;
+    struct TypeDef *typedef_copy;
+};
+
+static void *replay_copy(const void *src, int count, size_t size)
+{
+    void *dst;
+
+    if (count <= 0)
+        return NULL;
+    dst = malloc((size_t)count * size);
+    if (dst == NULL)
+        fatal("out of memory");
+    memcpy(dst, src, (size_t)count * size);
+    return dst;
+}
+
+/* The one list of what the record-only walk may touch and must give back:
+ * every global or file-static the declaration parser writes is either in
+ * here, or is scratch written before it is read (the stale tails of the
+ * symbol tables, the heap caches of the rename tables, the narrowing
+ * arenas), or is the S3p1 record itself. A new piece of parser state that
+ * the walk can reach belongs here; scripts/tests/test_s3p1.py checks the
+ * output side of it against the parent compiler. */
+static void replay_save(struct ReplaySave *r)
+{
+    r->parser = ast_parser_state_save();
+    r->scopes = scope_tables_save();
+    r->idents = ident_counts_save();
+    r->syms = sym_tables_save();
+    r->label_id = label_id;
+    r->has_call = current_function_has_call;
+    r->has_vla = current_function_has_vla;
+    r->nenum_consts = nenum_consts;
+    r->enum_scope_base = enum_scope_base;
+    r->scan_mode = scan_mode;
+    r->nstruct = nstruct_defs;
+    r->nfield = nfield_defs;
+    r->ntypedefs = ntypedefs;
+    r->nstrings = nstrings;
+    r->nasm_names = nasm_names;
+    r->type_was_enum = g_parse_type_was_enum;
+    r->base_type_calls = g_base_type_calls;
+    r->structs = (struct StructDef *)replay_copy(struct_defs, nstruct_defs, sizeof(*r->structs));
+    r->fields = (struct FieldDef *)replay_copy(field_defs, nfield_defs, sizeof(*r->fields));
+    r->typedef_copy = (struct TypeDef *)replay_copy(typedefs, ntypedefs, sizeof(*r->typedef_copy));
+}
+
+static void replay_restore(struct ReplaySave *r)
+{
+    scan_mode = r->scan_mode;
+    nstruct_defs = r->nstruct;
+    nfield_defs = r->nfield;
+    ntypedefs = r->ntypedefs;
+    sym_tables_restore(r->syms);
+    drop_strings_from(r->nstrings);
+    nasm_names = r->nasm_names;
+    g_parse_type_was_enum = r->type_was_enum;
+    g_base_type_calls = r->base_type_calls;
+    if (r->structs != NULL)
+        memcpy(struct_defs, r->structs, (size_t)r->nstruct * sizeof(*r->structs));
+    if (r->fields != NULL)
+        memcpy(field_defs, r->fields, (size_t)r->nfield * sizeof(*r->fields));
+    if (r->typedef_copy != NULL)
+        memcpy(typedefs, r->typedef_copy, (size_t)r->ntypedefs * sizeof(*r->typedef_copy));
+    free(r->structs);
+    free(r->fields);
+    free(r->typedef_copy);
+    label_id = r->label_id;
+    current_function_has_call = r->has_call;
+    current_function_has_vla = r->has_vla;
+    nenum_consts = r->nenum_consts;
+    enum_scope_base = r->enum_scope_base;
+    scope_tables_restore(r->scopes);
+    ident_counts_restore(r->idents);
+    ast_parser_state_restore(r->parser);
+}
+
 static void ast_scan_rejected_stmt(const struct AstNode *n)
 {
-    int s_nlocals = g_frame.nlocals;
-    int s_local_size = g_frame.local_size;
-    int s_scope_depth = g_func_pass.scope_depth;
-    int s_forren_n = g_func_pass.forren_n;
-    int s_for_seq = g_func_pass.for_seq;
-    int s_block_seq = g_func_pass.block_seq;
-    int s_static_seq = g_func_pass.static_local_seq;
-    int s_literal_seq = g_func_pass.compound_literal_seq;
-    int s_licm_seq = g_func_pass.licm_seq;
-    int s_nulabels = nulabels;
-    int s_label_id = label_id;
-    int s_has_call = current_function_has_call;
-    int s_has_vla = current_function_has_vla;
-    int s_nenum_consts = nenum_consts;
-    int s_enum_scope = enum_scope_base;
-    int s_scan_mode = scan_mode;
-    int s_nstruct = nstruct_defs;
-    int s_nfield = nfield_defs;
-    int s_ntypedefs = ntypedefs;
-    int s_anon = g_anon_struct_counter;
-    int s_nglobals = nglobals;
-    struct StructDef *c_struct = NULL;
-    struct FieldDef *c_field = NULL;
-    struct TypeDef *c_typedef = NULL;
+    struct ReplaySave save;
 
-    if (s_nstruct > 0) {
-        c_struct = (struct StructDef *)malloc((size_t)s_nstruct * sizeof(*c_struct));
-        if (c_struct == NULL)
-            fatal("out of memory");
-        memcpy(c_struct, struct_defs, (size_t)s_nstruct * sizeof(*c_struct));
-    }
-    if (s_nfield > 0) {
-        c_field = (struct FieldDef *)malloc((size_t)s_nfield * sizeof(*c_field));
-        if (c_field == NULL)
-            fatal("out of memory");
-        memcpy(c_field, field_defs, (size_t)s_nfield * sizeof(*c_field));
-    }
-    if (s_ntypedefs > 0) {
-        c_typedef = (struct TypeDef *)malloc((size_t)s_ntypedefs * sizeof(*c_typedef));
-        if (c_typedef == NULL)
-            fatal("out of memory");
-        memcpy(c_typedef, typedefs, (size_t)s_ntypedefs * sizeof(*c_typedef));
-    }
-
+    replay_save(&save);
     scan_mode = 1;
     s3p1_replayed();
     ast_scan_decls_only(n);
-    scan_mode = s_scan_mode;
-    nstruct_defs = s_nstruct;
-    nfield_defs = s_nfield;
-    ntypedefs = s_ntypedefs;
-    g_anon_struct_counter = s_anon;
-    drop_globals_from(s_nglobals);
-    if (c_struct != NULL)
-        memcpy(struct_defs, c_struct, (size_t)s_nstruct * sizeof(*c_struct));
-    if (c_field != NULL)
-        memcpy(field_defs, c_field, (size_t)s_nfield * sizeof(*c_field));
-    if (c_typedef != NULL)
-        memcpy(typedefs, c_typedef, (size_t)s_ntypedefs * sizeof(*c_typedef));
-    free(c_struct);
-    free(c_field);
-    free(c_typedef);
-    g_frame.nlocals = s_nlocals;
-    g_frame.local_size = s_local_size;
-    g_func_pass.scope_depth = s_scope_depth;
-    g_func_pass.forren_n = s_forren_n;
-    g_func_pass.for_seq = s_for_seq;
-    g_func_pass.block_seq = s_block_seq;
-    g_func_pass.static_local_seq = s_static_seq;
-    g_func_pass.compound_literal_seq = s_literal_seq;
-    g_func_pass.licm_seq = s_licm_seq;
-    nulabels = s_nulabels;
-    label_id = s_label_id;
-    current_function_has_call = s_has_call;
-    current_function_has_vla = s_has_vla;
-    nenum_consts = s_nenum_consts;
-    enum_scope_base = s_enum_scope;
+    replay_restore(&save);
 }
 
 /* Build and size one nested statement without producing target code. */

@@ -684,7 +684,149 @@ void drop_globals_from(int first)
         int index = --nglobals;
         global_hash_buckets[global_name_hash(globals[index].name)] =
             global_hash_next[index];
+        free(globals[index].init_labels);
+        free(globals[index].init_sizes);
+        globals[index].init_labels = NULL;
+        globals[index].init_sizes = NULL;
     }
+}
+
+/* The symbols the table held when a record-only walk started. add_global
+ * hands out an existing entry of the same name (a block static whose backing
+ * name the generation pass numbers differently, a redeclared function) and the
+ * walk's parse then rewrites it, so the entries themselves are copied, with
+ * their initializer buffers, which an initializer parse grows by realloc. */
+struct SymTablesSave {
+    int nglobals;
+    int nlocals;
+    struct Sym *globals;
+    struct Sym *locals;
+    void **labels;
+    void **sizes;
+};
+
+struct SymTablesSave *sym_tables_save(void)
+{
+    struct SymTablesSave *s = (struct SymTablesSave *)calloc(1, sizeof(*s));
+    int i;
+
+    if (s == NULL)
+        fatal("out of memory");
+    s->nglobals = nglobals;
+    s->nlocals = g_frame.nlocals;
+    s->globals = (struct Sym *)malloc((size_t)(nglobals + 1) * sizeof(struct Sym));
+    s->locals = (struct Sym *)malloc((size_t)(g_frame.nlocals + 1) * sizeof(struct Sym));
+    s->labels = (void **)calloc((size_t)nglobals + 1, sizeof(void *));
+    s->sizes = (void **)calloc((size_t)nglobals + 1, sizeof(void *));
+    if (s->globals == NULL || s->locals == NULL || s->labels == NULL || s->sizes == NULL)
+        fatal("out of memory");
+    memcpy(s->globals, globals, (size_t)nglobals * sizeof(struct Sym));
+    memcpy(s->locals, locals, (size_t)g_frame.nlocals * sizeof(struct Sym));
+    for (i = 0; i < nglobals; ++i) {
+        const struct Sym *g = &globals[i];
+
+        if (g->init_labels != NULL && g->init_cap > 0) {
+            s->labels[i] = malloc((size_t)g->init_cap * sizeof(g->init_labels[0]));
+            if (s->labels[i] == NULL)
+                fatal("out of memory");
+            memcpy(s->labels[i], g->init_labels, (size_t)g->init_cap * sizeof(g->init_labels[0]));
+        }
+        if (g->init_sizes != NULL && g->init_cap > 0) {
+            s->sizes[i] = malloc((size_t)g->init_cap * sizeof(g->init_sizes[0]));
+            if (s->sizes[i] == NULL)
+                fatal("out of memory");
+            memcpy(s->sizes[i], g->init_sizes, (size_t)g->init_cap * sizeof(g->init_sizes[0]));
+        }
+    }
+    return s;
+}
+
+/* A buffer the walk reallocated is gone (the allocator freed the old block),
+ * so the saved copy becomes the live one; an unmoved buffer gets its bytes
+ * back. */
+static void sym_buffer_restore(void **live, void *old, void **copy, size_t bytes)
+{
+    if (*live != old) {
+        free(*live);
+        *live = *copy;
+        *copy = NULL;
+    } else if (*copy != NULL) {
+        memcpy(*live, *copy, bytes);
+    }
+}
+
+void sym_tables_restore(struct SymTablesSave *s)
+{
+    int i;
+
+    drop_globals_from(s->nglobals);
+    for (i = 0; i < s->nglobals; ++i) {
+        struct Sym *g = &globals[i];
+        const struct Sym *o = &s->globals[i];
+        size_t cap = (size_t)(o->init_cap > 0 ? o->init_cap : 0);
+
+        sym_buffer_restore((void **)&g->init_labels, o->init_labels, &s->labels[i],
+                           cap * sizeof(g->init_labels[0]));
+        sym_buffer_restore((void **)&g->init_sizes, o->init_sizes, &s->sizes[i],
+                           cap * sizeof(g->init_sizes[0]));
+        {
+            char (*labels)[64] = g->init_labels;
+            int *sizes = g->init_sizes;
+
+            *g = *o;
+            g->init_labels = labels;
+            g->init_sizes = sizes;
+        }
+        free(s->labels[i]);
+        free(s->sizes[i]);
+    }
+    memcpy(locals, s->locals, (size_t)s->nlocals * sizeof(struct Sym));
+    free(s->globals);
+    free(s->locals);
+    free(s->labels);
+    free(s->sizes);
+    free(s);
+}
+
+/* Per-depth scratch of the block scopes: enter_scope writes every entry before
+ * anything reads it, but a declaration walk that leaves a scope open at its
+ * own depth must not disturb the entries of the scopes it ran inside. */
+struct ScopeTables {
+    int ids[MAX_SCOPE_DEPTH];
+    int rename_counts[MAX_SCOPE_DEPTH];
+    int typedef_bases[MAX_SCOPE_DEPTH];
+    int enum_bases[MAX_SCOPE_DEPTH];
+    int enum_scope_bases[MAX_SCOPE_DEPTH];
+    int watermark[MAX_SCOPE_DEPTH];
+    int vla_off[MAX_SCOPE_DEPTH];
+};
+
+struct ScopeTables *scope_tables_save(void)
+{
+    struct ScopeTables *t = (struct ScopeTables *)malloc(sizeof(*t));
+
+    if (t == NULL)
+        fatal("out of memory");
+    memcpy(t->ids, block_scope_ids, sizeof(t->ids));
+    memcpy(t->rename_counts, block_scope_rename_counts, sizeof(t->rename_counts));
+    memcpy(t->typedef_bases, block_typedef_bases, sizeof(t->typedef_bases));
+    memcpy(t->enum_bases, block_enum_bases, sizeof(t->enum_bases));
+    memcpy(t->enum_scope_bases, block_enum_scope_bases, sizeof(t->enum_scope_bases));
+    memcpy(t->watermark, g_scope_watermark, sizeof(t->watermark));
+    memcpy(t->vla_off, g_vla_scope_off, sizeof(t->vla_off));
+    return t;
+}
+
+void scope_tables_restore(struct ScopeTables *t)
+{
+    memcpy(block_scope_ids, t->ids, sizeof(t->ids));
+    memcpy(block_scope_rename_counts, t->rename_counts, sizeof(t->rename_counts));
+    memcpy(block_typedef_bases, t->typedef_bases, sizeof(t->typedef_bases));
+    memcpy(block_enum_bases, t->enum_bases, sizeof(t->enum_bases));
+    memcpy(block_enum_scope_bases, t->enum_scope_bases, sizeof(t->enum_scope_bases));
+    memcpy(g_scope_watermark, t->watermark, sizeof(t->watermark));
+    memcpy(g_vla_scope_off, t->vla_off, sizeof(t->vla_off));
+    free(t);
 }
 
 struct Sym *add_local_known(const char *name, int type, int storage,
@@ -779,6 +921,19 @@ int add_string_ex(const char *s, int len, int is_wide)
     string_wide[nstrings] = is_wide;
     string_len[nstrings] = len;
     return nstrings++;
+}
+
+/* Forget the pooled strings added since the pool held `first` entries. */
+void drop_strings_from(int first)
+{
+    while (nstrings > first) {
+        int index = --nstrings;
+
+        free(strings[index]);
+        strings[index] = NULL;
+        string_wide[index] = 0;
+        string_len[index] = 0;
+    }
 }
 
 char *read_adjacent_string_literals_ex(int *is_widep, int *lenp)
