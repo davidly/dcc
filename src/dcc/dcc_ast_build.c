@@ -930,6 +930,8 @@ static struct AstNode *p_primary(struct AstArena *ar)
                 n->decl_id = 0;
             }
         }
+        if (ar == &g_ast_arena || ar == &g_ast_init_arena)
+            n->rec = s3p1_ident_rec(n->sval, g_lex.tok_start_pos);
         if (g_s3p1_verify)
             s3p1_use(g_lex.tok.text, g_lex.tok_start_pos, n->sym, n->hidden_sym,
                      ast_bind_building(ar), 0, n->decl_id);

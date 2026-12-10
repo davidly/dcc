@@ -171,7 +171,17 @@ struct AstNode {
     unsigned char row_ndims;
     unsigned char row_object;
     unsigned short row_dims[AST_ROW_DIMS_MAX];
+
+    /* IDENT: the S3p1 record the identifier names, set by the generation pass
+     * only: 1 + the row index; AST_REC_NONE no row (not a block-scope name);
+     * AST_REC_CLONE a synthetic identifier of an inline clone; 0 not recorded
+     * (any other pass, a narrowing parse, an incomplete function). Lives in
+     * the tail padding. */
+    short rec;
 };
+
+#define AST_REC_NONE  (-1)
+#define AST_REC_CLONE (-2)
 
 #define AST_INT_UVAL_CHARLIT       1UL
 #define AST_INT_UVAL_PLAIN_DECIMAL 2UL

@@ -270,7 +270,7 @@ static int sz_ident_is_counter(const struct AstNode *n)
             return 0;
         if (loop->sym == NULL)
             return 1;
-        sym = find_local(n->sval);
+        sym = s3p1_reader_local(n, S3P6A_SZCNT);
         return sym == loop->sym;
     }
     return 0;
@@ -907,7 +907,7 @@ int ast_sizeof_loop_push(const struct AstNode *for_node)
         name = target->sval;
         if (sz_noted_decl_declares(name))
             return 0;
-        sym = find_local(name);
+        sym = s3p1_reader_local(target, S3P6A_SZFOR);
         if (sym == NULL || sym->type != TYPE_INT || sym->is_array ||
             sym->is_static || sym->is_volatile ||
             (sym->storage != SC_LOCAL && sym->storage != SC_PARAM))

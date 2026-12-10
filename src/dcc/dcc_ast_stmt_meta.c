@@ -381,7 +381,9 @@ static void ast_scan_rejected_stmt(const struct AstNode *n)
     replay_save(&save);
     scan_mode = 1;
     s3p1_replayed();
+    g_s3p1_replay++;
     ast_scan_decls_only(n);
+    g_s3p1_replay--;
     replay_restore(&save);
 }
 

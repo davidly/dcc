@@ -119,6 +119,7 @@ struct AstNode *ast_new(struct AstArena *ar, int kind)
     n->hidden_sym = NULL;
     n->decl_id = 0;
     n->hides_enum = 0;
+    n->rec = 0;
     n->sym = NULL;
     n->sval = NULL;
     n->a = NULL;
@@ -149,6 +150,11 @@ struct AstNode *ast_new(struct AstArena *ar, int kind)
 
 #if AST_ROW_DIMS_MAX != MAX_ARRAY_DIMS
 #error AST_ROW_DIMS_MAX must equal MAX_ARRAY_DIMS
+#endif
+
+/* `rec` lives in the tail padding: the node does not grow (LP64 hosts). */
+#ifdef __LP64__
+_Static_assert(sizeof(struct AstNode) == 216, "AstNode must stay 216 bytes");
 #endif
 
 /* Store the geometry in the node's narrow fields. An array with an unknown

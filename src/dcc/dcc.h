@@ -1286,9 +1286,12 @@ extern int g_bind_overlay_on;
 /* ---- S3p1: the declarations of a function body, recorded by source position.
  * Scan 1 (the frame-sizing scan) records every declarator, enumerator, block
  * typedef and tag, and the extent of every block and for statement; the
- * parameters are recorded as the header is parsed. Nothing reads the table
- * unless DCC_S3P1_VERIFY is set (a test build), when the generation pass is
- * checked against it and every identifier build against a range lookup. */
+ * parameters are recorded as the header is parsed. The generation pass stamps
+ * each identifier with its row (AstNode.rec) and four readers take the local
+ * from it (s3p1_reader_local), falling back to the name for the classes the
+ * record does not answer for. With DCC_S3P1_VERIFY set (a test build) the
+ * generation pass is checked against the table, every identifier build against
+ * a range lookup and every reader answer against the name. */
 enum { S3P1_OUT = 0, S3P1_SCAN1 = 1, S3P1_GEN = 2 };
 extern int g_s3p1_pass;         /* which pass of the function body is parsing */
 extern int g_s3p1_narrow;       /* inside a speculative narrowing parse */
@@ -1311,6 +1314,16 @@ void s3p1_replayed(void);
 void s3p1_body_span(long open, long end);
 void s3p1_use(const char *name, long pos, const struct Sym *sym, const struct Sym *hidden,
               int bind_arena, int is_enum, int decl_id);
+/* S3p6a: the record an identifier built by the generation pass names, as an
+ * AstNode::rec (0 when the pass, narrowing or an incomplete function gives
+ * none), and the readers that take the record's answer where they asked the live
+ * scope by name: the local symbol of an identifier. A reader answers by name
+ * (counted, with its reason) for an identifier without a usable record. */
+short s3p1_ident_rec(const char *name, long pos);
+enum { S3P6A_CAP, S3P6A_SZCNT, S3P6A_SZFOR, S3P6A_MIR, S3P6A_SITES };
+struct AstNode;
+struct Sym *s3p1_reader_local(const struct AstNode *n, int site);
+extern int g_s3p1_replay;       /* inside the record-only walk of a rejected statement */
 /* What the callee identity map knows of a declaration of an inline callee (S3p4). */
 enum { S3P4_PARAM = 1, S3P4_LOCAL, S3P4_OTHER };
 struct S3p4Rec {

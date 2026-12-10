@@ -285,7 +285,7 @@ static int inline_arg_is_body_independent(const struct AstNode *n)
     case AST_IDENT:
         if (ast_ident_enum_index(n) >= 0)
             return 1;
-        s = find_local(n->sval);
+        s = s3p1_reader_local(n, S3P6A_CAP);
         return s != NULL && !s->is_static && !s->is_volatile &&
                (s->storage == SC_LOCAL || s->storage == SC_PARAM) &&
                local_name_address_taken_in_function(n->sval) == 0;
@@ -458,6 +458,7 @@ static struct AstNode *clone_inline_expr(struct AstArena *ar, struct Sym *fn,
                    g_s3p4_in_init, g_inline_expand_depth);
         if (is_local) {
             dst = ast_new(ar, AST_IDENT);
+            dst->rec = AST_REC_CLONE;
             dst->type = src->type;
             dst->sval = ast_arena_strdup(ar, g_inline_local_temp_name);
             dst->line = src->line;
@@ -466,6 +467,7 @@ static struct AstNode *clone_inline_expr(struct AstArena *ar, struct Sym *fn,
         }
         if (i >= 0 && i < call->list_len && temp_names != NULL && temp_names[i] != NULL) {
             dst = ast_new(ar, AST_IDENT);
+            dst->rec = AST_REC_CLONE;
             dst->type = src->type;
             dst->sval = ast_arena_strdup(ar, temp_names[i]);
             dst->line = src->line;
@@ -477,6 +479,8 @@ static struct AstNode *clone_inline_expr(struct AstArena *ar, struct Sym *fn,
     }
 
     dst = ast_new(ar, src->kind);
+    if (src->kind == AST_IDENT)
+        dst->rec = AST_REC_CLONE;
     dst->type = src->type;
     dst->op = src->op;
     dst->ival = src->ival;

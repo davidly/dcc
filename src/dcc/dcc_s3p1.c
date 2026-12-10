@@ -13,9 +13,12 @@
  * position where the declarator ends, whether it has an initializer, its
  * declared type and its kind. A block is an interval of source positions, so the
  * extent of a declaration is the end of the innermost interval around it
- * (parameters: the function body). Nothing in the compiler reads the table
- * except the verification below and the export of the ordinary-namespace
- * rows to dcc_s3p4.c (itself only a shadow check), so the output is unchanged.
+ * (parameters: the function body). The generation pass stamps every identifier
+ * with its row (s3p1_ident_rec) and four readers (s3p1_reader_local) take the
+ * local from it; a class the record does not answer for (barriers, scan 1,
+ * clones, a rejected statement, an overflowing function) keeps the by-name
+ * answer, so the output is unchanged. The ordinary-namespace rows are also
+ * exported to dcc_s3p4.c (itself only a shadow check).
  *
  * @par Verification
  * DCC_S3P1_VERIFY=1 (or a file name, to which each process appends its
@@ -53,6 +56,9 @@
 #include <string.h>
 
 enum { NS_ORD = 1, NS_TAG = 2 };
+/* Rows a function may hold before its record stays unread: an AstNode::rec is a
+ * short holding the row index plus one. */
+#define S3P1_ROWS_MAX 32766
 enum { K_PARAM = 1, K_KR, K_LOCAL, K_STATIC, K_EXTERN, K_ENUM, K_TYPEDEF, K_BLOCKFN, K_TAG, K_ASSERT, K_N };
 enum { F_FPTR = 1, F_ARRAY = 2, F_PTRDIM = 4, F_REG = 8, F_VLA = 16, F_FUNCRET = 32 };
 enum { C_BIND, C_CAP, C_PROBE, C_OTHER };
@@ -73,6 +79,8 @@ struct S3Row {
     int nnext;
     int iv;                     /* innermost interval, resolved lazily */
     int par;                    /* the interval around it, -1 if none */
+    const char *bar;            /* barrier_class, cached once bar_ok (reset by resolve) */
+    int bar_ok;
     char name[64];
 };
 
@@ -95,6 +103,7 @@ int g_s3p1_pass;
 int g_s3p1_narrow;
 long g_s3p1_name_pos;
 int g_s3p1_verify;
+int g_s3p1_replay;
 
 static int s_verify_init;
 static const char *s_verify_path;
@@ -162,6 +171,7 @@ static void dump_counts(void)
 static char s_pending[512];
 static int s_unscanned_enum;
 static int s_incomplete;
+static int s_overflow;          /* incomplete because the rows outgrew AstNode::rec */
 
 /* Scan 1 could not walk a statement of this function (the AST build declined
  * it and left the token stream at an arbitrary point), so the record may lack
@@ -317,6 +327,10 @@ static void scan1_row(const struct S3Row *in)
             fail("scan-1 revisit conflicts with the first visit", in->name, in->pos);
         return;
     }
+    if (s_nrow >= S3P1_ROWS_MAX && !s_overflow) {
+        s_overflow = 1;
+        s3p1_incomplete("rows");
+    }
     if (s_nrow >= s_caprow) {
         s_caprow = s_caprow ? s_caprow * 2 : 256;
         s_row = (struct S3Row *)realloc(s_row, (size_t)s_caprow * sizeof(*s_row));
@@ -411,6 +425,7 @@ void s3p1_header_begin(void)
     s_pending[0] = 0;
     s_unscanned_enum = 0;
     s_incomplete = 0;
+    s_overflow = 0;
 }
 
 void s3p1_body_begin(const char *name)
@@ -687,6 +702,7 @@ static void resolve(void)
         order[i] = i;
         s_row[i].iv = s_row[i].par = -1;
         s_row[i].redecl = 0;
+        s_row[i].bar_ok = 0;
     }
     s_sort_rows = s_row;
     if (s_nrow > 0)
@@ -796,7 +812,7 @@ static int block_holds(const struct S3Row *rr, int a, int b)
     return 0;
 }
 
-static const char *barrier_class(const struct S3Row *rr)
+static const char *barrier_class_scan(const struct S3Row *rr)
 {
     if (rr == NULL)
         return NULL;
@@ -813,6 +829,20 @@ static const char *barrier_class(const struct S3Row *rr)
     if (block_holds(rr, K_ASSERT, K_ASSERT))
         return "static_assert";
     return NULL;
+}
+
+/* The scan over every row is made once per row: a reader asks per identifier. */
+static const char *barrier_class(const struct S3Row *rr)
+{
+    struct S3Row *w = (struct S3Row *)rr;
+
+    if (rr == NULL)
+        return NULL;
+    if (!w->bar_ok) {
+        w->bar = barrier_class_scan(rr);
+        w->bar_ok = 1;
+    }
+    return w->bar;
 }
 
 /* Called as the AST build resolves an identifier: sym is the live symbol,
@@ -907,4 +937,112 @@ void s3p1_func_end(void)
             countf("scan1.not_in_gen", kind_name(s_row[i].kind), "");
     count("functions");
     fail_pending();
+}
+
+/* ---- S3p6a: the record as the identity of an identifier ------------------ */
+
+/* The record an identifier the generation pass builds names, for AstNode::rec.
+ * 0 when there is none to name: any other pass, a speculative narrowing parse,
+ * or a function whose record is incomplete (including more rows than rec holds).
+ * AST_REC_NONE when no row covers the position (a global, an enumerator of the
+ * file, an undeclared name). */
+short s3p1_ident_rec(const char *name, long pos)
+{
+    const struct S3Row *rr;
+
+    if (g_s3p1_pass != S3P1_GEN || g_s3p1_narrow > 0 || s_incomplete)
+        return 0;
+    resolve();
+    rr = range_lookup(name, pos);
+    if (rr == NULL || rr->kind == K_BLOCKFN)
+        return AST_REC_NONE;
+    return (short)(rr - s_row + 1);
+}
+
+enum {
+    RD_HIT, RD_NONE, RD_BARRIER, RD_SCAN1, RD_REJECTED, RD_NARROW, RD_CLONE, RD_INCOMPLETE,
+    RD_OVERFLOW, RD_UNBORN, RD_ENUM, RD_REDECL, RD_STALE, RD_OTHER, RD_N
+};
+
+#define RD_KEYS(site) \
+    { "S3p6a." site ".hit", "S3p6a." site ".none", "S3p6a." site ".barrier", \
+      "S3p6a." site ".scan1", "S3p6a." site ".rejected", "S3p6a." site ".narrow", \
+      "S3p6a." site ".clone", "S3p6a." site ".incomplete", "S3p6a." site ".overflow", \
+      "S3p6a." site ".unborn", "S3p6a." site ".enum", "S3p6a." site ".redecl", \
+      "S3p6a." site ".stale", "S3p6a." site ".other" }
+
+static void reader_count(int site, int cls)
+{
+    static const char *const key[S3P6A_SITES][RD_N] = {
+        RD_KEYS("cap"), RD_KEYS("szcnt"), RD_KEYS("szfor"), RD_KEYS("mir")
+    };
+
+    bind_stat(key[site][cls]);
+}
+
+/* The symbol the row declares, when its declaration is live: the frame's locals
+ * hold it, or the bind overlay does (a declaration the bind pre-installs). */
+static struct Sym *live_sym(const struct S3Row *rr)
+{
+    struct Sym *o;
+    int i;
+
+    for (i = g_frame.nlocals - 1; i >= 0; --i)
+        if (locals[i].s3p1_pos == rr->pos)
+            return &locals[i];
+    o = ast_bind_overlay_find(rr->name);
+    return o != NULL && o->s3p1_pos == rr->pos ? o : NULL;
+}
+
+/* The local symbol an identifier names, from its record. Answers the live
+ * scope's lookup by name (find_local) for every identifier the record cannot
+ * stand in for, counting why: a barrier row (a block that declares a tag or an
+ * enumerator, an extern, function pointer or array: the identity binding keeps
+ * its name-keyed answer for those), an identifier of scan 1 or a narrowing parse
+ * (no record is attached), an inline clone, an incomplete or overlong record, an
+ * enumerator, a redeclaration, or a declaration that is not live (a span the
+ * identity binding never installs). With DCC_S3P1_VERIFY the answers are checked
+ * against the lookup by name. */
+struct Sym *s3p1_reader_local(const struct AstNode *n, int site)
+{
+    const struct S3Row *rr = NULL;
+    struct Sym *ans = NULL;
+    int cls;
+
+    if (n->rec == AST_REC_NONE) {
+        cls = RD_NONE;
+    } else if (n->rec == AST_REC_CLONE) {
+        cls = RD_CLONE;
+    } else if (n->rec == 0) {
+        if (g_s3p1_pass == S3P1_SCAN1)
+            cls = g_s3p1_replay ? RD_REJECTED : RD_SCAN1;
+        else if (g_s3p1_narrow > 0)
+            cls = RD_NARROW;
+        else if (s_overflow)
+            cls = RD_OVERFLOW;
+        else if (s_incomplete)
+            cls = RD_INCOMPLETE;
+        else
+            cls = RD_OTHER;
+    } else if (n->rec > s_nrow || strcmp(s_row[n->rec - 1].name, n->sval)) {
+        cls = RD_STALE;
+    } else {
+        rr = &s_row[n->rec - 1];
+        if (rr->kind == K_ENUM)
+            cls = RD_ENUM;
+        else if (rr->redecl)
+            cls = RD_REDECL;
+        else if (barrier_class(rr) != NULL)
+            cls = RD_BARRIER;
+        else if ((ans = live_sym(rr)) == NULL)
+            cls = RD_UNBORN;
+        else
+            cls = RD_HIT;
+    }
+    reader_count(site, cls);
+    if (cls != RD_HIT && cls != RD_NONE)
+        return find_local(n->sval);
+    if (g_s3p1_verify && find_local(n->sval) != ans)
+        fail("a reader's local symbol differs from the position lookup", n->sval, n->pos);
+    return ans;
 }
