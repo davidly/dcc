@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -211,7 +212,7 @@ class BranchCoverageTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory)
             process = subprocess.run(
-                ["python3", str(ROOT / "scripts/compiler-branch-coverage.py"),
+                [sys.executable, str(ROOT / "scripts/compiler-branch-coverage.py"),
                  "--coverage", str(path / "missing"), "--inventory", str(path / "missing"),
                  "--native-report", str(path / "missing"), "--output-dir", str(path / "out")],
                 capture_output=True, text=True, timeout=30)
@@ -284,7 +285,7 @@ class NativeBranchMappingTests(unittest.TestCase):
             native_report = root / "summary.txt"
             native_report.write_text(native)
             output = root / "report"
-            command = ["python3", str(ROOT / "scripts/compiler-branch-coverage.py"),
+            command = [sys.executable, str(ROOT / "scripts/compiler-branch-coverage.py"),
                        "--repo", str(root), "--coverage", str(export),
                        "--inventory", str(definitions), "--native-report", str(native_report),
                        "--output-dir", str(output)]

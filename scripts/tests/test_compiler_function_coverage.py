@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -193,7 +194,7 @@ class CompilationInventoryTests(unittest.TestCase):
         script = ROOT / "scripts/compiler-function-coverage.py"
         self.database.write_text("invalid")
         process = subprocess.run(
-            ["python3", str(script), "--compile-commands", str(self.database),
+            [sys.executable, str(script), "--compile-commands", str(self.database),
              "--coverage", str(self.root / "missing.json"),
              "--native-report", str(self.root / "missing.txt"),
              "--output-dir", str(self.root / "report")],
@@ -230,7 +231,7 @@ class CompilationInventoryTests(unittest.TestCase):
         report.write_text("\n".join(native))
         output = self.root / "report"
         result = subprocess.run(
-            ["python3", str(ROOT / "scripts/compiler-function-coverage.py"),
+            [sys.executable, str(ROOT / "scripts/compiler-function-coverage.py"),
              "--repo", str(self.root), "--compile-commands", str(self.database),
              "--coverage", str(export), "--native-report", str(report),
              "--output-dir", str(output)],

@@ -14,10 +14,14 @@ Step times measured in parallel include contention with the other steps; use
 
 Use --list to show the steps, and --only / --skip (comma-separated step names)
 to choose which ones run. This script never commits or pushes.
+
+On Windows, host checks discover Visual Studio and its bundled CMake and Ninja.
+Clang can come from PATH, a standard LLVM install, or Visual Studio.
 """
 import argparse
 import concurrent.futures
 import datetime
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -32,6 +36,7 @@ ROOT = Path(__file__).resolve().parents[1]
 # DCC_* variables that select a toolchain location are kept; other DCC_* and
 # DCC/DCCMAKE controls could change compiler behavior and are removed.
 PRESERVED = {'DCC_DIR', 'DCC_HOME', 'DCC_INCLUDE', 'DCC_LIB', 'DCC_RUNTIME', 'DCC_PROCESS_SCOPE'}
+WINDOWS_HOST_STEPS = {'script-tests', 'mir-host', 'mir-host-sanitize', 'cmake-release', 'debug-host'}
 
 
 def positive(value):
@@ -64,7 +69,39 @@ def parse_args(argv=None):
 def clean_environment(environment):
     env = {k: v for k, v in environment.items() if k.upper() in PRESERVED or
            not (k.upper() in ('DCC', 'DCCMAKE') or k.upper().startswith('DCC_'))}
-    env['PATH'] = str(ROOT) + os.pathsep + env.get('PATH', '')
+    path = next((k for k in env if k.upper() == 'PATH'), 'PATH') if os.name == 'nt' else 'PATH'
+    env['PATH'] = str(ROOT) + os.pathsep + env.pop(path, '')
+    return env
+
+
+def windows_host_environment(env):
+    # Use the same Visual Studio discovery and native architecture as build-dcc.
+    spec = importlib.util.spec_from_file_location('build_dcc', ROOT / 'scripts/build-dcc.py')
+    builder = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(builder)
+    arch = builder.native_arch(env)
+    try:
+        vcvars = builder.find_msvc(env, arch)
+        env = builder.msvc_environment(vcvars, env)
+    except builder.BuildError as error:
+        raise RuntimeError(str(error)) from error
+
+    vs = vcvars.parents[3]
+    cmake = builder.visual_studio_cmake(vcvars)
+    bundled_ninja = vs / 'Common7/IDE/CommonExtensions/Microsoft/CMake/Ninja'
+    llvm_arch = 'ARM64' if arch in ('arm64', 'aarch64') else 'x64'
+    directories = [bundled_ninja]
+    if cmake:
+        directories.append(cmake.parent)
+    for key in ('ProgramFiles', 'ProgramFiles(x86)'):
+        root = builder.windows_env(env, key)
+        if root:
+            directories.append(Path(root) / 'LLVM' / 'bin')
+    directories.extend([vs / 'VC/Tools/Llvm' / llvm_arch / 'bin', vs / 'VC/Tools/Llvm/bin'])
+
+    path = next((key for key in env if key.upper() == 'PATH'), 'PATH')
+    env[path] = os.pathsep.join([env.get(path, '')] +
+                                [str(directory) for directory in directories if directory.is_dir()])
     return env
 
 
@@ -72,7 +109,8 @@ def select_c_compiler(system=None, environment=None):
     system = system or os.name
     environment = os.environ if environment is None else environment
     if system == 'nt':
-        return environment.get('CC') or shutil.which('clang') or 'clang'
+        path = next((value for key, value in environment.items() if key.upper() == 'PATH'), '')
+        return environment.get('CC') or shutil.which('clang', path=path) or 'clang'
     candidates = [environment.get('CC'), 'clang', 'gcc', 'cc']
     for candidate in candidates:
         if candidate:
@@ -89,6 +127,9 @@ def step(name, label, commands, env=None, skip_reason=None):
 
 def cmake_step(name, label, out, folder, source, options, configuration, run_tests, jobs, env=None):
     directory = str(out / folder)
+    if os.name == 'nt':
+        options = options + ['-DPython3_EXECUTABLE=' + sys.executable,
+                             '-DPYTHON_EXECUTABLE=' + sys.executable]
     commands = [['cmake', '-S', source, '-B', directory] + options,
                 ['cmake', '--build', directory, '--config', configuration, '--parallel', str(jobs)]]
     if run_tests:
@@ -114,22 +155,24 @@ def build_step(args):
     return step('build', 'Build canonical tools', [[sys.executable, 'scripts/build-dcc.py', '--jobs', str(build_jobs(args))]])
 
 
-def parallel_steps(args, out):
+def parallel_steps(args, out, environment=None, selected=()):
     """Steps that run after the build, longest first so they start early."""
     py = sys.executable
     numeric_jobs = step_jobs(args)
     jobs = str(numeric_jobs)
     timeout = str(args.timeout)
-    cc = select_c_compiler()
+    cc = select_c_compiler(environment=environment) if (
+        'script-tests' in selected or (os.name != 'nt' and 'mir-host-sanitize' in selected)) else None
     if os.name == 'nt':
-        clang = shutil.which('clang')
-        ninja = shutil.which('ninja')
+        path = next((value for key, value in (environment or {}).items() if key.upper() == 'PATH'), '')
+        clang = shutil.which('clang', path=path) if 'mir-host-sanitize' in selected else None
+        ninja = shutil.which('ninja', path=path) if clang else None
         if clang and ninja:
             sanitizer = cmake_step(
                 'mir-host-sanitize', 'MIR host tests with Clang ASan/UBSan', out,
                 'mir-host-sanitize', 'src/dcc',
                 ['-G', 'Ninja', '-DCMAKE_BUILD_TYPE=Debug', '-DDCC_BUILD_MIR_TESTS=ON',
-                 '-DCMAKE_C_COMPILER=' + clang,
+                 '-DCMAKE_C_COMPILER=' + clang, '-DCMAKE_MAKE_PROGRAM=' + ninja,
                  # Use the release CRT with ASan but keep Debug code generation.
                  # Match Clang's static CRT link and stage its ASan DLL.
                  '-DDCC_STAGE_WINDOWS_ASAN=ON',
@@ -142,9 +185,9 @@ def parallel_steps(args, out):
                 {'ASAN_OPTIONS': 'detect_leaks=0', 'UBSAN_OPTIONS': 'halt_on_error=1'})
         else:
             sanitizer = step(
-                'mir-host-sanitize', 'MIR host sanitizer tests unavailable', [],
-                skip_reason='Windows MSVC does not support this ASan/UBSan configuration; '
-                            'install Clang and Ninja to run it.')
+                'mir-host-sanitize', 'MIR host tests with Clang ASan/UBSan', [],
+                skip_reason='Windows ASan/UBSan requires Clang and Ninja; '
+                            'install them or add their bin directories to PATH.')
     else:
         sanitizer_flags = '-fsanitize=address,undefined -fno-omit-frame-pointer'
         sanitizer_link_options = []
@@ -157,7 +200,7 @@ def parallel_steps(args, out):
             'mir-host-sanitize', 'MIR host tests with ASan/UBSan', out,
             'mir-host-sanitize', 'src/dcc',
             ['-DCMAKE_BUILD_TYPE=Debug', '-DDCC_BUILD_MIR_TESTS=ON',
-             '-DCMAKE_C_COMPILER=' + cc,
+             '-DCMAKE_C_COMPILER=' + (cc or 'clang'),
              '-DCMAKE_C_FLAGS=' + sanitizer_flags,
              '-DDCC_RUNTIME_OUTPUT_DIRECTORY=' + str(out / 'mir-host-sanitize' / 'bin')]
             + sanitizer_link_options,
@@ -169,7 +212,7 @@ def parallel_steps(args, out):
     return [
         step('script-tests', 'Python script tests',
              [[py, '-m', 'unittest', 'discover', '-s', 'scripts/tests', '-p', 'test_*.py']],
-             {'CC': cc, 'DCC_TEST_BUILD_TIMEOUT': str(args.build_timeout)}),
+             {'CC': cc or 'clang', 'DCC_TEST_BUILD_TIMEOUT': str(args.build_timeout)}),
         sanitizer,
         step('runall-stack', 'Strict full+extended suite, stack check', [runall], strict_env),
         step('runall-no-stack', 'Strict full+extended suite, no stack check', [runall + ['--no-stack-check']], strict_env),
@@ -259,6 +302,15 @@ class Runner:
                     status = 'stopped'
                     break
                 try:
+                    if os.name == 'nt' and command[0] in ('cmake', 'ctest'):
+                        # CreateProcess uses the parent's PATH to resolve the executable.
+                        path = next(value for key, value in env.items() if key.upper() == 'PATH')
+                        executable = shutil.which(command[0], path=path)
+                        if not executable:
+                            raise FileNotFoundError(
+                                command[0] + ' not found. Install Visual Studio C++ CMake tools '
+                                'or add a standalone CMake installation to PATH.')
+                        command = [executable, *command[1:]]
                     process = subprocess.Popen(command, cwd=str(ROOT), env=env, stdout=log, stderr=subprocess.STDOUT)
                 except OSError as error:
                     log.write('ERROR: {}\n'.format(error))
@@ -333,6 +385,16 @@ def main(argv=None):
         for item in chosen:
             print('{:<24} {}'.format(item['name'], item['label']))
         return 0
+    selected = {item['name'] for item in chosen}
+    env = clean_environment(os.environ)
+    try:
+        if os.name == 'nt' and selected & WINDOWS_HOST_STEPS:
+            env = windows_host_environment(env)
+        chosen = [item for item in [build_step(args)] + parallel_steps(args, out, env, selected)
+                  if item['name'] in selected]
+    except RuntimeError as error:
+        print('prepush: ' + str(error), file=sys.stderr)
+        return 1
     try:
         out.mkdir(parents=True)
     except FileExistsError:
@@ -342,7 +404,7 @@ def main(argv=None):
     logs.mkdir()
     print('prepush: {} step(s), {} at a time, {} jobs for the build and {} for each other step, logs in {}'.format(
         len(chosen), args.parallel, build_jobs(args), step_jobs(args), logs), flush=True)
-    runner = Runner(clean_environment(os.environ), logs, len(chosen))
+    runner = Runner(env, logs, len(chosen))
     results = []
     interrupted = False
     started = time.monotonic()
