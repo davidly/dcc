@@ -19820,6 +19820,209 @@ int mir_fold_normalized_byte_conversions(void)
     return changed;
 }
 
+/* Remove one instruction, keeping divmod-partner, debug and declaration
+ * coordinates attached to the instructions that follow it (the inverse of
+ * mir_insert_instruction_before). */
+static void mir_remove_instruction(int index)
+{
+    int declaration;
+    int declaration_count;
+    int event;
+    int event_count;
+    int old_count = mir.count;
+
+    if (index < 0 || index >= mir.count)
+        return;
+    memmove(&mir.insns[index], &mir.insns[index + 1],
+            (size_t)(mir.count - index - 1) * sizeof(*mir.insns));
+    --mir.count;
+    for (event = 0; event < mir.count; ++event)
+        if (mir.insns[event].word_divmod_partner > index + 1)
+            --mir.insns[event].word_divmod_partner;
+    event_count = mir.debug_events != NULL ? mir.debug_event_count : 0;
+    if (event_count < 0)
+        event_count = 0;
+    if (event_count > mir.debug_event_capacity)
+        event_count = mir.debug_event_capacity;
+    mir_invalidate_debug_event_index();
+    for (event = 0; event < event_count; ++event)
+        if (mir.debug_events[event].point > index &&
+            mir.debug_events[event].point <= old_count)
+            --mir.debug_events[event].point;
+    declaration_count = mir.declaration_count;
+    if (declaration_count < 0)
+        declaration_count = 0;
+    if (declaration_count > mir.declaration_capacity)
+        declaration_count = mir.declaration_capacity;
+    for (declaration = 0; declaration < declaration_count; ++declaration) {
+        if (mir.declaration_placeholders[declaration] > index &&
+            mir.declaration_placeholders[declaration] < old_count)
+            --mir.declaration_placeholders[declaration];
+        if (mir.declaration_scope_ends[declaration] > index &&
+            mir.declaration_scope_ends[declaration] <= old_count)
+            --mir.declaration_scope_ends[declaration];
+    }
+}
+
+static int mir_is_plain_integer_type(int type)
+{
+    return type != 0 && !type_is_float(type) && !type_is_bool(type) &&
+           !type_is_struct_object(type) && type_ptr_depth(type) == 0;
+}
+
+enum MirConversionRole {
+    MIR_CONVERSION_ROLE_NONE,
+    MIR_CONVERSION_ROLE_STORE_VALUE,
+    MIR_CONVERSION_ROLE_SHIFT_COUNT,
+    MIR_CONVERSION_ROLE_BINARY_OPERAND,
+    MIR_CONVERSION_ROLE_RETURN_VALUE
+};
+
+/* The explicit width conversion that feeds operand `slot` of
+ * mir.insns[index] and may be left implicit, or -1. The emitters extend a
+ * narrow operand, stored value, shift count or returned value by its own
+ * type, so a single-use integer conversion that only feeds such a consumer
+ * is redundant. Roles: an indirect-store value widened 1/2 -> 2/4 bytes and
+ * stored in no more than the widened size; a shift count of any integer
+ * type narrowed or widened to at most 2 bytes; a non-shift binary operand
+ * whose conversion width is the computation width (not a 16-bit division or
+ * remainder); a 1/2-byte return value widened to the 2-byte return type.
+ * Every role excludes constants, bit-fields, bool, pointers, object-tagged
+ * and volatile accesses. A byte that feeds a binary operand or a return is
+ * promoted implicitly only when its high byte is known clean: a typed u8
+ * `n++` keeps debris there. */
+static int mir_implicit_conversion_site(int index, int slot)
+{
+    const struct MirInsn *consumer = &mir.insns[index];
+    const struct MirInsn *found;
+    const struct MirInsn *source;
+    int operand = slot == 0 ? consumer->src1 : consumer->src2;
+    int op = (int)consumer->immediate;
+    int role;
+    int source_bytes;
+    int widened_bytes;
+
+    if (consumer->opcode == MIR_STORE_INDIRECT && slot == 1)
+        role = MIR_CONVERSION_ROLE_STORE_VALUE;
+    else if (consumer->opcode == MIR_BINARY && slot == 1 &&
+             (op == TOK_SHL || op == TOK_SHR))
+        role = MIR_CONVERSION_ROLE_SHIFT_COUNT;
+    else if (consumer->opcode == MIR_BINARY && op != TOK_SHL && op != TOK_SHR)
+        role = MIR_CONVERSION_ROLE_BINARY_OPERAND;
+    else if (consumer->opcode == MIR_RETURN && slot == 0)
+        role = MIR_CONVERSION_ROLE_RETURN_VALUE;
+    else
+        return -1;
+    if (operand < 0 || consumer->bit_width != 0 ||
+        (consumer->memory_flags & MIR_MEMORY_FLAG_VOLATILE) != 0 ||
+        (role != MIR_CONVERSION_ROLE_RETURN_VALUE &&
+         !mir_is_plain_integer_type(consumer->type)))
+        return -1;
+    found = mir_definition(operand);
+    if (found == NULL || found->opcode != MIR_UNARY || found->immediate != 0 ||
+        found->memory_flags != 0 || found->src1 < 0 || found->object >= 0 ||
+        found->name[0] != 0 || !mir_is_plain_integer_type(found->type) ||
+        mir_value_use_count(found->dst) != 1)
+        return -1;
+    source = mir_definition(found->src1);
+    if (source == NULL || source->opcode == MIR_CONST ||
+        source->bit_width != 0 || !mir_is_plain_integer_type(source->type))
+        return -1;
+    source_bytes = type_size(source->type);
+    widened_bytes = type_size(found->type);
+    if (widened_bytes < source_bytes && role != MIR_CONVERSION_ROLE_SHIFT_COUNT)
+        return -1;
+    if ((role == MIR_CONVERSION_ROLE_BINARY_OPERAND ||
+         role == MIR_CONVERSION_ROLE_RETURN_VALUE) &&
+        source_bytes == 1 &&
+        !mir_value_is_normalized_byte(source->dst, source->type, 0))
+        return -1;
+    if (role == MIR_CONVERSION_ROLE_SHIFT_COUNT) {
+        if (type_size(consumer->type) > 2 ||
+            type_size(consumer->secondary_offset) > 2 || widened_bytes > 2)
+            return -1;
+    } else if (role == MIR_CONVERSION_ROLE_STORE_VALUE) {
+        int store_bytes = type_size(consumer->type);
+
+        if ((consumer->memory_size != 0 &&
+             consumer->memory_size != store_bytes) ||
+            (source_bytes != 1 && source_bytes != 2) ||
+            (widened_bytes != 2 && widened_bytes != 4) ||
+            widened_bytes <= source_bytes ||
+            (store_bytes != 1 && store_bytes != 2 && store_bytes != 4) ||
+            store_bytes > widened_bytes)
+            return -1;
+    } else if (role == MIR_CONVERSION_ROLE_BINARY_OPERAND) {
+        int computed = consumer->secondary_offset;
+
+        if (!mir_is_plain_integer_type(computed) ||
+            type_size(computed) != widened_bytes ||
+            (widened_bytes == 2 && (op == '/' || op == '%')))
+            return -1;
+    } else {
+        if (!mir_is_plain_integer_type(mir.return_type) ||
+            type_size(mir.return_type) != 2 || widened_bytes != 2 ||
+            source_bytes > 2)
+            return -1;
+    }
+    return (int)(found - mir.insns);
+}
+
+/* With `apply` clear, report whether any conversion could be folded and
+ * leave the MIR untouched. Otherwise replace each such conversion's use by
+ * its source and delete the conversion (not a nop: a placeholder between a
+ * constant and its consumer defeats the selectors' adjacency checks).
+ * Returns the number of conversions found or folded. */
+static int mir_scan_implicit_conversions(int apply)
+{
+    unsigned char *folded = NULL;
+    int i, changed = 0;
+
+    for (i = 0; i < mir.count; ++i) {
+        int slot;
+
+        for (slot = 0; slot < 2; ++slot) {
+            struct MirInsn *consumer = &mir.insns[i];
+            int conversion = mir_implicit_conversion_site(i, slot);
+
+            if (conversion < 0)
+                continue;
+            if (!apply)
+                return 1;
+            if (folded == NULL) {
+                folded = (unsigned char *)calloc((size_t)mir.count, 1);
+                if (folded == NULL)
+                    fatal("out of memory folding MIR conversions");
+            }
+            if (slot == 0)
+                consumer->src1 = mir.insns[conversion].src1;
+            else
+                consumer->src2 = mir.insns[conversion].src1;
+            folded[conversion] = 1;
+            mir_make_nop(&mir.insns[conversion]);
+            mir_invalidate_use_cache();
+            ++changed;
+        }
+    }
+    for (i = mir.count - 1; changed && i >= 0; --i)
+        if (folded[i])
+            mir_remove_instruction(i);
+    free(folded);
+    if (changed)
+        mir_invalidate_use_cache();
+    return changed;
+}
+
+int mir_has_implicit_conversion_fold(void)
+{
+    return mir_scan_implicit_conversions(0);
+}
+
+int mir_fold_implicit_conversions(void)
+{
+    return mir_scan_implicit_conversions(1);
+}
+
 /* Collect a closed, nontrapping address calculation invariant in a natural
  * loop. Loads are permitted only from unescaped scalar homes with no writes
  * in the loop; arbitrary memory reads and calls are never speculated. */

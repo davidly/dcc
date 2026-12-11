@@ -6,13 +6,16 @@
  * Owns mir_end_function(), candidate attempt isolation, selector ordering,
  * mir-v1 cost policy, diagnostics, and the final copy to the real output
  * stream. It also contains compact loop, regional rollout, and
- * comparison-branch selectors that arbitrate with the general emitters.
+ * comparison-branch selectors that arbitrate with the general emitters, and
+ * the exact path-dominance comparison that admits the implicit-conversion
+ * fold.
  *
  * @par Boundary
  * Each candidate writes to its own MirStream. This module selects only among
  * generated candidates; lowering and verification live in dcc_mir.c, while
  * candidate implementations live in the emitter modules.
  */
+#include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -4556,6 +4559,877 @@ static int mir_boolean_candidate_is_validated(void)
            mir_has_member_address();
 }
 
+/* ===================================================================
+ * Exact path dominance between two emitted candidates.
+ *
+ * The static cost model weights loops and skips with priors, so a candidate
+ * that wins on the prior can still lose on a real path. A normalization that
+ * only moves work between instructions is therefore admitted here by a
+ * weight-free test: the candidate's own instruction T-states must be no more
+ * than the incumbent's on every path, and its bytes no more.
+ *
+ * Both streams implement the same MIR CFG. Each is cut into segments at the
+ * asm labels of the MIR blocks (label_base .. label_base + mir.next_label,
+ * which every generic emitter allocates first) and at emitter labels reached
+ * from another segment. Inside a segment every remaining branch is local and
+ * forward, so the nominal T-states from the segment entry to each successor
+ * (a MIR block, a shared emitter label, a return, the fall-through) lie in
+ * [min, max]. An execution visits the same sequence of segments and
+ * successors in both streams, hence when every candidate max is <= the
+ * incumbent min, and the calls match one to one, no path costs more
+ * instruction T-states.
+ * Segments with a local loop, a computed jump or a block repeat, and those
+ * holding a call and several branches, are rigid: both copies must have the
+ * same skeleton lines and every straight-line run between two block ends no
+ * more T-states. A stream pair whose control skeleton is identical is also
+ * compared block by block. Bytes may not grow and one of cycles or bytes
+ * must shrink.
+ *
+ * The guarantee is exact for the instructions' own T-states and bytes in the
+ * nopeep stream. A call to a runtime helper is charged its fixed cost and
+ * matched by text, so helper time that depends on operand data (__lmul and
+ * the other multiply/divide helpers) is not modelled: swapping the operands
+ * of a commutative multiply can cost or save cycles depending on the data
+ * (about 600 generated programs: nopeep -0.21% in total, 1 of 601 slower).
+ * dccpeep rewrites the stream afterwards; its effect is covered only by
+ * measurement and by refusing a candidate with more instructions (8 of about
+ * 603 programs slightly slower with dccpeep, worst +0.4%; no checked-in perf
+ * row regresses).
+ * =================================================================== */
+
+#define MIR_SEGMENT_MAX_EXITS 16
+
+struct MirAsmText {
+    char **line;
+    int count;
+};
+
+static void *mir_dominance_checked(void *pointer)
+{
+    if (pointer == NULL)
+        fatal("out of memory comparing MIR candidates");
+    return pointer;
+}
+
+static void mir_asm_text_free(struct MirAsmText *text)
+{
+    int i;
+
+    for (i = 0; i < text->count; ++i)
+        free(text->line[i]);
+    free(text->line);
+    memset(text, 0, sizeof(*text));
+}
+
+/* The trimmed instruction, label and data lines of a stream; comments and
+ * the extrn/public/cseg/dseg directives are dropped. */
+static int mir_asm_text_read(MirStream *stream, struct MirAsmText *text)
+{
+    char buffer[512];
+    long position = mir_stream_tell(stream);
+    int capacity = 0;
+
+    memset(text, 0, sizeof(*text));
+    if (position < 0 || mir_stream_seek(stream, 0, SEEK_SET) != 0)
+        return 0;
+    while (mir_stream_gets(buffer, sizeof(buffer), stream) != NULL) {
+        char *line = buffer;
+        char *end;
+
+        while (*line == ' ' || *line == '\t')
+            ++line;
+        end = line + strlen(line);
+        while (end > line && (end[-1] == '\n' || end[-1] == '\r' ||
+                              end[-1] == ' ' || end[-1] == '\t'))
+            --end;
+        *end = 0;
+        if (line[0] == 0 || line[0] == ';' || !strncmp(line, "extrn ", 6) ||
+            !strncmp(line, "public ", 7) || !strncmp(line, "cseg", 4) ||
+            !strncmp(line, "dseg", 4))
+            continue;
+        if (text->count == capacity) {
+            capacity = capacity == 0 ? 256 : capacity * 2;
+            text->line = (char **)mir_dominance_checked(
+                realloc(text->line, (size_t)capacity * sizeof(char *)));
+        }
+        text->line[text->count] =
+            (char *)mir_dominance_checked(malloc(strlen(line) + 1));
+        strcpy(text->line[text->count++], line);
+    }
+    mir_stream_seek(stream, position, SEEK_SET);
+    return 1;
+}
+
+static int mir_asm_is_label(const char *text)
+{
+    size_t length = strlen(text);
+
+    return length > 0 && text[length - 1] == ':';
+}
+
+static void mir_asm_split(const char *text, char *mnemonic, size_t size,
+                          const char **rest)
+{
+    const char *space = strchr(text, ' ');
+    size_t length = space != NULL ? (size_t)(space - text) : strlen(text);
+
+    if (length >= size)
+        length = size - 1;
+    memcpy(mnemonic, text, length);
+    mnemonic[length] = 0;
+    *rest = space != NULL ? space + 1 : "";
+}
+
+static void mir_asm_cost(const char *text, double *tstates, int *bytes)
+{
+    char mnemonic[16];
+    const char *rest;
+    const char *branch_target;
+    const char *call_target;
+
+    *tstates = 0.0;
+    *bytes = 0;
+    mir_asm_split(text, mnemonic, sizeof(mnemonic), &rest);
+    mir_cost_v1_instruction_cost(mnemonic, rest, 0.0, tstates, bytes,
+                                 &branch_target, &call_target);
+}
+
+/* Lines that shape control flow or are data rather than straight-line code. */
+static int mir_asm_is_control(const char *mnemonic)
+{
+    static const char *const control[] = {
+        "jp", "jr", "djnz", "call", "ret", "reti", "retn", "rst", "halt",
+        "ldir", "lddr", "cpir", "cpdr", "inir", "indr", "otir", "otdr",
+        "db", "dw", "ds", "defb", "defw", "defs", "equ", NULL
+    };
+    int k;
+
+    for (k = 0; control[k] != NULL; ++k)
+        if (!strcmp(mnemonic, control[k]))
+            return 1;
+    return 0;
+}
+
+static int mir_asm_is_jump(const char *mnemonic)
+{
+    return !strcmp(mnemonic, "jp") || !strcmp(mnemonic, "jr") ||
+           !strcmp(mnemonic, "djnz");
+}
+
+/* Labels and branches end a basic block; calls, block repeats and data are
+ * skeleton lines inside one. */
+static int mir_asm_ends_block(const char *mnemonic, const char *text)
+{
+    return mir_asm_is_label(text) || mir_asm_is_jump(mnemonic) ||
+           !strcmp(mnemonic, "ret") || !strcmp(mnemonic, "reti") ||
+           !strcmp(mnemonic, "retn") || !strcmp(mnemonic, "halt");
+}
+
+static int mir_asm_word_char(int c)
+{
+    return isalnum((unsigned char)c) || c == '_' || c == '?' || c == '@' ||
+           c == '$';
+}
+
+/* One candidate reduced to its control skeleton (every jump, call, return,
+ * block repeat and data line, label operands renamed to the ordinal of
+ * their definition) and to the nominal T-states of each straight-line run
+ * between two block ends. */
+struct MirBlockShape {
+    char **skeleton;
+    double *run_tstates;
+    int skeleton_count;
+    int block_count;
+    int bytes;
+};
+
+static void mir_block_shape_free(struct MirBlockShape *shape)
+{
+    int i;
+
+    for (i = 0; i < shape->skeleton_count; ++i)
+        free(shape->skeleton[i]);
+    free(shape->skeleton);
+    free(shape->run_tstates);
+    memset(shape, 0, sizeof(*shape));
+}
+
+static int mir_block_shape_build(MirStream *stream, struct MirBlockShape *shape)
+{
+    struct MirAsmText text;
+    const char **labels;
+    int label_count = 0;
+    double run = 0.0;
+    int i;
+
+    memset(shape, 0, sizeof(*shape));
+    if (!mir_asm_text_read(stream, &text))
+        return 0;
+    labels = (const char **)mir_dominance_checked(
+        calloc((size_t)text.count + 1, sizeof(char *)));
+    for (i = 0; i < text.count; ++i)
+        if (mir_asm_is_label(text.line[i]))
+            labels[label_count++] = text.line[i];
+    shape->skeleton = (char **)mir_dominance_checked(
+        calloc((size_t)text.count + 1, sizeof(char *)));
+    shape->run_tstates = (double *)mir_dominance_checked(
+        calloc((size_t)text.count + 2, sizeof(double)));
+    for (i = 0; i < text.count; ++i) {
+        const char *line = text.line[i];
+        char mnemonic[16];
+        const char *rest;
+        char normalized[600];
+        size_t out = 0;
+        const char *p;
+
+        mir_asm_split(line, mnemonic, sizeof(mnemonic), &rest);
+        if (!mir_asm_is_label(line)) {
+            double tstates;
+            int bytes;
+
+            mir_asm_cost(line, &tstates, &bytes);
+            shape->bytes += bytes;
+            if (!mir_asm_is_control(mnemonic)) {
+                run += tstates;
+                continue;
+            }
+        }
+        for (p = line; *p != 0 && out + 16 < sizeof(normalized);) {
+            if (isalpha((unsigned char)*p) || *p == '_' || *p == '?' ||
+                *p == '@' || *p == '$') {
+                const char *word = p;
+                size_t length;
+                int k;
+
+                while (mir_asm_word_char(*p))
+                    ++p;
+                length = (size_t)(p - word);
+                for (k = 0; k < label_count; ++k)
+                    if (strlen(labels[k]) == length + 1 &&
+                        !strncmp(labels[k], word, length))
+                        break;
+                if (k < label_count) {
+                    out += (size_t)snprintf(normalized + out,
+                                            sizeof(normalized) - out, "@%d", k);
+                } else {
+                    if (out + length + 1 >= sizeof(normalized))
+                        break;
+                    memcpy(normalized + out, word, length);
+                    out += length;
+                }
+            } else {
+                normalized[out++] = *p++;
+            }
+        }
+        normalized[out] = 0;
+        if (mir_asm_ends_block(mnemonic, line)) {
+            shape->run_tstates[shape->block_count++] = run;
+            run = 0.0;
+        }
+        shape->skeleton[shape->skeleton_count] = (char *)mir_dominance_checked(
+            malloc(strlen(normalized) + 1));
+        strcpy(shape->skeleton[shape->skeleton_count++], normalized);
+    }
+    shape->run_tstates[shape->block_count++] = run;
+    mir_asm_text_free(&text);
+    free(labels);
+    return 1;
+}
+
+/* With an identical control skeleton both streams execute the same runs the
+ * same number of times, so a candidate whose every run costs no more nominal
+ * T-states, and that is not larger, is no slower on any path. */
+static int mir_block_shapes_dominate(MirStream *candidate, MirStream *incumbent)
+{
+    struct MirBlockShape c, n;
+    int i, strict = 0, result = 1;
+
+    if (!mir_block_shape_build(candidate, &c))
+        return 0;
+    if (!mir_block_shape_build(incumbent, &n)) {
+        mir_block_shape_free(&c);
+        return 0;
+    }
+    if (c.skeleton_count != n.skeleton_count || c.block_count != n.block_count)
+        result = 0;
+    for (i = 0; result && i < c.skeleton_count; ++i)
+        if (strcmp(c.skeleton[i], n.skeleton[i]) != 0)
+            result = 0;
+    for (i = 0; result && i < c.block_count; ++i) {
+        if (c.run_tstates[i] > n.run_tstates[i] + 0.001) {
+            result = 0;
+            break;
+        }
+        if (c.run_tstates[i] < n.run_tstates[i] - 0.001)
+            strict = 1;
+    }
+    if (result && c.bytes > n.bytes)
+        result = 0;
+    if (result && !strict && c.bytes == n.bytes)
+        result = 0;
+    mir_block_shape_free(&c);
+    mir_block_shape_free(&n);
+    return result;
+}
+
+struct MirSegmentExit {
+    char name[24];
+    double min, max;
+};
+
+struct MirSegment {
+    char name[24];
+    int first, last;          /* line range [first, last) */
+    int rigid;                /* loop, computed jump, block repeat, call+branch */
+    int exit_count;
+    struct MirSegmentExit exits[MIR_SEGMENT_MAX_EXITS];
+};
+
+struct MirSegmentStream {
+    char **line;
+    int count;
+    int bytes;
+    char **label;             /* defined label names */
+    int *label_line;
+    int *label_anchor;
+    int *label_ordinal;       /* anchor ordinal among emitter anchors, or -1 */
+    int label_count;
+    struct MirSegment *segment;
+    int segment_count;
+    int ok;
+};
+
+static int mir_segment_find_label(const struct MirSegmentStream *s,
+                                  const char *word, size_t length)
+{
+    int k;
+
+    for (k = 0; k < s->label_count; ++k)
+        if (strlen(s->label[k]) == length &&
+            !strncmp(s->label[k], word, length))
+            return k;
+    return -1;
+}
+
+/* Label operand of a jump (the text after the last comma), or -1. */
+static int mir_segment_jump_target(const struct MirSegmentStream *s,
+                                   const char *rest)
+{
+    const char *comma = strrchr(rest, ',');
+    const char *target = comma != NULL ? comma + 1 : rest;
+
+    while (*target == ' ')
+        ++target;
+    return mir_segment_find_label(s, target, strlen(target));
+}
+
+static void mir_segment_stream_free(struct MirSegmentStream *s)
+{
+    int i;
+
+    for (i = 0; i < s->count; ++i)
+        free(s->line[i]);
+    free(s->line);
+    for (i = 0; i < s->label_count; ++i)
+        free(s->label[i]);
+    free(s->label);
+    free(s->label_line);
+    free(s->label_anchor);
+    free(s->label_ordinal);
+    free(s->segment);
+    memset(s, 0, sizeof(*s));
+}
+
+/* Normalized text of one line: anchors by canonical name, other labels by
+ * their ordinal inside the segment. */
+static void mir_segment_normalize(const struct MirSegmentStream *s,
+                                  const char *text, int segment_first,
+                                  char *out, size_t size)
+{
+    size_t n = 0;
+    const char *p = text;
+
+    while (*p != 0 && n + 24 < size) {
+        if (isalpha((unsigned char)*p) || *p == '_' || *p == '?' ||
+            *p == '@' || *p == '$') {
+            const char *word = p;
+            int k;
+
+            while (mir_asm_word_char(*p))
+                ++p;
+            k = mir_segment_find_label(s, word, (size_t)(p - word));
+            if (k >= 0 && s->label_anchor[k] && s->label_ordinal[k] < 0)
+                n += (size_t)snprintf(out + n, size - n, "%s", s->label[k]);
+            else if (k >= 0 && s->label_anchor[k])
+                n += (size_t)snprintf(out + n, size - n, "S%d",
+                                      s->label_ordinal[k]);
+            else if (k >= 0) {
+                int j, local = 0;
+
+                for (j = 0; j < k; ++j)
+                    if (!s->label_anchor[j] &&
+                        s->label_line[j] >= segment_first)
+                        ++local;
+                n += (size_t)snprintf(out + n, size - n, "l%d", local);
+            } else {
+                size_t length = (size_t)(p - word);
+
+                if (n + length + 1 >= size)
+                    break;
+                memcpy(out + n, word, length);
+                n += length;
+            }
+        } else {
+            out[n++] = *p++;
+        }
+    }
+    out[n] = 0;
+}
+
+static void mir_segment_add_exit(struct MirSegment *g, const char *name,
+                                 double min, double max)
+{
+    int i;
+
+    for (i = 0; i < g->exit_count; ++i)
+        if (!strcmp(g->exits[i].name, name)) {
+            if (min < g->exits[i].min)
+                g->exits[i].min = min;
+            if (max > g->exits[i].max)
+                g->exits[i].max = max;
+            return;
+        }
+    if (g->exit_count == MIR_SEGMENT_MAX_EXITS) {
+        g->rigid = 1;
+        return;
+    }
+    snprintf(g->exits[g->exit_count].name, sizeof(g->exits[0].name), "%s",
+             name);
+    g->exits[g->exit_count].min = min;
+    g->exits[g->exit_count].max = max;
+    ++g->exit_count;
+}
+
+static void mir_segment_anchor_name(const struct MirSegmentStream *s, int k,
+                                    char *out, size_t size)
+{
+    if (s->label_ordinal[k] < 0)
+        snprintf(out, size, "%s", s->label[k]);
+    else
+        snprintf(out, size, "S%d", s->label_ordinal[k]);
+}
+
+/* Bound the T-states from the entry of a segment to each of its exits by a
+ * forward walk over the local branches; mark it rigid when a branch goes
+ * backward, is computed, or the segment repeats a block or mixes calls with
+ * several branches. */
+static void mir_segment_analyse(struct MirSegmentStream *s,
+                                struct MirSegment *g, const char *next_name)
+{
+    int span = g->last - g->first;
+    double *mn = (double *)mir_dominance_checked(
+        malloc((size_t)(span + 1) * sizeof(double)));
+    double *mx = (double *)mir_dominance_checked(
+        malloc((size_t)(span + 1) * sizeof(double)));
+    char *reach = (char *)mir_dominance_checked(calloc((size_t)span + 1, 1));
+    int pos, calls = 0, branches = 0;
+
+    reach[0] = 1;
+    mn[0] = mx[0] = 0.0;
+    for (pos = 0; pos < span; ++pos) {
+        const char *text = s->line[g->first + pos];
+        char mnemonic[16];
+        const char *rest;
+        double taken = 0.0, fall = 0.0;
+        int fallthrough = 1, target = -1, conditional;
+        const char *exit_name = NULL;
+        char name[24];
+
+        if (!reach[pos])
+            continue;
+        mir_asm_split(text, mnemonic, sizeof(mnemonic), &rest);
+        conditional = strchr(rest, ',') != NULL;
+        if (mir_asm_is_label(text)) {
+            fall = 0.0;
+        } else if (mir_asm_is_jump(mnemonic)) {
+            if (rest[0] == '(') {
+                g->rigid = 1;
+                break;
+            }
+            ++branches;
+            if (!strcmp(mnemonic, "jp")) { taken = 10.0; fall = 10.0; }
+            else if (!strcmp(mnemonic, "jr")) { taken = 12.0; fall = 7.0; }
+            else { taken = 13.0; fall = 8.0; conditional = 1; }
+            if (!conditional)
+                fallthrough = 0;
+            target = mir_segment_jump_target(s, rest);
+            if (target < 0 || s->label_anchor[target]) {
+                if (target >= 0)
+                    mir_segment_anchor_name(s, target, name, sizeof(name));
+                else
+                    snprintf(name, sizeof(name), "X:%.20s", rest);
+                exit_name = name;
+            } else if (s->label_line[target] <= g->first + pos) {
+                g->rigid = 1;
+                break;
+            }
+        } else if (!strcmp(mnemonic, "ret") || !strcmp(mnemonic, "reti") ||
+                   !strcmp(mnemonic, "retn")) {
+            ++branches;
+            taken = rest[0] != 0 ? 11.0 : (mnemonic[3] != 0 ? 14.0 : 10.0);
+            fall = 5.0;
+            fallthrough = rest[0] != 0;
+            exit_name = "RET";
+        } else if (!strcmp(mnemonic, "halt") || !strcmp(mnemonic, "rst") ||
+                   !strcmp(mnemonic, "ldir") || !strcmp(mnemonic, "lddr") ||
+                   !strcmp(mnemonic, "cpir") || !strcmp(mnemonic, "cpdr") ||
+                   !strcmp(mnemonic, "inir") || !strcmp(mnemonic, "indr") ||
+                   !strcmp(mnemonic, "otir") || !strcmp(mnemonic, "otdr") ||
+                   !strcmp(mnemonic, "db") || !strcmp(mnemonic, "dw") ||
+                   !strcmp(mnemonic, "ds") ||
+                   (!strcmp(mnemonic, "call") && conditional)) {
+            g->rigid = 1;
+            break;
+        } else {
+            int bytes;
+
+            mir_asm_cost(text, &fall, &bytes);
+            if (!strcmp(mnemonic, "call"))
+                ++calls;
+        }
+        if (exit_name != NULL)
+            mir_segment_add_exit(g, exit_name, mn[pos] + taken,
+                                 mx[pos] + taken);
+        else if (target >= 0) {
+            int q = s->label_line[target] - g->first;
+
+            if (!reach[q]) {
+                reach[q] = 1;
+                mn[q] = mn[pos] + taken;
+                mx[q] = mx[pos] + taken;
+            } else {
+                if (mn[pos] + taken < mn[q])
+                    mn[q] = mn[pos] + taken;
+                if (mx[pos] + taken > mx[q])
+                    mx[q] = mx[pos] + taken;
+            }
+        }
+        if (fallthrough) {
+            if (!reach[pos + 1]) {
+                reach[pos + 1] = 1;
+                mn[pos + 1] = mn[pos] + fall;
+                mx[pos + 1] = mx[pos] + fall;
+            } else {
+                if (mn[pos] + fall < mn[pos + 1])
+                    mn[pos + 1] = mn[pos] + fall;
+                if (mx[pos] + fall > mx[pos + 1])
+                    mx[pos + 1] = mx[pos] + fall;
+            }
+        }
+    }
+    if (!g->rigid && reach[span])
+        mir_segment_add_exit(g, next_name, mn[span], mx[span]);
+    if (calls > 0 && branches > 1)
+        g->rigid = 1;
+    free(mn);
+    free(mx);
+    free(reach);
+}
+
+static void mir_segment_stream_build(MirStream *stream, int label_base,
+                                     struct MirSegmentStream *s)
+{
+    struct MirAsmText text;
+    int i, changed, ordinal, segment;
+
+    memset(s, 0, sizeof(*s));
+    if (!mir_asm_text_read(stream, &text))
+        return;
+    s->line = text.line;
+    s->count = text.count;
+    s->label = (char **)mir_dominance_checked(
+        calloc((size_t)s->count + 1, sizeof(char *)));
+    s->label_line = (int *)mir_dominance_checked(
+        calloc((size_t)s->count + 1, sizeof(int)));
+    s->label_anchor = (int *)mir_dominance_checked(
+        calloc((size_t)s->count + 1, sizeof(int)));
+    s->label_ordinal = (int *)mir_dominance_checked(
+        calloc((size_t)s->count + 1, sizeof(int)));
+    for (i = 0; i < s->count; ++i) {
+        const char *line = s->line[i];
+
+        if (mir_asm_is_label(line)) {
+            const char *digits = line + 1;
+            int number = atoi(digits);
+            size_t length = strlen(line);
+
+            s->label[s->label_count] =
+                (char *)mir_dominance_checked(malloc(length));
+            memcpy(s->label[s->label_count], line, length - 1);
+            s->label[s->label_count][length - 1] = 0;
+            s->label_line[s->label_count] = i;
+            s->label_anchor[s->label_count] =
+                line[0] == 'L' && isdigit((unsigned char)digits[0]) &&
+                number >= label_base && number < label_base + mir.next_label;
+            s->label_ordinal[s->label_count] = -1;
+            ++s->label_count;
+        } else {
+            double tstates;
+            int bytes;
+
+            mir_asm_cost(line, &tstates, &bytes);
+            s->bytes += bytes;
+        }
+    }
+    /* Emitter labels reached from another segment, or referenced other than
+     * by a jump, become anchors too. */
+    do {
+        int *segline = (int *)mir_dominance_checked(
+            malloc((size_t)(s->count + 1) * sizeof(int)));
+        int label = 0, current = 0;
+
+        for (i = 0; i < s->count; ++i) {
+            while (label < s->label_count && s->label_line[label] <= i) {
+                if (s->label_anchor[label])
+                    ++current;
+                ++label;
+            }
+            segline[i] = current;
+        }
+        changed = 0;
+        for (i = 0; i < s->count; ++i) {
+            const char *line = s->line[i];
+            char mnemonic[16];
+            const char *rest;
+            const char *p;
+
+            if (mir_asm_is_label(line))
+                continue;
+            mir_asm_split(line, mnemonic, sizeof(mnemonic), &rest);
+            for (p = rest; *p != 0;) {
+                if (isalpha((unsigned char)*p) || *p == '_') {
+                    const char *word = p;
+                    int k;
+
+                    while (mir_asm_word_char(*p))
+                        ++p;
+                    k = mir_segment_find_label(s, word, (size_t)(p - word));
+                    if (k >= 0 && !s->label_anchor[k] &&
+                        (!mir_asm_is_jump(mnemonic) ||
+                         segline[i] != segline[s->label_line[k]])) {
+                        s->label_anchor[k] = 1;
+                        s->label_ordinal[k] = 0;
+                        changed = 1;
+                    }
+                } else {
+                    ++p;
+                }
+            }
+        }
+        free(segline);
+    } while (changed);
+    ordinal = 0;
+    for (i = 0; i < s->label_count; ++i)
+        if (s->label_anchor[i] && s->label_ordinal[i] >= 0)
+            s->label_ordinal[i] = ordinal++;
+    s->segment = (struct MirSegment *)mir_dominance_checked(
+        calloc((size_t)s->label_count + 1, sizeof(*s->segment)));
+    snprintf(s->segment[0].name, sizeof(s->segment[0].name), "ENTRY");
+    s->segment[0].first = 0;
+    segment = 0;
+    for (i = 0; i < s->label_count; ++i)
+        if (s->label_anchor[i]) {
+            s->segment[segment].last = s->label_line[i];
+            ++segment;
+            mir_segment_anchor_name(s, i, s->segment[segment].name,
+                                    sizeof(s->segment[segment].name));
+            s->segment[segment].first = s->label_line[i] + 1;
+        }
+    s->segment[segment].last = s->count;
+    s->segment_count = segment + 1;
+    for (i = 0; i < s->segment_count; ++i)
+        mir_segment_analyse(s, &s->segment[i],
+                            i + 1 < s->segment_count
+                                ? s->segment[i + 1].name : "END");
+    s->ok = 1;
+}
+
+/* Rigid segments: both copies must have the same skeleton lines (labels,
+ * branches, calls, repeats), and every straight-line run between two block
+ * ends no more T-states. */
+static int mir_segment_rigid_dominates(const struct MirSegmentStream *c,
+                                       const struct MirSegment *cg,
+                                       const struct MirSegmentStream *n,
+                                       const struct MirSegment *ng,
+                                       int *strict)
+{
+    int ci = cg->first, ni = ng->first;
+    double ct = 0.0, nt = 0.0;
+
+    for (;;) {
+        const struct MirSegmentStream *s[2];
+        const struct MirSegment *g[2];
+        int *index[2];
+        double *sum[2];
+        char normalized[2][600];
+        int side, ends = 0;
+
+        s[0] = c; s[1] = n; g[0] = cg; g[1] = ng;
+        index[0] = &ci; index[1] = &ni; sum[0] = &ct; sum[1] = &nt;
+        for (side = 0; side < 2; ++side) {
+            while (*index[side] < g[side]->last) {
+                const char *text = s[side]->line[*index[side]];
+                char mnemonic[16];
+                const char *rest;
+                double tstates;
+                int bytes;
+
+                mir_asm_split(text, mnemonic, sizeof(mnemonic), &rest);
+                if (mir_asm_is_label(text) || mir_asm_is_control(mnemonic))
+                    break;
+                mir_asm_cost(text, &tstates, &bytes);
+                *sum[side] += tstates;
+                ++*index[side];
+            }
+        }
+        if (ci >= cg->last || ni >= ng->last) {
+            if (ct > nt + 0.001)
+                return 0;
+            if (ct < nt - 0.001)
+                *strict = 1;
+            return ci >= cg->last && ni >= ng->last;
+        }
+        for (side = 0; side < 2; ++side) {
+            const char *text = s[side]->line[*index[side]];
+            char mnemonic[16];
+            const char *rest;
+
+            mir_asm_split(text, mnemonic, sizeof(mnemonic), &rest);
+            ends += mir_asm_ends_block(mnemonic, text);
+            mir_segment_normalize(s[side], text, g[side]->first,
+                                  normalized[side], sizeof(normalized[side]));
+        }
+        if (strcmp(normalized[0], normalized[1]) != 0)
+            return 0;
+        if (ends) {
+            if (ct > nt + 0.001)
+                return 0;
+            if (ct < nt - 0.001)
+                *strict = 1;
+            ct = nt = 0.0;
+        }
+        ++ci;
+        ++ni;
+    }
+}
+
+/* Calls of a non-rigid segment must match one to one, in order. */
+static int mir_segment_calls_match(const struct MirSegmentStream *c,
+                                   const struct MirSegment *cg,
+                                   const struct MirSegmentStream *n,
+                                   const struct MirSegment *ng)
+{
+    int ci, ni;
+
+    for (ci = cg->first, ni = ng->first;; ++ci, ++ni) {
+        char a[600], b[600];
+
+        while (ci < cg->last && strncmp(c->line[ci], "call ", 5) != 0)
+            ++ci;
+        while (ni < ng->last && strncmp(n->line[ni], "call ", 5) != 0)
+            ++ni;
+        if (ci >= cg->last || ni >= ng->last)
+            return ci >= cg->last && ni >= ng->last;
+        mir_segment_normalize(c, c->line[ci], cg->first, a, sizeof(a));
+        mir_segment_normalize(n, n->line[ni], ng->first, b, sizeof(b));
+        if (strcmp(a, b) != 0)
+            return 0;
+    }
+}
+
+static int mir_segments_dominate(MirStream *candidate, MirStream *incumbent,
+                                 int label_base)
+{
+    struct MirSegmentStream c, n;
+    int i, j, result = 1, strict = 0;
+
+    mir_segment_stream_build(candidate, label_base, &c);
+    mir_segment_stream_build(incumbent, label_base, &n);
+    if (!c.ok || !n.ok || c.segment_count != n.segment_count)
+        result = 0;
+    for (i = 0; result && i < c.segment_count; ++i) {
+        struct MirSegment *cg = &c.segment[i];
+        struct MirSegment *ng = &n.segment[i];
+
+        if (strcmp(cg->name, ng->name) != 0) {
+            result = 0;
+            break;
+        }
+        if (cg->rigid || ng->rigid) {
+            if (!mir_segment_rigid_dominates(&c, cg, &n, ng, &strict))
+                result = 0;
+            continue;
+        }
+        if (!mir_segment_calls_match(&c, cg, &n, ng)) {
+            result = 0;
+            continue;
+        }
+        for (j = 0; j < cg->exit_count; ++j) {
+            int k;
+
+            for (k = 0; k < ng->exit_count; ++k)
+                if (!strcmp(cg->exits[j].name, ng->exits[k].name))
+                    break;
+            if (k == ng->exit_count ||
+                cg->exits[j].max > ng->exits[k].min + 0.001) {
+                result = 0;
+                break;
+            }
+            if (cg->exits[j].max < ng->exits[k].min - 0.001)
+                strict = 1;
+        }
+    }
+    if (result && c.bytes > n.bytes)
+        result = 0;
+    if (result && !strict && c.bytes == n.bytes)
+        result = 0;
+    mir_segment_stream_free(&c);
+    mir_segment_stream_free(&n);
+    return result;
+}
+
+/* Accept `candidate_stream` over `incumbent_stream` when it dominates it on
+ * every path (see above). Both are compared as they would be emitted, after
+ * selected-jump threading, and never when either is an exact-kernel stream.
+ * dccpeep runs afterwards; a candidate with more instructions has been seen
+ * to lose after it even with fewer T-states on every path, so it is
+ * refused. */
+static int mir_candidate_dominates_incumbent(MirStream *candidate_stream,
+                                             MirStream *incumbent_stream,
+                                             int label_base)
+{
+    MirStream *candidate = mir_stream_open();
+    MirStream *incumbent = mir_stream_open();
+    int accepted = 0;
+
+    if (candidate == NULL || incumbent == NULL)
+        fatal("cannot create MIR comparison stream");
+    mir_stream_copy(candidate_stream, candidate);
+    mir_stream_copy(incumbent_stream, incumbent);
+    candidate = mir_thread_selected_jumps(candidate);
+    incumbent = mir_thread_selected_jumps(incumbent);
+    if (!mir_stream_contains_text(candidate, MIR_EXACT_KERNEL_MARKER) &&
+        !mir_stream_contains_text(incumbent, MIR_EXACT_KERNEL_MARKER) &&
+        (mir_segments_dominate(candidate, incumbent, label_base) ||
+         mir_block_shapes_dominate(candidate, incumbent)) &&
+        mir_stream_instruction_count(candidate) <=
+            mir_stream_instruction_count(incumbent))
+        accepted = 1;
+    mir_stream_close(candidate);
+    mir_stream_close(incumbent);
+    return accepted;
+}
+
 void mir_end_function(void)
 {
     FILE *destination;
@@ -4649,7 +5523,7 @@ void mir_end_function(void)
     }
     for (normalization_pass = 0;
          failure_reason == NULL && generated != NULL && !opt_debug &&
-             normalization_pass < 11;
+             normalization_pass < 12;
          ++normalization_pass) {
         struct MirInsn *original_insns = NULL;
         MirStream *alternative = NULL;
@@ -4684,6 +5558,7 @@ void mir_end_function(void)
         int integer_changed = 0;
         int stores_changed = 0;
         int divmod_changed = 0;
+        int fold_changed = 0;
         int use_alternative = 0;
 
         /* Insertion shifts source/debug coordinates as well as instructions.
@@ -4759,6 +5634,17 @@ void mir_end_function(void)
             }
         } else if (normalization_pass == 9) {
             integer_changed = mir_reuse_wide_equality_predicates();
+        } else if (normalization_pass == 11) {
+            /* The dominance comparison must see final streams, so the
+             * incumbent is refined on its own MIR before the fold changes
+             * it. A function without a fold site pays nothing. */
+            if (mir_has_implicit_conversion_fold()) {
+                mir_refine_selected_homed_candidate(
+                    &generated, selector_name, candidate_name,
+                    &selected_label_id, candidate_label_base);
+                label_id = selected_label_id;
+                fold_changed = mir_fold_implicit_conversions();
+            }
         } else {
             int range_pass;
             integer_changed = mir_optimize_byte_checks();
@@ -4774,8 +5660,28 @@ void mir_end_function(void)
                 }
             }
         }
-        if ((boolean_phi_changed || integer_changed || stores_changed ||
-             divmod_changed) &&
+        if (fold_changed) {
+            /* Only an unscheduled pair is comparable path by path. */
+            if (mir_verify_and_dump() &&
+                mir_try_generated_candidate(
+                    &alternative, &alternative_selector,
+                    &alternative_candidate, &alternative_label_id,
+                    candidate_label_base, strict_candidate) &&
+                strcmp(alternative_selector, "scheduled-machine-cfg") != 0 &&
+                strcmp(selector_name, "scheduled-machine-cfg") != 0) {
+                mir_refine_selected_homed_candidate(
+                    &alternative, alternative_selector,
+                    alternative_candidate, &alternative_label_id,
+                    candidate_label_base);
+                use_alternative = mir_candidate_dominates_incumbent(
+                    alternative, generated, candidate_label_base);
+            }
+            if (getenv("DCC_MIR_COST_REPORT") != NULL)
+                fprintf(stderr,
+                        "; MIR conversion-fold function=%s result=%s\n",
+                        mir.name, use_alternative ? "adopted" : "rejected");
+        } else if ((boolean_phi_changed || integer_changed ||
+                    stores_changed || divmod_changed) &&
             mir_verify_and_dump() &&
             mir_try_generated_candidate(
                 &alternative, &alternative_selector,
@@ -4809,7 +5715,7 @@ void mir_end_function(void)
             if (alternative != NULL)
                 mir_stream_close(alternative);
             if (boolean_phi_changed || integer_changed || stores_changed ||
-                divmod_changed) {
+                divmod_changed || fold_changed) {
                 mir.count = original_count;
                 if (original_count > 0)
                     memcpy(mir.insns, original_insns,

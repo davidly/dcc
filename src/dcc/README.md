@@ -204,7 +204,7 @@ The arrows above show the dominant direction, not a hard layering restriction.
 | [`dcc_stmt.c`](dcc_stmt.c) | Compound-block parser and statement-to-MIR/metadata dispatcher. |
 | [`dcc_func.c`](dcc_func.c) | Function and top-level declaration parsing, frame sizing, MIR lifecycle, typedef declarations, and file-scope object parsing/emission. |
 | [`dcc_mir.c`](dcc_mir.c), [`dcc_mir_verify.c`](dcc_mir_verify.c) | Function lowering, metadata repair, CFG/dataflow/allocation, and independent dominance verification. |
-| [`dcc_mir_select.c`](dcc_mir_select.c), `dcc_mir_emit_common.c`, `dcc_mir_homed_cfg.c`, `dcc_mir_spilled_cfg.c`, `dcc_mir_machine_*.c` | Transactional selection and generated Z80 candidates; the only production function-body emitters. |
+| [`dcc_mir_select.c`](dcc_mir_select.c), `dcc_mir_emit_common.c`, `dcc_mir_homed_cfg.c`, `dcc_mir_spilled_cfg.c`, `dcc_mir_machine_*.c` | Transactional selection and generated Z80 candidates; the only production function-body emitters. `dcc_mir_select.c` also runs the normalization passes of `mir_end_function`, the last of which (`mir_fold_implicit_conversions` in `dcc_mir.c`) is admitted by the exact path-dominance comparison of the refined, jump-threaded candidate against the incumbent rather than by the cost model. |
 | [`dcc_data.c`](dcc_data.c) | Data-section emission: the string-literal pool and global object storage with initializers, rendered as `DEFB`/`DEFW`. |
 | [`dcc.c`](dcc.c) | Driver and entry point: input file I/O, `#include` resolution and line-directive splicing, the active-source filtering pass, command-line option parsing, and `main()`. |
 

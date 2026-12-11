@@ -148,6 +148,30 @@ must use the same value, and no load, call, memory mutation, or control-flow
 boundary may intervene. Shared expression uses remain live. Volatile
 destinations and bit-fields retain their original byte accesses.
 
+A last alternative removes explicit width conversions that only feed an
+indirect-store value, a shift count, a non-shift binary operand of the
+conversion's own width (not a 16-bit division or remainder) or a 2-byte return
+value. The emitters already extend such an operand by its own type, and a
+conversion left between a constant and its consumer breaks the spilled
+selector's adjacency-based forwarding, which then spills the operand to a frame
+slot. A byte promoted this way must be a normalized byte, because typed byte
+arithmetic can leave debris in the high byte. Unlike the alternatives above,
+this one is admitted by exact path dominance rather than by the cost model:
+both streams are refined and jump-threaded, cut into segments at the MIR block
+labels, and the candidate is accepted only when the T-states of its own
+instructions on every path to every successor are no more than the
+incumbent's, its calls match one to one, and it is no larger. The guarantee is
+exact for the instructions' own T-states and bytes in the stream without
+`dccpeep`. A call to a runtime helper is charged its fixed cost and matched by
+text, so helper time that depends on operand data (`__lmul` and the other
+multiply and divide helpers) is not modelled: swapping the operands of a
+commutative multiply can cost or save cycles depending on the data (measured
+over about 600 generated programs: -0.21% in total without `dccpeep`, 1 of 601
+slower). With `dccpeep` the effect is covered only by measurement and by
+declining a candidate with more instructions (8 of about 603 programs slightly
+slower, worst +0.4%; no checked-in perf row regresses). Scheduled-machine and
+exact-kernel streams are never compared.
+
 Word quotient/remainder pairing also admits equal constants and stable reloads
 of nonvolatile, non-escaping frame objects. Reciprocal proof metadata preserves
 the original operand lifetimes rather than coalescing SSA values. The first
