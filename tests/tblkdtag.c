@@ -153,25 +153,52 @@ static int32_t fi_buf[64];
 static int32_t for_init_tags(int32_t x)
 {
     int32_t r = 0;
+#ifdef DCC_HOST_VALIDATE_PRELUDE_H
+    {
+        struct fi { int32_t a, b, c; } t = { x, 2, 3 };
+        for (; t.a < x + 2; t.a++) {
+#else
     for (struct fi { int32_t a, b, c; } t = { x, 2, 3 }; t.a < x + 2; t.a++) {
+#endif
         struct fi u = t;
 
         r += u.a + (int32_t)sizeof(struct fi);
         r += (int32_t)((struct fi *)fi_buf + 2 - (struct fi *)fi_buf);
         {
             r += (int32_t)offsetof(struct fi, c);
+#ifdef DCC_HOST_VALIDATE_PRELUDE_H
+            {
+                struct fi { int8_t q; } z = { 1 };
+                for (; z.q < 3; z.q++)
+#else
             for (struct fi { int8_t q; } z = { 1 }; z.q < 3; z.q++)
+#endif
                 r += z.q + (int32_t)sizeof(struct fi);
+#ifdef DCC_HOST_VALIDATE_PRELUDE_H
+            }
+#endif
             r += (int32_t)sizeof(struct fi);
         }
     }
+#ifdef DCC_HOST_VALIDATE_PRELUDE_H
+    }
+#endif
     r += (int32_t)sizeof(struct fi);
+#ifdef DCC_HOST_VALIDATE_PRELUDE_H
+    {
+        union fu { int32_t i; int8_t c[4]; } v = { x };
+        for (; v.i < x + 3; v.i++) {
+#else
     for (union fu { int32_t i; int8_t c[4]; } v = { x }; v.i < x + 3; v.i++) {
+#endif
         union fu { int8_t c[8]; } *p = 0;
 
         r += (int32_t)sizeof(union fu) + (int32_t)sizeof v;
         (void)p;
     }
+#ifdef DCC_HOST_VALIDATE_PRELUDE_H
+    }
+#endif
     return r;
 }
 

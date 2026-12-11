@@ -136,15 +136,39 @@ static int32_t for_init_enum(int32_t x)
     int32_t r = 0;
     int32_t i;
 
+#ifdef DCC_HOST_VALIDATE_PRELUDE_H
+    {
+        enum loop_enum { K = 3, L };
+        for (enum loop_enum e = K; e < L + x; e++)
+#else
     for (enum { K = 3, L } e = K; e < L + x; e++)
+#endif
         r += e + K;
+#ifdef DCC_HOST_VALIDATE_PRELUDE_H
+    }
+#endif
     r += K;
     for (i = 0; i < x; i++) {
+#ifdef DCC_HOST_VALIDATE_PRELUDE_H
+        {
+            enum loop_enum { A = 2, B = A * 2 };
+            for (enum loop_enum e = A; e < B; e++)
+#else
         for (enum { A = 2, B = A * 2 } e = A; e < B; e++)
+#endif
             r += e * A + B;
+#ifdef DCC_HOST_VALIDATE_PRELUDE_H
+        }
+#endif
         r += K;
     }
+#ifdef DCC_HOST_VALIDATE_PRELUDE_H
+    {
+        enum loop_enum { P = 5, Q };
+        for (enum loop_enum e = P; e < Q + x; e++) {
+#else
     for (enum { P = 5, Q } e = P; e < Q + x; e++) {
+#endif
         int32_t P2 = e;
 
         {
@@ -153,6 +177,9 @@ static int32_t for_init_enum(int32_t x)
         }
         r += (int32_t)sizeof(int32_t[Q]);
     }
+#ifdef DCC_HOST_VALIDATE_PRELUDE_H
+    }
+#endif
     return r;
 }
 
