@@ -29,7 +29,7 @@ static int32_t va_members(int32_t n, ...)
     r += va_arg(ap, struct c3).b;
     r += va_arg(ap, struct c1).a;
     r += va_arg(ap, struct w1).a;
-    r += va_arg(ap, int16_t);
+    r += va_arg(ap, int);
     r += va_arg(ap, int32_t);
     va_end(ap);
     return r;
