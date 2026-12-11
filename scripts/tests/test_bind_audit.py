@@ -226,7 +226,9 @@ def compile_source(source, audit, flags=()):
             stderr=subprocess.PIPE, check=False)
         out = Path(work) / "t.mac"
         done.mac = out.read_text(errors="replace") if out.exists() else ""
-        done.work = work
+        # Debug directives escape path backslashes, diagnostics use raw paths.
+        done.mac = done.mac.replace(work.replace("\\", "\\\\"), "W").replace(work, "W")
+        done.stderr = done.stderr.replace(str(path), "t.c")
         return done
 
 
@@ -240,8 +242,7 @@ class BindAuditTests(unittest.TestCase):
         audited = compile_source(source, True, flags)
         self.assertEqual(audited.returncode, plain.returncode, audited.stderr)
         self.assertNotIn("bind audit", audited.stderr)
-        self.assertEqual(audited.mac.replace(audited.work, "W"),
-                         plain.mac.replace(plain.work, "W"))
+        self.assertEqual(audited.mac, plain.mac)
         self.assertGreaterEqual(audited_decls(audited.stderr), minimum)
 
     def test_tags_first_named_in_a_block(self):
@@ -297,9 +298,9 @@ class BindAuditTests(unittest.TestCase):
                   "    default:\n        break;\n    }\n    return 0;\n}\n")
         plain = compile_source(source, False)
         audited = compile_source(source, True)
-        stats = lambda text: re.sub(r"\S*/t\.c", "t.c", "".join(
+        stats = lambda text: "".join(
             line + "\n" for line in text.splitlines()
-            if not line.startswith("; BIND-STATS")))
+            if not line.startswith("; BIND-STATS"))
         self.assertEqual(stats(audited.stderr), stats(plain.stderr))
         self.assertNotIn("DCC-E0708", audited.stderr)
 

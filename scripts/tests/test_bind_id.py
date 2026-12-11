@@ -1154,7 +1154,9 @@ def compile_source(source, flags=(), audit=False, compiler=DCC, extra_env=None):
             env=env, text=True, stdout=subprocess.PIPE,
             stderr=subprocess.PIPE, check=False)
         out = Path(work) / "t.mac"
-        text = out.read_text(errors="replace").replace(work, "W") if out.exists() else ""
+        text = out.read_text(errors="replace") if out.exists() else ""
+        # Debug directives quote Windows paths with escaped backslashes.
+        text = text.replace(work.replace("\\", "\\\\"), "W").replace(work, "W")
         done.mac = text.split("\n", 1)[-1]
         return done
 
