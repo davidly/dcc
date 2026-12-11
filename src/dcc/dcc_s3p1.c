@@ -48,6 +48,10 @@
  * Labels (one function-wide namespace) and struct or union members (scoped by
  * their aggregate) are never block-scoped names and have no record.
  */
+#if defined(_MSC_VER) && !defined(_CRT_SECURE_NO_WARNINGS)
+#define _CRT_SECURE_NO_WARNINGS
+#endif
+
 #include "dcc.h"
 #include "dcc_ast.h"
 #include <limits.h>
@@ -241,7 +245,7 @@ static unsigned hash_name(const char *s)
 
 static unsigned hash_key(long pos, int ns)
 {
-    unsigned long h = (unsigned long)pos * 11400714819323198485UL + (unsigned long)ns;
+    unsigned long long h = (unsigned long long)pos * 11400714819323198485ULL + (unsigned long long)ns;
 
     return (unsigned)(h >> 32);
 }
