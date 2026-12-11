@@ -739,12 +739,18 @@ static int ast_va_cursor_check(const struct AstNode *c, const char *builtin)
     return 1;
 }
 
+/* Number of `*&x` pairs p_unary_operand has cancelled for a named object;
+ * va_start compares it around its second operand, which must be spelt as a
+ * bare identifier. */
+static unsigned ast_deref_address_folds;
+
 /* `__va_start(ap, last)`, `__va_arg(ap, type)`, `__va_end(ap)` and
  * `__va_copy(dst, src)`, the builtins behind <stdarg.h>. */
 static struct AstNode *ast_build_va_builtin(struct AstArena *ar, int kind,
                                             const char *builtin)
 {
     struct AstNode *n = ast_new(ar, kind);
+    unsigned folds;
 
     next_token();
     if (g_lex.tok.kind != '(') {
@@ -758,10 +764,12 @@ static struct AstNode *ast_build_va_builtin(struct AstArena *ar, int kind,
     n->type = TYPE_VOID;
     if (kind == AST_VA_START || kind == AST_VA_COPY) {
         expect(',');
+        folds = ast_deref_address_folds;
         n->b = p_assign(ar);
         if (n->b == NULL)
             return NULL;
-        if (kind == AST_VA_START && n->b->kind != AST_IDENT) {
+        if (kind == AST_VA_START &&
+            (n->b->kind != AST_IDENT || ast_deref_address_folds != folds)) {
             error_here("va_start needs the last named parameter");
             return NULL;
         }
@@ -1024,6 +1032,16 @@ static int ast_reject_address_of_rvalue(const struct AstNode *n)
     }
     error_here("cannot take address of an rvalue");
     return 1;
+}
+
+/* Whether `*&x` may be read as `x` for this object. A register object keeps
+ * its `&x` so MIR lowering still diagnoses it; arrays, aggregates, functions
+ * and function pointers keep their decay and call rules. */
+static int ast_deref_address_is_identity(const struct Sym *symbol)
+{
+    return !symbol->is_register && !symbol->is_array && !symbol->is_vla &&
+           !symbol->is_funcptr && symbol->storage != SC_FUNC &&
+           !type_is_struct_object(symbol->type);
 }
 
 /* Whether the form of the expression makes it an integer whatever the
@@ -1315,6 +1333,12 @@ static struct AstNode *p_unary_operand(struct AstArena *ar)
              * unknown; `*&x` is x whatever it is. */
             if (symbol == NULL && ast_ident_enum_index(operand->a) < 0)
                 return operand->a;
+            /* C11 6.5.3.2p3: neither operator is evaluated and the result is
+             * x itself, so x's address is never taken. */
+            if (symbol != NULL && ast_deref_address_is_identity(symbol)) {
+                ++ast_deref_address_folds;
+                return operand->a;
+            }
         }
         unary = ast_unary(ar, k, operand, 0);
         unary->type = ast_expr_type_for_sizeof(unary);

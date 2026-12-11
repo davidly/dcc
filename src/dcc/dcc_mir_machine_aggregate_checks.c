@@ -7441,23 +7441,58 @@ static void mir_emit_ptr_condition_main(
           out);
 }
 
-static const struct MirInsn *mir_ptr_condition_instruction(int instruction)
+/* `(*(&wp))` is read as `wp` since the AST builder folds `*&x`, so the
+ * address and the indirect load that the tables below describe at each of
+ * these logical positions (the address half of the pair) are one MIR_LOAD. */
+#define MIR_PTR_CONDITION_FOLDS 5
+static const short mir_ptr_condition_folds[MIR_PTR_CONDITION_FOLDS] = {
+    987, 1002, 1036, 1053, 1089
+};
+
+static int mir_ptr_condition_physical(int logical)
 {
+    int physical = logical;
+    int fold;
+
     /* Integer promotion now leaves one explicit byte-to-int conversion in
      * this otherwise stable schedule. Matcher tables retain their logical
-     * source indices; translate only positions after that proven conversion. */
-    if (instruction >= 581)
-        ++instruction;
-    return &mir.insns[instruction];
+     * source indices; translate only positions after that proven conversion
+     * and after each folded pair. */
+    if (logical >= 581)
+        ++physical;
+    for (fold = 0; fold < MIR_PTR_CONDITION_FOLDS; ++fold)
+        if (mir_ptr_condition_folds[fold] < logical)
+            --physical;
+    return physical;
+}
+
+/* 1 for the address half of a folded pair, 2 for its indirect-load half. */
+static int mir_ptr_condition_fold_half(int logical)
+{
+    int fold;
+
+    for (fold = 0; fold < MIR_PTR_CONDITION_FOLDS; ++fold) {
+        if (logical == mir_ptr_condition_folds[fold])
+            return 1;
+        if (logical == mir_ptr_condition_folds[fold] + 1)
+            return 2;
+    }
+    return 0;
+}
+
+static const struct MirInsn *mir_ptr_condition_instruction(int instruction)
+{
+    return &mir.insns[mir_ptr_condition_physical(instruction)];
 }
 
 static int mir_ptr_condition_string(int instruction, int *string_out)
 {
     const struct MirInsn *insn;
+    int physical = mir_ptr_condition_physical(instruction);
 
-    if (instruction < 0 || instruction >= mir.count)
+    if (instruction < 0 || physical >= mir.count)
         return 0;
-    insn = mir_ptr_condition_instruction(instruction);
+    insn = &mir.insns[physical];
     if (insn->opcode != MIR_STRING_ADDRESS ||
         insn->immediate < 0)
         return 0;
@@ -7743,10 +7778,12 @@ static int mir_match_ptr_condition_main(
     size_t item;
 
     memset(plan, 0, sizeof(*plan));
-    if (mir.count != 2451 || mir_cfg_block_count() != 246 ||
+    if (mir.count != 2451 - MIR_PTR_CONDITION_FOLDS ||
+        mir_cfg_block_count() != 246 ||
         mir.local_bytes != 762 || mir.has_vla ||
         (mir.return_type & 15) != TYPE_INT ||
-        strlen(mir_ptr_condition_opcodes) + 1 != (size_t)mir.count)
+        strlen(mir_ptr_condition_opcodes) + 1 !=
+            (size_t)mir.count + MIR_PTR_CONDITION_FOLDS)
         return mir_machine_reject(
             "pointer-condition-main", "shape");
     if (mir.insns[581].opcode != MIR_UNARY ||
@@ -7759,11 +7796,17 @@ static int mir_match_ptr_condition_main(
     for (instruction = 0;
          instruction < (int)strlen(mir_ptr_condition_opcodes);
          ++instruction) {
-        int physical = instruction >= 581 ? instruction + 1 : instruction;
+        int physical = mir_ptr_condition_physical(instruction);
+        int fold = mir_ptr_condition_fold_half(instruction);
+        char expected = mir_ptr_condition_opcodes[instruction];
         char actual = mir_ptr_condition_opcode_char(
             mir.insns[physical].opcode);
 
-        if (actual == mir_ptr_condition_opcodes[instruction])
+        if (fold == 2)
+            continue;
+        if (fold == 1)
+            expected = 'O';
+        if (actual == expected)
             continue;
         if (promoted_cursor >=
                 sizeof(mir_ptr_promoted_opcode_indices) /
@@ -8086,10 +8129,10 @@ static int mir_match_ptr_condition_main(
     mir_ptr_condition_semantic_signature(
         &semantic_first, &semantic_second);
     /* Before and after the byte-load promotion pass are both emitted. */
-    if (!((semantic_first == 0x2823cb69dd839bdaULL &&
-           semantic_second == 0x609814dbf3758006ULL) ||
-          (semantic_first == 0x5b94d652e8ad4bbaULL &&
-           semantic_second == 0x0cae523433db967aULL)))
+    if (!((semantic_first == 0x74b2b404ccee1729ULL &&
+           semantic_second == 0x4897b542e1bfc2a8ULL) ||
+          (semantic_first == 0x5be975f54b0413b9ULL &&
+           semantic_second == 0x7a0a50efda0378f1ULL)))
         return mir_machine_reject(
             "pointer-condition-main", "semantic-signature");
     return 1;

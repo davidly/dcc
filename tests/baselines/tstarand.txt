@@ -1,0 +1,10 @@
+param 171
+narrow 15549604
+compare 2
+pointer 139
+escape 28
+scope 117
+global 280389
+volatile 14
+float 14
+sizeof 4 1 1 8

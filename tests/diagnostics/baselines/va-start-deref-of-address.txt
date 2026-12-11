@@ -1,0 +1,4 @@
+<source>:11: error DCC-E0001: va_start needs the last named parameter near ')'
+        __va_start(ap,*&count);
+                             ^
+dcc: 1 error(s)

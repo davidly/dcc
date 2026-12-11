@@ -3418,16 +3418,6 @@ static int mir_lower_deferred_arm(int value, int conditional_type)
     return result;
 }
 
-/* Whether n is `*&name` for a nested-block local whose span is not replayed
- * yet, so the type of the object it names is only repaired later. */
-static int mir_addressed_ident_deferred(const struct AstNode *n)
-{
-    return n != NULL && n->kind == AST_UNARY && n->op == '*' &&
-           n->a != NULL && n->a->kind == AST_UNARY && n->a->op == '&' &&
-           n->a->a != NULL && n->a->a->kind == AST_IDENT &&
-           mir_ident_symbol(n->a->a) == NULL;
-}
-
 /* Whether a compound assignment's rhs derives from a nested-block local, whose
  * type its lowering can only assume. */
 static int mir_compound_rhs_deferred(const struct AstNode *rhs)
@@ -3443,8 +3433,6 @@ static int mir_compound_rhs_deferred(const struct AstNode *rhs)
            (rhs->kind == AST_UNARY &&
             (rhs->op == '*' || rhs->op == '-' || rhs->op == '~' ||
              rhs->op == '+' || rhs->op == TOK_INC || rhs->op == TOK_DEC))) {
-        if (mir_addressed_ident_deferred(rhs))
-            return 1;
         rhs = rhs->a;
     }
     /* Under the unary, an operation on one (`g %= ~(1 % k)`) carries its
@@ -3506,8 +3494,6 @@ static int mir_compound_pointer_lhs_deferred(const struct AstNode *lvalue)
 
     if (lvalue == NULL)
         return 0;
-    if (mir_addressed_ident_deferred(lvalue))
-        return 1;
     if (lvalue->kind == AST_UNARY && lvalue->op == '*')
         base = lvalue->a;
     else if (lvalue->kind == AST_INDEX)
@@ -3673,8 +3659,7 @@ static int mir_lower_incdec(const struct AstNode *operand, int operation,
         struct Sym *symbol = mir_ident_symbol(operand);
         if (symbol != NULL)
             operand_type = symbol->type;
-    } else if (mir_addressed_ident_deferred(operand) ||
-               mir_compound_pointer_lhs_deferred(operand)) {
+    } else if (mir_compound_pointer_lhs_deferred(operand)) {
         operand_type = 0;
     } else if (operand->kind == AST_MEMBER) {
         field = mir_member_field(operand);

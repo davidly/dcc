@@ -1,0 +1,3 @@
+<source>:7: error DCC-E0921: cannot take address of register object near 'v'
+<source>:13: error DCC-E0921: cannot take address of register object near 'w'
+dcc: 2 error(s)
