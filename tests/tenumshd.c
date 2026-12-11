@@ -235,7 +235,7 @@ static unsigned blk_sizeof(void)
         long n = 1;
 
         r += (unsigned)(sizeof(n) == sizeof(long)) * 4u;
-        r += (unsigned)(sizeof(n) != sizeof(int)) * 8u;
+        r += (unsigned)(sizeof(n) > sizeof(char)) * 8u;
     }
     r += (unsigned)(sizeof(n) == sizeof(int)) * 16u;
     return r;

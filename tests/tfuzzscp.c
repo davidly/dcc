@@ -253,6 +253,8 @@ static int narrow_from_global(void)
 
 int main(void)
 {
+    uint32_t vla_result;
+
     printf("%d\n", reversed_index(1));
     printf("%d\n", reversed_index(128));
     bit_field_read();
@@ -264,6 +266,7 @@ int main(void)
     literal_subscript_shift();
     printf("%d %d %d\n", narrow_from_param(300), narrow_from_param(7),
            narrow_from_global());
-    printf("%lu %ld\n", (unsigned long)vla_slot_reuse(&a6[4]), (long)g5);
+    vla_result = vla_slot_reuse(&a6[4]);
+    printf("%lu %ld\n", (unsigned long)vla_result, (long)g5);
     return 0;
 }

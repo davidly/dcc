@@ -74,9 +74,13 @@ static void initializers(void)
 
 static void returns(void)
 {
+    int32_t first, second, third;
+
     printf("pick %ld %ld\n", (long)pick(1, w, gs).a, (long)pick(0, w, gs).a);
-    printf("pickc %ld %ld %ld calls=%d\n", (long)pickc(5).a, (long)pickc(1).a,
-           (long)pickc(0).a, calls);
+    first = pickc(5).a;
+    second = pickc(1).a;
+    third = pickc(0).a;
+    printf("pickc %ld %ld %ld calls=%d\n", (long)first, (long)second, (long)third, calls);
 }
 
 static void conditions(void)
