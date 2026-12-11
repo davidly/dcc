@@ -48,7 +48,8 @@ def parse_args(argv=None):
                         'and an equal share of the CPUs for each concurrent step)')
     p.add_argument('--parallel', '-p', type=positive, default=4,
                    help='how many steps run at the same time after the build (default 4)')
-    p.add_argument('--timeout', type=positive, default=60, help='per-test run timeout in seconds (default 60)')
+    p.add_argument('--timeout', type=positive, default=120,
+                   help='per-test timeout in seconds, also used for suite builds (default 120)')
     p.add_argument('--build-timeout', type=positive, default=120,
                    help='timeout in seconds for each integer oracle build in the Python tests (default 120)')
     p.add_argument('--output-directory',
