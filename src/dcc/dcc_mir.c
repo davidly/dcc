@@ -20023,6 +20023,70 @@ int mir_fold_implicit_conversions(void)
     return mir_scan_implicit_conversions(1);
 }
 
+/* Fold a 16 -> 32-bit widening into the 32-bit add it feeds. The widening
+ * is the right operand of the add and the only instruction between it and
+ * the single-use computed left operand (a binary operation or a call). That
+ * placement keeps the left operand from reaching the add in DE:HL, so the
+ * selector parks it in a frame slot and the add goes through a reload and a
+ * carry handoff (about 22 bytes and 110 T-states more per site). Without the
+ * widening the add takes the narrow operand in HL and extends it itself.
+ *
+ * Sound for signed and unsigned sources alike: mir_implicit_conversion_site
+ * accepts only a plain integer source (no bool, pointer, float or bit-field),
+ * and a 32-bit add widens its narrow operand by that operand's own type,
+ * zero-extending an unsigned source and sign-extending a signed one. That is
+ * what the removed conversion computed, since C widens by the type being
+ * converted and the 32-bit computation type is the conversion's result type.
+ *
+ * The fold is not always a win (a signed widening folded into `v * 10 + c`
+ * lost the byte-narrowed specialisation of pint's scan_number), so it must
+ * never run unconditionally. mir_end_function runs it as normalization pass
+ * 12 and adopts the folded function only when
+ * mir_normalized_alternative_dominates and mir_generated_stream_is_better
+ * accept it. It also must not run inside mir_verify_and_dump, where the
+ * successors are computed before such a removal. Returns the number of
+ * widenings folded. */
+int mir_fold_wide_add_extensions(void)
+{
+    int i, changed = 0;
+
+    for (i = 0; i < mir.count; ++i) {
+        struct MirInsn *consumer = &mir.insns[i];
+        const struct MirInsn *left;
+        int conversion;
+        int previous;
+        int next;
+
+        if (consumer->opcode != MIR_BINARY || consumer->immediate != '+' ||
+            type_size(consumer->secondary_offset) != 4)
+            continue;
+        conversion = mir_implicit_conversion_site(i, 1);
+        if (conversion < 0 ||
+            type_size(mir_definition(mir.insns[conversion].src1)->type) != 2)
+            continue;
+        left = mir_definition(consumer->src1);
+        if (left == NULL ||
+            (left->opcode != MIR_BINARY && left->opcode != MIR_CALL) ||
+            mir_value_use_count(consumer->src1) != 1)
+            continue;
+        for (previous = conversion - 1;
+             previous >= 0 && mir.insns[previous].opcode == MIR_NOP;
+             --previous)
+            ;
+        for (next = conversion + 1;
+             next < i && mir.insns[next].opcode == MIR_NOP; ++next)
+            ;
+        if (previous < 0 || &mir.insns[previous] != left || next != i)
+            continue;
+        consumer->src2 = mir.insns[conversion].src1;
+        mir_remove_instruction(conversion);
+        mir_invalidate_use_cache();
+        ++changed;
+        --i;
+    }
+    return changed;
+}
+
 /* Collect a closed, nontrapping address calculation invariant in a natural
  * loop. Loads are permitted only from unescaped scalar homes with no writes
  * in the loop; arbitrary memory reads and calls are never speculated. */

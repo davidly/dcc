@@ -148,7 +148,7 @@ must use the same value, and no load, call, memory mutation, or control-flow
 boundary may intervene. Shared expression uses remain live. Volatile
 destinations and bit-fields retain their original byte accesses.
 
-A last alternative removes explicit width conversions that only feed an
+A further alternative removes explicit width conversions that only feed an
 indirect-store value, a shift count, a non-shift binary operand of the
 conversion's own width (not a 16-bit division or remainder) or a 2-byte return
 value. The emitters already extend such an operand by its own type, and a
@@ -171,6 +171,18 @@ slower). With `dccpeep` the effect is covered only by measurement and by
 declining a candidate with more instructions (8 of about 603 programs slightly
 slower, worst +0.4%; no checked-in perf row regresses). Scheduled-machine and
 exact-kernel streams are never compared.
+
+The last alternative folds a 16-bit to 32-bit widening into the 32-bit add it
+feeds when the widening is the add's right operand and the only instruction
+between it and the single-use computed left operand (a binary operation or a
+call), as in `(unsigned long)q * 1000UL + (unsigned long)r`. The widening would
+keep the left operand out of DE:HL, so the selector parks it in a frame slot
+and adds through a reload and a carry handoff; folded, the add widens the
+narrow operand by its own type (zero- or sign-extension, as the conversion did)
+and keeps DE:HL live. The fold is not always a win (a signed widening folded
+into `v * 10 + c - '0'` lost a byte-narrowed specialisation), so the folded
+function is adopted only when the normalized-candidate dominance test and the
+generated-stream comparison both accept it.
 
 Word quotient/remainder pairing also admits equal constants and stable reloads
 of nonvolatile, non-escaping frame objects. Reciprocal proof metadata preserves

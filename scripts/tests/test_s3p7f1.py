@@ -1,4 +1,4 @@
-"""Explicit width conversions folded into their consumers under exact path dominance; build dcc first."""
+"""Explicit width conversions folded into their consumers under exact path dominance, and a 16-bit widening folded into a long add; build dcc first."""
 from pathlib import Path
 import subprocess
 import tempfile
@@ -44,6 +44,15 @@ SLOWER_FOLD_CODE = [
 
 FLAGS = ((), ("-fno-narrow",))
 
+# The tgenedge `divide` shape at function scope: the widening of `r` sits between the
+# product and the add, so the product was parked in a frame slot and added through a
+# reload and an `inc de` carry handoff. Folded, the add widens `r` itself in DE:HL.
+WIDE_ADD = """unsigned long wide_add(unsigned q, unsigned r)
+{
+    return (unsigned long)q * 1000UL + (unsigned long)r;
+}
+"""
+
 
 @unittest.skipUnless(DCC.is_file(), "built dcc required")
 class ConversionFoldTests(unittest.TestCase):
@@ -68,6 +77,14 @@ class ConversionFoldTests(unittest.TestCase):
         for flags in FLAGS:
             with self.subTest(flags=flags):
                 self.assertEqual(self.function_code(SLOWER_FOLD, "add_wide", flags), SLOWER_FOLD_CODE)
+
+    def test_widening_folds_into_long_add(self):
+        for flags in FLAGS:
+            with self.subTest(flags=flags):
+                code = self.function_code(WIDE_ADD, "wide_add", flags)
+                self.assertEqual([line for line in code if "(ix-" in line], [], code)
+                self.assertNotIn("inc de", code)
+                self.assertIn("adc hl,bc", code)
 
 
 if __name__ == "__main__":

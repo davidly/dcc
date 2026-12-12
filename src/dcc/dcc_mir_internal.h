@@ -835,6 +835,7 @@ int mir_narrow_demanded_loads(void);
 int mir_fold_normalized_byte_conversions(void);
 int mir_has_implicit_conversion_fold(void);
 int mir_fold_implicit_conversions(void);
+int mir_fold_wide_add_extensions(void);
 int mir_optimize_byte_checks(void);
 int mir_fold_byte_range_checks(void);
 int mir_optimize_boolean_multiplication(void);
