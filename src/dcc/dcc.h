@@ -314,6 +314,7 @@ struct Sym {
     int *init_sizes;
     int is_array;
     int is_vla;     /* C99 variable-length array: slot holds a runtime pointer */
+    int is_view;    /* bind-overlay view: carries the type, has no frame slot */
     int vla_size_offset; /* frame slot holding the runtime byte size for sizeof */
     int array_len;
     int elem_size; /* stride per first-dimension element */

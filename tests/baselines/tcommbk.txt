@@ -1,0 +1,5 @@
+ptr 1 1 same=1
+short 0 0 same=1
+cmp 31 31 same=1
+inc 40ea3b36 40ea3b36 same=1
+loop ffffbdf5 ffffbdf5 same=1

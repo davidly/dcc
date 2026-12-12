@@ -232,6 +232,24 @@ This separation is load-bearing:
 - initializer side effects cannot be duplicated by metadata replay;
 - every production function body reaches instruction selection as verified MIR.
 
+A block-scope or `for` declaration is resolved once while its statement's AST
+is built, before the replay installs it. The result is a bind-overlay view
+(`decl_fill_sym_view`, `dcc_declarator.c`): a `Sym` that carries the declared
+type, array shape and qualifiers, with `is_view` set, no frame slot (offset 0)
+and no entry in `locals[]`. A view answers type questions for an identifier
+the replay has not reached; it is never an object. `mir_object_eligible`
+rejects it, so it gets no MIR object, and `mir_get_object` does not count its
+register flag. An aggregate call assigned to a view-bound identifier takes the
+destination from the replayed symbol of that name instead (`find_sym`), because
+the view's offset is not the slot's. `mir_inline_ident_symbol` and
+`mir_match_inline_postincrement_store` decline a view, since it never names a
+symbol an inline body or a post-increment store can use. The hidden-global
+branch of `mir_ident_symbol` returns the identifier's own bound symbol when it
+names the identifier; that is what will keep `*(p + 3)` on a block pointer that
+hides a global array at the pointer's element size once identifiers are bound
+to views. Until then the build never records such a symbol and the branch does
+not fire.
+
 ### Verification, promotion, and allocation
 
 Structural verification checks operand/object bounds, labels, definitions,

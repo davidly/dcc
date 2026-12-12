@@ -1059,6 +1059,9 @@ static int mir_object_eligible(const struct Sym *sym)
     const char *separator;
     if (sym == NULL || opt_debug)
         return 0;
+    /* A bind-overlay view carries the type but no frame slot (offset 0). */
+    if (sym->is_view)
+        return 0;
     if (sym->storage != SC_LOCAL && sym->storage != SC_PARAM)
         return 0;
     if (strncmp(sym->name, "#clit", 5) == 0)
@@ -1524,7 +1527,7 @@ static int mir_get_object(const struct Sym *sym, const char *name)
     struct MirObject *object;
     int index;
 
-    if (sym != NULL && sym->is_register)
+    if (sym != NULL && sym->is_register && !sym->is_view)
         mir.has_declared_register_object = 1;
     if (!mir_object_eligible(sym))
         return -1;
@@ -1797,6 +1800,11 @@ static struct Sym *mir_ident_symbol(const struct AstNode *node)
     name = mir_ident_name(node);
     symbol = find_sym(name);
     if (node->hidden_sym != NULL && symbol == node->hidden_sym) {
+        /* The pending declaration hides the outer symbol find_sym still
+         * answers: only the symbol the build bound to the identifier itself
+         * stands for the local. */
+        if (node->sym != NULL && strcmp(node->sym->name, name) == 0)
+            return node->sym;
         bind_stat("A1.mir_ident_symbol_hidden");
         return NULL;
     }
@@ -5332,7 +5340,8 @@ static int mir_lower_expr_impl(const struct AstNode *node)
         if (type_is_struct_object(assignment_type)) {
             if (node->b != NULL && node->b->kind == AST_CALL &&
                 node->a->kind == AST_IDENT) {
-                struct Sym *destination_symbol = node->a->sym != NULL
+                struct Sym *destination_symbol =
+                    node->a->sym != NULL && !node->a->sym->is_view
                     ? node->a->sym : find_sym(node->a->sval);
                 value = mir_lower_aggregate_call_address(node->b,
                                                           destination_symbol);

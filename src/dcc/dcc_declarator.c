@@ -703,13 +703,16 @@ struct Sym *decl_install_local(struct LocalDeclResult *r, enum DeclMode mode)
 /* The symbol a lookup at AST-build time sees for a resolved declarator: the
  * fields decl_install_local / decl_install_static set that the build-time
  * look-aheads read, without a frame slot, a name in locals[] or any counter
- * (offset stays 0; the VLA size slot is not allocated). */
+ * (offset stays 0; the VLA size slot is not allocated). is_view marks it so a
+ * consumer that needs a frame slot (mir_object_eligible, the aggregate call
+ * destination) never takes the zero offset for a real one. */
 void decl_fill_sym_view(struct Sym *s, const struct LocalDeclResult *r)
 {
     int i;
     int is_array = r->arrlen != 0 || r->dim_count > 0;
 
     memset(s, 0, sizeof(*s));
+    s->is_view = 1;
     s->s3p1_pos = r->s3p1_pos;
     snprintf(s->name, sizeof(s->name), "%s", r->source_name);
     s->type = r->type;

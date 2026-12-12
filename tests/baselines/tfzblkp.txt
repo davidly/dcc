@@ -1,0 +1,5 @@
+words 0481b0c0 0481b0c0 same=1
+table 1 1 same=1
+bytes 00001e95 00001e95 same=1
+steps b00e267d b00e267d same=1
+stride e16f83c4 e16f83c4 same=1

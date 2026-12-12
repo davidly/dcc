@@ -29240,7 +29240,9 @@ struct Sym *mir_inline_ident_symbol(const struct AstNode *node)
     if (node == NULL || node->kind != AST_IDENT)
         return NULL;
     if (node->sym != NULL)
-        return node->sym;
+        /* A bind-overlay view stands for a block local, never a symbol an
+         * inline body can name. */
+        return node->sym->is_view ? NULL : node->sym;
     return node->sval != NULL ? find_global(node->sval) : NULL;
 }
 
@@ -29574,7 +29576,7 @@ static int mir_match_inline_postincrement_store(
         return 0;
     pointer = pointer_ident->sym;
     width = type_size(dereference->type);
-    if (pointer == NULL ||
+    if (pointer == NULL || pointer->is_view ||
         (pointer->storage != SC_GLOBAL &&
          pointer->storage != SC_EXTERN) ||
         pointer->is_volatile || pointer->pointee_is_volatile ||
