@@ -18,6 +18,7 @@ active-owner	src/dcc/dcc_mir_machine_call_runners.c	Production call schedules
 active-owner	src/dcc/dcc_mir_machine_constant_folding.c	Production constant and result schedules
 active-owner	src/dcc/dcc_mir_machine_containers.c	Production container schedules
 active-owner	src/dcc/dcc_mir_machine_emit.c	Production schedule coordination
+active-owner	src/dcc/dcc_mir_kview.c	Recorded kernel views for the exact schedules
 active-owner	src/dcc/dcc_mir_machine_endgame.c	Production late schedule families
 active-owner	src/dcc/dcc_mir_machine_float_recursion.c	Production float and recursion schedules
 active-owner	src/dcc/dcc_mir_machine_float_reports.c	Production floating point schedules

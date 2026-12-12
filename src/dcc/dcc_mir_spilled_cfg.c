@@ -35087,20 +35087,13 @@ static int mir_emit_leaf_decision(MirStream *out)
     return 1;
 }
 
-static int mir_emit_spilled_scalar_cfg_candidate(MirStream *out)
+/* The exact semantic kernels of the spilled selector, in selection order: the
+ * first whose matcher accepts the whole function emits it into `out`. They run
+ * on the MIR as it stands, so mir_try_emit_spilled_semantic_kernels() below
+ * may present a recorded kernel view in its place. */
+static int mir_emit_spilled_semantic_chain(MirStream *out)
 {
-    int *labels;
-    unsigned char *constant_control_reachable = NULL;
-    int frame_bytes;
-    int i;
     int accepted = 0;
-    int return_count = 0;
-    int last_insn_is_return;
-    int shared_epilogue_label = -1;
-    int affine_skip_start = -1, affine_skip_end = -1;
-    int inline_postincrement_skip_jump = -1;
-    int inline_postincrement_shared_label = -1;
-    struct MirInlinePostincrementStore inline_postincrement_helper;
     struct MirFixedByteWinner fixed_byte_winner;
     struct MirWordPowermod word_powermod;
     struct MirFloatUnitFraction float_unit_fraction;
@@ -35168,208 +35161,6 @@ static int mir_emit_spilled_scalar_cfg_candidate(MirStream *out)
     struct MirFloatExp float_exp;
     struct MirFloatLog float_log;
 
-    if (getenv("DCC_MIR_EXACT_SHAPE_REPORT") != NULL) {
-        unsigned long long first;
-        unsigned long long second;
-
-        mir_numeric_shape_hash(&first, &second);
-        fprintf(stderr,
-                "; MIR exact-shape function=%s count=%d blocks=%d"
-                " first=0x%016llx second=0x%016llx\n",
-                mir.name, mir.count, mir_cfg_block_count(),
-                first, second);
-    }
-    memset(&inline_postincrement_helper, 0,
-           sizeof(inline_postincrement_helper));
-    mir_spilled_cfg_used_dead_store_forwarding = 0;
-    mir_spilled_cfg_last_frame_bytes = 0;
-    mir_spilled_cfg_used_constant_absolute = 0;
-    mir_spilled_cfg_used_constant_index_absolute = 0;
-    mir_spilled_cfg_used_dynamic_index_base_forwarding = 0;
-    mir_spilled_cfg_used_wide_constant_rematerialization = 0;
-    mir_spilled_cfg_used_unsigned_wide_constant_relational = 0;
-    mir_spilled_cfg_used_signed_wide_constant_relational = 0;
-    mir_spilled_cfg_used_indirect_incdec = 0;
-    mir_spilled_cfg_used_pointer_difference_shift = 0;
-    mir_spilled_cfg_used_wide_call_constant_comparison = 0;
-    mir_spilled_cfg_used_local_constant_byte_store = 0;
-    mir_spilled_cfg_used_unary_not_branch_fusion = 0;
-    mir_spilled_cfg_used_planned_stack_handoff = 0;
-    mir_spilled_cfg_used_planned_index_base_handoff = 0;
-    mir_spilled_cfg_used_stable_pointer_local_home = 0;
-    mir_spilled_cfg_used_stable_pointer_local_slot = 0;
-    mir_spilled_cfg_used_general_rhs_stack_forwarding = 0;
-    mir_spilled_cfg_used_binary_load_pair_forwarding = 0;
-    mir_spilled_cfg_used_dense_byte_switch = 0;
-    mir_spilled_cfg_dense_switch_case_count = 0;
-    mir_spilled_cfg_dense_switch_minimum = 0;
-    mir_spilled_cfg_dense_switch_maximum = -1;
-    mir_spilled_cfg_dense_switch_direct_condition = 0;
-    mir_spilled_cfg_dense_switch_postincrement_index = 0;
-    mir_spilled_cfg_inline_postincrement_use_count = 0;
-    mir_spilled_cfg_inline_indexed_stack_store_use_count = 0;
-    mir_spilled_cfg_inline_simple_indexed_store_use_count = 0;
-    mir_spilled_cfg_small_selfstore_add_use_count = 0;
-    mir_spilled_cfg_indirect_store_value_forwarding_count = 0;
-    mir_spilled_cfg_branch_condition_forwarding_count = 0;
-    mir_spilled_cfg_indirect_store_address_forwarding_count = 0;
-    mir_spilled_cfg_used_promoted_local_slot = 0;
-    mir_spilled_cfg_used_wide_store_forwarding = 0;
-    mir_spilled_cfg_used_exact_semantic_kernel = 0;
-    mir_planned_stack_handoffs_enabled = 0;
-    mir_planned_stack_emit_count = 0;
-    mir_planned_stack_consume_count = 0;
-    mir_planned_stack_invalid = 0;
-    mir_spilled_cfg_labels = NULL;
-    mir_boolean_phi_true_labels = NULL;
-    mir_boolean_phi_eliminated = NULL;
-    mir_boolean_phi_candidate_count = -1;
-    {
-        int invalid_instruction;
-
-        if (!mir_spilled_dimensions_valid())
-            return mir_scalar_cfg_preflight_reject("dimensions", -1);
-        if (!mir_spilled_text_metadata_valid(&invalid_instruction))
-            return mir_scalar_cfg_preflight_reject(
-                "text-metadata", invalid_instruction);
-        if (!mir_spilled_value_operands_valid(&invalid_instruction))
-            return mir_scalar_cfg_preflight_reject(
-                "value-operand", invalid_instruction);
-        if (!mir_spilled_structure_valid(&invalid_instruction))
-            return mir_scalar_cfg_preflight_reject(
-                "structure", invalid_instruction);
-        if (!mir_spilled_cfg_metadata_valid(&invalid_instruction))
-            return mir_scalar_cfg_preflight_reject(
-                "cfg-metadata", invalid_instruction);
-        if (!mir_verify_dominance())
-            return mir_scalar_cfg_preflight_reject("dominance", -1);
-    }
-    if ((!type_is_struct_object(mir.return_type) &&
-            (mir.return_type & 15) != TYPE_VOID &&
-         type_size(mir.return_type) > 4) ||
-        (type_is_struct_object(mir.return_type) &&
-         (type_size(mir.return_type) <= 0 || type_size(mir.return_type) > 1024)))
-        return mir_scalar_cfg_preflight_reject("return-type", -1);
-    for (i = 0; i < mir.count; ++i) {
-        const struct MirInsn *insn = &mir.insns[i];
-        if (insn->dst >= 0 && type_size(insn->type) > 4 &&
-            !(insn->opcode == MIR_PARAM &&
-              type_is_struct_object(insn->type)))
-            return mir_scalar_cfg_preflight_reject("wide-value", i);
-        switch (insn->opcode) {
-        case MIR_NOP: case MIR_PARAM: case MIR_CONST: case MIR_FLOAT_CONST:
-        case MIR_STRING_ADDRESS:
-        case MIR_ADDRESS: case MIR_COMPOUND_ADDRESS: case MIR_INDEX_ADDRESS:
-        case MIR_MEMBER_ADDRESS: case MIR_VLA_SIZE: case MIR_LOAD:
-        case MIR_LOAD_INDIRECT:
-        case MIR_STORE: case MIR_STORE_INDIRECT: case MIR_UNARY:
-        case MIR_VLA_SAVE: case MIR_VLA_ALLOC: case MIR_VLA_RESTORE:
-        case MIR_COPY_AGGREGATE: case MIR_VA_START: case MIR_VA_END:
-        case MIR_VA_ARG:
-        case MIR_BINARY: case MIR_ARG: case MIR_CALL: case MIR_CALL_AGGREGATE:
-        case MIR_LABEL:
-        case MIR_JUMP: case MIR_BRANCH_FALSE: case MIR_PHI: case MIR_RETURN:
-            break;
-        default:
-            return mir_scalar_cfg_preflight_reject("opcode", i);
-        }
-
-        if (insn->opcode == MIR_LOAD || insn->opcode == MIR_STORE ||
-            insn->opcode == MIR_PARAM || insn->opcode == MIR_ADDRESS) {
-            int memory_type;
-            int memory_storage;
-            int memory_offset;
-            if (!mir_scalar_memory_location(insn, &memory_type,
-                            &memory_storage, &memory_offset) ||
-                (memory_storage != SC_LOCAL && memory_storage != SC_PARAM &&
-                 memory_storage != SC_GLOBAL && memory_storage != SC_EXTERN &&
-                 memory_storage != SC_FUNC)) {
-                if (mir_select_report_enabled())
-                    fprintf(stderr,
-                            "; MIR unresolved-memory function=%s insn=%d opcode=%s name=%s object=%d\n",
-                            mir.name, i, mir_opcode_name(insn->opcode),
-                            insn->name, insn->object);
-                return mir_scalar_cfg_preflight_reject("memory-location", i);
-            }
-        }
-        if ((insn->opcode == MIR_LOAD_INDIRECT ||
-             insn->opcode == MIR_STORE_INDIRECT) &&
-            (insn->memory_size <= 0 ||
-             (insn->memory_size != 1 && insn->memory_size != 2 &&
-              insn->memory_size != 4) ||
-             (insn->bit_width > 0 && insn->memory_size != 2)))
-            return mir_scalar_cfg_preflight_reject("indirect-width", i);
-        if (insn->opcode == MIR_CALL &&
-            (insn->name[0] == '\0' ||
-             (strcmp(insn->name, "<indirect>") == 0 && insn->src1 < 0) ||
-             type_size(insn->type) > 4))
-            return mir_scalar_cfg_preflight_reject("call-abi", i);
-        if (insn->opcode == MIR_CALL_AGGREGATE &&
-            (insn->name[0] == '\0' ||
-             (strcmp(insn->name, "<indirect>") == 0 && insn->src1 < 0) ||
-             insn->memory_size <= 0))
-            return mir_scalar_cfg_preflight_reject("aggregate-call-abi", i);
-        if (insn->opcode == MIR_VA_ARG &&
-            (insn->immediate < -128 || insn->immediate > 126 ||
-             (insn->secondary_offset != 2 && insn->secondary_offset != 4)))
-            return mir_scalar_cfg_preflight_reject("va-arg", i);
-        if ((insn->opcode == MIR_VA_START ||
-             insn->opcode == MIR_VA_END) &&
-            (insn->immediate < -128 || insn->immediate > 126))
-            return mir_scalar_cfg_preflight_reject("frame-offset", i);
-    }
-    if (mir_try_emit_byte_return_dag(out))
-        return 1;
-    mir_fuse_report_fused_count = 0;
-    mir_fuse_report_materialized_count = 0;
-    mir_backend_slots_skip_fused_comparisons = 1;
-    mir_planned_stack_handoffs_enabled = 1;
-    frame_bytes = mir_current_frame_bytes();
-    mir_planned_stack_handoffs_enabled = 0;
-    mir_backend_slots_skip_fused_comparisons = 0;
-    mir_report_constant_absolute_addresses();
-    if (mir_select_report_enabled())
-        fprintf(stderr,
-                "; MIR scalar-cfg frame function=%s locals=%d original-locals=%d"
-                " slots=%d bytes=%d\n",
-                mir.name,
-                mir_effective_local_bytes() + mir.aggregate_temp_bytes,
-                mir.local_bytes + mir.aggregate_temp_bytes,
-                mir.backend_slot_count, frame_bytes);
-    if (frame_bytes < 0 || frame_bytes > MIR_MAX_FRAME_BYTES) {
-        if (frame_bytes > MIR_MAX_FRAME_BYTES)
-            mir_oversized_frame_bytes = frame_bytes;
-        return mir_scalar_cfg_preflight_reject("frame-size", -1);
-    }
-    if ((getenv("DCC_MIR_UNUSED_SLOT_REPORT") != NULL ||
-         getenv("DCC_MIR_SLOT_ACCESS_REPORT") != NULL) &&
-        mir.next_value > 0) {
-        mir_backend_slot_accessed =
-            (unsigned char *)calloc((size_t)mir.next_value, 1);
-        if (mir_backend_slot_accessed == NULL)
-            fatal("out of memory allocating MIR slot access report");
-    }
-    labels = (int *)malloc((size_t)mir.next_label * sizeof(*labels));
-    if (labels == NULL)
-        fatal("out of memory selecting MIR labels");
-    for (i = 0; i < mir.next_label; ++i)
-        labels[i] = new_label();
-    mir_boolean_phi_true_labels =
-        (int *)malloc((size_t)(mir.count > 0 ? mir.count : 1) *
-                      sizeof(*mir_boolean_phi_true_labels));
-    mir_boolean_phi_eliminated =
-        (unsigned char *)calloc(
-            (size_t)(mir.count > 0 ? mir.count : 1),
-            sizeof(*mir_boolean_phi_eliminated));
-    if (mir_boolean_phi_true_labels == NULL ||
-        mir_boolean_phi_eliminated == NULL)
-        fatal("out of memory selecting MIR boolean PHI branches");
-    for (i = 0; i < mir.count; ++i)
-        mir_boolean_phi_true_labels[i] = -1;
-    mir_spilled_cfg_labels = labels;
-    mir_prepare_inline_postincrement_stores(
-        &inline_postincrement_helper);
-    if (!opt_debug) {
     if (mir_match_vla_stable(&vla_stable)) {
         mir_stream_puts("\tpush ix\n\tld ix,0\n\tadd ix,sp\n"
               "\tld hl,-8\n\tadd hl,sp\n\tld sp,hl\n", out);
@@ -36046,6 +35837,248 @@ static int mir_emit_spilled_scalar_cfg_candidate(MirStream *out)
         accepted = 1;
         goto done;
     }
+done:
+    return accepted;
+}
+
+/* The semantic-kernel chain, with the recorded kernel view as a second
+ * chance: when no kernel accepts the MIR as lowered and the function has a
+ * recorded view (dcc_mir_kview.c), the chain runs once more on that view
+ * and the lowered MIR is restored before anything else looks at it. */
+static int mir_try_emit_spilled_semantic_kernels(MirStream *out)
+{
+    struct MirKViewSaved view;
+    int accepted;
+
+    mir_kview_dump(MIR_KVIEW_SPILLED);
+    accepted = mir_emit_spilled_semantic_chain(out);
+    if (accepted || mir_stream_size(out) != 0 ||
+        !mir_kview_apply(&view, MIR_KVIEW_SPILLED))
+        return accepted;
+    accepted = mir_emit_spilled_semantic_chain(out);
+    mir_kview_restore(&view);
+    return accepted;
+}
+
+static int mir_emit_spilled_scalar_cfg_candidate(MirStream *out)
+{
+    int *labels;
+    unsigned char *constant_control_reachable = NULL;
+    int frame_bytes;
+    int i;
+    int accepted = 0;
+    int return_count = 0;
+    int last_insn_is_return;
+    int shared_epilogue_label = -1;
+    int affine_skip_start = -1, affine_skip_end = -1;
+    int inline_postincrement_skip_jump = -1;
+    int inline_postincrement_shared_label = -1;
+    struct MirInlinePostincrementStore inline_postincrement_helper;
+
+    if (getenv("DCC_MIR_EXACT_SHAPE_REPORT") != NULL) {
+        unsigned long long first;
+        unsigned long long second;
+
+        mir_numeric_shape_hash(&first, &second);
+        fprintf(stderr,
+                "; MIR exact-shape function=%s count=%d blocks=%d"
+                " first=0x%016llx second=0x%016llx\n",
+                mir.name, mir.count, mir_cfg_block_count(),
+                first, second);
+    }
+    memset(&inline_postincrement_helper, 0,
+           sizeof(inline_postincrement_helper));
+    mir_spilled_cfg_used_dead_store_forwarding = 0;
+    mir_spilled_cfg_last_frame_bytes = 0;
+    mir_spilled_cfg_used_constant_absolute = 0;
+    mir_spilled_cfg_used_constant_index_absolute = 0;
+    mir_spilled_cfg_used_dynamic_index_base_forwarding = 0;
+    mir_spilled_cfg_used_wide_constant_rematerialization = 0;
+    mir_spilled_cfg_used_unsigned_wide_constant_relational = 0;
+    mir_spilled_cfg_used_signed_wide_constant_relational = 0;
+    mir_spilled_cfg_used_indirect_incdec = 0;
+    mir_spilled_cfg_used_pointer_difference_shift = 0;
+    mir_spilled_cfg_used_wide_call_constant_comparison = 0;
+    mir_spilled_cfg_used_local_constant_byte_store = 0;
+    mir_spilled_cfg_used_unary_not_branch_fusion = 0;
+    mir_spilled_cfg_used_planned_stack_handoff = 0;
+    mir_spilled_cfg_used_planned_index_base_handoff = 0;
+    mir_spilled_cfg_used_stable_pointer_local_home = 0;
+    mir_spilled_cfg_used_stable_pointer_local_slot = 0;
+    mir_spilled_cfg_used_general_rhs_stack_forwarding = 0;
+    mir_spilled_cfg_used_binary_load_pair_forwarding = 0;
+    mir_spilled_cfg_used_dense_byte_switch = 0;
+    mir_spilled_cfg_dense_switch_case_count = 0;
+    mir_spilled_cfg_dense_switch_minimum = 0;
+    mir_spilled_cfg_dense_switch_maximum = -1;
+    mir_spilled_cfg_dense_switch_direct_condition = 0;
+    mir_spilled_cfg_dense_switch_postincrement_index = 0;
+    mir_spilled_cfg_inline_postincrement_use_count = 0;
+    mir_spilled_cfg_inline_indexed_stack_store_use_count = 0;
+    mir_spilled_cfg_inline_simple_indexed_store_use_count = 0;
+    mir_spilled_cfg_small_selfstore_add_use_count = 0;
+    mir_spilled_cfg_indirect_store_value_forwarding_count = 0;
+    mir_spilled_cfg_branch_condition_forwarding_count = 0;
+    mir_spilled_cfg_indirect_store_address_forwarding_count = 0;
+    mir_spilled_cfg_used_promoted_local_slot = 0;
+    mir_spilled_cfg_used_wide_store_forwarding = 0;
+    mir_spilled_cfg_used_exact_semantic_kernel = 0;
+    mir_planned_stack_handoffs_enabled = 0;
+    mir_planned_stack_emit_count = 0;
+    mir_planned_stack_consume_count = 0;
+    mir_planned_stack_invalid = 0;
+    mir_spilled_cfg_labels = NULL;
+    mir_boolean_phi_true_labels = NULL;
+    mir_boolean_phi_eliminated = NULL;
+    mir_boolean_phi_candidate_count = -1;
+    {
+        int invalid_instruction;
+
+        if (!mir_spilled_dimensions_valid())
+            return mir_scalar_cfg_preflight_reject("dimensions", -1);
+        if (!mir_spilled_text_metadata_valid(&invalid_instruction))
+            return mir_scalar_cfg_preflight_reject(
+                "text-metadata", invalid_instruction);
+        if (!mir_spilled_value_operands_valid(&invalid_instruction))
+            return mir_scalar_cfg_preflight_reject(
+                "value-operand", invalid_instruction);
+        if (!mir_spilled_structure_valid(&invalid_instruction))
+            return mir_scalar_cfg_preflight_reject(
+                "structure", invalid_instruction);
+        if (!mir_spilled_cfg_metadata_valid(&invalid_instruction))
+            return mir_scalar_cfg_preflight_reject(
+                "cfg-metadata", invalid_instruction);
+        if (!mir_verify_dominance())
+            return mir_scalar_cfg_preflight_reject("dominance", -1);
+    }
+    if ((!type_is_struct_object(mir.return_type) &&
+            (mir.return_type & 15) != TYPE_VOID &&
+         type_size(mir.return_type) > 4) ||
+        (type_is_struct_object(mir.return_type) &&
+         (type_size(mir.return_type) <= 0 || type_size(mir.return_type) > 1024)))
+        return mir_scalar_cfg_preflight_reject("return-type", -1);
+    for (i = 0; i < mir.count; ++i) {
+        const struct MirInsn *insn = &mir.insns[i];
+        if (insn->dst >= 0 && type_size(insn->type) > 4 &&
+            !(insn->opcode == MIR_PARAM &&
+              type_is_struct_object(insn->type)))
+            return mir_scalar_cfg_preflight_reject("wide-value", i);
+        switch (insn->opcode) {
+        case MIR_NOP: case MIR_PARAM: case MIR_CONST: case MIR_FLOAT_CONST:
+        case MIR_STRING_ADDRESS:
+        case MIR_ADDRESS: case MIR_COMPOUND_ADDRESS: case MIR_INDEX_ADDRESS:
+        case MIR_MEMBER_ADDRESS: case MIR_VLA_SIZE: case MIR_LOAD:
+        case MIR_LOAD_INDIRECT:
+        case MIR_STORE: case MIR_STORE_INDIRECT: case MIR_UNARY:
+        case MIR_VLA_SAVE: case MIR_VLA_ALLOC: case MIR_VLA_RESTORE:
+        case MIR_COPY_AGGREGATE: case MIR_VA_START: case MIR_VA_END:
+        case MIR_VA_ARG:
+        case MIR_BINARY: case MIR_ARG: case MIR_CALL: case MIR_CALL_AGGREGATE:
+        case MIR_LABEL:
+        case MIR_JUMP: case MIR_BRANCH_FALSE: case MIR_PHI: case MIR_RETURN:
+            break;
+        default:
+            return mir_scalar_cfg_preflight_reject("opcode", i);
+        }
+
+        if (insn->opcode == MIR_LOAD || insn->opcode == MIR_STORE ||
+            insn->opcode == MIR_PARAM || insn->opcode == MIR_ADDRESS) {
+            int memory_type;
+            int memory_storage;
+            int memory_offset;
+            if (!mir_scalar_memory_location(insn, &memory_type,
+                            &memory_storage, &memory_offset) ||
+                (memory_storage != SC_LOCAL && memory_storage != SC_PARAM &&
+                 memory_storage != SC_GLOBAL && memory_storage != SC_EXTERN &&
+                 memory_storage != SC_FUNC)) {
+                if (mir_select_report_enabled())
+                    fprintf(stderr,
+                            "; MIR unresolved-memory function=%s insn=%d opcode=%s name=%s object=%d\n",
+                            mir.name, i, mir_opcode_name(insn->opcode),
+                            insn->name, insn->object);
+                return mir_scalar_cfg_preflight_reject("memory-location", i);
+            }
+        }
+        if ((insn->opcode == MIR_LOAD_INDIRECT ||
+             insn->opcode == MIR_STORE_INDIRECT) &&
+            (insn->memory_size <= 0 ||
+             (insn->memory_size != 1 && insn->memory_size != 2 &&
+              insn->memory_size != 4) ||
+             (insn->bit_width > 0 && insn->memory_size != 2)))
+            return mir_scalar_cfg_preflight_reject("indirect-width", i);
+        if (insn->opcode == MIR_CALL &&
+            (insn->name[0] == '\0' ||
+             (strcmp(insn->name, "<indirect>") == 0 && insn->src1 < 0) ||
+             type_size(insn->type) > 4))
+            return mir_scalar_cfg_preflight_reject("call-abi", i);
+        if (insn->opcode == MIR_CALL_AGGREGATE &&
+            (insn->name[0] == '\0' ||
+             (strcmp(insn->name, "<indirect>") == 0 && insn->src1 < 0) ||
+             insn->memory_size <= 0))
+            return mir_scalar_cfg_preflight_reject("aggregate-call-abi", i);
+        if (insn->opcode == MIR_VA_ARG &&
+            (insn->immediate < -128 || insn->immediate > 126 ||
+             (insn->secondary_offset != 2 && insn->secondary_offset != 4)))
+            return mir_scalar_cfg_preflight_reject("va-arg", i);
+        if ((insn->opcode == MIR_VA_START ||
+             insn->opcode == MIR_VA_END) &&
+            (insn->immediate < -128 || insn->immediate > 126))
+            return mir_scalar_cfg_preflight_reject("frame-offset", i);
+    }
+    if (mir_try_emit_byte_return_dag(out))
+        return 1;
+    mir_fuse_report_fused_count = 0;
+    mir_fuse_report_materialized_count = 0;
+    mir_backend_slots_skip_fused_comparisons = 1;
+    mir_planned_stack_handoffs_enabled = 1;
+    frame_bytes = mir_current_frame_bytes();
+    mir_planned_stack_handoffs_enabled = 0;
+    mir_backend_slots_skip_fused_comparisons = 0;
+    mir_report_constant_absolute_addresses();
+    if (mir_select_report_enabled())
+        fprintf(stderr,
+                "; MIR scalar-cfg frame function=%s locals=%d original-locals=%d"
+                " slots=%d bytes=%d\n",
+                mir.name,
+                mir_effective_local_bytes() + mir.aggregate_temp_bytes,
+                mir.local_bytes + mir.aggregate_temp_bytes,
+                mir.backend_slot_count, frame_bytes);
+    if (frame_bytes < 0 || frame_bytes > MIR_MAX_FRAME_BYTES) {
+        if (frame_bytes > MIR_MAX_FRAME_BYTES)
+            mir_oversized_frame_bytes = frame_bytes;
+        return mir_scalar_cfg_preflight_reject("frame-size", -1);
+    }
+    if ((getenv("DCC_MIR_UNUSED_SLOT_REPORT") != NULL ||
+         getenv("DCC_MIR_SLOT_ACCESS_REPORT") != NULL) &&
+        mir.next_value > 0) {
+        mir_backend_slot_accessed =
+            (unsigned char *)calloc((size_t)mir.next_value, 1);
+        if (mir_backend_slot_accessed == NULL)
+            fatal("out of memory allocating MIR slot access report");
+    }
+    labels = (int *)malloc((size_t)mir.next_label * sizeof(*labels));
+    if (labels == NULL)
+        fatal("out of memory selecting MIR labels");
+    for (i = 0; i < mir.next_label; ++i)
+        labels[i] = new_label();
+    mir_boolean_phi_true_labels =
+        (int *)malloc((size_t)(mir.count > 0 ? mir.count : 1) *
+                      sizeof(*mir_boolean_phi_true_labels));
+    mir_boolean_phi_eliminated =
+        (unsigned char *)calloc(
+            (size_t)(mir.count > 0 ? mir.count : 1),
+            sizeof(*mir_boolean_phi_eliminated));
+    if (mir_boolean_phi_true_labels == NULL ||
+        mir_boolean_phi_eliminated == NULL)
+        fatal("out of memory selecting MIR boolean PHI branches");
+    for (i = 0; i < mir.count; ++i)
+        mir_boolean_phi_true_labels[i] = -1;
+    mir_spilled_cfg_labels = labels;
+    mir_prepare_inline_postincrement_stores(
+        &inline_postincrement_helper);
+    if (!opt_debug && mir_try_emit_spilled_semantic_kernels(out)) {
+        accepted = 1;
+        goto done;
     }
     if (inline_postincrement_helper.enabled &&
         inline_postincrement_helper.kind ==

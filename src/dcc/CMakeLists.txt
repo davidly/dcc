@@ -95,6 +95,7 @@ set(DCC_SOURCES
     dcc_mir_emit_common.c
     dcc_mir_homed_cfg.c
     dcc_mir_machine_emit.c # scheduled Z80 machine-template emission
+    dcc_mir_kview.c        # digest-gated recorded MIR for the exact kernels
     dcc_mir_machine_aggregate_checks.c # strict aggregate check schedules
     dcc_mir_machine_attention.c # strict attention-kernel schedules
     dcc_mir_machine_runtime_runners.c # strict runtime/file/system schedules

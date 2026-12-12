@@ -22,6 +22,7 @@
  * - dcc_mir_stream.c/.h: transactional in-memory candidate streams.
  * - dcc_mir_machine_emit.c: exact-schedule coordinator; calls each family
  *   dispatcher below in original selector-policy order.
+ * - dcc_mir_kview.c: digest-gated recorded MIR the exact kernels retry on.
  * - dcc_mir_machine_internal.h: private exact-schedule family interface.
  * - dcc_mir_machine_attention.c: attention and softmax kernels.
  * - dcc_mir_machine_aggregate_checks.c: aggregate/data-layout kernels.
@@ -891,6 +892,26 @@ void mir_reset_phi_return_forwarding_count(void);
 int mir_try_emit_homed_scalar_cfg(MirStream *out);
 int mir_try_emit_compacted_regional_homed_cfg(MirStream *out);
 int mir_try_emit_scheduled_machine_cfg(MirStream *out);
+
+/* dcc_mir_kview.c: recorded kernel views. A kernel site that rejected the MIR
+ * as lowered calls mir_kview_apply(); when the function has a record the
+ * kernel then sees the recorded MIR in mir.insns, and mir_kview_restore()
+ * puts the lowered MIR back byte for byte. */
+enum MirKViewSite {
+    MIR_KVIEW_MACHINE,  /* mir_try_emit_scheduled_machine_cfg */
+    MIR_KVIEW_SPILLED   /* the spilled selector's semantic kernels */
+};
+
+struct MirKViewSaved {
+    struct MirInsn *insns;
+    int count;
+    int next_value;
+    unsigned long long digest[2];
+};
+
+void mir_kview_dump(int site);
+int mir_kview_apply(struct MirKViewSaved *saved, int site);
+void mir_kview_restore(const struct MirKViewSaved *saved);
 int mir_homed_cfg_depends_on_unary_not_branch(void);
 int mir_homed_cfg_was_frameless(void);
 int mir_cfg_block_count(void);

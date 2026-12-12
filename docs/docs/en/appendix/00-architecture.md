@@ -499,6 +499,55 @@ Machine families follow a zero-shared-state rule:
 Run `scripts/audit-c-module-exports.py` after changing a module boundary. The
 audit must report only the allowed dispatcher and no exported data.
 
+### Kernel views
+
+The exact kernels match one precise MIR dialect, so a change to how a function
+is lowered silently drops it onto generic code. `dcc_mir_kview.c` keeps such a
+function on its kernel with a *record*: the MIR the kernel was written for,
+stored as a recipe over the MIR as lowered today (per recorded instruction the
+lowered instruction it is copied from or a nop, value and index renumbering
+runs, and field overrides). A record applies only when the site, the function
+name, the instruction count, the value count and a 128-bit digest of the
+lowered state equal the recorded ones. The digest covers exactly: the function
+name and counts; the scalar function state (next label, inline temp ids, opaque
+count, frame byte counts, the `has_*` flags, sink purpose, declared and alias
+counts); the per-declaration tables `declared_*` and the alias tables
+`alias_*`; the call signatures; the objects; every field of every instruction;
+and the options the kernels read directly (`-fstack-check`, `-g`, `-gline`).
+Struct types count by first use and by layout size, so unrelated declarations
+do not matter. The analysis and allocation state of the lowering, and the
+options that only shape the lowering, are not hashed. Unit tests fail when a
+`MirInsn` member or a `declared_*`/`alias_*` member is in none of the tables.
+
+A view may not need more than the lowered MIR has: the kernel sites size their
+tables from it before they run. The applier refuses a record with more
+instructions, values or labels than the lowered MIR, or a view that names a
+value at or beyond its own `next_value` (`kview: skipped ... exceeds lowered
+MIR`), and the generator rejects the first three up front.
+
+The view is a second chance. `mir_try_emit_scheduled_machine_cfg` and the
+spilled selector's semantic-kernel chain try the lowered MIR first; only if no
+kernel accepted does the site look the function up, run the kernels again on
+the recorded MIR, and restore the lowered MIR byte for byte. The generated data
+is `src/dcc/dcc_mir_kview_data.inc`.
+
+Regenerate it when a record stops firing (a lowering change disables the view
+without any error, so `DCC_MIR_KVIEW_REPORT=1` prints `kview: fired`, `tried`,
+`skipped` and `restored` lines per attempt):
+
+1. On a compiler where the kernel fires, compile the app in the configuration
+   that matters (plain, the perf `-fstack-check -ffloatio -flongio`, `-c`) with
+   `DCC_MIR_KVIEW_DUMP=D.dump`, one compile per dump file.
+2. Compile the same app with the current compiler and `DCC_MIR_KVIEW_DUMP=T.dump`.
+3. `python3 scripts/kview-gen.py --inc src/dcc/dcc_mir_kview_data.inc --parent D.dump --typed T.dump FUNCTION[:SITE][@CALL[:TCALL]]`
+   (repeat `--parent`/`--typed` groups for other configurations; `--check`
+   verifies the checked-in data without writing), then rebuild.
+
+`DCC_MIR_KVIEW_TABLE=<file>` loads the generator's text table (`--table`) in
+place of the compiled-in data, which is how `scripts/tests/test_mir_kview.py`
+makes a kernel rejected by `DCC_MIR_MACHINE_MUTATE` fire again without
+rebuilding the compiler.
+
 ## Inside dccpeep: a fixpoint peephole optimizer
 
 `dccpeep` is DCC C Compiler's **machine-dependent optimizer**. It reads the emitted `.MAC`

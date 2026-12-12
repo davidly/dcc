@@ -12,7 +12,9 @@
  *
  * @par Key entry point
  * mir_try_emit_scheduled_machine_cfg() returns emitted output only after a
- * family dispatcher has proved the complete supported MIR shape. Candidate
+ * family dispatcher has proved the complete supported MIR shape. When no
+ * dispatcher accepts the MIR as lowered it retries once on the function's
+ * recorded kernel view, if any (dcc_mir_kview.c). Candidate
  * selection and profitability remain in dcc_mir_select.c.
  */
 
@@ -684,12 +686,20 @@ static int mir_machine_apply_diagnostic_mutation(
 int mir_try_emit_scheduled_machine_cfg(MirStream *out)
 {
     struct MirInsn saved;
+    struct MirKViewSaved view;
     int instruction = -1;
     int mutated;
     int result;
 
     mutated = mir_machine_apply_diagnostic_mutation(&saved, &instruction);
+    mir_kview_dump(MIR_KVIEW_MACHINE);
     result = mir_try_emit_scheduled_machine_cfg_once(out);
+    /* The recorded view is a second chance: the lowered MIR gets the first. */
+    if (result <= 0 && mir_stream_size(out) == 0 &&
+        mir_kview_apply(&view, MIR_KVIEW_MACHINE)) {
+        result = mir_try_emit_scheduled_machine_cfg_once(out);
+        mir_kview_restore(&view);
+    }
     if (mutated) {
         mir.insns[instruction] = saved;
         mir_invalidate_use_cache();
