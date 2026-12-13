@@ -84,6 +84,7 @@ int mir_emit_instruction_index = -1;
  * state it belongs with. */
 void mir_invalidate_use_cache(void);
 static int mir_use_cache_scope_active;
+static int mir_phi_index_dirty;
 
 /* mir_cfg_block_count (dcc_mir_select.c) is a pure function of mir.insns -
  * every mutation site that could change its answer (mir_emit's append,
@@ -15206,7 +15207,7 @@ int mir_first_phi_or_block_end(int successor)
     if (successor < 0 || successor >= mir.count)
         return successor;
     mir_ensure_use_cache();
-    if (mir_use_cache_phi_or_end[successor] == -2) {
+    if (mir_phi_index_dirty || mir_use_cache_phi_or_end[successor] == -2) {
         /* Compute all suffixes once. A leading label is transparent,
          * but the same label ends a scan that has seen an instruction.
          * Keep both answers while walking backwards so a long straight
@@ -15214,6 +15215,7 @@ int mir_first_phi_or_block_end(int successor)
         int entry = mir.count;
         int interior = mir.count;
         int i;
+        mir_phi_index_dirty = 0;
         for (i = mir.count - 1; i >= 0; --i) {
             int op = mir.insns[i].opcode;
             if (op == MIR_PHI || op == MIR_JUMP ||
@@ -15928,6 +15930,72 @@ static int mir_value_is_untyped_boolean(int value, int depth)
            mir_value_is_untyped_boolean(source->src2, depth + 1);
 }
 
+/* A merge phi replaces an ambiguous output with a fresh value. Follow
+ * that change through single-predecessor paths until a store kills it or
+ * a join stays ambiguous because another edge carries a distinct value.
+ * A concrete edge cannot depend on the old ambiguous output without an
+ * intervening definition. For other joins or backedges, abandon the scratch
+ * states and let the caller solve the graph again from scratch. */
+static int mir_propagate_merge_phi(int phi, int *inputs, int *outputs,
+                                   const int *offsets, const int *preds,
+                                   const unsigned char *reachable, int *work)
+{
+    int object = mir.insns[phi].object;
+    int value = mir.insns[phi].dst;
+    size_t slot = (size_t)phi * mir.object_count + object;
+    int pending = 0;
+
+    if (!reachable[phi] || outputs[slot] != MIR_OBJECT_AMBIGUOUS)
+        return 0;
+    outputs[slot] = value;
+    work[pending++] = phi;
+    while (pending) {
+        int i = work[--pending];
+        int edge;
+
+        for (edge = 0; edge < mir.insns[i].successor_count; ++edge) {
+            int target = mir.insns[i].successors[edge];
+            int first, other, incoming;
+
+            if (target <= i || target >= mir.count || !reachable[target])
+                return 0;
+            first = offsets[target];
+            slot = (size_t)target * mir.object_count + object;
+            if (inputs[slot] != MIR_OBJECT_AMBIGUOUS)
+                return 0;
+            if (offsets[target + 1] - first != 1) {
+                if (offsets[target + 1] - first != 2)
+                    return 0;
+                other = preds[first] == i ? preds[first + 1] : preds[first];
+                incoming = outputs[(size_t)other * mir.object_count + object];
+                if (!reachable[other] || incoming < 0 || incoming == value)
+                    return 0;
+                continue;
+            }
+            inputs[slot] = value;
+            if (outputs[slot] != MIR_OBJECT_AMBIGUOUS)
+                continue;
+            /* Only pass-through instructions can still be ambiguous. */
+            outputs[slot] = value;
+            work[pending++] = target;
+        }
+    }
+    return 1;
+}
+
+/* Folding a load or merge to NOP preserves both source fields. Retire
+ * just its SSA definition until the final alias rewrite changes uses.
+ * Other indexes keyed by the mutation generation must still expire. */
+static void mir_retire_promoted_definition(struct MirInsn *insn)
+{
+    if (!mir_use_cache_dirty && insn->dst >= 0 && insn->dst < mir.next_value)
+        mir_use_cache_def_index[insn->dst] = -1;
+    insn->opcode = MIR_NOP;
+    insn->dst = -1;
+    mir_phi_index_dirty = 1;
+    ++mir_use_cache_generation;
+}
+
 /* Promote agreeing reaching definitions or construct a two-predecessor PHI.
  * Undefined entry values and unresolved joins remain memory operations. */
 static int mir_promote_objects(void)
@@ -15943,6 +16011,13 @@ static int mir_promote_objects(void)
     int changed;
     int promoted = 0;
     int inserted_phi = 0;
+    int *work = NULL;
+    int can_propagate = 1;
+    struct MergeValue {
+        int definition_plus_one;
+        int used;
+    } *values = NULL;
+    int saved_scope = mir_use_cache_scope_active;
     int i;
 
     if (mir.object_count == 0 || mir.count == 0)
@@ -16080,32 +16155,68 @@ static int mir_promote_objects(void)
         }
     } while (changed);
 
+    mir_use_cache_scope_active = 1;
     for (i = 0; i < mir.count; ++i) {
         struct MirInsn *insn = &mir.insns[i];
         int reaching;
 
         if (insn->opcode != MIR_OBJECT_MERGE || insn->object < 0)
             continue;
+        /* Snapshot original uses and definition positions. Inserting
+         * a phi invalidates the general cache but moves no definitions. */
+        if (values == NULL) {
+            int j;
+
+            values = (struct MergeValue *)calloc((size_t)mir.next_value,
+                                                sizeof(*values));
+            if (values == NULL)
+                fatal("out of memory indexing MIR merges");
+            for (j = 0; j < mir.count; ++j) {
+                const struct MirInsn *def = &mir.insns[j];
+                if (def->dst >= 0 && !values[def->dst].definition_plus_one)
+                    values[def->dst].definition_plus_one = j + 1;
+                if (def->src1 >= 0)
+                    values[def->src1].used = 1;
+                if (def->src2 >= 0)
+                    values[def->src2].used = 1;
+            }
+        }
         reaching = in_state[(size_t)i * mir.object_count + insn->object];
         /* A value learned only from a loop backedge does not dominate an
          * earlier use in the loop.  The entry path may still carry the object
          * in memory even when the fixed-point state collapsed UNREACHED into
          * the backedge value (GCC torture 961004-1). */
         if (reaching >= 0 &&
-            mir_object_value_is_defined_at_or_after(reaching, i))
+            values[reaching].definition_plus_one > i)
             reaching = MIR_OBJECT_AMBIGUOUS;
         if (reaching == MIR_OBJECT_AMBIGUOUS &&
             mir_try_make_object_phi(
                 i, insn->object, out_state, reachable,
                 predecessor_offsets, predecessors)) {
+            mir_invalidate_use_cache();
+            if (can_propagate) {
+                if (work == NULL) {
+                    work = (int *)malloc((size_t)mir.count * sizeof(*work));
+                    if (work == NULL)
+                        fatal("out of memory propagating MIR phi");
+                }
+                if (mir_propagate_merge_phi(i, in_state, out_state,
+                                            predecessor_offsets, predecessors,
+                                            reachable, work))
+                    continue;
+            }
             inserted_phi = 1;
             break;
         }
+        /* Restart if a pending alias could change a later use.
+         * Newly added phi inputs come from stores (already counted),
+         * parameters or other phis, never from an unused merge. */
+        if (values[insn->dst].used)
+            can_propagate = 0;
+        values[insn->dst].definition_plus_one = 0;
         if (reaching >= 0)
             aliases[insn->dst] = mir_resolve_alias(aliases, reaching);
-        insn->opcode = MIR_NOP;
-        insn->dst = -1;
-        mir_invalidate_use_cache();
+        mir_retire_promoted_definition(insn);
     }
     if (!inserted_phi) {
         for (i = 0; i < mir.count; ++i) {
@@ -16135,7 +16246,8 @@ static int mir_promote_objects(void)
                 continue;
             reaching = mir_resolve_alias(aliases, reaching);
             {
-                struct MirInsn *source = mir_mutable_definition(reaching);
+                struct MirInsn *source =
+                    (struct MirInsn *)mir_definition(reaching);
                 int size = type_size(insn->type);
                 long widened_constant;
                 int widened_type;
@@ -16179,10 +16291,7 @@ static int mir_promote_objects(void)
                     source->immediate != TOK_GE &&
                     source->immediate != TOK_EQ &&
                     source->immediate != TOK_NE) {
-                    struct MirInsn *untyped = mir_mutable_definition(reaching);
-
-                    if (untyped != NULL)
-                        untyped->type = promote_int_type(insn->type);
+                    source->type = promote_int_type(insn->type);
                 }
                 widened_type = mir_forwarded_load_widened_type(insn, source);
                 if (widened_type != 0) {
@@ -16233,9 +16342,7 @@ static int mir_promote_objects(void)
                 }
             }
             aliases[insn->dst] = reaching;
-            insn->opcode = MIR_NOP;
-            insn->dst = -1;
-            mir_invalidate_use_cache();
+            mir_retire_promoted_definition(insn);
             ++promoted;
         }
     }
@@ -16247,6 +16354,9 @@ static int mir_promote_objects(void)
             insn->src2 = mir_resolve_alias(aliases, insn->src2);
     }
 
+    mir_use_cache_scope_active = saved_scope;
+    free(values);
+    free(work);
     free(aliases);
     free(predecessors);
     free(predecessor_offsets);
