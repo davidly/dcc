@@ -206,6 +206,8 @@ int pass_branch_over_jump(void)
  */
 int pass_jump_thread(void)
 {
+    int label_count;
+    LabelIndexEntry *labels = peep_index_labels(&label_count);
     int i, k, changed = 0;
     char cond[16], lx[128], ly[128];
     char newjump[256];
@@ -223,11 +225,8 @@ int pass_jump_thread(void)
 
         /* Find the definition of lx */
         sprintf(target, "%s:", lx);
-        for (k = 0; k < nlines; k++) {
-            if (strcmp(lines[k], target) == 0)
-                break;
-        }
-        if (k >= nlines)
+        k = peep_find_label_line(labels, label_count, target);
+        if (k < 0 || k >= nlines)
             continue;
 
         /* The label must be followed immediately by an unconditional jump */
@@ -250,6 +249,7 @@ int pass_jump_thread(void)
         changed = 1;
     }
 
+    free(labels);
     return changed;
 }
 
@@ -321,6 +321,8 @@ int pass_cond_skip_shortcut(void)
  */
 int pass_jp_to_plain_ret(void)
 {
+    int label_count;
+    LabelIndexEntry *labels = peep_index_labels(&label_count);
     int i;
     int k;
     int changed;
@@ -337,11 +339,8 @@ int pass_jp_to_plain_ret(void)
             continue;
 
         sprintf(def, "%s:", lab);
-        for (k = 0; k + 1 < nlines; ++k) {
-            if (strcmp(lines[k], def) == 0)
-                break;
-        }
-        if (k + 1 >= nlines)
+        k = peep_find_label_line(labels, label_count, def);
+        if (k < 0 || k + 1 >= nlines)
             continue;
 
         strip_peep_comment_copy(tmp, lines[k + 1]);
@@ -352,6 +351,7 @@ int pass_jp_to_plain_ret(void)
         changed = 1;
     }
 
+    free(labels);
     return changed;
 }
 
@@ -434,6 +434,8 @@ static int parse_cond_jp_or_jr(const char *s, char *cond_out, char *lab_out)
  */
 int pass_cond_jp_to_cond_ret(void)
 {
+    int label_count;
+    LabelIndexEntry *labels = peep_index_labels(&label_count);
     int i;
     int k;
     int changed;
@@ -452,11 +454,8 @@ int pass_cond_jp_to_cond_ret(void)
             continue;
 
         sprintf(def, "%s:", lab);
-        for (k = 0; k + 1 < nlines; ++k) {
-            if (strcmp(lines[k], def) == 0)
-                break;
-        }
-        if (k + 1 >= nlines)
+        k = peep_find_label_line(labels, label_count, def);
+        if (k < 0 || k + 1 >= nlines)
             continue;
 
         strip_peep_comment_copy(tmp, lines[k + 1]);
@@ -468,6 +467,7 @@ int pass_cond_jp_to_cond_ret(void)
         changed = 1;
     }
 
+    free(labels);
     return changed;
 }
 

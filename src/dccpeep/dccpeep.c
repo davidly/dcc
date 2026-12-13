@@ -7855,9 +7855,6 @@ static int pass_cache_ix_spill_via_exx(void)
         if (!peep_parse_st_ix_pair(lines[i], lines[i + 1], &off))
             continue;
 
-        if (function_uses_exx(i))
-            continue;
-
         find_function_bounds_any(i, &func_start, &func_end);
 
         reload_line = -1;
@@ -7901,7 +7898,7 @@ static int pass_cache_ix_spill_via_exx(void)
                 break;
             }
         }
-        if (reload_line < 0)
+        if (reload_line < 0 || function_uses_exx(i))
             continue;
 
         if (ix_offset_pair_referenced_outside(off, func_start, func_end,
@@ -9443,6 +9440,7 @@ static int pass_cache_mutable_ix_pointer_in_iy(void)
         int func_start, func_end;
         int candidate_line, best_offset = 0, best_refs = 0;
         int best_increments = -1;
+        unsigned char seen[128] = {0};
         int save_at;
         int k;
 
@@ -9474,6 +9472,13 @@ static int pass_cache_mutable_ix_pointer_in_iy(void)
                                        lines[candidate_line + 1], &offset) ||
                 offset >= 0)
                 continue;
+            /* Only the first store to a slot can be its first reference.
+             * Later candidates would repeat the identical function scan. */
+            if (offset >= -128) {
+                if (seen[-offset - 1])
+                    continue;
+                seen[-offset - 1] = 1;
+            }
             peep_format_ix_off(off_text, offset);
             sprintf(low_pat, "(ix%s)", off_text);
             peep_format_ix_off(off_text, offset + 1);
@@ -10601,6 +10606,7 @@ static int pass_elim_zero_add_hl(void)
 {
     int i;
     int changed = 0;
+    unsigned char *remove = peep_new_edit_mask();
     const unsigned all_flags = PEEP_FLAG_C | PEEP_FLAG_Z | PEEP_FLAG_S | PEEP_FLAG_PV;
 
     for (i = 0; i + 1 < nlines; i++) {
@@ -10615,17 +10621,26 @@ static int pass_elim_zero_add_hl(void)
             if (!peep_flags_dead_after(i + 1, PEEP_FLAG_Z | PEEP_FLAG_S |
                                               PEEP_FLAG_PV))
                 continue;
-            replace1_tagged(i + 1, "or a", "zero_add_clears_carry");
+            remove[i + 1] = 2;
             changed = 1;
             continue;
         }
 
-        delete_n(i + 1, 1);
+        remove[i + 1] = 1;
         changed = 1;
-        if (i > 0)
-            i--;
     }
 
+    /* Query flags on the original graph. Neither rewrite reads flags,
+     * and the carry-preserving form still defines carry. */
+    if (changed) {
+        for (i = 0; i < nlines; ++i)
+            if (remove[i] == 2) {
+                replace1_tagged(i, "or a", "zero_add_clears_carry");
+                remove[i] = 0;
+            }
+        peep_delete_marked(remove);
+    }
+    free(remove);
     return changed;
 }
 
@@ -10900,34 +10915,47 @@ static int pass_combine_hl_constant_adds(void)
         PEEP_FLAG_C | PEEP_FLAG_Z | PEEP_FLAG_S | PEEP_FLAG_PV;
     int i;
     int changed = 0;
+    unsigned char *remove = peep_new_edit_mask();
 
     for (i = 0; i + 3 < nlines; ++i) {
         int first;
         int second;
-        int combined;
-        char load[64];
-
         if (!peep_parse_ld_de_signed(lines[i], &first) ||
             !eq(i + 1, "add hl,de") ||
             !peep_parse_ld_de_signed(lines[i + 2], &second) ||
             !eq(i + 3, "add hl,de") ||
             !peep_flags_dead_after(i + 3, flags))
             continue;
+        /* Disjoint pairs have the same live inputs (HL, no flags).
+         * Decide whether DE must survive before invalidating flow. */
+        if (peep_registers_dead_after(i + 3, PEEP_REG_D | PEEP_REG_E))
+            remove[i + 2] = 1;
+        remove[i + 3] = 1;
+        remove[i] = 2;
+        changed = 1;
+        i += 3;
+    }
+    for (i = 0; changed && i + 3 < nlines; ++i) {
+        int first, second, combined;
+        char load[64];
+
+        if (remove[i] != 2)
+            continue;
+        remove[i] = 0;
+        peep_parse_ld_de_signed(lines[i], &first);
+        peep_parse_ld_de_signed(lines[i + 2], &second);
         combined = (first + second) & 0xffff;
         if (combined > 32767)
             combined -= 65536;
         snprintf(load, sizeof(load), "ld de,%d", combined);
-        if (peep_registers_dead_after(
-                i + 3, PEEP_REG_D | PEEP_REG_E)) {
-            replace1_tagged(i, load, "combine_hl_constant_adds");
-            delete_n(i + 2, 2);
-        } else {
-            replace1_tagged(
-                i, load, "combine_hl_constant_adds_preserve_de");
-            delete_n(i + 3, 1);
-        }
-        changed = 1;
+        replace1_tagged(i, load, remove[i + 2] ?
+                        "combine_hl_constant_adds" :
+                        "combine_hl_constant_adds_preserve_de");
+        i += 3;
     }
+    if (changed)
+        peep_delete_marked(remove);
+    free(remove);
     return changed;
 }
 
@@ -13129,7 +13157,9 @@ static int pass_and1_ix_to_bit(void)
  */
 static int pass_elim_redundant_ld_h_zero(void)
 {
-    int i, changed = 0;
+    int i;
+    int changed = 0;
+    unsigned char *remove = peep_new_edit_mask();
     int h_is_zero = 0;
     char tmp[MAX_LINE];
 
@@ -13143,9 +13173,8 @@ static int pass_elim_redundant_ld_h_zero(void)
 
         if (strcmp(tmp, "ld h,0") == 0) {
             if (h_is_zero) {
-                delete_n(i, 1);
+                remove[i] = 1;
                 changed = 1;
-                if (i > 0) i--;
             } else {
                 h_is_zero = 1;
             }
@@ -13201,6 +13230,9 @@ static int pass_elim_redundant_ld_h_zero(void)
         }
     }
 
+    if (changed)
+        peep_delete_marked(remove);
+    free(remove);
     return changed;
 }
 
@@ -13221,6 +13253,8 @@ static int pass_narrow_dead_h_constant(void)
 {
     int i;
     int changed = 0;
+    int checked_end = 0;
+    int has_slots = 0;
 
     for (i = 0; i < nlines; ++i) {
         const PeepLineInfo *info = peep_line_info(i);
@@ -13248,7 +13282,14 @@ static int pass_narrow_dead_h_constant(void)
             tag = "narrow_dead_b_const";
         } else
             continue;
-        if (!function_has_mir_byte_slots(i))
+        /* Replacing an immediate load never moves function boundaries
+         * or introduces a byte-slot declaration. */
+        if (i >= checked_end) {
+            int start;
+            find_function_bounds_any(i, &start, &checked_end);
+            has_slots = function_has_mir_byte_slots(i);
+        }
+        if (!has_slots)
             continue;
         if (!peep_registers_dead_after(i, high_register))
             continue;

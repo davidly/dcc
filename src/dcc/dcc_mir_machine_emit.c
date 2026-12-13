@@ -125,13 +125,23 @@ int mir_machine_same_location(
            type_size(left_type) == type_size(right_type);
 }
 
+static int compare_address_names(const void *left, const void *right)
+{
+    return strcmp(mir.insns[*(const int *)left].name,
+                  mir.insns[*(const int *)right].name);
+}
+
 int mir_machine_unobservable_local_store(
     const struct MirInsn *store)
 {
     int memory_type;
     int memory_storage;
     int memory_offset;
-    int instruction;
+    static unsigned generation;
+    static int *addresses;
+    static int capacity, count;
+    unsigned current = mir_use_cache_generation_id();
+    int instruction, low, high;
 
     if (store == NULL || store->opcode != MIR_STORE ||
         !mir_machine_named_nonvolatile(store) ||
@@ -140,10 +150,36 @@ int mir_machine_unobservable_local_store(
             &memory_offset) ||
         memory_storage != SC_LOCAL)
         return 0;
-    for (instruction = 0; instruction < mir.count; ++instruction)
-        if (mir.insns[instruction].opcode == MIR_ADDRESS &&
-            !strcmp(mir.insns[instruction].name, store->name))
+    /* Most functions have no address-taken locals. Inspect only actual
+     * address operations when checking each candidate store. */
+    if (!addresses || generation != current) {
+        if (capacity < mir.count) {
+            free(addresses);
+            capacity = mir.count;
+            addresses = malloc((size_t)capacity * sizeof(*addresses));
+            if (!addresses)
+                fatal("out of memory indexing MIR addresses");
+        }
+        count = 0;
+        for (instruction = 0; instruction < mir.count; ++instruction)
+            if (mir.insns[instruction].opcode == MIR_ADDRESS)
+                addresses[count++] = instruction;
+        if (count > 1)
+            qsort(addresses, (size_t)count, sizeof(*addresses), compare_address_names);
+        generation = current;
+    }
+    low = 0;
+    high = count;
+    while (low < high) {
+        int mid = low + (high - low) / 2;
+        int order = strcmp(mir.insns[addresses[mid]].name, store->name);
+        if (order == 0)
             return 0;
+        if (order < 0)
+            low = mid + 1;
+        else
+            high = mid;
+    }
     return 1;
 }
 

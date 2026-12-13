@@ -4177,14 +4177,51 @@ int mir_store_is_dead(int instruction)
     unsigned char *live_out;
     int i;
     int changed;
-    int dead;
+    /* One fixed point answers every store to this object. Keep one
+     * result per instruction, not an object-by-instruction matrix.
+     * Values never loaded need no dataflow at all. */
+    enum { HAS_LOAD = 1, ESCAPES = 2, SOLVED = 4 };
+    static unsigned generation;
+    static unsigned char *facts, *dead;
+    static int object_capacity, instruction_capacity;
+    unsigned current = mir_use_cache_generation_id();
 
     if (mir.insns[instruction].opcode != MIR_STORE)
         return 0;
     object = mir.insns[instruction].object;
-    if (object < 0 || object >= mir.object_count ||
-        mir_object_address_taken(object))
+    if (object < 0 || object >= mir.object_count)
         return 0;
+    if (!facts || generation != current) {
+        if (mir.object_count > object_capacity) {
+            object_capacity = mir.object_count;
+            free(facts);
+            facts = malloc((size_t)object_capacity);
+        }
+        if (mir.count > instruction_capacity) {
+            instruction_capacity = mir.count;
+            free(dead);
+            dead = malloc((size_t)instruction_capacity);
+        }
+        if (!facts || !dead)
+            fatal("out of memory indexing MIR stores");
+        memset(facts, 0, (size_t)mir.object_count);
+        for (i = 0; i < mir.count; ++i) {
+            const struct MirInsn *insn = &mir.insns[i];
+            if (insn->object < 0 || insn->object >= mir.object_count)
+                continue;
+            if (insn->opcode == MIR_ADDRESS)
+                facts[insn->object] |= ESCAPES;
+            if (insn->opcode == MIR_LOAD)
+                facts[insn->object] |= HAS_LOAD;
+        }
+        generation = current;
+    }
+    if (facts[object] & ESCAPES)
+        return 0;
+    if (!(facts[object] & HAS_LOAD))
+        return 1;
+    if (facts[object] & SOLVED)
+        return dead[instruction];
     /* mir.count is always a small non-negative instruction count, but
      * without an explicit check GCC's range analysis can't rule out the
      * full negative int range folding into a huge size_t here, and warns
@@ -4218,10 +4255,13 @@ int mir_store_is_dead(int instruction)
             }
         }
     } while (changed);
-    dead = !live_out[instruction];
+    for (i = 0; i < mir.count; ++i)
+        if (mir.insns[i].opcode == MIR_STORE && mir.insns[i].object == object)
+            dead[i] = !live_out[i];
+    facts[object] |= SOLVED;
     free(live_in);
     free(live_out);
-    return dead;
+    return dead[instruction];
 }
 
 static int mir_ranges_overlap(int offset1, int size1, int offset2, int size2)
@@ -15244,6 +15284,8 @@ static void mir_emit_indirect_incdec(
 static int mir_prepare_backend_slots(void)
 {
     int *first;
+    int *first_at;
+    int *next_value;
     int *last;
     int *slot_end;
     char *fused_away = NULL;
@@ -15606,13 +15648,29 @@ static int mir_prepare_backend_slots(void)
     mir_slot_report_requested_count = 0;
     mir_slot_report_assigned_count = 0;
     mir_slot_report_param_assigned_count = 0;
+    /* Visit values only at the first instruction of their live range.
+     * Prepend in reverse order to preserve the original tie break for
+     * values starting together (notably phi inputs). */
+    first_at = malloc(((size_t)mir.count + 1) * sizeof(*first_at));
+    next_value = malloc((size_t)mir.next_value * sizeof(*next_value));
+    if (!first_at || !next_value)
+        fatal("out of memory indexing MIR live ranges");
+    for (i = 0; i < mir.count; ++i)
+        first_at[i] = -1;
+    for (value = mir.next_value - 1; value >= 0; --value) {
+        int start = first[value];
+        if (start >= 0 && start < mir.count) {
+            next_value[value] = first_at[start];
+            first_at[start] = value;
+        }
+    }
     for (i = 0; i < mir.count; ++i) {
         if (planned_narrow_cache_call == i)
             planned_narrow_cache_call = -1;
         if (planned_wide_cache_call == i)
             planned_wide_cache_call = -1;
-        for (value = 0; value < mir.next_value; ++value)
-            if (first[value] == i) {
+        if (first_at[i] >= 0)
+            for (value = first_at[i]; value >= 0; value = next_value[value]) {
                 int cache_target;
                 int stack_consumer;
                 int slot;
@@ -15923,6 +15981,8 @@ static int mir_prepare_backend_slots(void)
                 }
             }
     }
+    free(next_value);
+    free(first_at);
     mir_verify_planned_stack_handoffs();
     if (getenv("DCC_MIR_WIDE_HELPER_REPORT") != NULL)
         for (value = 0; value < mir.next_value; ++value) {
@@ -26799,17 +26859,18 @@ static int mir_wide_mulmod_match(int modulo_index, int *multiply_index,
 
 static int mir_wide_multiply_is_fused_mulmod(int multiply_index)
 {
-    int instruction;
+    const struct MirInsn *multiply = &mir.insns[multiply_index];
+    int instruction, matched_multiply;
 
-    for (instruction = multiply_index + 1;
-         instruction < mir.count; ++instruction) {
-        int matched_multiply;
-        if (mir_wide_mulmod_match(instruction, &matched_multiply,
-                                  NULL, NULL, NULL) &&
-            matched_multiply == multiply_index)
-            return 1;
-    }
-    return 0;
+    /* A fused product has exactly one use. Look it up directly instead
+     * of testing the entire remaining stream for each binary operation. */
+    if (multiply->opcode != MIR_BINARY || multiply->immediate != '*' ||
+        multiply->dst < 0 || mir_value_use_count(multiply->dst) != 1)
+        return 0;
+    instruction = mir_next_use(multiply->dst, multiply_index);
+    return instruction >= 0 &&
+           mir_wide_mulmod_match(instruction, &matched_multiply, NULL, NULL, NULL) &&
+           matched_multiply == multiply_index;
 }
 
 int mir_spilled_cfg_has_wide_mulmod_fusion(void)

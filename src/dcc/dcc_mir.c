@@ -85,6 +85,7 @@ int mir_emit_instruction_index = -1;
 void mir_invalidate_use_cache(void);
 static int mir_use_cache_scope_active;
 static int mir_phi_index_dirty;
+static int mir_definition_prefix;
 
 /* mir_cfg_block_count (dcc_mir_select.c) is a pure function of mir.insns -
  * every mutation site that could change its answer (mir_emit's append,
@@ -228,7 +229,12 @@ static struct MirInsn *mir_emit(int opcode)
         mir.capacity = new_capacity;
     }
     insn = &mir.insns[mir.count++];
-    mir_invalidate_use_cache();
+    /* An append preserves the instruction indices of the old prefix. */
+    {
+        int prefix = mir_definition_prefix;
+        mir_invalidate_use_cache();
+        mir_definition_prefix = prefix;
+    }
     memset(insn, 0, sizeof(*insn));
     insn->opcode = opcode;
     insn->dst = -1;
@@ -6434,6 +6440,47 @@ struct MirDeclId {
     int kind;       /* AST_BIND_CENSUS_{POINTER,ARRAY,VLA,VOLATILE,CONST,FLOAT,STRUCT,VSTRUCT}, 0 for an integer scalar */
 };
 
+/* Declaration names are appended during lowering. Store indices so
+ * growing the declaration arrays cannot invalidate the table. */
+static unsigned mir_query_name_hash(const char *name);
+static int *mir_name_slots;
+static size_t mir_name_capacity;
+static int mir_names_indexed;
+
+static int mir_declared_index(const char *name)
+{
+    size_t slot;
+
+    if (!mir.declared_count)
+        return -1;
+    if (mir_name_capacity < (size_t)mir.declared_count * 2) {
+        size_t capacity = 32;
+        while (capacity < (size_t)mir.declared_count * 2)
+            capacity *= 2;
+        free(mir_name_slots);
+        mir_name_slots = calloc(capacity, sizeof(*mir_name_slots));
+        if (!mir_name_slots)
+            fatal("out of memory indexing MIR declarations");
+        mir_name_capacity = capacity;
+        mir_names_indexed = 0;
+    }
+    while (mir_names_indexed < mir.declared_count) {
+        int i = mir_names_indexed++;
+        slot = mir_query_name_hash(mir.declared_names[i]) & (mir_name_capacity - 1);
+        while (mir_name_slots[slot])
+            slot = (slot + 1) & (mir_name_capacity - 1);
+        mir_name_slots[slot] = i + 1;
+    }
+    slot = mir_query_name_hash(name) & (mir_name_capacity - 1);
+    while (mir_name_slots[slot]) {
+        int i = mir_name_slots[slot] - 1;
+        if (strcmp(mir.declared_names[i], name) == 0)
+            return i;
+        slot = (slot + 1) & (mir_name_capacity - 1);
+    }
+    return -1;
+}
+
 static struct MirDeclId *mir_decl_ids;
 static int mir_decl_id_capacity;
 static int mir_decl_id_alias_mark;
@@ -6488,6 +6535,7 @@ void mir_begin_function(const char *name, const char *assembly_name,
 
     mir_clear_debug_events();
     mir.count = 0;
+    mir_definition_prefix = 0;
     mir_invalidate_use_cache();
     mir.next_value = 0;
     mir.next_label = 0;
@@ -6531,6 +6579,10 @@ void mir_begin_function(const char *name, const char *assembly_name,
     mir.regional_segment_count = 0;
     mir.regional_spill_slot_count = 0;
     mir.declared_count = 0;
+    if (mir_names_indexed) {
+        memset(mir_name_slots, 0, mir_name_capacity * sizeof(*mir_name_slots));
+        mir_names_indexed = 0;
+    }
     mir.deferred_sizeof_count = 0;
     mir.alias_count = 0;
     mir_reset_decl_ids();
@@ -6719,11 +6771,10 @@ void mir_note_declared_symbol(struct Sym *symbol)
     int is_new;
     if (!mir.active || symbol == NULL)
         return;
-    for (i = 0; i < mir.declared_count; ++i)
-        if (strcmp(mir.declared_names[i], symbol->name) == 0)
-            break;
-    is_new = i == mir.declared_count;
+    i = mir_declared_index(symbol->name);
+    is_new = i < 0;
     if (is_new) {
+        i = mir.declared_count;
         mir_reserve_declared(i);
         mir_copy_name(mir.declared_names[i], symbol->name);
         ++mir.declared_count;
@@ -7918,13 +7969,63 @@ void mir_capture_bitfield_init_expr(struct Sym *symbol, int offset,
     mir_set_field_memory(insn, field);
 }
 
-struct MirInsn *mir_mutable_definition(int value)
+static struct MirInsn *mir_mutable_definition_scan(int value)
 {
     int i;
     for (i = 0; i < mir.count; ++i)
         if (mir.insns[i].dst == value)
             return &mir.insns[i];
     return NULL;
+}
+
+static int mir_use_cache_verify_enabled(void);
+
+/* Lowering appends instructions between lookups. Extend a definition
+ * index over just the new prefix instead of rebuilding all use lists.
+ * Store indices, never pointers into the reallocatable instruction array.
+ * A destination can be filled in late or cleared during type repair:
+ * check every hit and fall back to the original scan on a miss. */
+struct MirInsn *mir_mutable_definition(int value)
+{
+    static struct DefinitionSlot {
+        unsigned epoch;
+        int index;
+    } *slots;
+    static int capacity;
+    static unsigned epoch;
+    struct MirInsn *result;
+    int index;
+
+    if (value < 0 || value >= mir.next_value)
+        return mir_mutable_definition_scan(value);
+    if (mir_definition_prefix > mir.count)
+        mir_definition_prefix = 0;
+    if (mir_definition_prefix == 0 && ++epoch == 0) {
+        if (slots)
+            memset(slots, 0, (size_t)capacity * sizeof(*slots));
+        ++epoch;
+    }
+    if (mir.next_value > capacity)
+        slots = mir_grow_table(slots, &capacity, mir.next_value - 1,
+                               sizeof(*slots), "definition slots");
+    while (mir_definition_prefix < mir.count) {
+        int i = mir_definition_prefix++;
+        int dst = mir.insns[i].dst;
+
+        if (dst >= 0 && dst < mir.next_value && slots[dst].epoch != epoch) {
+            slots[dst].epoch = epoch;
+            slots[dst].index = i;
+        }
+    }
+    index = slots[value].index;
+    if (slots[value].epoch != epoch || index >= mir.count ||
+        mir.insns[index].dst != value)
+        return mir_mutable_definition_scan(value);
+    result = &mir.insns[index];
+    if (mir_use_cache_verify_enabled() &&
+        result != mir_mutable_definition_scan(value))
+        fatal("MIR mutable definition cache mismatch");
+    return result;
 }
 
 static void mir_replace_value_uses(int old_value, int new_value)
@@ -10022,26 +10123,23 @@ int mir_declared_location(const char *name, int *type, int *storage,
                                  int *offset)
 {
     int i;
-    for (i = 0; i < mir.declared_count; ++i)
-        if (strcmp(mir.declared_names[i], name) == 0) {
-            if (type != NULL)
-                *type = mir.declared_types[i];
-            if (storage != NULL)
-                *storage = mir.declared_storage[i];
-            if (offset != NULL)
-                *offset = mir.declared_offsets[i];
-            return 1;
-        }
+    i = mir_declared_index(name);
+    if (i >= 0) {
+        if (type != NULL)
+            *type = mir.declared_types[i];
+        if (storage != NULL)
+            *storage = mir.declared_storage[i];
+        if (offset != NULL)
+            *offset = mir.declared_offsets[i];
+        return 1;
+    }
     return 0;
 }
 
 int mir_declared_type_is_unstable(const char *name)
 {
-    int i;
-    for (i = 0; i < mir.declared_count; ++i)
-        if (strcmp(mir.declared_names[i], name) == 0)
-            return mir.declared_type_unstable[i];
-    return 0;
+    int i = mir_declared_index(name);
+    return i < 0 ? 0 : mir.declared_type_unstable[i];
 }
 
 const char *mir_declared_link_name(const char *name)
@@ -10056,67 +10154,52 @@ const char *mir_declared_link_name(const char *name)
 
 static int mir_declared_elem_size(const char *name)
 {
-    int i;
-    for (i = 0; i < mir.declared_count; ++i)
-        if (strcmp(mir.declared_names[i], name) == 0)
-            return mir.declared_elem_sizes[i];
-    return 0;
+    int i = mir_declared_index(name);
+    return i < 0 ? 0 : mir.declared_elem_sizes[i];
 }
 
 static int mir_declared_object_size(const char *name)
 {
-    int i;
-    for (i = 0; i < mir.declared_count; ++i)
-        if (strcmp(mir.declared_names[i], name) == 0)
-            return mir.declared_sizes[i];
-    return 0;
+    int i = mir_declared_index(name);
+    return i < 0 ? 0 : mir.declared_sizes[i];
 }
 
 static int mir_declared_subobject_size(const char *name, int depth)
 {
     int i;
     int dimension;
-    for (i = 0; i < mir.declared_count; ++i)
-        if (strcmp(mir.declared_names[i], name) == 0) {
-            int size = mir.declared_sizes[i];
-            for (dimension = 0;
-                 dimension < depth &&
-                 dimension < mir.declared_dim_counts[i];
-                 ++dimension) {
-                if (mir.declared_dims[i][dimension] <= 0)
-                    return 0;
-                size /= mir.declared_dims[i][dimension];
-            }
-            return size;
+    i = mir_declared_index(name);
+    if (i >= 0) {
+        int size = mir.declared_sizes[i];
+        for (dimension = 0;
+             dimension < depth &&
+             dimension < mir.declared_dim_counts[i];
+             ++dimension) {
+            if (mir.declared_dims[i][dimension] <= 0)
+                return 0;
+            size /= mir.declared_dims[i][dimension];
         }
+        return size;
+    }
     return 0;
 }
 
 static int mir_declared_has_dynamic_stride(const char *name)
 {
-    int i;
-    for (i = 0; i < mir.declared_count; ++i)
-        if (strcmp(mir.declared_names[i], name) == 0)
-            return mir.declared_dynamic_strides[i];
-    return 0;
+    int i = mir_declared_index(name);
+    return i < 0 ? 0 : mir.declared_dynamic_strides[i];
 }
 
 int mir_declared_is_vla_object(const char *name)
 {
-    int i;
-    for (i = 0; i < mir.declared_count; ++i)
-        if (strcmp(mir.declared_names[i], name) == 0)
-            return mir.declared_is_vla[i];
-    return 0;
+    int i = mir_declared_index(name);
+    return i < 0 ? 0 : mir.declared_is_vla[i];
 }
 
 static int mir_declared_is_array_object(const char *name)
 {
-    int i;
-    for (i = 0; i < mir.declared_count; ++i)
-        if (strcmp(mir.declared_names[i], name) == 0)
-            return mir.declared_is_array[i] && !mir.declared_is_vla[i];
-    return 0;
+    int i = mir_declared_index(name);
+    return i < 0 ? 0 : mir.declared_is_array[i] && !mir.declared_is_vla[i];
 }
 
 static struct MirInsn *mir_insert_instruction_before(int index, int opcode);
@@ -10322,14 +10405,6 @@ static int mir_declared_is_function_pointer(const char *name)
     return 0;
 }
 
-static int mir_declared_index(const char *name)
-{
-    int i;
-    for (i = 0; i < mir.declared_count; ++i)
-        if (strcmp(mir.declared_names[i], name) == 0)
-            return i;
-    return -1;
-}
 
 static struct MirInsn *mir_insert_instruction_before(int index, int opcode)
 {
@@ -10343,6 +10418,7 @@ static struct MirInsn *mir_insert_instruction_before(int index, int opcode)
     if (index < 0 || index > mir.count)
         return NULL;
     inserted = *mir_emit(opcode);
+    mir_definition_prefix = 0;
     memmove(&mir.insns[index + 1], &mir.insns[index],
             (size_t)(mir.count - index - 1) * sizeof(*mir.insns));
     mir.insns[index] = inserted;
@@ -14986,6 +15062,7 @@ static int mir_use_cache_use_value_count;
 
 void mir_invalidate_use_cache(void)
 {
+    mir_definition_prefix = 0;
     mir_use_cache_dirty = 1;
     ++mir_use_cache_generation;
 }

@@ -268,7 +268,18 @@ void strip_peep_comment_copy(char *dst, const char *src);
 void strip_peep_comment_lower_copy(char *dst, const char *src);
 void replace1(int i, const char *s);
 void replace1_tagged(int i, const char *s, const char *tag);
+typedef struct LabelIndexEntry {
+    const char *definition;
+    int line;
+} LabelIndexEntry;
+
+LabelIndexEntry *peep_index_labels(int *count);
+int peep_find_label_line(const LabelIndexEntry *labels, int count,
+                         const char *definition);
+
 void delete_n(int i, int count);
+unsigned char *peep_new_edit_mask(void);
+void peep_delete_marked(const unsigned char *mask);
 void insert_line(int i, const char *s);
 void insert_line_tagged(int i, const char *s, const char *tag);
 void read_file(const char *name);

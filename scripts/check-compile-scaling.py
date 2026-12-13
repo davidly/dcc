@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Measure host compile scaling on two shapes from tests/tcapblk.c.
+"""Measure host compile scaling on repeated blocks, loops, stores and pointer expressions.
 
 Run after building the native tools. Ratios are diagnostic, with no wall-clock
 pass/fail threshold. Startup costs can hide growth for small inputs.
 """
 import os
+import re
 from pathlib import Path
 from statistics import median
 import subprocess
@@ -17,6 +18,27 @@ PROBES = (
     ('loops', 'for (volatile int i = 0; i < n; ++i) s += i + 1;', 75),
     ('blocks', '{ int v = s; s = v + 1; }', 250),
 )
+
+
+def workloads():
+    for name, statement, base in PROBES:
+        yield name, [(count, 'int probe(int n) { int s = 0;\n' +
+                      (statement + '\n') * count + 'return s; }\n')
+                     for count in (base, 2 * base, 4 * base)]
+
+    # Vary only the repeated body. Keep declarations, setup and final
+    # consumers constant so all sizes exercise the same lowering paths.
+    for name, pattern in (
+        ('tbigfunc', r'^    STEP\(\d+,.*\n'),
+        ('tptrrhs', r'^    r[icl] = .*\n    check_\w+\("[icl]m?\d{3}",.*\n'),
+    ):
+        text = (ROOT / 'tests' / (name + '.c')).read_text(encoding='utf-8')
+        matches = list(re.finditer(pattern, text, re.MULTILINE))
+        if len(matches) < 4:
+            raise RuntimeError(f'{name} repeated statements no longer match')
+        sizes = (len(matches) // 4, len(matches) // 2, len(matches))
+        yield name, [(n, text[:matches[n - 1].end()] + text[matches[-1].end():])
+                     for n in sizes]
 
 
 def measure(command):
@@ -35,13 +57,11 @@ def main():
         raw = work / 'raw.mac'
         optimized = work / 'opt.mac'
         print('Median of three runs. Ratios compare adjacent input sizes.')
-        print('shape    count   MAC lines       dcc    ratio    dccpeep    ratio')
-        for shape, statement, base in PROBES:
+        print('shape     count   MAC lines       dcc    ratio    dccpeep    ratio')
+        for shape, samples in workloads():
             previous = None
-            for count in (base, 2 * base, 4 * base):
-                source.write_text('int probe(int n) { int s = 0;\n' +
-                                  (statement + '\n') * count +
-                                  'return s; }\n', encoding='ascii')
+            for count, text in samples:
+                source.write_text(text, encoding='utf-8')
                 compiler = measure([str(ROOT / ('dcc' + EXE)), '-fstack-check',
                                     str(source), '-o', str(raw)])
                 optimizer = measure([str(ROOT / ('dccpeep' + EXE)),
@@ -49,7 +69,7 @@ def main():
                 lines = len(raw.read_bytes().splitlines())
                 cr, pr = ('-', '-') if previous is None else (
                     f'{compiler / previous[0]:.2f}x', f'{optimizer / previous[1]:.2f}x')
-                print(f'{shape:7} {count:6} {lines:11} {compiler:8.3f}s {cr:>7} '
+                print(f'{shape:8} {count:6} {lines:11} {compiler:8.3f}s {cr:>7} '
                       f'{optimizer:9.3f}s {pr:>7}', flush=True)
                 previous = compiler, optimizer
 

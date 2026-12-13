@@ -370,6 +370,76 @@ void delete_n(int i, int count)
     }
 }
 
+unsigned char *peep_new_edit_mask(void)
+{
+    unsigned char *mask = calloc((size_t)nlines + 1, 1);
+    if (!mask) {
+        fprintf(stderr, "out of memory\n");
+        exit(1);
+    }
+    return mask;
+}
+
+/* Compact a batch of independent deletions once. As in delete_n,
+ * move metadata in source order to the next surviving line or EOF. */
+void peep_delete_marked(const unsigned char *mask)
+{
+    int i, dest = 0;
+    char *pending = NULL;
+    size_t used = 0, capacity = 0;
+
+    for (i = 0; i < nlines; ++i) {
+        if (mask[i]) {
+            if (user_asm_original[i]) {
+                fprintf(stderr, "internal error: attempted to delete user assembly\n");
+                exit(1);
+            }
+            /* A long run of deletions must not recopy its full debug
+             * prefix once per line. Keep a growable buffer across runs. */
+            if (debug_metadata[i] && debug_metadata[i][0]) {
+                size_t len = strlen(debug_metadata[i]);
+                if (used + len + 2 > capacity) {
+                    capacity = 2 * (used + len + 2);
+                    pending = realloc(pending, capacity);
+                    if (!pending) {
+                        fprintf(stderr, "out of memory\n");
+                        exit(1);
+                    }
+                }
+                if (used)
+                    pending[used++] = '\n';
+                memcpy(pending + used, debug_metadata[i], len + 1);
+                used += len;
+            }
+            free(lines[i]);
+            free(debug_metadata[i]);
+            continue;
+        }
+        if (used) {
+            char *joined = join_debug_metadata(pending, debug_metadata[i]);
+            used = 0;
+            free(debug_metadata[i]);
+            debug_metadata[i] = joined;
+        }
+        lines[dest] = lines[i];
+        user_asm_original[dest] = user_asm_original[i];
+        debug_metadata[dest++] = debug_metadata[i];
+    }
+    if (used)
+        append_debug_metadata(&trailing_debug_metadata, pending);
+    free(pending);
+    if (dest == nlines)
+        return;
+    peep_context.stats.lines_deleted += (unsigned long)(nlines - dest);
+    ++peep_context.program_version;
+    for (i = dest; i < nlines; ++i) {
+        lines[i] = NULL;
+        user_asm_original[i] = NULL;
+        debug_metadata[i] = NULL;
+    }
+    nlines = dest;
+}
+
 void insert_line(int i, const char *s)
 {
     if (nlines >= MAX_LINES) {

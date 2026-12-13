@@ -131,11 +131,6 @@ static void make_jr(int i)
     replace1_tagged(i, out, "jp_to_jr");
 }
 
-typedef struct LabelIndexEntry {
-    const char *definition;
-    int line;
-} LabelIndexEntry;
-
 static int compare_label_entries(const void *left, const void *right)
 {
     const LabelIndexEntry *a = (const LabelIndexEntry *)left;
@@ -147,7 +142,33 @@ static int compare_label_entries(const void *left, const void *right)
     return (a->line > b->line) - (a->line < b->line);
 }
 
-static int find_label_line(const LabelIndexEntry *labels, int count,
+/* These passes replace jumps in place and leave label definitions
+ * untouched. A single sorted snapshot stays valid across those edits. */
+LabelIndexEntry *peep_index_labels(int *count)
+{
+    LabelIndexEntry *labels;
+    int label_count = 0;
+    int i;
+
+    labels = (LabelIndexEntry *)malloc((size_t)nlines * sizeof(*labels));
+    if (labels == NULL && nlines != 0) {
+        fprintf(stderr, "out of memory\n");
+        exit(1);
+    }
+    for (i = 0; i < nlines; ++i) {
+        if (starts_label(lines[i])) {
+            labels[label_count].definition = lines[i];
+            labels[label_count].line = i;
+            ++label_count;
+        }
+    }
+    qsort(labels, (size_t)label_count, sizeof(*labels), compare_label_entries);
+
+    *count = label_count;
+    return labels;
+}
+
+int peep_find_label_line(const LabelIndexEntry *labels, int count,
                            const char *definition)
 {
     int lo = 0;
@@ -434,7 +455,7 @@ static int loop_has_small_constant_bound(int target, int backedge,
             strchr(lines[i + 1], ',') == NULL)
             continue;
         sprintf(definition, "%s:", exit_label);
-        exit_line = find_label_line(labels, label_count, definition);
+        exit_line = peep_find_label_line(labels, label_count, definition);
         if (exit_line > backedge)
             return 1;
     }
@@ -464,7 +485,7 @@ static int is_forward_diamond_arm(int branch, int target,
                 !jump_target_any(lines[i], other_target))
                 return 0;
             sprintf(definition, "%s:", other_target);
-            other_line = find_label_line(labels, label_count, definition);
+            other_line = peep_find_label_line(labels, label_count, definition);
             return other_line > target;
         }
         return 0;
@@ -480,7 +501,7 @@ static int is_forward_diamond_arm(int branch, int target,
             strchr(lines[i], ',') == NULL)
             continue;
         sprintf(definition, "%s:", conditional_target);
-        conditional_line = find_label_line(labels, label_count, definition);
+        conditional_line = peep_find_label_line(labels, label_count, definition);
         return conditional_line == branch + 1;
     }
     return 0;
@@ -496,19 +517,7 @@ int pass_jp_to_jr(void)
     int any = 0;
     int changed;
 
-    labels = (LabelIndexEntry *)malloc((size_t)nlines * sizeof(*labels));
-    if (labels == NULL && nlines != 0) {
-        fprintf(stderr, "out of memory\n");
-        exit(1);
-    }
-    for (i = 0; i < nlines; ++i) {
-        if (starts_label(lines[i])) {
-            labels[label_count].definition = lines[i];
-            labels[label_count].line = i;
-            ++label_count;
-        }
-    }
-    qsort(labels, (size_t)label_count, sizeof(*labels), compare_label_entries);
+    labels = peep_index_labels(&label_count);
 
         /* Mark structurally proven high-trip byte-counter loops.  This lets time
          * mode retain jp cc for their direct backedges and return-skipping
@@ -525,7 +534,7 @@ int pass_jp_to_jr(void)
         if (!jump_target_any(lines[i], lab))
             continue;
         sprintf(def, "%s:", lab);
-        target = find_label_line(labels, label_count, def);
+        target = peep_find_label_line(labels, label_count, def);
         if (target >= 0 && (likely_taken_e_counter_backedge(i, target) ||
                             likely_taken_word_range_backedge(i, target))) {
             hot_loop_depth[target]++;
@@ -553,7 +562,7 @@ int pass_jp_to_jr(void)
             if (!jr_convertible(i, lab))
                 continue;
             sprintf(def, "%s:", lab);
-            target = find_label_line(labels, label_count, def);
+            target = peep_find_label_line(labels, label_count, def);
             if (target < 0)
                 continue;
             disp = addr[target] - (addr[i] + 2);
@@ -593,7 +602,7 @@ int pass_jp_to_jr(void)
             /* Find the target label's first definition, matching the old
              * forward scan when malformed input contains duplicate labels. */
             sprintf(def, "%s:", lab);
-            target = find_label_line(labels, label_count, def);
+            target = peep_find_label_line(labels, label_count, def);
             if (target < 0)
                 continue;
 
@@ -749,6 +758,10 @@ int pass_elim_dead_register_loads(void)
     int i = 0;
     int changed = 0;
 
+    /* Removing register-only dead loads can only remove reads. Newly
+     * dead producers are left for the next pass iteration. */
+    unsigned char *remove = peep_new_edit_mask();
+
     while (i < nlines) {
         const PeepLineInfo *info = peep_line_info(i);
 
@@ -760,12 +773,14 @@ int pass_elim_dead_register_loads(void)
             info->effects.writes != 0 &&
             !(info->effects.writes & protected_registers) &&
             peep_registers_dead_after(i, info->effects.writes)) {
-            delete_n(i, 1);
+            remove[i] = 1;
             changed = 1;
-            continue;
         }
         ++i;
     }
+    if (changed)
+        peep_delete_marked(remove);
+    free(remove);
     return changed;
 }
 
