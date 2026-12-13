@@ -346,6 +346,11 @@ struct Sym {
     int bank_function_parameter;
     int is_narrowed_for_counter; /* source int represented as an unsigned byte
                                   * after a counting-loop range proof */
+    unsigned outer_use_epoch; /* file-scope symbol: the function (note_outer_use_begin_function
+                               * count) whose body has used it by name */
+    long outer_use_pos;       /* with outer_use_epoch: source offset of the earliest such use */
+    const char *debug_name; /* local whose internal name's stem was cut by a rename:
+                             * its exact source spelling, else NULL */
     long decl_pos;   /* source offset just past the local's declarator, 0 if unknown;
                       * lets the narrowing proof see writes before its scan window */
     int is_inline;   /* function declared with inline specifier */
@@ -647,6 +652,8 @@ int for_scope_rename_count(int for_seq);
 const char *for_active_rename_target(int index);
 const char *enter_for_decl_rename(const char *name);
 const char *enter_block_decl_rename(const char *name);
+void note_outer_use_begin_function(long body_start);
+void note_outer_use(struct Sym *symbol, long pos);
 const char *enter_static_local_rename(const char *name,
                                       const char *backing_name);
 void push_for_rename(const char *from, const char *to);
@@ -1471,6 +1478,7 @@ void begin_function_mir(const char *name, int local_bytes);
 void emit_debug_variable(struct Sym *s);
 void emit_debug_variable_end(struct Sym *s);
 void debug_symbol_name(const struct Sym *s, char *name, size_t name_size);
+void sym_note_debug_name(struct Sym *s, const char *source_name);
 void emit_debug_types_once(void);
 void emit_debug_global(struct Sym *s);
 void maybe_reserve_addr_cache_for_array(struct Sym *s, const char *name);

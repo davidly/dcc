@@ -184,19 +184,90 @@ const char *enter_for_decl_rename(const char *name)
     return scope->to.names[n];
 }
 
+/* Per-function record of the earliest source position at which the generation
+ * pass bound an identifier of the body to a file-scope symbol. A later
+ * function-body local of the same name starts a new scope; the uses before its
+ * declarator stay with the file-scope symbol. The position matters: lookahead
+ * probes of an earlier declaration build later statements before the later
+ * local exists, so they bind the name to the file-scope symbol without being
+ * uses that precede the declarator. */
+static unsigned g_outer_use_epoch;
+static long g_outer_use_body_start;
+
+void note_outer_use_begin_function(long body_start)
+{
+    ++g_outer_use_epoch;
+    g_outer_use_body_start = body_start;
+}
+
+void note_outer_use(struct Sym *symbol, long pos)
+{
+    if (symbol < globals || symbol >= globals + nglobals ||
+        pos < g_outer_use_body_start)
+        return;
+    if (symbol->outer_use_epoch != g_outer_use_epoch ||
+        pos < symbol->outer_use_pos) {
+        symbol->outer_use_epoch = g_outer_use_epoch;
+        symbol->outer_use_pos = pos;
+    }
+}
+
+/* The declarator being parsed has just consumed its name, so the current
+ * token starts after the name and after every use that precedes it. */
+static int outer_use_before_decl(const char *name)
+{
+    const struct Sym *global = find_global(name);
+
+    return global != NULL && global->outer_use_epoch == g_outer_use_epoch &&
+           global->outer_use_pos < g_lex.tok_start_pos;
+}
+
+/* Name of a block-scope local renamed to leave the outer symbol alone:
+ * name#b<block>#<ordinal>. A name too long for the buffer loses stem
+ * characters, not suffix characters, so renames never collapse to one name or
+ * to the outer spelling. */
+static void make_block_rename_name(char *dst, int dstsz, const char *name,
+                                   int block_id, int ordinal)
+{
+    char suffix[40];
+    int suffix_len;
+    int stem_len = (int)strlen(name);
+
+    suffix_len = sprintf(suffix, "#b%d#%d", block_id, ordinal);
+    if (stem_len > dstsz - suffix_len - 1)
+        stem_len = dstsz - suffix_len - 1;
+    memcpy(dst, name, stem_len);
+    strcpy(dst + stem_len, suffix);
+}
+
 const char *enter_block_decl_rename(const char *name)
 {
     char *renamed;
     int depth;
     int ordinal;
 
-    if (g_func_pass.scope_depth <= 1 || find_local_decl(name) != NULL)
+    if (g_func_pass.scope_depth < 1 || find_local_decl(name) != NULL)
+        return name;
+    /* A function-body local keeps its spelling unless a use of the name for a
+     * file-scope symbol precedes its declarator: its scope starts after the
+     * declarator, and the earlier uses must not be keyed to the local. */
+    if (g_func_pass.scope_depth == 1 && !outer_use_before_decl(name))
         return name;
     depth = g_func_pass.scope_depth - 1;
     ordinal = block_scope_rename_counts[depth];
     renamed = rename_name_slot(&block_rename_names[depth], ordinal);
-    snprintf(renamed, RENAME_NAME_SIZE, "%s#b%d#%d", name,
-             block_scope_ids[depth], ordinal);
+    /* A nested name of at most 61 characters keeps its plain spelling even
+     * when the block id and ordinal are cut at the end of the buffer: the
+     * inliner's global-binding checks (tinlcap5, tinlcap6) are written
+     * against it. A longer name would lose "#b" and so turn into the spelling
+     * of its outer symbol; it, and every function-body rename, keeps its
+     * suffix instead. */
+    if (depth > 0 && (int)strlen(name) + 2 <= RENAME_NAME_SIZE - 1)
+        snprintf(renamed, RENAME_NAME_SIZE, "%s#b%d#%d", name,
+                 block_scope_ids[depth], ordinal);
+    else
+        make_block_rename_name(renamed, RENAME_NAME_SIZE, name,
+                               block_scope_ids[depth], ordinal);
     push_for_rename(name, renamed);
     block_scope_rename_counts[depth] = ordinal + 1;
     return renamed;
@@ -251,12 +322,36 @@ void debug_symbol_name(const struct Sym *s, char *name, size_t name_size)
     const char *suffix = strchr(internal, '#');
     size_t length = suffix ? (size_t)(suffix - internal) : strlen(internal);
 
+    if (s && s->debug_name) {
+        internal = s->debug_name;
+        length = strlen(internal);
+    }
     if (name_size == 0)
         return;
     if (length >= name_size)
         length = name_size - 1;
     memcpy(name, internal, length);
     name[length] = 0;
+}
+
+/* A rename that cut stem characters (make_block_rename_name) leaves the debug
+ * name, the internal name up to the first '#', shorter than the source name.
+ * Keep the exact spelling for those locals; every other symbol keeps the cut. */
+void sym_note_debug_name(struct Sym *s, const char *source_name)
+{
+    const char *hash = strchr(s->name, '#');
+    size_t stem = hash ? (size_t)(hash - s->name) : strlen(s->name);
+    size_t length = strlen(source_name);
+    char *copy;
+
+    if (s->debug_name != NULL ||
+        (stem == length && memcmp(s->name, source_name, length) == 0))
+        return;
+    copy = (char *)malloc(length + 1);
+    if (copy == NULL)
+        fatal("out of memory");
+    memcpy(copy, source_name, length + 1);
+    s->debug_name = copy;
 }
 
 /*

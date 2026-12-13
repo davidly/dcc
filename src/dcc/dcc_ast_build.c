@@ -923,6 +923,8 @@ static struct AstNode *p_primary(struct AstArena *ar)
             n->hidden_sym = n->sym;
             n->sym = NULL;
         }
+        if (g_s3p1_pass == S3P1_GEN && n->sym != NULL)
+            note_outer_use(n->sym, g_lex.tok_start_pos);
         ast_row_bind_ident(n, n->sym);
         if (ast_bind_building(ar)) {
             n->decl_id = ast_bind_lookup_ident(n->sval, n->sym);

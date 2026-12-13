@@ -675,6 +675,7 @@ struct Sym *decl_install_local(struct LocalDeclResult *r, enum DeclMode mode)
 
     if (capturing) {
         if (r->freshly_allocated || (opt_debug_lines && s && s->is_const_value)) {
+            sym_note_debug_name(s, r->source_name);
             mir_note_declared_symbol(s);
             mir_note_declared_alias(r->source_name, s);
             emit_debug_variable(s);

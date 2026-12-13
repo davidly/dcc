@@ -332,6 +332,7 @@ void mir_reserve_declared(int index)
     if (index < capacity)
         return;
     MIR_GROW_COLUMN(mir.declared_names);
+    MIR_GROW_COLUMN(mir.debug_decl_names);
     MIR_GROW_COLUMN(mir.declared_types);
     MIR_GROW_COLUMN(mir.declared_type_unstable);
     MIR_GROW_COLUMN(mir.declared_storage);
@@ -419,6 +420,7 @@ void mir_free_function_tables(void)
     mir.deferred_sizeof_values = NULL;
     mir.deferred_sizeof_capacity = 0;
     free(mir.declared_names);
+    free((void *)mir.debug_decl_names);
     free(mir.declared_types);
     free(mir.declared_type_unstable);
     free(mir.declared_storage);
@@ -445,6 +447,7 @@ void mir_free_function_tables(void)
     free(mir.declared_proto_variadic);
     free(mir.declared_proto_types);
     mir.declared_names = NULL;
+    mir.debug_decl_names = NULL;
     mir.declared_types = NULL;
     mir.declared_type_unstable = NULL;
     mir.declared_storage = NULL;
@@ -890,6 +893,10 @@ static void mir_debug_declared_name(int declaration, char *name,
     const char *suffix = strchr(internal, '#');
     size_t length = suffix ? (size_t)(suffix - internal) : strlen(internal);
 
+    if (mir.debug_decl_names[declaration] != NULL) {
+        internal = mir.debug_decl_names[declaration];
+        length = strlen(internal);
+    }
     if (name_size == 0)
         return;
     if (length >= name_size)
@@ -1430,6 +1437,17 @@ static void mir_bind_block_object(int object, const char *name)
     mir.block_binding_objects[mir.block_binding_count++] = object;
 }
 
+/* A function-body local renamed by enter_block_decl_rename is name#b0#<n>; the
+ * body is lexical block 0. The stem match below exists for nested blocks whose
+ * probe numbering drifts, and a body-level local has no declaration span to
+ * keep it apart from a same-named nested local, so it matches only exactly. */
+static int mir_is_body_block_name(const char *name)
+{
+    const char *suffix = strstr(name, "#b");
+
+    return suffix != NULL && suffix[2] == '0' && suffix[3] == '#';
+}
+
 static int mir_find_object(const char *name)
 {
     const char *suffix;
@@ -1474,12 +1492,13 @@ static int mir_find_object(const char *name)
              (mir.objects[object].type == declared_type &&
               mir.objects[object].storage == declared_storage)))
             return object;
-    if (declaration < 0)
+    if (declaration < 0 || mir_is_body_block_name(name))
         return -1;
     source_length = (size_t)(suffix - name);
     for (object = 0; object < mir.object_count; ++object) {
         const char *candidate_suffix = strstr(mir.objects[object].name, "#b");
         if (candidate_suffix != NULL &&
+            !mir_is_body_block_name(mir.objects[object].name) &&
             (size_t)(candidate_suffix - mir.objects[object].name) == source_length &&
             strncmp(mir.objects[object].name, name, source_length) == 0 &&
             mir.objects[object].type == declared_type &&
@@ -1543,13 +1562,14 @@ static int mir_get_object(const struct Sym *sym, const char *name)
         const char *suffix = strstr(name, "#b");
         int candidate;
 
-        if (suffix != NULL) {
+        if (suffix != NULL && !mir_is_body_block_name(name)) {
             size_t source_length = (size_t)(suffix - name);
             for (candidate = 0;
                  candidate < mir.object_count;
                  ++candidate) {
                 const char *candidate_suffix = strstr(mir.objects[candidate].name, "#b");
                 if (candidate_suffix != NULL &&
+                    !mir_is_body_block_name(mir.objects[candidate].name) &&
                     (size_t)(candidate_suffix - mir.objects[candidate].name) == source_length &&
                     strncmp(mir.objects[candidate].name, name, source_length) == 0 &&
                     mir.objects[candidate].type == sym->type &&
@@ -6777,6 +6797,7 @@ void mir_note_declared_symbol(struct Sym *symbol)
         i = mir.declared_count;
         mir_reserve_declared(i);
         mir_copy_name(mir.declared_names[i], symbol->name);
+        mir.debug_decl_names[i] = symbol->debug_name;
         ++mir.declared_count;
         mir.declared_type_unstable[i] = 0;
     } else if (mir.declared_types[i] != symbol->type ||
@@ -6811,6 +6832,8 @@ void mir_note_declared_symbol(struct Sym *symbol)
     mir.declared_storage[i] = symbol->storage;
     mir.declared_offsets[i] = symbol->offset;
     mir.declared_sizes[i] = symbol->size;
+    if (symbol->debug_name != NULL)
+        mir.debug_decl_names[i] = symbol->debug_name;
     if (is_new || symbol->dim_count > 0) {
         mir.declared_dim_counts[i] = symbol->dim_count;
         memcpy(mir.declared_dims[i], symbol->dims,
@@ -7355,6 +7378,8 @@ static int mir_stale_vla_probe(const struct MirInsn *probe,
     const char *symbol_end = strstr(symbol->name, "#b");
 
     return probe_end != NULL && symbol_end != NULL &&
+           !mir_is_body_block_name(probe->name) &&
+           !mir_is_body_block_name(symbol->name) &&
            probe_end - probe->name == symbol_end - symbol->name &&
            strncmp(probe->name, symbol->name, probe_end - probe->name) == 0 &&
            (probe->immediate != symbol->offset ||

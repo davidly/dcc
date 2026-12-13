@@ -374,6 +374,9 @@ struct MirFunction {
     int block_binding_capacity;
     int has_declared_register_object;
     char (*declared_names)[64];
+    /* by declaration: exact source spelling when the name's stem was cut,
+     * else NULL; debug text only, so it is not part of the kernel digest */
+    const char **debug_decl_names;
     int *declared_types;
     int *declared_type_unstable;
     int *declared_storage;

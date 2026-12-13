@@ -95,6 +95,11 @@ redeclarations and barrier-class records on the name-keyed path; a view carries
 type and shape but never a frame slot. Block-local narrow updates and typed
 pointer index scaling therefore use the same typed dialect as function scope;
 see `../../CHANGELOG.md` for the accepted residual performance cells.
+A function-body local whose name an earlier use already bound to a file-scope
+symbol takes a block-style internal name (`enter_block_decl_rename`), so the
+earlier uses keep the file-scope object; without an earlier use it is unchanged.
+A rename that cuts stem characters of a long name leaves the exact source
+spelling in `Sym::debug_name`, which the debug metadata uses.
 Production function assembly comes only from a selected generated MIR candidate.
 [`dcc_mir_verify.c`](dcc_mir_verify.c) independently checks reachable value,
 PHI-edge, and call-argument dominance after promotion and before allocation.

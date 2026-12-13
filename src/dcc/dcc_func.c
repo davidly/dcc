@@ -1362,6 +1362,7 @@ static void scan_function_body_ident_counts(void)
     int depth;
     int address_pending;
 
+    note_outer_use_begin_function(g_lex.tok_start_pos);
     g_ident_count_n = 0;
     g_decl_overflow_n = 0;
     g_decl_overflow_full = 0;

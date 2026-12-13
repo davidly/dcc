@@ -264,6 +264,31 @@ this typed binding, the same dialect function-scope code uses; the old deferred
 block path could be smaller. The accepted `tcommbk`/`tfzscp2` residual rows are
 listed in `CHANGELOG.md` alongside the other flip rows.
 
+A function-body local keeps its source spelling as its MIR name, which an
+earlier use of the same name for a file-scope object would share (a C local's
+scope starts after its declarator). `note_outer_use` records, per function, the
+earliest source position at which the generation pass bound an identifier to
+each file-scope symbol. The position matters: the lookahead of an earlier
+declaration builds later statements before the later local exists, and those
+bindings are not uses that precede it. When a body-level declarator reuses a
+name whose earliest use lies before the declarator, `enter_block_decl_rename`
+gives it the internal name `name#b0#<n>` (block 0 is the function body), so the
+earlier uses stay keyed to the file-scope symbol and the later ones to the
+local. A function without such a use keeps every name unchanged. The MIR object
+lookup does not apply its stem fallback to a `#b0#` name, because a body-level
+local has no declaration span to keep it apart from a same-named local of a
+nested block. A function-body rename (`name#b0#<n>`) loses stem characters,
+never the suffix, when the name is too long for the 63-character buffer; a
+nested rename (`name#b<id>#<n>`) does the same for names of 62 or 63
+characters, whose plain spelling would lose `#b` and equal the outer name.
+Shorter nested names keep the plain spelling (the inliner's global-binding
+checks, `tinlcap5` and `tinlcap6`, are written against it). Debug names are the
+internal name cut at the first `#`; a symbol whose rename cut stem characters
+carries its exact source spelling in `Sym::debug_name` (and
+`mir.debug_decl_names` for the `;@dcc-loc` lines), so the debugger sees the
+full name. Nested same-name shadows of exactly 61 characters still share one
+internal name, as before.
+
 ### Verification, promotion, and allocation
 
 Structural verification checks operand/object bounds, labels, definitions,

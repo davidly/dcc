@@ -198,6 +198,43 @@ int main(void)
         session.close()
 
 
+def test_renamed_long_local(host, dcc_root, root):
+    name = "v" + "a" * 59 + "b"
+    source = root / "renamed.c"
+    write_source(
+        source,
+        """
+#include <stdint.h>
+int32_t NAME = 100;
+int32_t f(int32_t q)
+{
+    int32_t a = NAME;
+    int32_t NAME = q + 1;
+    a += NAME; /* BP */
+    return a + NAME;
+}
+
+int main(void)
+{
+    return f(2) != 106;
+}
+""".replace("NAME", name),
+    )
+    program = build(dcc_root, root, "DBGREN", source)
+    session = MISession(host)
+    try:
+        session.command(f'-file-exec-and-symbols "{program}"')
+        session.command(f'-break-insert "{source}:{source_line(source, "BP")}"')
+        session.command("-exec-run", stop=True)
+        # The local that follows its same-named global is renamed internally;
+        # the debugger still sees the exact source spelling.
+        assert f'name="{name}"' in session.command("-stack-list-locals 1")
+        assert 'value="3"' in session.command(
+            f"-data-evaluate-expression {name}")
+    finally:
+        session.close()
+
+
 def test_vla(host, dcc_root, root):
     source = root / "vla.c"
     write_source(
@@ -457,6 +494,7 @@ def main():
         test_recursive_frames(host, dcc_root, root)
         test_rich_values(host, dcc_root, root)
         test_static_local_metadata(host, dcc_root, root)
+        test_renamed_long_local(host, dcc_root, root)
         test_vla(host, dcc_root, root)
         test_multidimensional_values(host, dcc_root, root)
         test_multimodule(host, dcc_root, root)

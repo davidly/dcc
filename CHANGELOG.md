@@ -43,6 +43,35 @@ through the typed dialect, as their function-scope counterparts do; the old
 deferred block path was cheaper. In `tcommbk`, parent `blk_inc` is 3,225 bytes,
 flip `blk_inc` is 7,271 bytes, and function-scope `fn_inc` is 6,355 bytes on both.
 
+A use of a file-scope name that precedes a later function-body declaration of
+the same name (`q = x; int *x = &q;`) now stays the file-scope object, as C
+scoping requires; it used to read the later local's uninitialized frame slot.
+The local takes the block-style internal name `x#b0#<n>` only when a use of the
+name for a file-scope object lies before its declarator in the same function (a
+use in the same declaration list, `int b = y, y = 1;`, counts; a use after the
+declarator or in its own initializer does not), so a function without such a use
+compiles as before. The MIR object lookup matches a function-body
+block name exactly, so a same-named local of a nested block stays a separate
+object. A function-body rename too long for the 63-character name buffer loses
+stem characters instead of its suffix, so such renames no longer collapse into
+each other or into the outer name. A nested-block shadow of a 62 or 63
+character name now takes the same form (before, such a name lost its `#b`
+marker and became the outer spelling, which was wrong); nested names of 61 or
+fewer characters keep their old spelling, so two nested same-name shadows of
+exactly 61 characters still collide as before. A local whose internal name lost
+stem characters keeps its exact source spelling in the debug names
+(`;@dcc-var`, `;@dcc-loc`); debug output of every other local is unchanged. New
+test `tuseb4dl`, and a debugger integration case for a renamed 61-character
+local.
+Exactly two checked cells were re-recorded, because `tviewhb` function `f2` is
+the fixed pattern: the old code read the global through the never-written
+pointer slot, the new code loads it.
+
+| App | Column | Old | New | Change |
+| --- | --- | ---: | ---: | ---: |
+| `tviewhb` | `peep_cycles` | 242,726 | 243,227 | +0.21% |
+| `tviewhb` | `nopeep_cycles` | 245,717 | 245,987 | +0.11% |
+
 ## Heap allocator fast paths (2026-12-01)
 
 `malloc`, `free`, `realloc`, and `calloc` are faster and the allocator is 138
