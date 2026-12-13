@@ -1788,7 +1788,41 @@ static int mir_symname_size_noted(int value)
     return 0;
 }
 
-static struct Sym *mir_ident_symbol(const struct AstNode *node)
+/* An identifier's symbol, through accessors with different contracts.
+ *
+ * A bind-overlay view (is_view) carries a block-local's type and shape but
+ * has no frame slot, offset or replay state, and is bound before the
+ * block's declaration span is replayed.
+ * MIR_IDENT_OBJECT answers "which object" (frame slot, store, replay
+ * state, register-address and va checks): it declines views, so a
+ * block-local that is not live yet answers NULL and the name keys the
+ * object, as before the identifier flip.
+ * MIR_IDENT_METADATA answers "what type and shape" (index and array roots,
+ * call arguments, deref and address-of fix-ups, the load's own type): it also
+ * returns the view, so a use of an unreplayed block-local is typed from its
+ * own declaration. A one-byte view behind a hidden outer symbol is the
+ * exception: that use keeps the deferred type the declaration's replay
+ * repairs, which a view typed ahead of the replay mis-sizes.
+ * MIR_IDENT_INCDEC is the type ++/-- applies: the same, except a one-byte
+ * view is used only for a for-loop step, so a byte ++/-- elsewhere stays
+ * deferred and its narrowing is fixed up at the replay. */
+enum { MIR_IDENT_OBJECT, MIR_IDENT_METADATA, MIR_IDENT_INCDEC };
+
+/* Nonzero while the step expression of a for statement is lowered. */
+static int mir_for_step_depth;
+
+static int mir_view_usable(const struct Sym *view, int mode, int hidden)
+{
+    if (!view->is_view)
+        return 1;
+    if (mode == MIR_IDENT_OBJECT)
+        return 0;
+    if (type_size(view->type) != 1)
+        return 1;
+    return !hidden && (mode == MIR_IDENT_METADATA || mir_for_step_depth > 0);
+}
+
+static struct Sym *mir_ident_resolve(const struct AstNode *node, int mode)
 {
     const char *name;
     struct Sym *symbol;
@@ -1803,16 +1837,28 @@ static struct Sym *mir_ident_symbol(const struct AstNode *node)
         /* The pending declaration hides the outer symbol find_sym still
          * answers: only the symbol the build bound to the identifier itself
          * stands for the local. */
-        if (node->sym != NULL && strcmp(node->sym->name, name) == 0)
+        if (node->sym != NULL && mir_view_usable(node->sym, mode, 1) &&
+            strcmp(node->sym->name, name) == 0)
             return node->sym;
         bind_stat("A1.mir_ident_symbol_hidden");
         return NULL;
     }
     if (symbol != NULL)
         return symbol;
-    if (node->sym != NULL && strcmp(node->sym->name, name) == 0)
+    if (node->sym != NULL && mir_view_usable(node->sym, mode, 0) &&
+        strcmp(node->sym->name, name) == 0)
         return node->sym;
     return NULL;
+}
+
+static struct Sym *mir_ident_symbol(const struct AstNode *node)
+{
+    return mir_ident_resolve(node, MIR_IDENT_OBJECT);
+}
+
+static struct Sym *mir_ident_metadata_symbol(const struct AstNode *node)
+{
+    return mir_ident_resolve(node, MIR_IDENT_METADATA);
 }
 
 /* True when the operand names a local whose nested-block declaration span
@@ -1824,7 +1870,7 @@ static int mir_sizeof_operand_unreplayed(const struct AstNode *node)
     if (node == NULL)
         return 0;
     if (node->kind == AST_IDENT)
-        return node->sval != NULL && mir_ident_symbol(node) == NULL &&
+        return node->sval != NULL && mir_ident_metadata_symbol(node) == NULL &&
                ast_ident_enum_index(node) < 0;
     if (node->kind == AST_SIZEOF_TYPE || node->kind == AST_CAST)
         return 0;
@@ -2666,7 +2712,7 @@ static int mir_lower_aggregate_call_address_impl(const struct AstNode *call,
     if (call == NULL || call->kind != AST_CALL || call->a == NULL)
         return -1;
     callee_identifier = call->a->kind == AST_IDENT
-        ? mir_ident_symbol(call->a) : NULL;
+        ? mir_ident_metadata_symbol(call->a) : NULL;
     function_symbol = call->a->kind == AST_IDENT
         ? (call->a->sym != NULL && call->a->sym->storage == SC_FUNC
             ? call->a->sym : find_global(call->a->sval))
@@ -2697,7 +2743,7 @@ static int mir_lower_aggregate_call_address_impl(const struct AstNode *call,
         int argument_type = ast_expr_type_for_sizeof(call->list[i]);
         const struct Sym *argument_symbol =
             call->list[i]->kind == AST_IDENT
-                ? mir_ident_symbol(call->list[i])
+                ? mir_ident_metadata_symbol(call->list[i])
                 : NULL;
         struct Sym nested_temporary;
         if (prototype != NULL && prototype->has_proto &&
@@ -2860,7 +2906,7 @@ static int mir_index_base_hidden(const struct AstNode *node)
     while (root != NULL && root->kind == AST_INDEX)
         root = root->a;
     return root != NULL && root->kind == AST_IDENT &&
-           root->hidden_sym != NULL && mir_ident_symbol(root) == NULL;
+           root->hidden_sym != NULL && mir_ident_metadata_symbol(root) == NULL;
 }
 
 /* True when the subscript address indexes a pointer loaded by name, whose
@@ -2889,7 +2935,7 @@ static struct Sym *mir_index_root(const struct AstNode *node, int *depth)
         *depth = count;
     if (root == NULL || root->kind != AST_IDENT)
         return NULL;
-    symbol = mir_ident_symbol(root);
+    symbol = mir_ident_metadata_symbol(root);
     return symbol;
 }
 
@@ -2976,7 +3022,7 @@ static struct Sym *mir_pointer_array_root(const struct AstNode *node,
         /* Parse-time local symbol slots are reused by later function passes;
          * resolve through MIR's current-function-aware lookup instead of
          * trusting a potentially stale AST pointer. */
-        symbol = mir_ident_symbol(node);
+        symbol = mir_ident_metadata_symbol(node);
         if (symbol != NULL &&
             ((symbol->is_array && symbol->dim_count > 1) ||
              (!symbol->is_array && type_ptr_depth(symbol->type) > 0 &&
@@ -3156,7 +3202,7 @@ static int mir_lower_lvalue_address(const struct AstNode *node)
         if (node->a != NULL && node->a->kind == AST_UNARY &&
             node->a->op == '&' && node->a->a != NULL &&
             node->a->a->kind == AST_IDENT) {
-            struct Sym *object = mir_ident_symbol(node->a->a);
+            struct Sym *object = mir_ident_metadata_symbol(node->a->a);
             struct MirInsn *address = mir_mutable_definition(value);
 
             if (object != NULL && !object->is_array &&
@@ -3174,7 +3220,7 @@ static int mir_lower_lvalue_address(const struct AstNode *node)
         if (node->a != NULL && node->b != NULL &&
             (node->a->kind == AST_INT_LIT ||
              (node->a->kind == AST_IDENT && node->a->sval != NULL &&
-              mir_ident_symbol(node->a) == NULL &&
+              mir_ident_metadata_symbol(node->a) == NULL &&
               ast_ident_enum_index(node->a) >= 0))) {
             const struct MirInsn *base_definition;
             const struct AstNode *consumer = mir_lowering_expr_parent;
@@ -3203,7 +3249,7 @@ static int mir_lower_lvalue_address(const struct AstNode *node)
                        base_definition->opcode == MIR_LOAD &&
                        base_definition->type == 0 &&
                        node->b->kind == AST_IDENT &&
-                       mir_ident_symbol(node->b) == NULL)
+                       mir_ident_metadata_symbol(node->b) == NULL)
                 /* As below: a nested-block pointer is retyped by repair. */
                 insn->deferred_operand_types = 1;
             insn->type = type_add_ptr(element_type);
@@ -3220,7 +3266,7 @@ static int mir_lower_lvalue_address(const struct AstNode *node)
         struct Sym *array_symbol = node->a != NULL &&
                        node->a->kind == AST_IDENT
             ? (node->a->sym != NULL ? node->a->sym
-                        : mir_ident_symbol(node->a))
+                        : mir_ident_metadata_symbol(node->a))
             : NULL;
         if (node->a != NULL && node->a->kind == AST_UNARY &&
             node->a->op == '*') {
@@ -3271,7 +3317,7 @@ static int mir_lower_lvalue_address(const struct AstNode *node)
                      base_definition->opcode == MIR_LOAD &&
                      base_definition->type == 0 &&
                      node->a != NULL && node->a->kind == AST_IDENT &&
-                     mir_ident_symbol(node->a) == NULL)
+                     mir_ident_metadata_symbol(node->a) == NULL)
                 insn->deferred_operand_types = 1;
         }
         insn->type = type_add_ptr(element_type);
@@ -3351,13 +3397,20 @@ static void mir_emit_ident_store(const struct AstNode *ident, int value)
     store->object = mir_get_object(symbol, name);
 }
 
+static int mir_lvalue_type_of(const struct AstNode *node, int mode);
+
 static int mir_lvalue_type(const struct AstNode *node)
+{
+    return mir_lvalue_type_of(node, MIR_IDENT_METADATA);
+}
+
+static int mir_lvalue_type_of(const struct AstNode *node, int mode)
 {
     int type;
     if (node == NULL)
         return 0;
     if (node->kind == AST_IDENT) {
-        struct Sym *symbol = mir_ident_symbol(node);
+        const struct Sym *symbol = mir_ident_resolve(node, mode);
         return symbol != NULL ? symbol->type : node->type;
     }
     if (node->kind == AST_MEMBER) {
@@ -3368,7 +3421,7 @@ static int mir_lvalue_type(const struct AstNode *node)
         struct Sym *array_symbol = node->a != NULL &&
                                    node->a->kind == AST_IDENT
             ? (node->a->sym != NULL ? node->a->sym
-                                    : mir_ident_symbol(node->a))
+                                    : mir_ident_metadata_symbol(node->a))
             : NULL;
         type = node->type;
         if ((array_symbol == NULL || !array_symbol->is_array) &&
@@ -3381,7 +3434,7 @@ static int mir_lvalue_type(const struct AstNode *node)
     }
     if (node->kind == AST_UNARY && node->op == '*') {
         if (node->a != NULL && node->a->kind == AST_IDENT) {
-            struct Sym *base = mir_ident_symbol(node->a);
+            const struct Sym *base = mir_ident_metadata_symbol(node->a);
             if (base != NULL)
                 return type_decay_ptr(base->type);
         }
@@ -3448,7 +3501,7 @@ static int mir_compound_rhs_deferred(const struct AstNode *rhs)
     if (rhs->deferred_types)
         return 1;
     /* A closed block's local no longer resolves; its load is typed later. */
-    return rhs->kind == AST_IDENT && mir_ident_symbol(rhs) == NULL;
+    return rhs->kind == AST_IDENT && mir_ident_metadata_symbol(rhs) == NULL;
 }
 
 /* Whether a difference operand's pointer-ness waits on a nested-block local:
@@ -3473,7 +3526,7 @@ static int mir_pointer_chain_deferred(const struct AstNode *node, int depth)
         return 0;
     switch (node->kind) {
     case AST_IDENT:
-        return mir_ident_symbol(node) == NULL;
+        return mir_ident_metadata_symbol(node) == NULL;
     case AST_UNARY:
         if (node->op == '*' || node->op == '&' || node->op == TOK_INC ||
             node->op == TOK_DEC)
@@ -3659,12 +3712,12 @@ static int mir_lower_incdec(const struct AstNode *operand, int operation,
     /* Normalize byte and wide arithmetic to the stored type even when its
      * result is discarded; untyped array operands otherwise update a word.
      * Keep the established word and pointer matcher shapes. */
-    lvalue_type = mir_lvalue_type(operand);
+    lvalue_type = mir_lvalue_type_of(operand, MIR_IDENT_INCDEC);
     if (type_size(lvalue_type) == 1 || type_size(lvalue_type) > 2 ||
         (result_used && operand_type == 0 && !postfix))
         operand_type = lvalue_type;
     if (operand->kind == AST_IDENT) {
-        struct Sym *symbol = mir_ident_symbol(operand);
+        const struct Sym *symbol = mir_ident_resolve(operand, MIR_IDENT_INCDEC);
         if (symbol != NULL)
             operand_type = symbol->type;
     } else if (mir_compound_pointer_lhs_deferred(operand)) {
@@ -3715,7 +3768,7 @@ static int mir_lower_incdec(const struct AstNode *operand, int operation,
     insn->deferred_operand_types = narrow_result;
     insn->deferred_incdec_type = operand_type == 0;
     if (operand->kind == AST_IDENT) {
-        struct Sym *symbol = mir_ident_symbol(operand);
+        const struct Sym *symbol = mir_ident_symbol(operand);
         insn->narrowed_for_counter_update =
             symbol != NULL && symbol->is_narrowed_for_counter;
     }
@@ -4707,7 +4760,7 @@ static int mir_lower_expr_impl(const struct AstNode *node)
                 /* A nested-block local's declaration span has not been
                  * replayed yet, so its symbol is unknown here; flag 16 lets
                  * the deferred fix-up take the declared object size. */
-                if (mir_ident_symbol(node->a) == NULL)
+                if (mir_ident_metadata_symbol(node->a) == NULL)
                     insn->memory_flags |= 16;
                 insn->secondary_offset = ast_sizeof_expr_value(node->a);
                 mir_copy_ident_name(insn->name, node->a, node->a->sval);
@@ -4749,6 +4802,7 @@ static int mir_lower_expr_impl(const struct AstNode *node)
         {
             const char *name = mir_ident_name(node);
             struct Sym *symbol = mir_ident_symbol(node);
+            const struct Sym *metadata = mir_ident_metadata_symbol(node);
             int enum_index;
         if (!strcmp(name, "stdin") || !strcmp(name, "stdout") ||
             !strcmp(name, "stderr")) {
@@ -4770,17 +4824,17 @@ static int mir_lower_expr_impl(const struct AstNode *node)
             return value;
         }
         value = mir_new_value();
-        insn = mir_emit(symbol != NULL &&
-                ((symbol->is_array && !symbol->is_vla) ||
-             type_is_struct_object(symbol->type) ||
-             symbol->storage == SC_FUNC)
+        insn = mir_emit(metadata != NULL &&
+                ((metadata->is_array && !metadata->is_vla) ||
+             type_is_struct_object(metadata->type) ||
+             metadata->storage == SC_FUNC)
                 ? MIR_ADDRESS : MIR_LOAD);
         insn->dst = value;
         insn->type = insn->opcode == MIR_ADDRESS
-            ? type_add_ptr(symbol != NULL ? symbol->type : node->type)
-            : symbol != NULL && symbol->is_vla
-            ? type_add_ptr(symbol->type)
-            : symbol != NULL ? symbol->type : node->type;
+            ? type_add_ptr(metadata != NULL ? metadata->type : node->type)
+            : metadata != NULL && metadata->is_vla
+            ? type_add_ptr(metadata->type)
+            : metadata != NULL ? metadata->type : node->type;
         mir_copy_ident_name(insn->name, node, name);
         insn->inline_temp_id = mir_current_inline_temp_id(insn->name);
         insn->object = node->bound_global ? -1 : mir_get_object(symbol, name);
@@ -4797,7 +4851,7 @@ static int mir_lower_expr_impl(const struct AstNode *node)
         struct Sym *array_symbol = node->a != NULL &&
                        node->a->kind == AST_IDENT
             ? (node->a->sym != NULL ? node->a->sym
-                        : mir_ident_symbol(node->a))
+                        : mir_ident_metadata_symbol(node->a))
             : NULL;
         left = mir_lower_lvalue_address(node);
         if (left < 0)
@@ -5568,15 +5622,15 @@ static int mir_lower_expr_impl(const struct AstNode *node)
          * function pointer cannot use the direct-call rewrite that gives it. */
         if (type_is_struct_object(ast_call_result_type(node)) &&
             (node->a->kind != AST_IDENT ||
-             (mir_ident_symbol(node->a) != NULL &&
-              mir_ident_symbol(node->a)->storage != SC_FUNC)))
+             (mir_ident_metadata_symbol(node->a) != NULL &&
+              mir_ident_metadata_symbol(node->a)->storage != SC_FUNC)))
             return mir_lower_struct_value_address(node);
         call_id = mir.next_call_id++;
         syntactic_name = node->a->kind == AST_IDENT
             ? node->a->sval : "<indirect>";
         call_name = syntactic_name;
         callee_identifier = node->a->kind == AST_IDENT
-            ? mir_ident_symbol(node->a) : NULL;
+            ? mir_ident_metadata_symbol(node->a) : NULL;
         function_pointer_call = callee_identifier != NULL &&
                                 callee_identifier->is_funcptr;
         function_symbol = node->a->kind == AST_IDENT
@@ -5637,7 +5691,7 @@ static int mir_lower_expr_impl(const struct AstNode *node)
                 ast_expr_type_for_sizeof(node->list[argument_index]);
             const struct Sym *argument_symbol =
                 node->list[argument_index]->kind == AST_IDENT
-                    ? mir_ident_symbol(node->list[argument_index])
+                    ? mir_ident_metadata_symbol(node->list[argument_index])
                     : NULL;
             struct Sym nested_temporary;
             if (call_prototype != NULL && call_prototype->has_proto &&
@@ -6293,7 +6347,11 @@ static void mir_lower_stmt(const struct AstNode *node)
                 mir_lower_stmt(node->d);
                 if (counter_proof) ast_sizeof_loop_set_header(1);
                 mir_emit_label(continue_label);
-                if (node->c != NULL) mir_lower_discarded_expr(node->c);
+                if (node->c != NULL) {
+                    ++mir_for_step_depth;
+                    mir_lower_discarded_expr(node->c);
+                    --mir_for_step_depth;
+                }
             }
         }
         if (counter_proof)

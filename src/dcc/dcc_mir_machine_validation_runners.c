@@ -3096,8 +3096,10 @@ static int mir_file_io_instruction_metadata(void)
         case MIR_BINARY:
         case MIR_STORE_INDIRECT:
             if (insn->src1 < 0 || insn->src2 < 0 ||
-                insn->secondary_offset !=
-                    (insn->opcode == MIR_BINARY ? 2 : 0) ||
+                (insn->secondary_offset !=
+                    (insn->opcode == MIR_BINARY ? 2 : 0) &&
+                 !(insn->opcode == MIR_BINARY &&
+                   insn->secondary_offset == (TYPE_INT | TYPE_PTR))) ||
                 (insn->opcode == MIR_INDEX_ADDRESS &&
                  insn->immediate != 1) ||
                 (insn->opcode == MIR_STORE_INDIRECT &&

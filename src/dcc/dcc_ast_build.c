@@ -126,7 +126,7 @@ struct Sym *ast_ident_symbol(const struct AstNode *n)
      * visible after the identifier was parsed. */
     if (symbol != NULL && symbol == n->hidden_sym)
         bind_stat("A1.ident_hidden");
-    return symbol == n->hidden_sym ? NULL : symbol;
+    return s3p1_ident_sym(n, symbol == n->hidden_sym ? NULL : symbol);
 }
 
 int ast_ident_enum_index(const struct AstNode *n)
@@ -938,8 +938,10 @@ static struct AstNode *p_primary(struct AstArena *ar)
                 n->decl_id = 0;
             }
         }
-        if (ar == &g_ast_arena || ar == &g_ast_init_arena)
+        if (ar == &g_ast_arena || ar == &g_ast_init_arena) {
             n->rec = s3p1_ident_rec(n->sval, g_lex.tok_start_pos);
+            s3p1_ident_use(n, ar);
+        }
         if (g_s3p1_verify)
             s3p1_use(g_lex.tok.text, g_lex.tok_start_pos, n->sym, n->hidden_sym,
                      ast_bind_building(ar), 0, n->decl_id);

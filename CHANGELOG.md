@@ -1,5 +1,48 @@
 # Changelog
 
+## AST identifier binding and kernel records (2026-12-13)
+
+Block-local identifier nodes now bind their live `Sym` while the AST is built.
+Digest-gated kernel views retain the exact-kernel code for the functions whose
+typed MIR no longer has the older lowering shape. Twenty-six checked performance
+cells in sixteen `t*` feature tests were re-recorded for that accepted typing
+cost; every cycle change is below 6%, and the largest size step is 768 bytes.
+Improvements from the same F1+F2 series remain elsewhere: 157 cells and about
+13.6 million cycles.
+
+| App | Column | Old | New | Change |
+| --- | --- | ---: | ---: | ---: |
+| `tcommbk` | `peep_cycles` | 128,176 | 134,057 | +4.59% |
+| `tcommbk` | `nopeep_cycles` | 132,142 | 137,802 | +4.28% |
+| `tcommbk` | `peep_size` | 7,296 | 7,936 | +8.77% |
+| `tcommbk` | `nopeep_size` | 7,680 | 8,448 | +10.00% |
+| `tblkcnv` | `peep_cycles` | 14,326 | 14,432 | +0.74% |
+| `tblkcnv` | `nopeep_cycles` | 14,725 | 14,851 | +0.86% |
+| `tblkptr` | `peep_cycles` | 67,431 | 67,446 | +0.02% |
+| `tblkpv` | `nopeep_cycles` | 14,602 | 14,707 | +0.72% |
+| `tblkword` | `peep_cycles` | 375,608 | 375,633 | +0.01% |
+| `tc99scpe` | `peep_cycles` | 28,666 | 28,873 | +0.72% |
+| `tc99scpe` | `nopeep_cycles` | 29,320 | 29,510 | +0.65% |
+| `tc99scpe` | `nopeep_size` | 4,480 | 4,608 | +2.86% |
+| `tenumshd` | `peep_cycles` | 241,450 | 242,106 | +0.27% |
+| `tenumshd` | `nopeep_cycles` | 247,106 | 247,887 | +0.32% |
+| `terrno` | `nopeep_cycles` | 509,892 | 509,930 | +0.01% |
+| `tfixptr` | `peep_cycles` | 42,751 | 43,661 | +2.13% |
+| `tfixptr` | `nopeep_cycles` | 53,659 | 54,519 | +1.60% |
+| `tforhome` | `nopeep_cycles` | 303,102 | 305,953 | +0.94% |
+| `tfuzzcl6` | `peep_cycles` | 126,854 | 126,903 | +0.04% |
+| `tfuzzcl6` | `nopeep_cycles` | 129,953 | 130,126 | +0.13% |
+| `tfuzzscp` | `peep_cycles` | 157,057 | 157,101 | +0.03% |
+| `tfzscp2` | `peep_cycles` | 143,341 | 143,357 | +0.01% |
+| `tpostcmp` | `peep_cycles` | 38,839 | 38,935 | +0.25% |
+| `tpostcmp` | `nopeep_cycles` | 39,381 | 39,429 | +0.12% |
+| `tregdecl` | `nopeep_cycles` | 93,316 | 93,335 | +0.02% |
+| `tswblk` | `peep_cycles` | 19,254 | 19,930 | +3.51% |
+Block-local narrow `++`/`--`/`+=` and typed pointer index scaling now lower
+through the typed dialect, as their function-scope counterparts do; the old
+deferred block path was cheaper. In `tcommbk`, parent `blk_inc` is 3,225 bytes,
+flip `blk_inc` is 7,271 bytes, and function-scope `fn_inc` is 6,355 bytes on both.
+
 ## Heap allocator fast paths (2026-12-01)
 
 `malloc`, `free`, `realloc`, and `calloc` are faster and the allocator is 138

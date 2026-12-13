@@ -17,9 +17,11 @@ Regenerating the data (after a lowering change that disabled a view, or to add o
      (function, site, digest), so the order of the arguments does not matter. Rebuild dcc afterwards.
   4. --check re-generates and compares with the checked-in include instead of writing: exit 1 on any difference.
 --table FILE also writes the text table that DCC_MIR_KVIEW_TABLE=FILE loads in place of the compiled-in data.
-With no FUNCTION arguments the include has no records. A record whose D has more insns or values than T, or labels at or
-above T's next_label, is rejected (the kernel sites size their tables from T and the applier would refuse it). The dump
-text fields n/bn are %HH escaped; the table escapes them once and the include holds them as plain C string literals.
+With no FUNCTION arguments the include has no records. A spilled record whose D
+has more insns or values than T is rejected. Machine-site records may be larger:
+the applier grows the transient MIR through its normal doubling path. Every
+record must still fit T's labels; the dump text fields n/bn are %HH escaped, the
+table escapes them once and the include holds them as plain C string literals.
 """
 import difflib
 import re
@@ -108,8 +110,6 @@ def pair(d_insns, t_insns):
                     used.add(t1 + b1 + k)
         spare = [j for j in range(t1, t2) if j not in used and t_insns[j]["op"] == "0"]
         for i in range(d1, d2):
-            if source[i] < 0 and d_insns[i]["op"] != "0":
-                fail("D insn %d (opcode %s) has no counterpart in T" % (i, d_insns[i]["op"]))
             if source[i] < 0 and spare:
                 source[i] = spare.pop(0)
     return source
@@ -163,12 +163,13 @@ def normalise(field, value):
 
 def build(function, site, d_block, t_block):
     d_insns, t_insns = d_block["insns"], t_block["insns"]
-    if (d_block["count"] > t_block["count"] or d_block["next_value"] > t_block["next_value"]
-            or d_block["label_bound"] > t_block["next_label"]):
-        fail("record for %s exceeds the lowered MIR (D: %d insns, %d values, labels below %d; T: %d insns, %d values, "
-             "%d labels): the kernel sites size their tables from T and the applier would refuse it"
-             % (function, d_block["count"], d_block["next_value"], d_block["label_bound"], t_block["count"],
-                t_block["next_value"], t_block["next_label"]))
+    too_large = (d_block["count"] > t_block["count"] or
+                 d_block["next_value"] > t_block["next_value"])
+    if d_block["label_bound"] > t_block["next_label"] or (site == "spilled" and too_large):
+        fail("record for %s exceeds the lowered MIR at site %s (D: %d insns, %d values, labels below %d; "
+             "T: %d insns, %d values, %d labels): the site would refuse it"
+             % (function, site, d_block["count"], d_block["next_value"], d_block["label_bound"],
+                t_block["count"], t_block["next_value"], t_block["next_label"]))
     fields = list(t_insns[0]) if t_insns else []
     source = pair(d_insns, t_insns)
     values, indexes = {}, {}
@@ -194,9 +195,10 @@ def build(function, site, d_block, t_block):
             insn = nop_template(fields)
         for f in fields:
             if insn[f] != d_insns[i][f]:
-                if f == "op":
-                    fail("D insn %d needs an opcode override" % i)
-                overrides.append((i, f, d_insns[i][f] if f in ("n", "bn") else normalise(f, d_insns[i][f])))
+                # A source-less D instruction is a nop template followed by
+                # exact field overrides, including its opcode and operands.
+                overrides.append((i, f, d_insns[i][f] if f in ("n", "bn")
+                                   else normalise(f, d_insns[i][f])))
     return {"function": function, "site": site, "count": t_block["count"], "next_value": t_block["next_value"],
             "digest": t_block["digest"], "d_count": d_block["count"], "d_next_value": d_block["next_value"],
             "sources": source_runs(source), "values": value_runs, "indexes": index_runs, "overrides": overrides}

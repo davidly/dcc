@@ -1324,6 +1324,9 @@ short s3p1_ident_rec(const char *name, long pos);
 enum { S3P6A_CAP, S3P6A_SZCNT, S3P6A_SZFOR, S3P6A_MIR, S3P6A_SITES };
 struct AstNode;
 struct Sym *s3p1_reader_local(const struct AstNode *n, int site);
+struct AstArena;
+void s3p1_ident_use(struct AstNode *n, const struct AstArena *ar);
+struct Sym *s3p1_ident_sym(const struct AstNode *n, struct Sym *old);
 extern int g_s3p1_replay;       /* inside the record-only walk of a rejected statement */
 /* What the callee identity map knows of a declaration of an inline callee (S3p4). */
 enum { S3P4_PARAM = 1, S3P4_LOCAL, S3P4_OTHER };

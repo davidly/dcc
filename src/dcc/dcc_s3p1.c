@@ -1050,3 +1050,50 @@ struct Sym *s3p1_reader_local(const struct AstNode *n, int site)
         fail("a reader's local symbol differs from the position lookup", n->sval, n->pos);
     return ans;
 }
+
+/* Bind n->sym to the live Sym named by a block-local record. */
+void s3p1_ident_use(struct AstNode *n, const struct AstArena *ar)
+{
+    const struct S3Row *rr;
+    struct Sym *live;
+
+    if (n->rec <= 0 || n->sym != NULL || ar != &g_ast_arena || s_incomplete)
+        return;
+    if (n->rec > s_nrow || strcmp(s_row[n->rec - 1].name, n->sval) != 0)
+        return;
+    rr = &s_row[n->rec - 1];
+    if (rr->kind == K_ENUM || rr->redecl || barrier_class(rr) != NULL)
+        return;
+    live = live_sym(rr);
+    if (live != NULL && !type_is_struct_object(live->type))
+        n->sym = live;
+}
+
+/* Return the live symbol identified by the declaration record. */
+struct Sym *s3p1_ident_sym(const struct AstNode *n, struct Sym *old)
+{
+    const struct S3Row *rr;
+    struct Sym *live;
+
+    if (n->rec == 0)
+        return old;
+    if (n->rec == AST_REC_NONE)
+        return sym_in(old, globals, MAX_SYMS) ? old : NULL;
+    if (n->rec == AST_REC_CLONE || n->rec < 0)
+        return old;
+    if (n->rec > s_nrow || s_incomplete || strcmp(s_row[n->rec - 1].name, n->sval) != 0)
+        return old;
+    rr = &s_row[n->rec - 1];
+    if (barrier_class(rr) != NULL)
+        return old;
+    if (rr->kind == K_BLOCKFN)
+        return sym_in(old, globals, MAX_SYMS) ? old : NULL;
+    if (rr->kind == K_ENUM)
+        return NULL;
+    if (rr->redecl)
+        return sym_in(old, globals, MAX_SYMS) ? old : NULL;
+    live = live_sym(rr);
+    if (live != NULL)
+        return live;
+    return sym_in(old, globals, MAX_SYMS) ? old : NULL;
+}

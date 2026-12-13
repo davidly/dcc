@@ -407,6 +407,7 @@ int ast_scan_for_stmt(void)
         s3p1_incomplete("build");
     }
 
+    ast_sizeof_reset_stmt();
     ast_arena_reset(&g_ast_arena);
     scan_mode = s_scan_mode;
     return n != NULL;
@@ -757,6 +758,7 @@ int ast_process_statement(void)
 
             ast_validate_stmt_symbols(n);
             if (errors != errors_checked) {
+                ast_sizeof_reset_stmt();
                 ast_arena_reset(&g_ast_arena);
                 return 1;
             }
@@ -766,6 +768,7 @@ int ast_process_statement(void)
         mir_capture_stmt(n);
         ast_process_stmt_metadata(n);
         g_ast_last_stmt_exits = ast_stmt_exits(n);
+        ast_sizeof_reset_stmt();
         ast_arena_reset(&g_ast_arena);
         return 1;
     }
@@ -821,6 +824,7 @@ int ast_process_statement(void)
 
     g_func_pass.for_seq = sv_for_seq;
     g_func_pass.block_seq = sv_block_seq;
+    ast_sizeof_reset_stmt();
     ast_arena_reset(&g_ast_arena);
     return 1;
 }

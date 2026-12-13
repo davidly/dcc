@@ -726,6 +726,14 @@ skip it. After an intentional, verified change, run with
 `-UpdatePerfBaseline`; only the mode columns built by that invocation are
 rewritten.
 
+The AST identifier flip intentionally re-recorded 26 cells in sixteen feature
+tests: exact kernel views preserve the optimized kernels, while the generic
+typed lowering retains a modest residual cost. All changed cycle cells are
+below 6%; the largest binary-size change is 768 bytes. Block-local narrow
+updates and typed pointer index scaling now use the typed dialect, as function
+scope does; the accepted list is in `CHANGELOG.md` under “AST identifier binding
+and kernel records”.
+
 ## Stack Size Measurement (`stacksize.sh` / `stacksize.bat`)
 
 Finds the minimum C stack reserve an app needs under DCC C Compiler's lightweight

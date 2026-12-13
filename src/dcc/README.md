@@ -88,9 +88,14 @@ mutation controls remain available for backend diagnosis and proof campaigns.
 failure diagnostics; they are not required to enable the production pipeline.
 
 Local declarations remain captured lexer spans, but explicit scan/replay APIs
-now own their frame and initializer side effects. Production function assembly
-comes only from a selected generated MIR candidate.
-
+own their frame and initializer side effects. Generation-pass identifiers with
+usable local declaration records bind their `n->sym` during AST construction to
+the live view or real local. This milestone keeps struct-typed objects, enums,
+redeclarations and barrier-class records on the name-keyed path; a view carries
+type and shape but never a frame slot. Block-local narrow updates and typed
+pointer index scaling therefore use the same typed dialect as function scope;
+see `../../CHANGELOG.md` for the accepted residual performance cells.
+Production function assembly comes only from a selected generated MIR candidate.
 [`dcc_mir_verify.c`](dcc_mir_verify.c) independently checks reachable value,
 PHI-edge, and call-argument dominance after promotion and before allocation.
 See [host verifier tests](../../tests/host/README.md) for the regression gate.

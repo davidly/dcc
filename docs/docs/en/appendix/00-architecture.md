@@ -236,19 +236,33 @@ A block-scope or `for` declaration is resolved once while its statement's AST
 is built, before the replay installs it. The result is a bind-overlay view
 (`decl_fill_sym_view`, `dcc_declarator.c`): a `Sym` that carries the declared
 type, array shape and qualifiers, with `is_view` set, no frame slot (offset 0)
-and no entry in `locals[]`. A view answers type questions for an identifier
-the replay has not reached; it is never an object. `mir_object_eligible`
-rejects it, so it gets no MIR object, and `mir_get_object` does not count its
-register flag. An aggregate call assigned to a view-bound identifier takes the
-destination from the replayed symbol of that name instead (`find_sym`), because
-the view's offset is not the slot's. `mir_inline_ident_symbol` and
-`mir_match_inline_postincrement_store` decline a view, since it never names a
-symbol an inline body or a post-increment store can use. The hidden-global
-branch of `mir_ident_symbol` returns the identifier's own bound symbol when it
-names the identifier; that is what will keep `*(p + 3)` on a block pointer that
-hides a global array at the pointer's element size once identifiers are bound
-to views. Until then the build never records such a symbol and the branch does
-not fire.
+and no entry in `locals[]`. A generation-pass identifier with a usable local
+declaration record binds `n->sym` to that live view (or real local), so its AST
+build consumes the declaration's identity rather than re-guessing its name.
+Struct-typed objects, enums, redeclarations and the name-keyed barrier classes
+keep the old path for this milestone.
+
+A view answers type questions for an identifier the replay has not reached; it
+is never an object. `mir_object_eligible` rejects it, so it gets no MIR object,
+and `mir_get_object` does not count its register flag. An aggregate call assigned
+to a view-bound identifier takes the destination from the replayed symbol of
+that name instead (`find_sym`), because the view's offset is not the slot's.
+`mir_inline_ident_symbol` and `mir_match_inline_postincrement_store` decline a
+view, since it never names a symbol an inline body or a post-increment store can
+use. `mir_ident_resolve` serves two contracts. `mir_ident_symbol` answers
+"which object" (frame slot, store destination, replay state) and declines a
+view, so an unreplayed block-local answers NULL and its name keys the object.
+`mir_ident_metadata_symbol` answers "what type and shape" and also returns the
+view, which keeps `*(p + 3)` on a block pointer that hides a global array at the
+pointer's element size. A one-byte view behind a hidden outer symbol is the
+exception: that use keeps the deferred type the declaration's replay repairs. A
+third mode, used by `++`/`--`, takes a one-byte view only inside a for-loop step
+(`mir_for_step_depth`), so a byte update elsewhere stays deferred and its
+narrowing is fixed up at the replay.
+Block-local narrow updates and typed pointer index scaling now lower through
+this typed binding, the same dialect function-scope code uses; the old deferred
+block path could be smaller. The accepted `tcommbk`/`tfzscp2` residual rows are
+listed in `CHANGELOG.md` alongside the other flip rows.
 
 ### Verification, promotion, and allocation
 
@@ -519,12 +533,13 @@ do not matter. The analysis and allocation state of the lowering, and the
 options that only shape the lowering, are not hashed. Unit tests fail when a
 `MirInsn` member or a `declared_*`/`alias_*` member is in none of the tables.
 
-A view may not need more than the lowered MIR has: the kernel sites size their
-tables from it before they run. The applier refuses a record with more
-instructions, values or labels than the lowered MIR, or a view that names a
-value at or beyond its own `next_value` (`kview: skipped ... exceeds lowered
-MIR`), and the generator rejects the first three up front.
-
+A spilled view may not need more instructions or values than the lowered MIR:
+that site's preamble sizes its tables from T. A machine-site view may be one or
+more instructions or values larger; the applier allocates the transient MIR by
+the normal doubling path and restores the original capacity with the original
+MIR. Labels still have to fit T, and every view value must be below its own
+`next_value`; violations print `kview: skipped ... exceeds lowered MIR`. The
+generator enforces the same site-specific limits.
 The view is a second chance. `mir_try_emit_scheduled_machine_cfg` and the
 spilled selector's semantic-kernel chain try the lowered MIR first; only if no
 kernel accepted does the site look the function up, run the kernels again on

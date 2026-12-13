@@ -91,6 +91,7 @@ void process_compound(void)
                     int reported = errors != errors_before;
                     int ok;
 
+                    ast_sizeof_reset_stmt();
                     ast_arena_reset(&g_ast_arena);
                     lex_restore(&start);
                     if (reported)
@@ -107,6 +108,7 @@ void process_compound(void)
                     ast_process_stmt_metadata(n);
                     dead = ast_stmt_exits(n);
                 }
+                ast_sizeof_reset_stmt();
                 ast_arena_reset(&g_ast_arena);
             } else {
                 process_statement();

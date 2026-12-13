@@ -906,6 +906,8 @@ struct MirKViewSaved {
     struct MirInsn *insns;
     int count;
     int next_value;
+    int capacity;
+    int view_capacity;
     unsigned long long digest[2];
 };
 

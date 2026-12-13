@@ -112,6 +112,8 @@ static int sz_deferred_ident_type(const struct AstNode *n)
 
     if (n == NULL || n->kind != AST_IDENT || n->sval == NULL || sz_noted_overflow)
         return 0;
+    if (n->sym != NULL && n->sym->is_view)
+        return n->sym->type;
     for (i = 0; i < sz_noted_count; ++i) {
         if (!ast_decl_span_declares_name(sz_noted_decls[i], n->sval))
             continue;
