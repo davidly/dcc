@@ -206,6 +206,13 @@ generic host loader, and `examples/io_adapter` synchronized. Machine-specific
 port maps and terminal control-key policy belong in adapters. The generic host
 must pass terminal bytes through when terminal callbacks are absent.
 
+## Host compile time
+
+For compiler and optimizer changes, review the [scaling checklist](../../../AGENTS.md).
+Check the work done per instruction or match, including analysis rebuilt
+after edits. Run `python3 scripts/check-compile-scaling.py` for changes to
+hot paths. The measurements below cover generated Z80 programs.
+
 ## Performance investigation
 
 Start from measured machine behavior:
