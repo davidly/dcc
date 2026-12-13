@@ -138,6 +138,12 @@ static void ensure_control_flow_indexes(void)
     indexes->version = peep_context.program_version;
 }
 
+int peep_is_jump_target(const char *label)
+{
+    ensure_control_flow_indexes();
+    return jumpref_find_group(&peep_context.indexes, label) >= 0;
+}
+
 /* Strip a single trailing ':' from an assembly label, in place. The caller
  * has already copied a known label line (starts_label true) into `s`. */
 void strip_label_colon(char *s)

@@ -1312,23 +1312,25 @@ static int pass_store_word_const_hl(void)
 
 static int pass_remove_unreferenced_labels(void)
 {
-    int i;
-    int changed;
+    int i, count = 0;
+    int *unused = malloc((size_t)nlines * sizeof(*unused));
     char lab[128];
 
-    changed = 0;
-
-    for (i = 0; i < nlines; ++i) {
-        if (label_name_at(i, lab) &&
-            lab[0] == 'L' &&
-            !is_label_referenced(lab)) {
-            delete_n(i, 1);
-            changed = 1;
-            if (i > 0) --i;
-        }
+    if (nlines && !unused) {
+        fprintf(stderr, "out of memory\n");
+        exit(1);
     }
-
-    return changed;
+    /* Label definitions are not references. Keep the jump index valid
+     * for the whole scan and check data references on a miss. */
+    for (i = 0; i < nlines; ++i) {
+        if (label_name_at(i, lab) && lab[0] == 'L' &&
+            !peep_is_jump_target(lab) && !is_label_referenced(lab))
+            unused[count++] = i;
+    }
+    for (i = count - 1; i >= 0; --i)
+        delete_n(unused[i], 1);
+    free(unused);
+    return count != 0;
 }
 
 /*
@@ -3531,16 +3533,18 @@ static int parse_carry_branch(const char *s, char *mnemonic, char *cond, char *l
  */
 static int pass_fold_signed_cmp_via_bytes(void)
 {
-    int i;
-    int changed = 0;
+    int i, j;
+    int count = 0;
     static int label_counter;
     const unsigned regs = PEEP_REG_H | PEEP_REG_L | PEEP_REG_D | PEEP_REG_E;
+    int *matches = malloc((size_t)(nlines / 8 + 1) * sizeof(*matches));
+    if (!matches) {
+        fprintf(stderr, "out of memory\n");
+        exit(1);
+    }
 
     for (i = 0; i + 6 < nlines; i++) {
         char mnemonic[8], cond[8], target[128];
-        char label[8];
-        char skipline[24];
-        char jumpline[160];
         int has_or_a;
         int sbc_at;
         int branch_at;
@@ -3572,7 +3576,19 @@ static int pass_fold_signed_cmp_via_bytes(void)
         if (!peep_flags_dead_after(branch_at, PEEP_FLAG_Z | PEEP_FLAG_S | PEEP_FLAG_PV))
             continue;
 
-        sprintf(label, "LS%d", label_counter++);
+        /* Each span has one entry, reads the same operands and leaves
+         * the same live outputs. Check all disjoint spans on the original
+         * flow graph before invalidating it with the first edit. */
+        matches[count++] = i;
+        i = branch_at;
+    }
+
+    /* Work backwards to keep indices stable, numbering labels forwards. */
+    label_counter += count;
+    for (j = count - 1; j >= 0; --j) {
+        char label[32], skipline[40], jumpline[48];
+        i = matches[j];
+        sprintf(label, "LS%d", label_counter - count + j);
         sprintf(skipline, "%s:", label);
         sprintf(jumpline, "jp po,%s", label);
 
@@ -3582,14 +3598,14 @@ static int pass_fold_signed_cmp_via_bytes(void)
         replace1(i + 3, "sbc a,d");
         replace1(i + 4, jumpline);
         replace1(i + 5, "xor 128");
-        if (has_or_a)
+        if (eq(i + 6, "or a"))
             delete_n(i + 6, 1);
         insert_line(i + 6, skipline);
         replace1(i + 7, "rlca");
-        changed = 1;
     }
 
-    return changed;
+    free(matches);
+    return count != 0;
 }
 
 /*
@@ -11100,13 +11116,17 @@ static int pass_ix_zero_store_before_hl_overwrite(void)
 
 static int pass_ix_const_store_when_hl_dead(void)
 {
-    int i;
-    int changed = 0;
+    int i, j;
+    int count = 0;
+    struct Store { int line, offset, value; };
+    struct Store *stores = malloc((size_t)(nlines / 3 + 1) * sizeof(*stores));
+    if (!stores) {
+        fprintf(stderr, "out of memory\n");
+        exit(1);
+    }
 
     for (i = 0; i + 2 < nlines; ++i) {
         char immediate_text[64];
-        char low[MAX_LINE];
-        char high[MAX_LINE];
         int immediate;
         int store_offset;
 
@@ -11119,6 +11139,19 @@ static int pass_ix_const_store_when_hl_dead(void)
             !peep_registers_dead_after(
                 i + 2, PEEP_REG_H | PEEP_REG_L))
             continue;
+        /* The immediate overwrites HL and the stores consume it
+         * locally. No rewrite needs the incoming HL, so a single
+         * liveness snapshot suffices even for consecutive triples. */
+        stores[count].line = i;
+        stores[count].offset = store_offset;
+        stores[count++].value = immediate;
+        i += 2;
+    }
+    for (j = count - 1; j >= 0; --j) {
+        char low[MAX_LINE], high[MAX_LINE];
+        int store_offset = stores[j].offset;
+        int immediate = stores[j].value;
+        i = stores[j].line;
         snprintf(low, sizeof(low), "ld (ix%+d),%d",
                  store_offset, immediate & 255);
         snprintf(high, sizeof(high), "ld (ix%+d),%d",
@@ -11126,9 +11159,9 @@ static int pass_ix_const_store_when_hl_dead(void)
         replace1_tagged(i, low, "ix_const_store_hl_dead");
         replace1(i + 1, high);
         delete_n(i + 2, 1);
-        changed = 1;
     }
-    return changed;
+    free(stores);
+    return count != 0;
 }
 
 static int pass_narrow_indirect_byte_store(void)
@@ -11973,6 +12006,44 @@ static int pass_hoist_index_ptr_to_bc(void)
         if (!loop_body_internal_labels_safe(i + 1, loop_end))
             continue;
 
+        /* Pick a candidate offset P from the first "ld l,(ix+P)" / "ld
+         * h,(ix+P+1)" consecutive pair found in the body. */
+        off = 0;
+        found_pair = 0;
+        for (k = i + 1; k < loop_end - 1 && !found_pair; ++k) {
+            char exp_h[40];
+            if (!hoistbc_parse_ld_l_ix_off(lines[k], &off))
+                continue;
+            sprintf(exp_h, "ld h,(ix%+d)", off + 1);
+            if (eq(k + 1, exp_h))
+                found_pair = 1;
+        }
+        if (!found_pair)
+            continue;
+
+        sprintf(pat_l, "ld l,(ix%+d)", off);
+        sprintf(pat_h, "ld h,(ix%+d)", off + 1);
+        sprintf(probe_p, "(ix%+d)", off);
+        sprintf(probe_p1, "(ix%+d)", off + 1);
+
+        ok = 1;
+        for (k = i + 1; k < loop_end && ok; ++k) {
+            if (strncmp(lines[k], "call ", 5) == 0) {
+                if (!eq(k, "call __mods") && !eq(k, "call __divs")) { ok = 0; break; }
+                continue;
+            }
+            if (eq(k, pat_l) || eq(k, pat_h))
+                continue;
+            if (strstr(lines[k], probe_p) != NULL || strstr(lines[k], probe_p1) != NULL) { ok = 0; break; }
+            /* EXX replaces BC implicitly; a reload in the alternate bank
+             * cannot use the BC primed before the loop. */
+            if (line_touches_bc(lines[k]) || line_clobbers_bc(lines[k])) { ok = 0; break; }
+        }
+        if (!ok)
+            continue;
+
+        /* Only pay for whole-function checks after the loop itself
+         * has a usable pair and passes the local clobber checks. */
         /* The priming "ld c,(ix+P) / ld b,(ix+P+1)" is inserted textually
          * immediately before LABEL, so LABEL's only fall-through
          * predecessor becomes the priming itself: any path that falls into
@@ -12045,26 +12116,6 @@ static int pass_hoist_index_ptr_to_bc(void)
                 continue;
         }
 
-        /* Pick a candidate offset P from the first "ld l,(ix+P)" / "ld
-         * h,(ix+P+1)" consecutive pair found in the body. */
-        off = 0;
-        found_pair = 0;
-        for (k = i + 1; k < loop_end - 1 && !found_pair; ++k) {
-            char exp_h[40];
-            if (!hoistbc_parse_ld_l_ix_off(lines[k], &off))
-                continue;
-            sprintf(exp_h, "ld h,(ix%+d)", off + 1);
-            if (eq(k + 1, exp_h))
-                found_pair = 1;
-        }
-        if (!found_pair)
-            continue;
-
-        sprintf(pat_l, "ld l,(ix%+d)", off);
-        sprintf(pat_h, "ld h,(ix%+d)", off + 1);
-        sprintf(probe_p, "(ix%+d)", off);
-        sprintf(probe_p1, "(ix%+d)", off + 1);
-
         /* A store through a pointer may write the slot once the function
          * has taken a frame address: `((unsigned char *)&k)[0] = k >> 3;`
          * in a loop otherwise kept reading k's first value from BC. */
@@ -12076,22 +12127,6 @@ static int pass_hoist_index_ptr_to_bc(void)
                 range_takes_frame_address(func_start, func_end))
                 continue;
         }
-
-        ok = 1;
-        for (k = i + 1; k < loop_end && ok; ++k) {
-            if (strncmp(lines[k], "call ", 5) == 0) {
-                if (!eq(k, "call __mods") && !eq(k, "call __divs")) { ok = 0; break; }
-                continue;
-            }
-            if (eq(k, pat_l) || eq(k, pat_h))
-                continue;
-            if (strstr(lines[k], probe_p) != NULL || strstr(lines[k], probe_p1) != NULL) { ok = 0; break; }
-            /* EXX replaces BC implicitly; a reload in the alternate bank
-             * cannot use the BC primed before the loop. */
-            if (line_touches_bc(lines[k]) || line_clobbers_bc(lines[k])) { ok = 0; break; }
-        }
-        if (!ok)
-            continue;
 
         for (k = i + 1; k < loop_end; ++k) {
             if (eq(k, pat_l)) { replace1_tagged(k, "ld l,c", "hoist_index_ptr_to_bc"); continue; }

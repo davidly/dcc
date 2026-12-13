@@ -412,6 +412,7 @@ int loop_body_internal_labels_safe(int lo, int hi);
 int find_label_line_in_range(const char *name, int lo, int hi);
 void peep_indexed_function_bounds(int from, int include_static,
                                   int *func_start, int *func_end);
+int peep_is_jump_target(const char *label);
 int is_label_referenced(const char *label);
 int label_reference_count(const char *label);
 

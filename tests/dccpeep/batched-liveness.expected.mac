@@ -1,0 +1,39 @@
+	public _check
+_check:
+	ld (ix-4),1 ; peep: ix_const_store_hl_dead
+	ld (ix-3),2
+	ld (ix-2),3 ; peep: ix_const_store_hl_dead
+	ld (ix-1),4
+	ld hl,(_x)
+	ld de,(_y)
+	ld a,l ; peep: fold_signed_cmp_via_bytes
+	sub e
+	ld a,h
+	sbc a,d
+	jp po,LS0
+	xor 128
+LS0:
+	rlca
+	jp c,Lyes
+	ld l,(ix-4)
+	ld h,(ix-3)
+	ld e,(ix+4)
+	ld d,(ix+5)
+	ld a,l ; peep: fold_signed_cmp_via_bytes
+	sub e
+	ld a,h
+	sbc a,d
+	jp po,LS1
+	xor 128
+LS1:
+	rlca
+	jp nc,Lyes
+	ld de,0
+	ld hl,0
+	xor a
+	ret
+Lyes:
+	ld de,0
+	ld hl,1
+	xor a
+	ret

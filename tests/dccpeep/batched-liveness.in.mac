@@ -1,0 +1,40 @@
+public _check
+_check:
+ld hl,513
+ld (ix-4),l
+ld (ix-3),h
+ld hl,1027
+ld (ix-2),l
+ld (ix-1),h
+ld hl,(_x)
+ld de,(_y)
+ld a,h
+xor 128
+ld h,a
+ld a,d
+xor 128
+ld d,a
+or a
+sbc hl,de
+jp c,Lyes
+ld l,(ix-4)
+ld h,(ix-3)
+ld e,(ix+4)
+ld d,(ix+5)
+ld a,h
+xor 128
+ld h,a
+ld a,d
+xor 128
+ld d,a
+sbc hl,de
+jp nc,Lyes
+ld de,0
+ld hl,0
+xor a
+ret
+Lyes:
+ld de,0
+ld hl,1
+xor a
+ret

@@ -15206,12 +15206,27 @@ int mir_first_phi_or_block_end(int successor)
     if (successor < 0 || successor >= mir.count)
         return successor;
     mir_ensure_use_cache();
-    if (mir_use_cache_phi_or_end[successor] != -2)
-        result = mir_use_cache_phi_or_end[successor];
-    else {
-        result = mir_first_phi_or_block_end_uncached(successor);
-        mir_use_cache_phi_or_end[successor] = result;
+    if (mir_use_cache_phi_or_end[successor] == -2) {
+        /* Compute all suffixes once. A leading label is transparent,
+         * but the same label ends a scan that has seen an instruction.
+         * Keep both answers while walking backwards so a long straight
+         * block does not require a fresh forward scan at every edge. */
+        int entry = mir.count;
+        int interior = mir.count;
+        int i;
+        for (i = mir.count - 1; i >= 0; --i) {
+            int op = mir.insns[i].opcode;
+            if (op == MIR_PHI || op == MIR_JUMP ||
+                op == MIR_BRANCH_FALSE || op == MIR_RETURN)
+                entry = interior = i;
+            else if (op == MIR_LABEL)
+                interior = i;
+            else if (op != MIR_NOP)
+                entry = interior;
+            mir_use_cache_phi_or_end[i] = entry;
+        }
     }
+    result = mir_use_cache_phi_or_end[successor];
     if (mir_use_cache_verify_enabled() &&
         result != mir_first_phi_or_block_end_uncached(successor)) {
         fprintf(stderr,
@@ -15231,6 +15246,11 @@ int mir_next_phi_in_block(int block_start, int from)
 
     if (from < block_start)
         from = block_start;
+    if (from == block_start && mir_use_cache_scope_active) {
+        int first = mir_first_phi_or_block_end(block_start);
+        return first >= 0 && first < mir.count &&
+               mir.insns[first].opcode == MIR_PHI ? first : -1;
+    }
     for (instruction = block_start;
          instruction >= 0 && instruction < mir.count;
          ++instruction) {
@@ -16336,18 +16356,26 @@ static int mir_compact_live_set(const MirLiveWord *live, int value_count,
     return count;
 }
 
+/* The previous set is already a clique in this graph. Only pairs
+ * containing a newly live value can add edges. This holds even across
+ * control-flow boundaries: we only rely on the edges already inserted. */
 static void mir_add_live_set_interference(struct MirInterferenceGraph *graph,
-                                          const int *live_list,
-                                          int live_count)
+                                          const int *live_list, int live_count,
+                                          const MirLiveWord *previous)
 {
     int left;
-    int right;
 
     for (left = 0; left < live_count; ++left) {
         int lv = live_list[left];
-        for (right = left + 1; right < live_count; ++right) {
+        int right;
+
+        if (previous && MIR_LIVE_ROW_TEST(previous, lv))
+            continue;
+        for (right = 0; right < live_count; ++right) {
             int rv = live_list[right];
-            mir_add_interference_edge(graph, lv, rv);
+            /* Visit pairs of new values only in ascending order. */
+            if (right > left || (previous && MIR_LIVE_ROW_TEST(previous, rv)))
+                mir_add_interference_edge(graph, lv, rv);
         }
     }
 }
@@ -16703,9 +16731,10 @@ static void mir_allocate_registers_stable(
         int value;
 
         mir_add_live_set_interference(&interference,
-                                      live_in_list, in_count);
+                                      live_in_list, in_count,
+                                      i ? MIR_LIVE_ROW(live_out, i - 1) : NULL);
         mir_add_live_set_interference(&interference,
-                                      live_out_list, out_count);
+                                      live_out_list, out_count, in);
         mir_add_definition_live_out_interference(
             &interference, value_count, &mir.insns[i], live_out_list,
             out_count);
@@ -21842,14 +21871,6 @@ int mir_verify_and_dump(void)
         int out_count = 0;
         int value;
 
-        for (value = 0; value < mir.next_value; ++value) {
-            in_count += MIR_LIVE_TEST(live_in, i, value);
-            out_count += MIR_LIVE_TEST(live_out, i, value);
-        }
-        if (in_count > max_live)
-            max_live = in_count;
-        if (out_count > max_live)
-            max_live = out_count;
         if (insn->opcode == MIR_OPAQUE) {
             ++opaque_count;
             if (insn->immediate >= AST_NONE &&
@@ -21858,6 +21879,14 @@ int mir_verify_and_dump(void)
         }
         if (!mir.report_mode)
             continue;
+        for (value = 0; value < mir.next_value; ++value) {
+            in_count += MIR_LIVE_TEST(live_in, i, value);
+            out_count += MIR_LIVE_TEST(live_out, i, value);
+        }
+        if (in_count > max_live)
+            max_live = in_count;
+        if (out_count > max_live)
+            max_live = out_count;
         fprintf(stderr, ";   %4d %-8s", i, mir_opcode_name(insn->opcode));
         if (insn->dst >= 0)
             fprintf(stderr, " v%d =", insn->dst);
