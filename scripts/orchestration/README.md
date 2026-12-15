@@ -34,6 +34,21 @@ deadcode.sh   deadcode.sh <repo> [out-file]
   Question: which functions, statics and macros in src/dcc are now unused? Diff base vs batch to find newly orphaned code
   (the plan's limit is 103).
 
+ast-coverage.py   python3 ast-coverage.py [--out DIR] [--reuse] [--fuzzsplit-args '--hosts local'] LABEL=WORKTREE LABEL=WORKTREE ...
+  Question: how much of the late-binding repair work has the AST build displaced, compared with a baseline? The first
+  LABEL=WORKTREE is the baseline (a built tree at the commit to compare against); the others are compared with it. Runs the
+  CENSUS window (fuzzsplit.py, every idle host) on each tree, then writes `<state>/reports/ast-coverage/ast-coverage.md`
+  and `.json`: repair events and compiles touched against the baseline, per-family and per-group tables, repair-free
+  compiles (no repair fired at all), key movement and the largest repairs still applied. Only the compiles every tree
+  produced are measured, so a baseline that cannot compile a newer test drops that test from every tree. `--reuse`
+  re-renders from saved `raw-<label>.json`; `--selftest` checks the arithmetic.
+  Baseline tree recipe (corpus identical to the current tree's):
+    git worktree add --detach <base> <commit> && cd <base> && rm -rf tests &&
+    git checkout <current-commit> -- tests scripts/clang-oracle-fuzz.py scripts/clang_oracle_gen.py scripts/clang_oracle_float_gen.py &&
+    cp -a <current-wt>/tests/extended-tests/. tests/extended-tests/ && git add -A tests scripts &&
+    python3 scripts/build-dcc.py --skip-debug-host --jobs 4
+  (`git add -A` keeps the synced file list equal to the files on disk; remove the worktree when the report is done.)
+
 rgsplit.py   python3 rgsplit.py <cur> <parent> <task> [--extra DIR] [--no-tests] [--modes "plain: c:-c audit:@DCC_BIND_AUDIT=1"] [--leak-check] [--stats]
   Question: is the current compiler's output (.mac, stdout, stderr, rc) identical to the parent's, for the tests corpus
   and any --extra corpus, in every mode? Success line `RG PASS ... identical`; otherwise `DIFF <file> <mode> <mac|out|err|rc>`.

@@ -41,4 +41,4 @@ Goal: a table of which repairs and guesses still fire, so the deletion order res
 - After Phase 0 (report the table and the proposed order), after S4a-g and after S5a-d, pause and report; continue only if the user has not asked to stop.
 
 ## Report
-A table of landed sub-batches (commit subject, lines deleted, counters removed, gate and fuzz results), what remains of §2.1-2.4, the updated coverage estimate, the exceptions still open, and the proposed next batch.
+A table of landed sub-batches (commit subject, lines deleted, counters removed, gate and fuzz results), what remains of §2.1-2.4, the updated coverage estimate, the exceptions still open, and the proposed next batch. Measure the coverage estimate with `ast-coverage.py` (baseline tree built at the pre-AST commit versus the current integration tree, same corpus) and cite its repair-event, compile-touched and repair-free percentages.

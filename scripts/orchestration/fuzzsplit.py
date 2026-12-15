@@ -165,7 +165,11 @@ class Host:
             return
         self.sh('true', check=True)
         self.sh('rm -rf %s && mkdir -p %s' % (self.root, self.root), check=True)
+        # --files-from does not recurse, so a submodule path (tests/extended-tests) is expanded to its files
         sync = ('cd %s && git ls-files -z --cached --others --exclude-standard | '
+                'while IFS= read -r -d "" f; do '
+                'if [ -d "$f" ] && [ ! -L "$f" ]; then find "$f" -type f ! -name .git -print0; '
+                'else printf "%%s\\0" "$f"; fi; done | '
                 'rsync -a --from0 --files-from=- . %s:%s/' % (self.repo, self.target, self.remote_dir))
         proc = subprocess.run(['bash', '-c', sync], capture_output=True, text=True)
         if proc.returncode:
