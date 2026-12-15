@@ -1,0 +1,6 @@
+{
+ "BLK1": {"programs": 200, "counts": {"ok": [160, 161], "INVALID": [0, 1], "limit-only": [38, 39]}},
+ "BLK2": {"programs": 200, "counts": {"ok": [171, 172], "limit-only": [28, 29]}},
+ "FLT": {"programs": 120, "counts": {"ok": [118, 118], "INVALID": [2, 2]}},
+ "FRONT": {"programs": 34, "counts": {"ok": [34, 34]}}
+}

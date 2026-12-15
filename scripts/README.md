@@ -908,6 +908,15 @@ both. Use `--all` for all imported tags, `--test NAME` for individual cases,
 optimization modes. Stack checks are enabled unless `--no-stack-check` is set.
 Previous single-dash spellings are retained.
 
+## Orchestration tools
+
+`scripts/orchestration/` holds the multi-host tooling used to execute the AST-binding plan: split gates, fuzz
+windows, raw-output and oracle comparisons, sanitizer sweeps, compile-time checks, the one-command proof, batch
+verification and the guarded push. Machine-local state (host list, learned speeds, reports) lives outside the
+repository in `$DCC_ORCH_HOME` (default `~/dcc-plan`). See `scripts/orchestration/README.md` for each tool and
+`.github/skills/dcc-orchestration/SKILL.md` for the workflow; the plan and the agent prompts are in
+`scripts/orchestration/docs/`.
+
 ## Release packaging
 
 All release utilities use Python 3.7+; neither the workflows nor staged binary

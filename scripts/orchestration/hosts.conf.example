@@ -1,0 +1,19 @@
+# Compute hosts for the orchestration tools (fuzzsplit.py, rgsplit.py, oraclesplit.py, sansplit.py, timesplit.py,
+# gate-auto.py, remote-gate.sh, hosts-status.py).
+# Copy this file to $DCC_ORCH_HOME/hosts.conf (default ~/dcc-plan/hosts.conf) and edit it. A hosts.conf in the state
+# directory wins over this example; the tools fall back to this file so a fresh checkout still runs on `local` alone.
+#
+# Columns: name  ssh-target  jobs  speed
+#   name        label in reports and in stats
+#   ssh-target  `local` for this machine, otherwise an ssh alias that works with key auth (BatchMode)
+#   jobs        parallel jobs to use: normally all cores (heavy jobs are serialized per host by /tmp/dcc-heavy.lock)
+#   speed       relative per-core speed, local = 1.00. Only a starting guess: the tools measure the real throughput
+#               per host and window after every run ($DCC_ORCH_HOME/hosts.stats.json) and use it once every selected
+#               host has a measurement. Re-measure after adding a host or changing its power settings:
+#               fuzzsplit.py <built repo> cal BLK1 FLT --hosts <name> --calibrate
+#
+# A remote host needs ~/GitHub/ntvcm/ntvcm, python3, gcc or clang, git and rsync. The tools only work in
+# ~/dcc-sync-orch-<task> scratch dirs there and never touch the host's own checkout.
+local   local   4   1.00
+# mint    mint    24   0.46
+# bee     bee     24   0.54
