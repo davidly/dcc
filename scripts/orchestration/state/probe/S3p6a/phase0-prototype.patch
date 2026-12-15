@@ -1,0 +1,535 @@
+diff --git a/src/dcc/dcc.h b/src/dcc/dcc.h
+index f0d5cce5..d15e6bd0 100644
+--- a/src/dcc/dcc.h
++++ b/src/dcc/dcc.h
+@@ -1304,6 +1304,16 @@ void s3p1_replayed(void);
+ void s3p1_body_span(long open, long end);
+ void s3p1_use(const char *name, long pos, const struct Sym *sym, const struct Sym *hidden,
+               int bind_arena, int is_enum, int decl_id);
++struct AstNode;
++struct AstArena;
++extern int g_s6a_mode;
++int s6a_mode(void);
++void s6a_ident(struct AstNode *n, const struct AstArena *ar);
++struct Sym *s6a_reader_local(const struct AstNode *n, const char *site);
++struct Sym *s6a_inv_local(const char *name, const char *file, int line);
++struct Sym *s6a_inv_sym(const char *name, const char *file, int line);
++struct Sym *s6a_inv_global(const char *name, const char *file, int line);
++int s6a_inv_declared(const char *name, const char *file, int line);
+ struct Sym *ast_bind_overlay_find(const char *name);
+ /* The record of a declaration id of the current function, NULL for 0 or an id
+  * not allocated. */
+@@ -1477,4 +1487,11 @@ int init_label_is_string_literal_label(const char *p);
+ void emit_init_label_or_number(const char *p, int bytes);
+ void emit_data(void);
+ 
++#ifndef S6A_NO_INV
++#define find_local(n) s6a_inv_local((n), __FILE__, __LINE__)
++#define find_sym(n) s6a_inv_sym((n), __FILE__, __LINE__)
++#define find_global(n) s6a_inv_global((n), __FILE__, __LINE__)
++#define local_name_declared_in_function(n) s6a_inv_declared((n), __FILE__, __LINE__)
++#endif
++
+ #endif /* DCC_H */
+diff --git a/src/dcc/dcc_ast.c b/src/dcc/dcc_ast.c
+index 76d4c84c..5b348365 100644
+--- a/src/dcc/dcc_ast.c
++++ b/src/dcc/dcc_ast.c
+@@ -144,6 +144,7 @@ struct AstNode *ast_new(struct AstArena *ar, int kind)
+     n->row_ndims = 0;
+     n->row_object = 0;
+     memset(n->row_dims, 0, sizeof(n->row_dims));
++    n->rec = 0;
+     return n;
+ }
+ 
+diff --git a/src/dcc/dcc_ast.h b/src/dcc/dcc_ast.h
+index def282c7..6edcddb2 100644
+--- a/src/dcc/dcc_ast.h
++++ b/src/dcc/dcc_ast.h
+@@ -171,6 +171,7 @@ struct AstNode {
+     unsigned char row_ndims;
+     unsigned char row_object;
+     unsigned short row_dims[AST_ROW_DIMS_MAX];
++    short rec;              /* IDENT: 1 + index of its S3p1 record, 0 if none (S3p6a) */
+ };
+ 
+ #define AST_INT_UVAL_CHARLIT       1UL
+@@ -298,6 +299,8 @@ int ast_expr_yields_bool01(const struct AstNode *n);
+  * deciding whether a multiply subexpression is float-valued for fusion). */
+ int ast_expr_type_for_sizeof(const struct AstNode *n);
+ struct Sym *ast_ident_symbol(const struct AstNode *n);
++struct Sym *s6a_ais(const struct AstNode *n, const char *file, int line);
++#define ast_ident_symbol(n) s6a_ais((n), __FILE__, __LINE__)
+ /* The enum_const_values index an identifier names, -1 when it names none or a
+  * nested declaration hides the constant. */
+ int ast_ident_enum_index(const struct AstNode *n);
+diff --git a/src/dcc/dcc_ast_build.c b/src/dcc/dcc_ast_build.c
+index 9dd4f7dc..82cf2afc 100644
+--- a/src/dcc/dcc_ast_build.c
++++ b/src/dcc/dcc_ast_build.c
+@@ -118,7 +118,8 @@ static int ast_block_decl_hides(const char *name);
+ static int ast_block_decl_is_array(const char *name);
+ static int ast_expr_is_array_row(const struct AstNode *n);
+ 
+-struct Sym *ast_ident_symbol(const struct AstNode *n)
++#undef ast_ident_symbol
++struct Sym *(ast_ident_symbol)(const struct AstNode *n)
+ {
+     struct Sym *symbol = find_sym(n->sval);
+ 
+@@ -128,6 +129,7 @@ struct Sym *ast_ident_symbol(const struct AstNode *n)
+         bind_stat("A1.ident_hidden");
+     return symbol == n->hidden_sym ? NULL : symbol;
+ }
++#define ast_ident_symbol(n) s6a_ais((n), __FILE__, __LINE__)
+ 
+ int ast_ident_enum_index(const struct AstNode *n)
+ {
+@@ -930,6 +932,7 @@ static struct AstNode *p_primary(struct AstArena *ar)
+                 n->decl_id = 0;
+             }
+         }
++        s6a_ident(n, ar);
+         if (g_s3p1_verify)
+             s3p1_use(g_lex.tok.text, g_lex.tok_start_pos, n->sym, n->hidden_sym,
+                      ast_bind_building(ar), 0, n->decl_id);
+diff --git a/src/dcc/dcc_ast_capture.c b/src/dcc/dcc_ast_capture.c
+index 93799bbf..273cc61b 100644
+--- a/src/dcc/dcc_ast_capture.c
++++ b/src/dcc/dcc_ast_capture.c
+@@ -285,7 +285,7 @@ static int inline_arg_is_body_independent(const struct AstNode *n)
+     case AST_IDENT:
+         if (ast_ident_enum_index(n) >= 0)
+             return 1;
+-        s = find_local(n->sval);
++        s = s6a_reader_local(n, "cap");
+         return s != NULL && !s->is_static && !s->is_volatile &&
+                (s->storage == SC_LOCAL || s->storage == SC_PARAM) &&
+                local_name_address_taken_in_function(n->sval) == 0;
+diff --git a/src/dcc/dcc_ast_sizeof.c b/src/dcc/dcc_ast_sizeof.c
+index a7ceaf19..2826d5bf 100644
+--- a/src/dcc/dcc_ast_sizeof.c
++++ b/src/dcc/dcc_ast_sizeof.c
+@@ -270,7 +270,7 @@ static int sz_ident_is_counter(const struct AstNode *n)
+             return 0;
+         if (loop->sym == NULL)
+             return 1;
+-        sym = find_local(n->sval);
++        sym = s6a_reader_local(n, "szcnt");
+         return sym == loop->sym;
+     }
+     return 0;
+@@ -907,7 +907,7 @@ int ast_sizeof_loop_push(const struct AstNode *for_node)
+         name = target->sval;
+         if (sz_noted_decl_declares(name))
+             return 0;
+-        sym = find_local(name);
++        sym = s6a_reader_local(target, "szfor");
+         if (sym == NULL || sym->type != TYPE_INT || sym->is_array ||
+             sym->is_static || sym->is_volatile ||
+             (sym->storage != SC_LOCAL && sym->storage != SC_PARAM))
+diff --git a/src/dcc/dcc_declarator.c b/src/dcc/dcc_declarator.c
+index 52143457..d95cef3e 100644
+--- a/src/dcc/dcc_declarator.c
++++ b/src/dcc/dcc_declarator.c
+@@ -36,6 +36,7 @@
+ #include "dcc.h"
+ #include "dcc_mir.h"
+ #include "dcc_ast.h"
++#undef find_local
+ 
+ void decl_base_capture(struct DeclBase *base, int type)
+ {
+diff --git a/src/dcc/dcc_func.c b/src/dcc/dcc_func.c
+index bd7f069c..76dca4f4 100644
+--- a/src/dcc/dcc_func.c
++++ b/src/dcc/dcc_func.c
+@@ -1182,6 +1182,7 @@ void note_local_name_declared(const char *name)
+             g_ident_counts[i].declared=1;
+ }
+ 
++#undef local_name_declared_in_function
+ int local_name_declared_in_function(const char *name)
+ {
+     int i;
+@@ -1190,6 +1191,7 @@ int local_name_declared_in_function(const char *name)
+         if (!strcmp(g_ident_counts[i].name,name)) return g_ident_counts[i].declared;
+     return 0;
+ }
++#define local_name_declared_in_function(n) s6a_inv_declared((n), __FILE__, __LINE__)
+ 
+ int local_name_address_taken_in_function(const char *name)
+ {
+diff --git a/src/dcc/dcc_mir.c b/src/dcc/dcc_mir.c
+index 7d9bf315..c6ebec5c 100644
+--- a/src/dcc/dcc_mir.c
++++ b/src/dcc/dcc_mir.c
+@@ -1958,7 +1958,7 @@ static int mir_inline_arg_is_body_independent(const struct AstNode *node)
+     case AST_IDENT:
+         if (ast_ident_enum_index(node) >= 0)
+             return 1;
+-        symbol = find_local(node->sval);
++        symbol = s6a_reader_local(node, "mir");
+         return symbol != NULL && !symbol->is_static && !symbol->is_volatile &&
+                (symbol->storage == SC_LOCAL || symbol->storage == SC_PARAM) &&
+                local_name_address_taken_in_function(node->sval) == 0;
+diff --git a/src/dcc/dcc_s3p1.c b/src/dcc/dcc_s3p1.c
+index b62a118e..d3f9cc0a 100644
+--- a/src/dcc/dcc_s3p1.c
++++ b/src/dcc/dcc_s3p1.c
+@@ -44,6 +44,7 @@
+  * Labels (one function-wide namespace) and struct or union members (scoped by
+  * their aggregate) are never block-scoped names and have no record.
+  */
++#define S6A_NO_INV
+ #include "dcc.h"
+ #include "dcc_ast.h"
+ #include <limits.h>
+@@ -882,3 +883,334 @@ void s3p1_func_end(void)
+     count("functions");
+     fail_pending();
+ }
++
++/* ---- S3p6a scratch prototype -------------------------------------------- */
++
++int g_s6a_mode = -1;
++
++int s6a_mode(void)
++{
++    if (g_s6a_mode < 0) {
++        const char *e = getenv("DCC_S6A");
++
++        g_s6a_mode = e != NULL ? atoi(e) : 11;
++    }
++    return g_s6a_mode;
++}
++
++static const char *s6a_ctx(const struct AstArena *ar)
++{
++    if (g_s3p1_pass == S3P1_SCAN1)
++        return "scan1";
++    if (g_s3p1_pass != S3P1_GEN)
++        return "out";
++    if (g_s3p1_narrow > 0)
++        return "narrow";
++    if (ar == &g_ast_init_arena)
++        return "init";
++    if (ar == &g_ast_inline_arena)
++        return "inline";
++    if (ast_bind_building(ar))
++        return "bind";
++    return "real";
++}
++
++static const struct Sym *s6a_live(const struct S3Row *rr, const char *name)
++{
++    const struct Sym *o;
++    int i;
++
++    for (i = g_frame.nlocals - 1; i >= 0; --i)
++        if (locals[i].s3p1_pos == rr->pos)
++            return &locals[i];
++    o = ast_bind_overlay_find(name);
++    if (o != NULL && o->s3p1_pos == rr->pos)
++        return o;
++    return NULL;
++}
++
++static const char *s6a_rclass(const struct S3Row *rr, const struct Sym **live, const char *name)
++{
++    *live = NULL;
++    if (rr == NULL || rr->kind == K_BLOCKFN)
++        return "none";
++    if (rr->kind == K_ENUM)
++        return "enum";
++    if (rr->redecl)
++        return "redecl";
++    *live = s6a_live(rr, name);
++    return *live != NULL ? "live" : "unborn";
++}
++
++void s6a_ident(struct AstNode *n, const struct AstArena *ar)
++{
++    const struct S3Row *rr;
++    const struct Sym *live;
++    const char *ctx, *rc, *nc;
++    char key[64];
++    int agree;
++
++    if (!(s6a_mode() & 1) || n->sval == NULL)
++        return;
++    ctx = s6a_ctx(ar);
++    if (g_s3p1_pass != S3P1_GEN || g_s3p1_narrow > 0) {
++        snprintf(key, sizeof(key), "%s.%s", ctx, n->sym != NULL ? "sym" : "nosym");
++        bind_stat_join("S6A", key, NULL);
++        return;
++    }
++    resolve();
++    rr = range_lookup(n->sval, n->pos);
++    rc = s6a_rclass(rr, &live, n->sval);
++    if (s_incomplete)
++        rc = "incomplete";
++    if (n->sym != NULL)
++        nc = sym_in(n->sym, globals, MAX_SYMS) ? "glob" : "loc";
++    else if (n->hidden_sym != NULL)
++        nc = "hidden";
++    else
++        nc = find_enum_const(n->sval) >= 0 ? "enum" : "none";
++    if (n->decl_id > 0 && ast_bind_decl(n->decl_id) != NULL) {
++        const struct AstBoundDecl *bd = ast_bind_decl(n->decl_id);
++
++        nc = "bound";
++        agree = rr != NULL && bd->r.s3p1_pos == rr->pos;
++    } else if (!strcmp(rc, "none"))
++        agree = !strcmp(nc, "none") || !strcmp(nc, "glob") || !strcmp(nc, "enum");
++    else if (!strcmp(rc, "enum"))
++        agree = !strcmp(nc, "enum");
++    else if (!strcmp(rc, "live"))
++        agree = n->sym == live;
++    else
++        agree = 0;
++    snprintf(key, sizeof(key), "%s.%s.%s.%s", ctx, rc, nc,
++             agree ? "ok" : barrier_class(rr) != NULL ? barrier_class(rr) : "x");
++    bind_stat_join("S6A", key, NULL);
++    if (!s_incomplete && (ar == &g_ast_arena || ar == &g_ast_init_arena) && g_s3p1_narrow == 0) {
++        if (rr == NULL || rr->kind == K_BLOCKFN)
++            n->rec = -1;
++        else if (rr - s_row + 1 < 32000)
++            n->rec = (short)(rr - s_row + 1);
++    }
++    if (!agree && (s6a_mode() & 16)) {
++        fprintf(stderr, "S6A-DISAGREE %s %s:%d %s R=%s N=%s\n", ctx, n->file, n->line, n->sval,
++                rc, nc);
++    }
++    if ((s6a_mode() & 2) && !strcmp(rc, "live") && !agree &&
++        (barrier_class(rr) == NULL || (s6a_mode() & 32)) && (ar == &g_ast_arena))
++        n->sym = (struct Sym *)live;
++}
++
++struct Sym *s6a_ais(const struct AstNode *n, const char *file, int line)
++{
++    struct Sym *old = (ast_ident_symbol)(n);
++    const struct S3Row *rr = NULL;
++    const struct Sym *live = NULL;
++    const char *cls, *pass, *oldk, *bc = NULL, *slash;
++    char key[128];
++    int same, mode = s6a_mode();
++    struct Sym *ans = old;
++
++    if (!(mode & 4))
++        return old;
++    slash = strrchr(file, '/');
++    file = slash != NULL ? slash + 1 : file;
++    pass = g_s3p1_pass == S3P1_SCAN1 ? "scan1"
++           : g_s3p1_pass == S3P1_GEN ? (g_s3p1_narrow > 0 ? "narrow" : "gen") : "out";
++    if (n->rec == 0) {
++        cls = "norec";
++        same = 1;
++    } else if (n->rec < 0) {
++        cls = "none";
++        same = old == NULL || sym_in(old, globals, MAX_SYMS);
++        ans = sym_in(old, globals, MAX_SYMS) ? old : NULL;
++    } else if (n->rec > s_nrow || s_incomplete || strcmp(s_row[n->rec - 1].name, n->sval)) {
++        cls = "other";
++        same = 1;
++    } else {
++        rr = &s_row[n->rec - 1];
++        bc = barrier_class(rr);
++        cls = s6a_rclass(rr, &live, n->sval);
++        same = !strcmp(cls, "live") ? old == live : old == NULL;
++        if (!strcmp(cls, "live"))
++            ans = (struct Sym *)live;
++        else if (!strcmp(cls, "enum"))
++            ans = NULL;
++        else
++            ans = old != NULL && sym_in(old, globals, MAX_SYMS) ? old : NULL;
++    }
++    if (old == NULL)
++        oldk = "oNULL";
++    else if (sym_in(old, globals, MAX_SYMS))
++        oldk = "oGLOB";
++    else if (rr != NULL && old->s3p1_pos > rr->pos)
++        oldk = "oLATER";
++    else if (rr != NULL && old->s3p1_pos == rr->pos)
++        oldk = "oSAMEPOS";
++    else
++        oldk = "oEARLIER";
++    snprintf(key, sizeof(key), "%s.%s.%s.%s%s%s.%s", pass, cls, oldk, n->decl_id > 0 ? "B" : "-",
++             n->hidden_sym != NULL ? "H" : "-", bc != NULL ? "X" : "-", same ? "same" : "DIFF");
++    bind_stat_join("S6A", key, NULL);
++    if (!same && (mode & 256))
++        fprintf(stderr, "S6A-AIS %s %s:%d %s caller=%s:%d\n", key, n->file, n->line, n->sval, file, line);
++    if ((mode & 2048) && n->rec > 0 && !same && live != NULL && g_frame.nlocals > 0 && &locals[0] != live)
++        return &locals[0];
++    if ((mode & 1024) && n->rec != 0 && old != NULL && !sym_in(old, globals, MAX_SYMS))
++        return NULL;
++    if ((mode & 128) && n->rec != 0 && !(bc != NULL && (mode & 512))) {
++        const char *se = getenv("DCC_S6A_SEL");
++        int sel = se != NULL ? atoi(se) : 127, bit;
++        int b = n->decl_id > 0, h = n->hidden_sym != NULL, x = bc != NULL;
++
++        if (!strcmp(cls, "unborn"))
++            bit = 32;
++        else if (b && !h && !x)
++            bit = 1;
++        else if (b && h && !x)
++            bit = 2;
++        else if (b && !h && x)
++            bit = 4;
++        else if (b && h && x)
++            bit = 8;
++        else if (!b && x)
++            bit = 16;
++        else
++            bit = 64;
++        return (sel & bit) ? ans : old;
++    }
++    return old;
++}
++
++struct Sym *s6a_reader_local(const struct AstNode *n, const char *site)
++{
++    struct Sym *old = find_local(n->sval);
++    const struct S3Row *rr;
++    const struct Sym *live;
++    const char *rc;
++    char key[64];
++
++    if (!(s6a_mode() & 1))
++        return old;
++    if (n->rec < 0) {
++        snprintf(key, sizeof(key), "rd.%s.%s.none.%s", site,
++                 g_s3p1_pass == S3P1_SCAN1 ? "scan1" : g_s3p1_pass == S3P1_GEN ? (g_s3p1_narrow > 0 ? "narrow" : "gen") : "out",
++                 old == NULL ? "same" : "DIFF");
++        bind_stat_join("S6A", key, NULL);
++        return (s6a_mode() & 8) ? NULL : old;
++    }
++    if (n->rec <= 0 || n->rec > s_nrow || s_incomplete || strcmp(s_row[n->rec - 1].name, n->sval)) {
++        snprintf(key, sizeof(key), "rd.%s.fallback.%s.%s.%s", site, n->rec <= 0 ? "norec" : "other",
++                 g_s3p1_pass == S3P1_SCAN1 ? "scan1" : g_s3p1_pass == S3P1_GEN ? (g_s3p1_narrow > 0 ? "narrow" : "gen") : "out",
++                 old != NULL ? "old" : "oldnull");
++        bind_stat_join("S6A", key, NULL);
++        if ((s6a_mode() & 256) && g_s3p1_pass == S3P1_GEN)
++            fprintf(stderr, "S6A-FB %s %s %s:%d rec=%d\n", site, n->sval, n->file, n->line, n->rec);
++        return old;
++    }
++    rr = &s_row[n->rec - 1];
++    rc = s6a_rclass(rr, &live, n->sval);
++    snprintf(key, sizeof(key), "rd.%s.%s.%s.%s", site,
++             g_s3p1_pass == S3P1_SCAN1 ? "scan1" : g_s3p1_pass == S3P1_GEN ? (g_s3p1_narrow > 0 ? "narrow" : "gen") : "out",
++             rc,
++             !strcmp(rc, "live") ? (live == old ? "same" : "DIFF") : (old == NULL ? "same" : "DIFF"));
++    bind_stat_join("S6A", key, NULL);
++    if ((s6a_mode() & 8) && !strcmp(rc, "live"))
++        return (struct Sym *)live;
++    return old;
++}
++
++/* by-name resolution inventory: file:line, pass context, hit */
++struct S6aInv {
++    const char *file;
++    int line;
++    const char *fn;
++    const char *ctx;
++    int hit, miss;
++};
++static struct S6aInv s_inv[8192];
++static int s_ninv;
++static int s_inv_init;
++
++static void s6a_inv_dump(void)
++{
++    const char *p = getenv("DCC_S6A_INV");
++    FILE *f;
++    int i;
++
++    if (p == NULL || (f = fopen(p, "a")) == NULL)
++        return;
++    for (i = 0; i < s_ninv; ++i)
++        fprintf(f, "%s:%d %s %s %d %d\n", s_inv[i].file, s_inv[i].line, s_inv[i].fn, s_inv[i].ctx,
++                s_inv[i].hit, s_inv[i].miss);
++    fclose(f);
++}
++
++static void s6a_inv_note(const char *file, int line, const char *fn, int hit)
++{
++    static int on = -1;
++    const char *ctx;
++    int i;
++
++    if (on < 0)
++        on = getenv("DCC_S6A_INV") != NULL;
++    if (!on)
++        return;
++    ctx = g_s3p1_pass == S3P1_SCAN1 ? "scan1"
++          : g_s3p1_pass != S3P1_GEN ? "out"
++          : g_s3p1_narrow > 0       ? "narrow"
++                                    : "gen";
++    if (!s_inv_init) {
++        s_inv_init = 1;
++        atexit(s6a_inv_dump);
++    }
++    for (i = 0; i < s_ninv; ++i)
++        if (s_inv[i].line == line && !strcmp(s_inv[i].file, file) && !strcmp(s_inv[i].fn, fn) &&
++            !strcmp(s_inv[i].ctx, ctx)) {
++            if (hit)
++                s_inv[i].hit++;
++            else
++                s_inv[i].miss++;
++            return;
++        }
++    if (s_ninv < 8192) {
++        s_inv[s_ninv].file = file;
++        s_inv[s_ninv].line = line;
++        s_inv[s_ninv].fn = fn;
++        s_inv[s_ninv].ctx = ctx;
++        s_inv[s_ninv].hit = hit != 0;
++        s_inv[s_ninv].miss = hit == 0;
++        s_ninv++;
++    }
++}
++
++struct Sym *s6a_inv_local(const char *name, const char *file, int line)
++{
++    struct Sym *r = find_local(name);
++
++    s6a_inv_note(file, line, "find_local", r != NULL);
++    return r;
++}
++
++struct Sym *s6a_inv_sym(const char *name, const char *file, int line)
++{
++    struct Sym *r = find_sym(name);
++
++    s6a_inv_note(file, line, "find_sym", r != NULL);
++    return r;
++}
++
++struct Sym *s6a_inv_global(const char *name, const char *file, int line)
++{
++    struct Sym *r = find_global(name);
++
++    s6a_inv_note(file, line, "find_global", r != NULL);
++    return r;
++}
++
++int s6a_inv_declared(const char *name, const char *file, int line)
++{
++    int r = local_name_declared_in_function(name);
++
++    s6a_inv_note(file, line, "name_declared", r != 0);
++    return r;
++}
+diff --git a/src/dcc/dcc_symbols.c b/src/dcc/dcc_symbols.c
+index cada4068..375c825c 100644
+--- a/src/dcc/dcc_symbols.c
++++ b/src/dcc/dcc_symbols.c
+@@ -17,6 +17,7 @@
+  * not instructions; MIR alone emits production function bodies.
+  */
+ 
++#define S6A_NO_INV
+ #include "dcc.h"
+ #include "dcc_mir.h"
+ 

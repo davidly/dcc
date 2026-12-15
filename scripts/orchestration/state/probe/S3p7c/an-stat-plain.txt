@@ -1,0 +1,37 @@
+mode plain files 13574
+equal line count 11530
+rc 0 both      grew  163 (+13939 lines)  shrank 1840 (-210488 lines)
+rc 1 both      grew    8 (+2500 lines)  shrank   20 (-2133 lines)
+rc 1->0        grew   13 (+30507 lines)  shrank    0 (-0 lines)
+grew with rc 0/0: 163
+  + 3128   4795 ->  7923  tests/tptrcnd.c
+  + 2694  20470 -> 23164  S3p7c/mut/a002354.c
+  + 2060  19676 -> 21736  S3p7c/mut/a001271.c
+  +  878  22148 -> 23026  S3p7c/mut/a002084.c
+  +  858  22259 -> 23117  S3p7c/mut/a001028.c
+  +  489   4092 ->  4581  S3p7c/mut/a001936.c
+  +  381   4289 ->  4670  S3p7c/mut/a002350.c
+  +  322   3123 ->  3445  S3p7c/mut/a001391.c
+  +  322   3123 ->  3445  S3p7c/mut/a000148.c
+  +  277   6891 ->  7168  S3p7c/mut/a000830.c
+  +  224   7780 ->  8004  S3p7c/mut/a000658.c
+  +  205  17979 -> 18184  S3p7c/mut/a001494.c
+  +  195   4051 ->  4246  S3p7c/mut/a000590.c
+  +   72   4699 ->  4771  S3p7c/mut/a002151.c
+  +   69   2439 ->  2508  S3p7c/mut/a001721.c
+  +   55   2667 ->  2722  S3p7c/mut/a000182.c
+  +   48   2848 ->  2896  S3p7c/mut/a000229.c
+  +   47   2620 ->  2667  S3p7c/mut/a000630.c
+  +   46   3760 ->  3806  S3p7c/mut/a000840.c
+  +   46   3697 ->  3743  S3p7c/mut/a000016.c
+  +   45   4428 ->  4473  S3p7c/mut/a001703.c
+  +   37   6960 ->  6997  S3p7c/mut/a001571.c
+  +   35   2264 ->  2299  S3p7c/mut/a000768.c
+  +   34   3159 ->  3193  S3p7c/mut/a001128.c
+  +   33   1338 ->  1371  S3p7c/mut/a000342.c
+  +   32   2106 ->  2138  S3p7c/mut/a001345.c
+  +   31   2101 ->  2132  S3p7c/mut/a000008.c
+  +   30   1314 ->  1344  S3p7c/mut/a001846.c
+  +   30   3188 ->  3218  S3p7c/mut/a000679.c
+  +   29   3967 ->  3996  S3p7c/mut/a002041.c
+grew rc0/0 relative growth: median 0.52% p90 2.28% max 65.23%

@@ -1,0 +1,187 @@
+== tblkhide par acc=0 rej= 1 equal,
+== tblkhide flip acc=1 rej= 7 equal,
+== tcmpval par acc=1 rej= 11 equal, 3 segment-slower,
+   elem_sub_block                          69 ->    66
+== tcmpval flip acc=1 rej= 11 equal, 4 segment-slower,
+   elem_sub_block                          69 ->    74
+== tswblk par acc=0 rej=
+== tswblk flip acc=0 rej= 1 segment-slower,
+   _loop_cases                             90 ->    97
+== tgenedge par acc=1 rej= 3 equal, 1 rigid, 1 scheduled, 1 segment-slower,
+   _main                                  445 ->   435
+== tgenedge flip acc=1 rej= 3 equal, 2 rigid, 1 scheduled,
+   _main                                  445 ->   435
+   divide                                 447 ->   477
+== tforhome par acc=0 rej= 1 equal, 1 segment-slower,
+== tforhome flip acc=1 rej= 2 equal, 1 segment-slower,
+   array_in_else                           91 ->    91
+   address_taken                           67 ->    67
+   pointer_walk                           102 ->    95
+   switch_case                             99 ->    99
+   sibling_blocks                          79 ->    79
+   counter_in_block                        86 ->    89
+   no_earlier_declaration                  90 ->    90
+== tldhexx par acc=2 rej=
+   _mark                                   63 ->    61
+   _main                                  159 ->   150
+== tldhexx flip acc=1 rej= 1 rigid,
+   _mark                                   63 ->    75
+   _main                                  159 ->   150
+== tfixptr par acc=0 rej= 1 equal, 2 segment-slower,
+== tfixptr flip acc=0 rej= 1 equal, 2 segment-slower,
+   changed                                236 ->   237
+== tblkptr par acc=0 rej= 1 equal, 1 segment-slower,
+== tblkptr flip acc=1 rej= 5 equal, 1 segment-slower,
+   return_char_inc                         16 ->    17
+   return_char_dec                         16 ->    18
+   return_schar_inc                        26 ->    24
+   pass_word_inc                           27 ->    20
+== tc99scpe par acc=0 rej= 1 segment-slower,
+== tc99scpe flip acc=0 rej= 1 segment-slower,
+   pointer_for_init_sizeof                 87 ->    93
+== tblktern par acc=3 rej= 1 segment-slower,
+   shift_long_count                        24 ->    23
+   shift_loop                              68 ->    63
+   tern_logical                           142 ->   138
+== tblktern flip acc=3 rej= 2 equal, 2 rigid, 3 segment-slower,
+   mul_narrow                              26 ->    26
+   cmp_logical                             61 ->    57
+   div_logical                            110 ->   104
+   shift_long_count                        24 ->    23
+   mod_sub                                 75 ->    79
+   div_mul                                 57 ->    57
+   ge_unsigned                             67 ->    57
+   shift_loop                              68 ->    63
+   tern_logical                           142 ->   128
+== tregdecl par acc=0 rej= 5 segment-slower,
+== tregdecl flip acc=1 rej= 4 segment-slower,
+   three_rows                             122 ->   123
+== tpostcmp par acc=0 rej=
+== tpostcmp flip acc=0 rej=
+   scoped                                  43 ->    46
+== terrno par acc=0 rej=
+== terrno flip acc=1 rej=
+== tenumshd par acc=1 rej= 10 equal, 1 segment-slower,
+   blk_index                              120 ->   117
+== tenumshd flip acc=1 rej= 11 equal, 1 segment-slower,
+   blk_index                              120 ->   117
+   for_uchar                               33 ->    48
+   for_nested                             126 ->   124
+== tfuzzcl6 par acc=0 rej= 1 equal, 3 rigid, 1 segment-slower,
+== tfuzzcl6 flip acc=0 rej= 1 equal, 4 rigid, 1 segment-slower,
+   used_step_narrow                       303 ->   297
+   used_step_bool                         171 ->   171
+   compare_wide_pointer_chain             307 ->   305
+   compare_wide_member                    219 ->   235
+   compare_shared_member_name             391 ->   399
+   union_member_compare                   251 ->   243
+== tblkpv par acc=0 rej=
+== tblkpv flip acc=1 rej=
+== tblkcnv par acc=1 rej=
+   _complement                            183 ->   183
+== tblkcnv flip acc=0 rej= 1 segment-slower,
+   _negative_short                         49 ->    39
+   _complement                            183 ->   187
+== tfuzzscp par acc=1 rej= 3 equal, 1 segment-slower,
+   vla_slot_reuse                         203 ->   201
+== tfuzzscp flip acc=2 rej= 1 equal, 1 rigid, 2 segment-slower,
+   reversed_index                         406 ->   398
+   bit_field_read                         135 ->   131
+   narrow_to_array                         70 ->    77
+   shadow_union_array                      95 ->   105
+   vla_slot_reuse                         203 ->   201
+== tblkword par acc=1 rej= 1 equal,
+   function_init                           54 ->    45
+== tblkword flip acc=7 rej= 1 bytes,
+   function_init                           54 ->    45
+   block_literal                           35 ->    31
+   block_expr                              47 ->    56
+== tshlcnt par acc=41 rej= 2 equal, 19 rigid,
+   s16_shl_l_c_ar                         202 ->   202
+   s16_shl_l_c_sm                         202 ->   202
+   s16_shl_l_c_pm                         206 ->   206
+   s16_shl_l_i_ar                         220 ->   220
+   s16_shl_l_i_sm                         220 ->   220
+   s16_shl_l_p_ar                         204 ->   202
+   s16_shl_l_p_pt                          89 ->    87
+   s16_shl_l_p_sm                         204 ->   202
+   s16_shl_l_p_pm                         208 ->   206
+   s16_shl_l_k_ar                         204 ->   202
+   s16_shl_l_k_pt                          89 ->    87
+   s16_shl_l_k_sm                         204 ->   202
+   s16_shl_l_k_pm                         208 ->   206
+   s16_shl_l_f_ar                         204 ->   202
+   s16_shl_l_f_pt                          89 ->    87
+   s16_shl_l_f_sm                         204 ->   202
+   s16_shl_l_f_pm                         208 ->   206
+   s16_shr_u_c_ar                         203 ->   203
+   s16_shr_u_c_sm                         203 ->   203
+   s16_shr_u_c_pm                         209 ->   207
+   s16_shr_u_p_ar                         205 ->   203
+   s16_shr_u_p_pt                          90 ->    88
+   s16_shr_u_p_sm                         205 ->   203
+   s16_shr_u_p_pm                         209 ->   207
+   s16_shr_u_f_ar                         205 ->   203
+   s16_shr_u_f_pt                          90 ->    88
+   s16_shr_u_f_sm                         205 ->   203
+   s16_shr_u_f_pm                         209 ->   207
+   u16_shl_u_p_pt                          81 ->    79
+   u16_shl_u_f_pt                          81 ->    79
+   u16_shr_l_p_pt                          82 ->    80
+   u16_shr_l_f_pt                          82 ->    80
+   u8_shr_l_c_pm                          158 ->   156
+   u8_shr_l_p_ar                           95 ->    94
+   u8_shr_l_p_pt                           77 ->    75
+   u8_shr_l_p_sm                           95 ->    94
+   u8_shr_l_p_pm                          158 ->   156
+   u8_shr_l_f_ar                           95 ->    94
+   u8_shr_l_f_pt                           77 ->    75
+   u8_shr_l_f_sm                           95 ->    94
+   u8_shr_l_f_pm                          158 ->   156
+== tshlcnt flip acc=46 rej= 22 rigid,
+   s16_shl_l_c_ar                         202 ->   202
+   s16_shl_l_c_sm                         202 ->   202
+   s16_shl_l_c_pm                         206 ->   206
+   s16_shl_l_i_ar                         220 ->   214
+   s16_shl_l_i_pt                         105 ->    99
+   s16_shl_l_i_sm                         220 ->   214
+   s16_shl_l_p_ar                         204 ->   202
+   s16_shl_l_p_pt                          89 ->    87
+   s16_shl_l_p_sm                         204 ->   202
+   s16_shl_l_p_pm                         208 ->   206
+   s16_shl_l_k_ar                         204 ->   202
+   s16_shl_l_k_pt                          89 ->    87
+   s16_shl_l_k_sm                         204 ->   202
+   s16_shl_l_k_pm                         208 ->   206
+   s16_shl_l_f_ar                         204 ->   202
+   s16_shl_l_f_pt                          89 ->    87
+   s16_shl_l_f_sm                         204 ->   202
+   s16_shl_l_f_pm                         208 ->   206
+   s16_shr_u_c_ar                         203 ->   203
+   s16_shr_u_c_sm                         203 ->   203
+   s16_shr_u_c_pm                         209 ->   207
+   s16_shr_u_p_ar                         205 ->   203
+   s16_shr_u_p_pt                          90 ->    88
+   s16_shr_u_p_sm                         205 ->   203
+   s16_shr_u_p_pm                         209 ->   207
+   s16_shr_u_f_ar                         205 ->   203
+   s16_shr_u_f_pt                          90 ->    88
+   s16_shr_u_f_sm                         205 ->   203
+   s16_shr_u_f_pm                         209 ->   207
+   u16_shl_u_c_ar                         183 ->   185
+   u16_shl_u_c_sm                         183 ->   185
+   u16_shl_u_p_pt                          81 ->    79
+   u16_shl_u_f_pt                          81 ->    79
+   u16_shr_l_c_ar                         184 ->   186
+   u16_shr_l_c_sm                         184 ->   186
+   u16_shr_l_p_pt                          82 ->    80
+   u16_shr_l_f_pt                          82 ->    80
+   u8_shr_l_c_pm                          158 ->   156
+   u8_shr_l_p_ar                           95 ->    94
+   u8_shr_l_p_pt                           77 ->    75
+   u8_shr_l_p_sm                           95 ->    94
+   u8_shr_l_p_pm                          158 ->   156
+   u8_shr_l_f_ar                           95 ->    94
+   u8_shr_l_f_pt                           77 ->    75
+   u8_shr_l_f_sm                           95 ->    94
+   u8_shr_l_f_pm                          158 ->   156

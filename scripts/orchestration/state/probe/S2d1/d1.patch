@@ -1,0 +1,26 @@
+diff --git a/src/dcc/dcc_ast_build.c b/src/dcc/dcc_ast_build.c
+index 5d296a11..53918c7b 100644
+--- a/src/dcc/dcc_ast_build.c
++++ b/src/dcc/dcc_ast_build.c
+@@ -120,7 +120,20 @@ static int ast_expr_is_array_row(const struct AstNode *n);
+ 
+ struct Sym *ast_ident_symbol(const struct AstNode *n)
+ {
+-    struct Sym *symbol = find_sym(n->sval);
++    struct Sym *symbol;
++
++    /* A slice identifier names its declaration by id: the bound record's
++     * view is the symbol, whatever the live tables hold or hide. */
++    if (n->decl_id != 0) {
++        const struct AstBoundDecl *rec = ast_bind_decl(n->decl_id);
++
++        if (rec == NULL || rec->barrier || !rec->is_object || rec->is_static ||
++            rec->for_init)
++            fatal("internal error: identifier bound to a declaration outside the slice");
++        bind_stat("S2d1.bound_type_reads");
++        return (struct Sym *)&rec->view;
++    }
++    symbol = find_sym(n->sval);
+ 
+     /* A support probe or declaration replay can make the inner binding
+      * visible after the identifier was parsed. */

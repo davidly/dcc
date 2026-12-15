@@ -1,0 +1,6 @@
+RG (measured weights, 1 straggler files): 992 files x 5 modes; local 394 files (w=197.6, 41%) mint 269 files (w=127.3, 27%) bee 329 files (w=155.3, 32%)
+    local 394 files 19s rc=0
+    mint 269 files 10s rc=0
+    bee 329 files 13s rc=0
+speed RG: local 12.520 compiles/s/job (x1.00 of local), 42% share | mint 5.501 compiles/s/job (x0.44 of local), 27% share | bee 6.231 compiles/s/job (x0.50 of local), 31% share
+RG PASS: 992 files x 5 modes identical (local 40% mint 27% bee 33%, 42s)

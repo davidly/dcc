@@ -1,0 +1,34 @@
+files ok 68 functions 496 neutrality mismatches []
+no-scan2 output differs in [('tfuzzcl3', 0)]
+builds by tag {'init': 752, 'narr_ret': 125, 'narr_f': 400, 'narr_a': 38, 'narr_s': 20, 'inl_body': 8}
+ident read events by tag {'scan': 5984, 'real': 6489, 'inline': 2871, 'narr_f': 12211, 'init': 522, 'narr_a': 1006, 'narr_s': 168}
+distinct idents by tag {'scan': 2992, 'real': 6489, 'inline': 2871, 'narr_f': 1959, 'init': 323, 'narr_a': 326, 'narr_s': 48}
+scan1/scan2 frame {'scan1==scan2': 496}
+shadow mismatches {'scan1_vs_scan2:agree': 823, 'scan2_vs_real:agree': 822, 'bind_vs_replay:agree': 271, 'scan2_vs_real:diff_bytes': 1, 'scan1_vs_scan2:diff_type': 8, 'scan2_vs_real:diff_type': 8}
+  ex scan1_vs_scan2:diff_type ('tfdf', 'fdf', ('15316', 'ub'), ('384', '4', '0', '0', '0', '0'), ('640', '4', '0', '0', '0', '0'))
+  ex scan2_vs_real:diff_bytes ('pihex', 'main', ('39960', 'chunkSize'), ('34', '2', '0', '1', '0', '0'), ('34', '0', '0', '1', '0', '0'))
+  ex scan2_vs_real:diff_type ('tfdf', 'fdf', ('15316', 'ub'), ('640', '4', '0', '0', '0', '0'), ('896', '4', '0', '0', '0', '0'))
+distinct guessed-unbound idents by tag set:
+   627 ('inline',)
+   363 ('inline', 'narr_f')
+   240 ('narr_f',)
+   225 ('scan',)
+   130 ('inline', 'scan')
+   104 ('inline', 'narr_f', 'scan')
+   92 ('inline', 'narr_a', 'narr_f')
+   36 ('narr_a',)
+   31 ('inline', 'narr_a', 'narr_f', 'scan')
+   15 ('inline', 'narr_f', 'narr_s')
+   15 ('narr_f', 'scan')
+   13 ('init',)
+   6 ('inline', 'narr_a', 'scan')
+   6 ('inline', 'real', 'scan')
+   5 ('real',)
+   5 ('inline', 'narr_a', 'narr_f', 'narr_s')
+   4 ('real', 'scan')
+   3 ('inline', 'narr_f', 'narr_s', 'scan')
+   3 ('narr_f', 'narr_s')
+   2 ('inline', 'real')
+   1 ('inline', 'narr_f', 'real', 'scan')
+distinct guessed-unbound idents total 1926
+distinct guessed-unbound idents never real-bound-covered by tag: Counter({'inline': 1385, 'narr_f': 872, 'scan': 525, 'narr_a': 170, 'narr_s': 26, 'real': 18, 'init': 13})

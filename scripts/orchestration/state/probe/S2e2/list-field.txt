@@ -1,0 +1,3 @@
+tests tpowwide.c slice
+tests tptrinit.c pointer
+tests ttrigacc.c float

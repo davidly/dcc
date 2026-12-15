@@ -1,0 +1,98 @@
+key                                     total   apps
+A1.hidden_sym                           13004    415
+A1.ident_hidden                         53847    415
+A1.mir_ident_name_hidden                  105      8
+A1.mir_ident_symbol_hidden              18980    412
+A10.block_enum_shadowed                     6      2
+A10.block_enum_value                      123      5
+A12.call_result_int                       164     12
+A13.unique_field                          398     43
+A13.unique_field_ambiguous               1275    186
+A2.base_unresolved                      98798    956
+A2.deferred_types_binary                77974    915
+A2.deferred_types_cond                   1072    198
+A4.by_form_hidden                        4310    331
+A4.by_form_unresolved                    3065    200
+A4.reverse_pending                        875    129
+A5.ident_type_int                      443334   1078
+A5.sz_deferred_declined                 11822    529
+A5.sz_deferred_ident_type                4915    539
+A7.peek_differs                         56439    568
+D.conversion_type                         444    240
+D.incdec_type                            5606    508
+D.member_address                          457    186
+D.operand_types                         24278    592
+D.pointer_difference                      452    273
+D.sizeof                                15012    535
+M1.alias_noted                          26483    641
+M1.alias_rewrite                         3493    639
+M1.object_rebind                            1      1
+M11.probe_home                           1017    320
+M2.declared_constant                      121     95
+M2.merge_to_load                          170    137
+M2.retype_address                       62740    724
+M2.retype_load                            346    160
+M2.retype_store                           286    109
+M2.retype_untyped                      129236   1153
+M2.struct_load_addr                        29     18
+M3.deferred_sizeof                       3667    535
+M3.register                              1689    288
+M3.resolve                               1689    288
+M4.apply_member_metadata                  267    182
+M4.infer_pointee                         3549    613
+M4.member_address                          82     58
+M4.member_retry                            10     10
+M4.retry_metadata                          10     10
+M5.array_subscript                       6930    826
+M5.index_address                         3126    491
+M5.index_load_type                          3      3
+M5.index_stride                           551    297
+M5.pointer_offset_scaling                2118    425
+M6.binary_types                          4291    540
+M6.deferred_const_extend                   85     78
+M6.float_types                             11      9
+M6.refresh_args                           177    101
+M6.scoped_types                          2309    511
+M6.widening                                11     10
+M7.pointer_difference                      21     18
+M8.conversion                             200    140
+M8.incdec                                 907    386
+MX.call_arg_types                           8      7
+MX.funcptr_call                             5      5
+MX.struct_call_store                        4      3
+MX.struct_unary_elide                      68     63
+P1.for_probe                             5385    427
+P1.for_probe_mir                         1795    427
+P2.block_probe                          74061    624
+P2.block_probe_mir                      24687    624
+P3.decl_neutralized                      2223    421
+P3.decl_preserved                       20810    601
+P3.neutralize_since                      2234    423
+S2c1.bind_skipped_span                     56     15
+S2c1.bind_spans                         26423    639
+S2c2.ids                                26506    639
+S2c2.published                          26445    638
+S2c2.unpublished_at_function_end           48      7
+never hit (7): A4.lvalue_reversible_pending D.compound_address M10.compound_opaque M2.retype_unary M4.member_opaque M5.index_indirect_stride M6.conditional_phi
+  FAIL extended/default/00104.c: dcc: 4 error(s)
+  FAIL extended/default/00135.c: dcc: 2 error(s)
+  FAIL extended/default/00195.c: dcc: 2 error(s)
+  FAIL extended/default/00200.c: dcc: fatal: too many errors
+  FAIL extended/default/00203.c: dcc: 1 error(s)
+  FAIL extended/default/00213.c: dcc: 8 error(s)
+  FAIL extended/default/00216.c: dcc: fatal: too many errors
+  FAIL extended/stackcheck/00104.c: dcc: 4 error(s)
+  FAIL extended/stackcheck/00135.c: dcc: 2 error(s)
+  FAIL extended/stackcheck/00195.c: dcc: 2 error(s)
+  FAIL extended/stackcheck/00200.c: dcc: fatal: too many errors
+  FAIL extended/stackcheck/00203.c: dcc: 1 error(s)
+  FAIL extended/stackcheck/00213.c: dcc: 8 error(s)
+  FAIL extended/stackcheck/00216.c: dcc: fatal: too many errors
+  FAIL extended/nonarrow/00104.c: dcc: 4 error(s)
+  FAIL extended/nonarrow/00135.c: dcc: 2 error(s)
+  FAIL extended/nonarrow/00195.c: dcc: 2 error(s)
+  FAIL extended/nonarrow/00200.c: dcc: fatal: too many errors
+  FAIL extended/nonarrow/00203.c: dcc: 1 error(s)
+  FAIL extended/nonarrow/00213.c: dcc: 8 error(s)
+compiles: 3844, failures: 25
+wrote /home/dave/dcc-wt/s2c2a/build/bind-stats-80147c32.tsv

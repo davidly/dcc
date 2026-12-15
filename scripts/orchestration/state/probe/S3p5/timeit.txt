@@ -1,0 +1,5 @@
+tests/a1.c base=320ms nonarrow=280ms m1=290ms m3=290ms m4=290ms
+tests/attnc11.c base=260ms nonarrow=250ms m1=260ms m3=250ms m4=260ms
+tests/cint.c base=900ms nonarrow=880ms m1=880ms m3=940ms m4=930ms
+tests/tcapblk.c base=2070ms nonarrow=2060ms m1=2090ms m3=2080ms m4=2080ms
+tests/tbigfunc.c base=1330ms nonarrow=1350ms m1=1340ms m3=1340ms m4=1450ms

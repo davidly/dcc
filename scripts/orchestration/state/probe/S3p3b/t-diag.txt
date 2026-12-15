@@ -1,0 +1,4 @@
+files=194 fn=143 rc={1: 187, 0: 7} div=12
+delta1(fn count per counter): {'nglobals': 10, 'diag_err': 18, 'anon_ctr': 1, 'nstructs': 1, 'nfields': 1, 'label_id': 2, 'nstrings': 2}
+delta2(fn count per counter): {'diag_err': 18, 'anon_ctr': 1, 'nstructs': 1, 'nfields': 1, 'label_id': 2}
+d2r words by symbol: 1279 distinct

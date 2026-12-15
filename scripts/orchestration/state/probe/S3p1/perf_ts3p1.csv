@@ -1,0 +1,2 @@
+machine,os,utc-timestamp,app,peep_ms,peep_cycles,peep_size,nopeep_ms,nopeep_cycles,nopeep_size,clock_hz
+ubuntu-26-04,Linux,2026-12-09T22:03:11.561619+00:00,ts3p1,0.417,166736,6016,0.425,170075,6528,400000000

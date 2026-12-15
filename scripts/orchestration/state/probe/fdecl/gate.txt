@@ -1,0 +1,16 @@
+all hosts busy; waiting for the first to free up (0s)
+all hosts busy; waiting for the first to free up (60s)
+all hosts busy; waiting for the first to free up (120s)
+all hosts busy; waiting for the first to free up (180s)
+gate-auto: full gate on local (16 jobs) after 220s wait
+PASS build (8s)
+PASS unit (42s)
+PASS diagnostics (0s)
+PASS known-bugs (0s)
+PASS diff-check (0s)
+PASS perf-rows (0s)
+PASS focus (0s)
+PASS runall-stack (15s)
+PASS runall-nostack (13s)
+GATE full PASS
+gate-auto: full PASS on local in 78s (rc=0)

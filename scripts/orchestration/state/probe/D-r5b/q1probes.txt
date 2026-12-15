@@ -1,0 +1,19 @@
+p01.c rc 0 events 63 fns 2 {}
+p02.c rc 0 events 79 fns 2 {}
+p03.c rc 0 events 62 fns 2 {}
+p04.c rc 0 events 33 fns 2 {}
+p05.c rc 0 events 259 fns 2 {}
+p06.c rc 0 events 79 fns 3 {}
+p07.c rc 0 events 52 fns 2 {}
+p08.c rc 0 events 96 fns 2 {}
+p09.c rc 0 events 103 fns 5 {}
+p10.c rc 0 events 68 fns 4 {}
+p11.c rc 0 events 232 fns 2 {}
+p12.c rc 1 events 61 fns 2 {'declarator_set_scan2_ne_real': 1}
+     ('f', 'D23', [('217', 'd'), ('302', 'd')])
+p13.c rc 0 events 50 fns 2 {}
+p14.c rc 0 events 113 fns 2 {}
+p15.c rc 0 events 56 fns 3 {}
+p16.c rc 0 events 120 fns 2 {}
+TOTAL {'real_idents': 187, 'real_idents_also_in_scan': 137, 'declarator_set_scan2_ne_real': 1}
+note kinds {}

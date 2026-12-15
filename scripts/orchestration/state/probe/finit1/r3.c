@@ -1,0 +1,20 @@
+#include <stdio.h>
+#include <stdint.h>
+struct P { int16_t x, y; };
+static void dump(const char *n, const struct P *p, int c)
+{
+    int i;
+    printf("%s:", n);
+    for (i = 0; i < c; ++i) printf(" %d,%d", (int)p[i].x, (int)p[i].y);
+    printf("\n");
+}
+int main(void)
+{
+    struct P u[2][2] = { 1,2,3,4,5,6,7,8 };
+    struct P t[2][2] = { {{1,2}}, {{3,4},{5,6}} };
+    struct P u2[2][2] = { 1,2,3,4,5,6 };
+    dump("u", &u[0][0], 4);
+    dump("t", &t[0][0], 4);
+    dump("u2", &u2[0][0], 4);
+    return 0;
+}

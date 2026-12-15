@@ -1,0 +1,73 @@
+; MIR function=fillar sink=deferred insns=50 values=34 errors=0
+;      0 label    L0  ; live in=0 out=0
+;      1 nop       ; live in=0 out=0
+;      2 const    v1 = i type=33 0 home=hl  ; live in=0 out=1
+;      3 store    v1 i {o0} mem=1  ; live in=1 out=1
+;      4 label    L1  ; live in=1 out=1
+;      5 phi      v2 = v1,v33 i {o0} type=33 [L0,L3] home=iy  ; live in=0 out=1
+;      6 nop      i {o0}  ; live in=1 out=1
+;      7 const    v4 = type=2 20 home=de  ; live in=1 out=2
+;      8 unary    v5 = v2 type=2 op=0 home=hl  ; live in=2 out=3
+;      9 binary   v6 = v5,v4 type=2 off2=2 op=60 home=hl  ; live in=3 out=2
+;     10 brfalse  v6 L2  ; live in=2 out=1
+;     11 const    v7 = type=2 0 home=hl  ; live in=1 out=2
+;     12 nop      j  ; live in=2 out=2
+;     13 store    v7 j {o1} mem=2  ; live in=2 out=1
+;     14 label    L4  ; live in=1 out=1
+;     15 nop      i {o0}  ; live in=1 out=1
+;     16 nop      j {o1}  ; live in=1 out=1
+;     17 load     v11 = j {o1} type=2 home=hl  ; live in=1 out=2
+;     18 const    v12 = type=2 20 home=de  ; live in=2 out=3
+;     19 binary   v13 = v11,v12 type=2 off2=2 op=60 home=hl  ; live in=3 out=2
+;     20 brfalse  v13 L5  ; live in=2 out=1
+;     21 address  v14 = A type=21 home=hl  ; live in=1 out=2
+;     22 nop      i {o0}  ; live in=2 out=2
+;     23 indexaddr v16 = v14,v2 type=21 mem=80 stride=80 home=hl  ; live in=2 out=2
+;     24 load     v17 = j {o1} type=2 home=de  ; live in=2 out=3
+;     25 indexaddr v18 = v16,v17 type=21 mem=4 stride=4 spill=0  ; live in=3 out=2
+;     26 nop      i {o0}  ; live in=2 out=2
+;     27 load     v20 = j {o1} type=2 home=de  ; live in=2 out=3
+;     28 unary    v21 = v2 type=2 op=0 home=hl  ; live in=3 out=4
+;     29 binary   v22 = v21,v20 type=2 off2=2 op=43 home=hl  ; live in=4 out=3
+;     30 const    v23 = type=2 2 home=de  ; live in=3 out=4
+;     31 binary   v24 = v22,v23 type=2 off2=2 op=43 home=hl  ; live in=4 out=3
+;     32 unary    v25 = v24 type=5 op=0 home=hl  ; live in=3 out=3
+;     33 fconst   v26 = type=5 1077936128 home=de  ; live in=3 out=4
+;     34 binary   v27 = v25,v26 type=5 off2=5 op=47 home=hl  ; live in=4 out=3
+;     35 storeind v18,v27 mem=4  ; live in=3 out=1
+;     36 label    L6  ; live in=1 out=1
+;     37 load     v28 = j {o1} type=2 home=hl  ; live in=1 out=2
+;     38 const    v29 = type=2 1 home=de  ; live in=2 out=3
+;     39 binary   v30 = v28,v29 type=2 off2=2 op=43 home=hl  ; live in=3 out=2
+;     40 store    v30 j {o1} mem=2  ; live in=2 out=1
+;     41 jump     L4  ; live in=1 out=1
+;     42 label    L5  ; live in=1 out=1
+;     43 label    L3  ; live in=1 out=1
+;     44 nop      i {o0}  ; live in=1 out=1
+;     45 const    v32 = type=33 1 home=de  ; live in=1 out=2
+;     46 binary   v33 = v2,v32 type=33 off2=33 op=43 home=hl  ; live in=2 out=1
+;     47 store    v33 i {o0} mem=1  ; live in=1 out=1
+;     48 jump     L1  ; live in=1 out=1
+;     49 label    L2  ; live in=0 out=0
+; MIR summary function=fillar blocks=7 max-live=4 opaque=0 objects=2 promoted-loads=4
+; MIR allocation function=fillar hl=24 de=8 bc=0 iy=1 spills=1 cross-call=2 opaque-cross=0 fixed-moves=0 operand-moves=3 phi-moves=2
+; MIR emit function=fillar result=mir
+; MIR function=main sink=final insns=15 values=11 errors=0
+;      0 label    L0  ; live in=0 out=0
+;      1 call     v0 = fillar type=3 home=hl  ; live in=0 out=0
+;      2 straddr  v1 = type=17 0 home=hl  ; live in=0 out=1
+;      3 arg      v1 off2=1  ; live in=1 out=1
+;      4 address  v2 = A type=21 home=de  ; live in=1 out=2
+;      5 const    v3 = type=2 3 home=bc  ; live in=2 out=3
+;      6 indexaddr v4 = v2,v3 type=21 mem=80 stride=80 home=de  ; live in=3 out=2
+;      7 const    v5 = type=2 4 home=bc  ; live in=2 out=3
+;      8 indexaddr v6 = v4,v5 type=21 mem=4 stride=4 home=de  ; live in=3 out=2
+;      9 loadind  v7 = v6 type=5 mem=4 home=de  ; live in=2 out=2
+;     10 unary    v8 = v7 type=2 op=0 home=de  ; live in=2 out=2
+;     11 arg      v8 off2=1  ; live in=2 out=2
+;     12 call     v9 = printf type=2 off2=1 home=hl  ; live in=2 out=0
+;     13 const    v10 = type=2 0 home=hl  ; live in=0 out=1
+;     14 return   v10  ; live in=1 out=0
+; MIR summary function=main blocks=1 max-live=3 opaque=0 objects=0 promoted-loads=0
+; MIR allocation function=main hl=4 de=5 bc=2 iy=0 spills=0 cross-call=0 opaque-cross=0 fixed-moves=4 operand-moves=2 phi-moves=0
+; MIR emit function=main result=mir

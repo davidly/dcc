@@ -1,0 +1,166 @@
+diff --git a/src/dcc/dcc_mir.c b/src/dcc/dcc_mir.c
+index 1de5f70c..04decf4d 100644
+--- a/src/dcc/dcc_mir.c
++++ b/src/dcc/dcc_mir.c
+@@ -19968,15 +19968,16 @@ static int mir_implicit_conversion_site(int index, int slot)
+     return (int)(found - mir.insns);
+ }
+ 
+-/* With `apply` clear, report whether any conversion could be folded and
+- * leave the MIR untouched. Otherwise replace each such conversion's use by
+- * its source and delete the conversion (not a nop: a placeholder between a
+- * constant and its consumer defeats the selectors' adjacency checks).
++/* With `apply` clear, count the conversions that could be folded, stopping
++ * at `limit`, and leave the MIR untouched. Otherwise replace each such
++ * conversion's use by its source and delete the conversion (not a nop: a
++ * placeholder between a constant and its consumer defeats the selectors'
++ * adjacency checks); a `site` >= 0 folds only the site-th one in MIR order.
+  * Returns the number of conversions found or folded. */
+-static int mir_scan_implicit_conversions(int apply)
++static int mir_scan_implicit_conversions(int apply, int site, int limit)
+ {
+     unsigned char *folded = NULL;
+-    int i, changed = 0;
++    int i, found = 0, changed = 0;
+ 
+     for (i = 0; i < mir.count; ++i) {
+         int slot;
+@@ -19987,8 +19988,13 @@ static int mir_scan_implicit_conversions(int apply)
+ 
+             if (conversion < 0)
+                 continue;
+-            if (!apply)
+-                return 1;
++            if (!apply) {
++                if (++found >= limit)
++                    return found;
++                continue;
++            }
++            if (site >= 0 && found++ != site)
++                continue;
+             if (folded == NULL) {
+                 folded = (unsigned char *)calloc((size_t)mir.count, 1);
+                 if (folded == NULL)
+@@ -20010,17 +20016,19 @@ static int mir_scan_implicit_conversions(int apply)
+     free(folded);
+     if (changed)
+         mir_invalidate_use_cache();
+-    return changed;
++    return apply ? changed : found;
+ }
+ 
+-int mir_has_implicit_conversion_fold(void)
++/* The number of foldable conversions, counted up to `limit`. */
++int mir_count_implicit_conversion_folds(int limit)
+ {
+-    return mir_scan_implicit_conversions(0);
++    return mir_scan_implicit_conversions(0, -1, limit);
+ }
+ 
+-int mir_fold_implicit_conversions(void)
++/* Fold every implicit conversion, or with `site` >= 0 only the site-th. */
++int mir_fold_implicit_conversions(int site)
+ {
+-    return mir_scan_implicit_conversions(1);
++    return mir_scan_implicit_conversions(1, site, 0);
+ }
+ 
+ /* A 16-bit value widened as the right operand of a 32-bit add, where the
+diff --git a/src/dcc/dcc_mir_internal.h b/src/dcc/dcc_mir_internal.h
+index 4b7f811f..ef02fed0 100644
+--- a/src/dcc/dcc_mir_internal.h
++++ b/src/dcc/dcc_mir_internal.h
+@@ -833,8 +833,8 @@ int mir_optimize_integer_expressions(void);
+ int mir_reuse_wide_equality_predicates(void);
+ int mir_narrow_demanded_loads(void);
+ int mir_fold_normalized_byte_conversions(void);
+-int mir_has_implicit_conversion_fold(void);
+-int mir_fold_implicit_conversions(void);
++int mir_count_implicit_conversion_folds(int limit);
++int mir_fold_implicit_conversions(int site);
+ int mir_fold_wide_add_extensions(void);
+ int mir_optimize_byte_checks(void);
+ int mir_fold_byte_range_checks(void);
+diff --git a/src/dcc/dcc_mir_select.c b/src/dcc/dcc_mir_select.c
+index f56a6e00..cf6407be 100644
+--- a/src/dcc/dcc_mir_select.c
++++ b/src/dcc/dcc_mir_select.c
+@@ -60,6 +60,9 @@ static int mir_cost_policy_selects_alternative(void)
+ /* The liveness matrices hold one bit per (instruction, value) cell, so this
+  * keeps each at the same 64MB the byte-per-cell matrices were bounded to. */
+ #define MIR_MAX_LIVENESS_CELLS (8UL * MIR_MAX_DENSE_ANALYSIS_CELLS)
++/* Above this many implicit conversion folds in one function, a declined fold
++ * of all of them is not retried site by site. */
++#define MIR_CONVERSION_FOLD_SITE_LIMIT 8
+ 
+ int mir_oversized_frame_bytes;
+ 
+@@ -5444,6 +5447,8 @@ void mir_end_function(void)
+     int selected_label_id;
+     int verified;
+     int normalization_pass;
++    int conversion_site = -1;
++    int conversion_sites = 0;
+ 
+     if (!mir.active)
+         return;
+@@ -5638,13 +5643,18 @@ void mir_end_function(void)
+             /* The dominance comparison must see final streams, so the
+              * incumbent is refined on its own MIR before the fold changes
+              * it. A function without a fold site pays nothing. */
+-            if (mir_has_implicit_conversion_fold()) {
+-                mir_refine_selected_homed_candidate(
+-                    &generated, selector_name, candidate_name,
+-                    &selected_label_id, candidate_label_base);
+-                label_id = selected_label_id;
+-                fold_changed = mir_fold_implicit_conversions();
++            if (conversion_site < 0) {
++                conversion_sites = mir_count_implicit_conversion_folds(
++                    MIR_CONVERSION_FOLD_SITE_LIMIT + 1);
++                if (conversion_sites > 0) {
++                    mir_refine_selected_homed_candidate(
++                        &generated, selector_name, candidate_name,
++                        &selected_label_id, candidate_label_base);
++                    label_id = selected_label_id;
++                }
+             }
++            if (conversion_sites > 0)
++                fold_changed = mir_fold_implicit_conversions(conversion_site);
+         } else if (normalization_pass == 12) {
+             integer_changed = mir_fold_wide_add_extensions();
+         } else {
+@@ -5680,8 +5690,9 @@ void mir_end_function(void)
+             }
+             if (getenv("DCC_MIR_COST_REPORT") != NULL)
+                 fprintf(stderr,
+-                        "; MIR conversion-fold function=%s result=%s\n",
+-                        mir.name, use_alternative ? "adopted" : "rejected");
++                        "; MIR conversion-fold function=%s site=%d result=%s\n",
++                        mir.name, conversion_site,
++                        use_alternative ? "adopted" : "rejected");
+         } else if ((boolean_phi_changed || integer_changed ||
+                     stores_changed || divmod_changed) &&
+             mir_verify_and_dump() &&
+@@ -5743,6 +5754,22 @@ void mir_end_function(void)
+         free(original_declaration_points);
+         free(original_scope_ends);
+         free(original_insns);
++        /* One harmful site can sink a fold that helps everywhere else. When
++         * the fold of every site is declined, repeat this pass for each site
++         * alone against the incumbent, keeping each fold that dominates. */
++        if (normalization_pass == 11 && conversion_sites > 1 &&
++            conversion_sites <= MIR_CONVERSION_FOLD_SITE_LIMIT &&
++            (conversion_site >= 0 || !use_alternative)) {
++            if (conversion_site < 0)
++                conversion_site = 0;
++            else if (use_alternative)
++                conversion_sites = mir_count_implicit_conversion_folds(
++                    MIR_CONVERSION_FOLD_SITE_LIMIT + 1);
++            else
++                ++conversion_site;
++            if (conversion_site < conversion_sites)
++                --normalization_pass;
++        }
+     }
+     if (failure_reason == NULL && generated != NULL && !opt_debug) {
+         mir_refine_selected_homed_candidate(

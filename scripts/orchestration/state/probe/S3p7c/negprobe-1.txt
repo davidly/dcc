@@ -1,0 +1,66 @@
+reg1  register object: &x must still diagnose              rc 1/1 err same mac same  ||  rc 1/1 err same mac same
+reg2  register param                                       rc 1/1 err same mac same  ||  rc 1/1 err same mac same
+reg3  register, address of deref of address                rc 1/1 err same mac same  ||  rc 1/1 err same mac same
+reg4  register, assignment through *&                      rc 1/1 err same mac same  ||  rc 1/1 err same mac same
+cst1  assign to const through *&                           rc 0/0 err same mac diff  ||  rc 0/0 err same mac diff
+cst2  increment const through *&                           rc 0/0 err same mac diff  ||  rc 0/0 err same mac diff
+cst3  compound assign const through *&                     rc 0/0 err same mac diff  ||  rc 0/0 err same mac diff
+lit1  *&5                                                  rc 1/1 err same mac same  ||  rc 1/1 err same mac same
+lit2  &*&5                                                 rc 1/1 err same mac same  ||  rc 1/1 err same mac same
+rv1   *&(a+b)                                              rc 1/1 err same mac same  ||  rc 1/1 err same mac same
+enm1  enum constant                                        rc 1/1 err same mac same  ||  rc 1/1 err same mac same
+und1  undeclared                                           rc 1/1 err same mac same  ||  rc 1/1 err same mac same
+und2  undeclared in sizeof                                 rc 1/1 err same mac same  ||  rc 1/1 err same mac same
+asg1  &*&x = 1 (not an lvalue)                             rc 1/1 err same mac same  ||  rc 1/1 err same mac same
+asg2  *&x = (missing rhs)                                  rc 1/1 err same mac same  ||  rc 1/1 err same mac same
+asg3  assign to array through *&                           rc 0/0 err same mac same  ||  rc 0/0 err same mac same
+gin1  static init from *&global (not constant)             rc 1/1 err same mac same  ||  rc 1/1 err same mac same
+gin2  static init: &*&global is constant                   rc 1/1 err same mac same  ||  rc 1/1 err same mac same
+gin3  static init: *&array[0]                              rc 1/1 err same mac same  ||  rc 1/1 err same mac same
+gin4  static local init from *&global                      rc 1/1 err same mac same  ||  rc 1/1 err same mac same
+gin5  static local init from *&local                       rc 1/1 err same mac same  ||  rc 1/1 err same mac same
+cas1  case label *&x                                       rc 1/1 err same mac same  ||  rc 1/1 err same mac same
+cas2  case label *&const                                   rc 1/1 err same mac same  ||  rc 1/1 err same mac same
+arr1  array dimension *&n (global)                         rc 1/1 err same mac same  ||  rc 1/1 err same mac same
+arr2  array dimension *&n (VLA)                            rc 0/0 err same mac diff  ||  rc 0/0 err same mac diff
+sa1   _Static_assert *&c                                   rc 1/1 err same mac same  ||  rc 1/1 err same mac same
+bf1   bit-field width *&c                                  rc 1/1 err same mac same  ||  rc 1/1 err same mac same
+vas1  va_start second argument *&last (parent: error)      rc 1/0 RCDIFF err ERRDIFF mac diff  ||  
+      base: /home/dave/dcc-plan/probe/S3p7c/neg/nvas1.c:6: error DCC-E0001: va_start needs the last named parameter near ')' |     static int32_t f(const char *tag, ...) { va_list ap; int32_t s = 0; __va_start(ap,*&tag); s += __va_arg(ap,int); __va_end
+      p1:     ||  rc 1/0 RCDIFF err ERRDIFF mac diff  ||  
+      base: /home/dave/dcc-plan/probe/S3p7c/neg/nvas1.c:6: error DCC-E0001: va_start needs the last named parameter near ')' |     static int32_t f(const char *tag, ...) { va_list ap; int32_t s = 0; __va_start(ap,*&tag); s += __va_arg(ap,int); __va_end
+      p1:   
+vas2  va_start second argument (*&last)                    rc 1/0 RCDIFF err ERRDIFF mac diff  ||  
+      base: /home/dave/dcc-plan/probe/S3p7c/neg/nvas2.c:6: error DCC-E0001: va_start needs the last named parameter near ')' |     static int32_t f(const char *tag, ...) { va_list ap; int32_t s = 0; __va_start(ap,(*&tag)); s += __va_arg(ap,int); __va_e
+      p1:     ||  rc 1/0 RCDIFF err ERRDIFF mac diff  ||  
+      base: /home/dave/dcc-plan/probe/S3p7c/neg/nvas2.c:6: error DCC-E0001: va_start needs the last named parameter near ')' |     static int32_t f(const char *tag, ...) { va_list ap; int32_t s = 0; __va_start(ap,(*&tag)); s += __va_arg(ap,int); __va_e
+      p1:   
+vas3  va_start second argument (tag) (parent: accepted)    rc 0/0 err same mac same  ||  rc 0/0 err same mac same
+vas4  va_start second argument not the last named paramete rc 1/0 RCDIFF err ERRDIFF mac diff  ||  
+      base: /home/dave/dcc-plan/probe/S3p7c/neg/nvas4.c:6: error DCC-E0001: va_start needs the last named parameter near ')' |     static int32_t f(const char *tag, int n, ...) { va_list ap; int32_t s = 0; __va_start(ap,*&tag); s += __va_arg(ap,int); _
+      p1:     ||  rc 1/0 RCDIFF err ERRDIFF mac diff  ||  
+      base: /home/dave/dcc-plan/probe/S3p7c/neg/nvas4.c:6: error DCC-E0001: va_start needs the last named parameter near ')' |     static int32_t f(const char *tag, int n, ...) { va_list ap; int32_t s = 0; __va_start(ap,*&tag); s += __va_arg(ap,int); _
+      p1:   
+vac1  va_copy with *&                                      rc 0/0 err same mac diff  ||  rc 0/0 err same mac diff
+fn1   function name through *&                             rc 0/0 err same mac same  ||  rc 0/0 err same mac same
+fn2   function pointer variable through *&                 rc 0/0 err same mac same  ||  rc 0/0 err same mac same
+fn3   function pointer variable *&fp read                  rc 0/0 err same mac same  ||  rc 0/0 err same mac same
+st1   struct through *&                                    rc 0/0 err same mac same  ||  rc 0/0 err same mac same
+st2   struct copy through *&                               rc 0/0 err same mac same  ||  rc 0/0 err same mac same
+un1   union through *&                                     rc 0/0 err same mac same  ||  rc 0/0 err same mac same
+ar1   array through *&: sizeof                             rc 0/0 err same mac same  ||  rc 0/0 err same mac same
+ar2   array through *&: decay                              rc 0/0 err same mac same  ||  rc 0/0 err same mac same
+pp1   pointer-to-pointer *&pp                              rc 1/1 err same mac same  ||  rc 1/1 err same mac same
+mix1  x also has its address taken elsewhere               rc 0/0 err same mac diff  ||  rc 0/0 err same mac diff
+vol1  volatile read/write through *&                       rc 0/0 err same mac diff  ||  rc 0/0 err same mac diff
+nst1  nested for-init local                                rc 0/0 err same mac same  ||  rc 0/0 err same mac same
+tdf1  typedef name                                         rc 1/1 err same mac same  ||  rc 1/1 err same mac same
+lbl1  label name                                           rc 1/1 err same mac same  ||  rc 1/1 err same mac same
+str1  string literal                                       rc 1/1 err same mac same  ||  rc 1/1 err same mac same
+shd1  shadowed global/local                                rc 0/0 err same mac diff  ||  rc 0/0 err same mac diff
+dbl1  double-deref pair *&*&x                              rc 0/0 err same mac diff  ||  rc 0/0 err same mac diff
+ptr1  &*&x compared with &x                                rc 0/0 err same mac same  ||  rc 0/0 err same mac same
+flt1  float                                                rc 0/0 err same mac diff  ||  rc 0/0 err same mac diff
+prm1  parameter read/write                                 rc 0/0 err same mac diff  ||  rc 0/0 err same mac diff
+sz1   sizeof forms                                         rc 0/0 err same mac same  ||  rc 0/0 err same mac same
+NEG-DIFFS 6

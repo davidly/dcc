@@ -1,0 +1,87 @@
+diff --git a/src/dcc/dcc_mir.c b/src/dcc/dcc_mir.c
+index 32d04a6b..cd85319f 100644
+--- a/src/dcc/dcc_mir.c
++++ b/src/dcc/dcc_mir.c
+@@ -20023,6 +20023,58 @@ int mir_fold_implicit_conversions(void)
+     return mir_scan_implicit_conversions(1);
+ }
+ 
++/* A 16-bit value widened as the right operand of a 32-bit add, where the
++ * widening is the only instruction between the computed left operand and
++ * the add. It keeps the left operand from reaching the add in DE:HL, so the
++ * operand takes a frame slot store and reload. The add widens a narrow right
++ * operand by its own type, as for an implicit conversion, so the widening is
++ * folded into it. */
++static void mir_fold_wide_add_extensions(void)
++{
++    int i;
++
++    for (i = 0; i < mir.count; ++i) {
++        struct MirInsn *consumer = &mir.insns[i];
++        const struct MirInsn *left;
++        int conversion;
++        int previous;
++        int next;
++
++        if (consumer->opcode != MIR_BINARY || consumer->immediate != '+' ||
++            type_size(consumer->secondary_offset) != 4)
++            continue;
++        conversion = mir_implicit_conversion_site(i, 1);
++        if (conversion < 0 ||
++            type_size(mir_definition(mir.insns[conversion].src1)->type) != 2)
++            continue;
++        left = mir_definition(consumer->src1);
++        if (left == NULL ||
++            (left->opcode != MIR_BINARY && left->opcode != MIR_CALL) ||
++            mir_value_use_count(consumer->src1) != 1)
++            continue;
++        for (previous = conversion - 1;
++             previous >= 0 && mir.insns[previous].opcode == MIR_NOP;
++             --previous)
++            ;
++        for (next = conversion + 1;
++             next < i && mir.insns[next].opcode == MIR_NOP; ++next)
++            ;
++        if (previous < 0 || &mir.insns[previous] != left || next != i)
++            continue;
++        consumer->src2 = mir.insns[conversion].src1;
++        {
++            /* The liveness solved below still uses the fall-through edge. */
++            int successor_count = mir.insns[conversion].successor_count;
++            int successor = mir.insns[conversion].successors[0];
++
++            mir_make_nop(&mir.insns[conversion]);
++            mir.insns[conversion].successor_count = successor_count;
++            mir.insns[conversion].successors[0] = successor;
++        }
++        mir_invalidate_use_cache();
++    }
++}
++
+ /* Collect a closed, nontrapping address calculation invariant in a natural
+  * loop. Loads are permitted only from unescaped scalar homes with no writes
+  * in the loop; arbitrary memory reads and calls are never speculated. */
+@@ -21619,6 +21671,7 @@ int mir_verify_and_dump(void)
+     mir_combine_unsigned_rotates();
+     mir_combine_embedded_byte_folds();
+     mir_fold_identical_byte_checks();
++    mir_fold_wide_add_extensions();
+ 
+     if (!mir_verify_structure()) {
+         free(defined);
+diff --git a/src/dcc/dcc_mir_spilled_cfg.c b/src/dcc/dcc_mir_spilled_cfg.c
+index af5ac141..88457e98 100644
+--- a/src/dcc/dcc_mir_spilled_cfg.c
++++ b/src/dcc/dcc_mir_spilled_cfg.c
+@@ -16147,7 +16147,10 @@ static int mir_choose_iy_register_slot(int *accesses_out)
+                 valid[unit] = 0;
+             continue;
+         }
+-        accesses[slot] += mir_value_use_count(value) + 1;
++        /* A constant's users take it as an immediate, so only its
++         * definition goes through the slot. */
++        accesses[slot] += definition->opcode == MIR_CONST
++            ? 1 : mir_value_use_count(value) + 1;
+         if (definition->opcode == MIR_PHI)
+             has_phi[slot] = 1;
+     }

@@ -1,0 +1,18 @@
+RG (measured weights, 1 straggler files): 997 files x 5 modes; local 293 files (w=131.7, 31%) mint 304 files (w=128.2, 30%) bee 400 files (w=168.8, 39%)
+DIFF tests/ptrig.c gline mac
+DIFF tests/ptrig.c nonarrow mac
+DIFF tests/ptrig.c plain mac
+DIFF tests/ptrig.c stk mac
+DIFF tests/tstr.c gline mac
+DIFF tests/tstr.c nonarrow mac
+DIFF tests/tstr.c plain mac
+DIFF tests/tstr.c stk mac
+DIFF tests/ttrig.c gline mac
+DIFF tests/ttrig.c nonarrow mac
+DIFF tests/ttrig.c plain mac
+DIFF tests/ttrig.c stk mac
+    local 293 files 25s rc=0
+    mint 304 files 12s rc=0
+    bee 400 files 14s rc=0
+speed RG: local 8.006 compiles/s/job (x1.00 of local), 30% share | mint 5.518 compiles/s/job (x0.69 of local), 31% share | bee 6.866 compiles/s/job (x0.86 of local), 39% share
+RG FAIL: 12 difference(s) in 997 files x 5 modes (local 29% mint 30% bee 40%, 44s; logs /home/dave/dcc-wt/s2e4/build/rgsplit)

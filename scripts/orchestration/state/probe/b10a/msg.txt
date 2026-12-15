@@ -1,0 +1,32 @@
+Fix braced string initializers of char arrays and file-scope sizeof of a compound literal (B10a)
+
+BUG-100: char s[5] = {"abcd"} (also unsized, static local, file scope,
+struct member, row of a 2-D array, compound literal) was ignored and an
+unsized one had extent 1. One reader, read_char_array_string_initializer(),
+takes the literal plain or braced (optional trailing comma) for every array
+context; char_array_string_initializer_extent() sizes unsized arrays and
+compound literals from it, so extent and element stores are decided when the
+initializer is read.
+
+BUG-101: sizeof of a compound literal in a file-scope constant expression was
+DCC-E1001. The file-scope evaluator and the sizeof primary share
+sizeof_parse_type_operand(), which binds the extent with
+compound_literal_open_dimension() as the AST build does.
+
+A wide literal, plain or braced, in a char array is diagnosed (DCC-E0914;
+tests/diagnostics/wide-char-array-init.c). A braced row of a file-scope struct
+member `char m[R][C]` (`{{"ab"},{"cd"}}`) takes the string, not an address.
+
+Dead code removed: the duplicate TOK_STR-only string readers in
+parse_local_decl_after_type, parse_auto_struct_array_initializer, the
+auto-array row branch and parse_global_init_list, and the hand-rolled
+token loop and comment in char_array_string_initializer_size (now shares the
+reader). deadcode.sh diff vs daeb5b95: no change (103 entries both).
+
+Tests: tbrstr (incl. struct member rows), tszcl promoted from tests/known-bugs (bug100/bug101) and
+widened; perf rows added; BUG-100/101 sections and table rows removed from
+compiler-bugs.md. Raw .MAC of all 786 tests identical to daeb5b95 (plain,
+-g, -nopeep). No existing perf row changed.
+
+Co-authored-by: Copilot <223556219+Copilot@users.noreply.github.com>
+

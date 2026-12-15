@@ -1,0 +1,103 @@
+fn cf_parse_primary
+fn current_field_array_dim_count
+fn current_field_array_dims
+fn global_text_field_write_count (host-test)
+fn global_text_field_written_in_function
+fn is_restrict_qualifier_token
+fn mir_address_rematerialization_candidate_count (host-test)
+fn mir_begin_block_cse_address_rematerialization (host-test)
+fn mir_begin_rematerialized_home_allocation (host-test)
+fn mir_begin_strict_phi_fallthrough (host-test)
+fn mir_block_cse_count
+fn mir_block_local_load_reusable_between
+fn mir_boolean_phi_branch_candidate_count (host-test)
+fn mir_collect_phi_forward_predecessors
+fn mir_common_block_expression_elimination_count (host-test)
+fn mir_common_expressions_equal
+fn mir_eliminate_common_block_expressions (host-test)
+fn mir_eliminate_common_region_expressions (host-test)
+fn mir_end_block_cse_address_rematerialization (host-test)
+fn mir_end_rematerialized_home_allocation (host-test)
+fn mir_expression_is_address
+fn mir_extended_integer_constant_conversion_folds (host-test)
+fn mir_find_phi_forward_terminal
+fn mir_forward_immediate_phi_returns (host-test)
+fn mir_forward_single_phi_return_join
+fn mir_global_field_value_numbering_count (host-test)
+fn mir_global_field_vn_count
+fn mir_homed_cfg_depends_on_unary_not_branch (host-test)
+fn mir_homed_cfg_was_frameless (host-test)
+fn mir_homed_rematerializable_wide_candidate_count (host-test)
+fn mir_init_phi_forward_consumer
+fn mir_init_phi_forward_return
+fn mir_insert_phi_forward_return_before
+fn mir_isolated_global_field_call_safe
+fn mir_lazy_byte_parameter_count (host-test)
+fn mir_load_indirect_is_call_safe
+fn mir_load_object_is_call_safe
+fn mir_phi_forward_source_for_predecessor
+fn mir_phi_return_forwarding_count
+fn mir_phi_return_forwarding_count_value (host-test)
+fn mir_region_expression_boundary
+fn mir_region_expressions_equal
+fn mir_region_expression_supported
+fn mir_rematerialized_saved_colors
+fn mir_rematerialized_saved_fixed_moves
+fn mir_rematerialized_saved_operand_moves
+fn mir_rematerialized_saved_phi_moves
+fn mir_rematerialized_saved_spill_count
+fn mir_rematerialized_saved_spills
+fn mir_repeated_named_pointer_load_count (host-test)
+fn mir_reset_phi_return_forwarding_count (host-test)
+fn mir_resolve_isolated_global_field_address (host-test)
+fn mir_resolve_isolated_global_field_load
+fn mir_resolve_isolated_global_field_store
+fn mir_same_isolated_global_field_address
+fn mir_spilled_cfg_branch_condition_forwarding_uses (host-test)
+fn mir_spilled_cfg_dense_byte_switch_case_count (host-test)
+fn mir_spilled_cfg_dense_byte_switch_uses_direct_condition (host-test)
+fn mir_spilled_cfg_dense_byte_switch_uses_postincrement_index (host-test)
+fn mir_spilled_cfg_dense_byte_switch_width (host-test)
+fn mir_spilled_cfg_depends_on_binary_load_pair_forwarding (host-test)
+fn mir_spilled_cfg_depends_on_branch_condition_forwarding (host-test)
+fn mir_spilled_cfg_depends_on_constant_absolute (host-test)
+fn mir_spilled_cfg_depends_on_constant_index_absolute (host-test)
+fn mir_spilled_cfg_depends_on_dead_store_forwarding (host-test)
+fn mir_spilled_cfg_depends_on_dense_byte_switch (host-test)
+fn mir_spilled_cfg_depends_on_direct_byte_param (host-test)
+fn mir_spilled_cfg_depends_on_dynamic_index_base_forwarding (host-test)
+fn mir_spilled_cfg_depends_on_indirect_incdec (host-test)
+fn mir_spilled_cfg_depends_on_indirect_store_address_forwarding (host-test)
+fn mir_spilled_cfg_depends_on_indirect_store_value_forwarding (host-test)
+fn mir_spilled_cfg_depends_on_local_constant_byte_store (host-test)
+fn mir_spilled_cfg_depends_only_on_unsigned_wide_constant_relational (host-test)
+fn mir_spilled_cfg_depends_on_planned_index_base_handoff (host-test)
+fn mir_spilled_cfg_depends_on_planned_stack_handoff (host-test)
+fn mir_spilled_cfg_depends_on_pointer_difference_shift (host-test)
+fn mir_spilled_cfg_depends_on_promoted_local_slot_reuse (host-test)
+fn mir_spilled_cfg_depends_on_rhs_stack_forwarding (host-test)
+fn mir_spilled_cfg_depends_on_stable_pointer_local_home (host-test)
+fn mir_spilled_cfg_depends_on_stable_pointer_local_slot (host-test)
+fn mir_spilled_cfg_depends_on_unary_not_branch_fusion (host-test)
+fn mir_spilled_cfg_depends_on_wide_call_constant_comparison (host-test)
+fn mir_spilled_cfg_depends_on_wide_constant_rematerialization (host-test)
+fn mir_spilled_cfg_depends_on_wide_store_forwarding (host-test)
+fn mir_spilled_cfg_divmod_has_dead_result (host-test)
+fn mir_spilled_cfg_has_divmod_pair (host-test)
+fn mir_spilled_cfg_has_wide_mulmod_fusion (host-test)
+fn mir_spilled_cfg_indirect_store_address_forwarding_uses (host-test)
+fn mir_spilled_cfg_indirect_store_value_forwarding_uses (host-test)
+fn mir_spilled_cfg_inline_indexed_stack_store_uses (host-test)
+fn mir_spilled_cfg_inline_postincrement_uses (host-test)
+fn mir_spilled_cfg_small_selfstore_add_uses (host-test)
+fn mir_spilled_cfg_uses_exact_semantic_kernel (host-test)
+fn mir_stream_read (host-test)
+fn mir_stream_write (host-test)
+fn mir_strict_phi_fallthrough_was_used (host-test)
+fn mir_value_number_global_field_loads (host-test)
+fn mir_value_use_count_after
+fn mir_wide_binary_rhs_forwarding_use_count (host-test)
+fn scan_function_body_ident_counts
+macro MAX_SNAPSHOT
+macro SC_REGISTER
+macro SZ_MAX_ADDR_NAMES

@@ -1,0 +1,743 @@
+struct MirConstantReturn constant_return;
+struct MirBitsetAccess bitset_access;
+struct MirTaskOpenCount task_open_count;
+struct MirAsciiIdentifier ascii_identifier;
+struct MirAsciiPieceSide ascii_piece_side;
+struct MirAsciiPieceValue ascii_piece_value;
+struct MirBoardEvaluate board_evaluate;
+struct MirCenterScore center_score;
+struct MirKingScan king_scan;
+struct MirPiecePosition piece_position;
+struct MirSliderAttack slider_attack;
+struct MirFixedLongCopy fixed_long_copy;
+struct MirLongDivSmall long_div_small;
+struct MirLongAddSigned long_add_signed;
+struct MirByteSieve byte_sieve;
+struct MirLongClamp long_clamp;
+struct MirLongQ8 long_q8;
+struct MirAttentionScore attention_score;
+struct MirFixedQ8Multiply fixed_q8_multiply;
+struct MirProjectAllQkv project_all_qkv;
+struct MirProjectCachedQkv project_cached_qkv;
+struct MirAssignPre assign_pre;
+struct MirForthRun forth_run;
+struct MirGlobalByteVerify global_byte_verify;
+struct MirEDigits e_digits;
+struct MirFloatMatrixMultiply float_matrix_multiply;
+struct MirFixedFloatZero fixed_float_zero;
+struct MirFloatSum float_sum;
+struct MirBasicRun basic_run;
+struct MirFortranEval fortran_eval;
+struct MirCRun c_run;
+struct MirPascalRun pascal_run;
+struct MirAdaRun ada_run;
+struct MirWordInsertionSort word_insertion_sort;
+struct MirVisitCount visit_count;
+struct MirVlaStable vla_stable;
+struct MirNestedVlaStable nested_vla_stable;
+struct MirVlaLoopResult vla_loop_result;
+struct MirFileLength file_length;
+struct MirExecChild exec_child;
+struct MirWideBitcast wide_bitcast;
+struct MirByteCompareFlags byte_compare_flags;
+struct MirFloatAbs float_abs;
+struct MirNodeGraph node_graph;
+struct MirVariadicChecks variadic_checks;
+struct MirWeightedStringTotal weighted_string_total;
+struct MirDivmodCheck divmod_check;
+struct MirPrefixCheck prefix_check;
+struct MirStructSort struct_sort;
+struct MirFixedWordSum fixed_word_sum;
+struct MirBdosString bdos_string;
+struct MirEnumFsm enum_fsm;
+struct MirFloatPointerChecks float_pointer_checks;
+struct MirErrnoCheck errno_check;
+struct MirWideGcd wide_gcd;
+struct MirFixedLongAdd fixed_long_add;
+struct MirFixedLongZero fixed_long_zero;
+struct MirFixedLongMulDiv fixed_long_mul_div;
+struct MirLongSpigot long_spigot;
+struct MirTypedArrayConditions typed_array_conditions;
+struct MirWideFactorial wide_factorial;
+struct MirFloatExp float_exp;
+struct MirFloatLog float_log;
+
+if (mir_match_vla_stable(&vla_stable)) {
+mir_stream_puts("\tpush ix\n\tld ix,0\n\tadd ix,sp\n"
+"\tld hl,-8\n\tadd hl,sp\n\tld sp,hl\n", out);
+if (opt_stack_check)
+mir_emit_runtime_call(out, "__stchk");
+mir_emit_vla_stable(out, &vla_stable);
+mir_spilled_cfg_used_exact_semantic_kernel = 1;
+accepted = 1;
+goto done;
+}
+if (mir_match_nested_vla_stable(&nested_vla_stable)) {
+mir_stream_puts("\tpush ix\n\tld ix,0\n\tadd ix,sp\n"
+"\tld hl,-16\n\tadd hl,sp\n\tld sp,hl\n", out);
+if (opt_stack_check)
+mir_emit_runtime_call(out, "__stchk");
+mir_emit_nested_vla_stable(out, &nested_vla_stable);
+mir_spilled_cfg_used_exact_semantic_kernel = 1;
+accepted = 1;
+goto done;
+}
+if (mir_match_vla_loop_result(&vla_loop_result)) {
+mir_stream_puts("\tpush ix\n\tld ix,0\n\tadd ix,sp\n"
+"\tld hl,-6\n\tadd hl,sp\n\tld sp,hl\n", out);
+if (opt_stack_check)
+mir_emit_runtime_call(out, "__stchk");
+mir_emit_vla_loop_result(out, &vla_loop_result);
+mir_spilled_cfg_used_exact_semantic_kernel = 1;
+accepted = 1;
+goto done;
+}
+if (mir_match_file_length(&file_length)) {
+mir_stream_puts("\tpush ix\n\tld ix,0\n\tadd ix,sp\n"
+"\tld hl,-4\n\tadd hl,sp\n\tld sp,hl\n", out);
+if (opt_stack_check)
+mir_emit_runtime_call(out, "__stchk");
+mir_emit_file_length(out, &file_length);
+mir_spilled_cfg_used_exact_semantic_kernel = 1;
+accepted = 1;
+goto done;
+}
+if (mir_match_exec_child(&exec_child)) {
+mir_stream_puts("\tpush ix\n\tld ix,0\n\tadd ix,sp\n"
+"\tld hl,-130\n\tadd hl,sp\n\tld sp,hl\n", out);
+if (opt_stack_check)
+mir_emit_runtime_call(out, "__stchk");
+mir_emit_exec_child(out, &exec_child);
+mir_spilled_cfg_used_exact_semantic_kernel = 1;
+accepted = 1;
+goto done;
+}
+if (mir_match_wide_bitcast(&wide_bitcast)) {
+if (opt_stack_check)
+mir_emit_runtime_call(out, "__stchk");
+mir_emit_wide_bitcast(out, &wide_bitcast);
+mir_spilled_cfg_used_exact_semantic_kernel = 1;
+accepted = 1;
+goto done;
+}
+if (mir_match_byte_compare_flags(&byte_compare_flags)) {
+if (opt_stack_check)
+mir_emit_runtime_call(out, "__stchk");
+mir_emit_byte_compare_flags(out, &byte_compare_flags);
+mir_spilled_cfg_used_exact_semantic_kernel = 1;
+accepted = 1;
+goto done;
+}
+if (mir_match_float_abs(&float_abs)) {
+if (opt_stack_check)
+mir_emit_runtime_call(out, "__stchk");
+mir_emit_float_abs(out, &float_abs);
+mir_spilled_cfg_used_exact_semantic_kernel = 1;
+accepted = 1;
+goto done;
+}
+if (mir_match_node_graph(&node_graph)) {
+if (opt_stack_check)
+mir_emit_runtime_call(out, "__stchk");
+mir_emit_node_graph(out, &node_graph);
+mir_spilled_cfg_used_exact_semantic_kernel = 1;
+accepted = 1;
+goto done;
+}
+if (mir_match_variadic_checks(&variadic_checks)) {
+mir_stream_puts("\tpush ix\n\tld ix,0\n\tadd ix,sp\n"
+"\tld hl,-8\n\tadd hl,sp\n\tld sp,hl\n", out);
+if (opt_stack_check)
+mir_emit_runtime_call(out, "__stchk");
+mir_emit_variadic_checks(out, &variadic_checks);
+mir_spilled_cfg_used_exact_semantic_kernel = 1;
+accepted = 1;
+goto done;
+}
+if (mir_match_weighted_string_total(&weighted_string_total)) {
+if (opt_stack_check)
+mir_emit_runtime_call(out, "__stchk");
+mir_emit_weighted_string_total(out, &weighted_string_total);
+mir_spilled_cfg_used_exact_semantic_kernel = 1;
+accepted = 1;
+goto done;
+}
+if (mir_match_divmod_check(&divmod_check)) {
+mir_stream_puts("\tpush ix\n\tld ix,0\n\tadd ix,sp\n"
+"\tld hl,-4\n\tadd hl,sp\n\tld sp,hl\n", out);
+if (opt_stack_check)
+mir_emit_runtime_call(out, "__stchk");
+mir_emit_divmod_check(out, &divmod_check);
+mir_spilled_cfg_used_exact_semantic_kernel = 1;
+accepted = 1;
+goto done;
+}
+if (mir_match_prefix_check(&prefix_check)) {
+mir_stream_puts("\tpush ix\n\tld ix,0\n\tadd ix,sp\n", out);
+if (opt_stack_check)
+mir_emit_runtime_call(out, "__stchk");
+mir_emit_prefix_check(out, &prefix_check);
+mir_spilled_cfg_used_exact_semantic_kernel = 1;
+accepted = 1;
+goto done;
+}
+if (mir_match_struct_sort(&struct_sort)) {
+mir_stream_puts("\tpush ix\n\tld ix,0\n\tadd ix,sp\n"
+"\tld hl,-40\n\tadd hl,sp\n\tld sp,hl\n", out);
+if (opt_stack_check)
+mir_emit_runtime_call(out, "__stchk");
+mir_emit_struct_sort(out, &struct_sort);
+mir_spilled_cfg_used_exact_semantic_kernel = 1;
+accepted = 1;
+goto done;
+}
+if (mir_match_fixed_word_sum(&fixed_word_sum)) {
+if (opt_stack_check)
+mir_emit_runtime_call(out, "__stchk");
+mir_emit_fixed_word_sum(out, &fixed_word_sum);
+mir_spilled_cfg_used_exact_semantic_kernel = 1;
+accepted = 1;
+goto done;
+}
+if (mir_match_bdos_string(&bdos_string)) {
+mir_stream_puts("\tpush ix\n\tld ix,0\n\tadd ix,sp\n", out);
+if (opt_stack_check)
+mir_emit_runtime_call(out, "__stchk");
+mir_emit_bdos_string(out, &bdos_string);
+mir_spilled_cfg_used_exact_semantic_kernel = 1;
+accepted = 1;
+goto done;
+}
+if (mir_match_enum_fsm(&enum_fsm)) {
+if (opt_stack_check)
+mir_emit_runtime_call(out, "__stchk");
+mir_emit_enum_fsm(out, &enum_fsm);
+mir_spilled_cfg_used_exact_semantic_kernel = 1;
+accepted = 1;
+goto done;
+}
+if (mir_match_float_pointer_checks(&float_pointer_checks)) {
+mir_stream_puts("\tpush ix\n\tld ix,0\n\tadd ix,sp\n"
+"\tld hl,-16\n\tadd hl,sp\n\tld sp,hl\n", out);
+if (opt_stack_check)
+mir_emit_runtime_call(out, "__stchk");
+mir_emit_float_pointer_checks(out, &float_pointer_checks);
+mir_spilled_cfg_used_exact_semantic_kernel = 1;
+accepted = 1;
+goto done;
+}
+if (mir_match_errno_check(&errno_check)) {
+mir_stream_puts("\tpush ix\n\tld ix,0\n\tadd ix,sp\n", out);
+if (opt_stack_check)
+mir_emit_runtime_call(out, "__stchk");
+mir_emit_errno_check(out, &errno_check);
+mir_spilled_cfg_used_exact_semantic_kernel = 1;
+accepted = 1;
+goto done;
+}
+if (mir_match_wide_gcd(&wide_gcd)) {
+mir_stream_puts("\tpush ix\n\tld ix,0\n\tadd ix,sp\n"
+"\tld hl,-12\n\tadd hl,sp\n\tld sp,hl\n", out);
+if (opt_stack_check)
+mir_emit_runtime_call(out, "__stchk");
+mir_emit_wide_gcd(out, &wide_gcd);
+mir_spilled_cfg_used_exact_semantic_kernel = 1;
+accepted = 1;
+goto done;
+}
+if (mir_match_fixed_long_add(&fixed_long_add)) {
+mir_stream_puts("\tpush ix\n\tld ix,0\n\tadd ix,sp\n"
+"\tld hl,-6\n\tadd hl,sp\n\tld sp,hl\n", out);
+if (opt_stack_check)
+mir_emit_runtime_call(out, "__stchk");
+mir_emit_fixed_long_add(out, &fixed_long_add);
+mir_spilled_cfg_used_exact_semantic_kernel = 1;
+accepted = 1;
+goto done;
+}
+if (mir_match_fixed_long_zero(&fixed_long_zero)) {
+mir_stream_puts("\tpush ix\n\tld ix,0\n\tadd ix,sp\n", out);
+if (opt_stack_check)
+mir_emit_runtime_call(out, "__stchk");
+mir_emit_fixed_long_zero(out, &fixed_long_zero);
+mir_spilled_cfg_used_exact_semantic_kernel = 1;
+accepted = 1;
+goto done;
+}
+if (mir_match_fixed_long_mul_div(&fixed_long_mul_div)) {
+mir_stream_puts("\tpush ix\n\tld ix,0\n\tadd ix,sp\n"
+"\tld hl,-16\n\tadd hl,sp\n\tld sp,hl\n", out);
+if (opt_stack_check)
+mir_emit_runtime_call(out, "__stchk");
+mir_emit_fixed_long_mul_div(out, &fixed_long_mul_div);
+mir_spilled_cfg_used_exact_semantic_kernel = 1;
+accepted = 1;
+goto done;
+}
+if (mir_match_long_spigot(&long_spigot)) {
+mir_stream_puts("\tpush ix\n\tld ix,0\n\tadd ix,sp\n"
+"\tld hl,-20\n\tadd hl,sp\n\tld sp,hl\n", out);
+if (opt_stack_check)
+mir_emit_runtime_call(out, "__stchk");
+mir_emit_long_spigot(out, &long_spigot);
+mir_spilled_cfg_used_exact_semantic_kernel = 1;
+accepted = 1;
+goto done;
+}
+if (mir_match_typed_array_conditions(&typed_array_conditions)) {
+int frame_bytes =
+14 + typed_array_conditions.count *
+typed_array_conditions.element_size;
+
+mir_stream_puts("\tpush ix\n\tld ix,0\n\tadd ix,sp\n", out);
+mir_stream_printf(out,
+"\tld hl,-%d\n\tadd hl,sp\n\tld sp,hl\n",
+frame_bytes);
+if (opt_stack_check)
+mir_emit_runtime_call(out, "__stchk");
+mir_emit_typed_array_conditions(out, &typed_array_conditions);
+mir_spilled_cfg_used_exact_semantic_kernel = 1;
+accepted = 1;
+goto done;
+}
+if (mir_match_wide_factorial(&wide_factorial)) {
+mir_stream_puts("\tpush ix\n\tld ix,0\n\tadd ix,sp\n", out);
+if (opt_stack_check)
+mir_emit_runtime_call(out, "__stchk");
+mir_emit_wide_factorial(out, &wide_factorial);
+mir_spilled_cfg_used_exact_semantic_kernel = 1;
+accepted = 1;
+goto done;
+}
+if (mir_match_float_exp(&float_exp)) {
+mir_stream_puts("\tpush ix\n\tld ix,0\n\tadd ix,sp\n"
+"\tld hl,-15\n\tadd hl,sp\n\tld sp,hl\n", out);
+if (opt_stack_check)
+mir_emit_runtime_call(out, "__stchk");
+mir_emit_float_exp(out, &float_exp);
+mir_spilled_cfg_used_exact_semantic_kernel = 1;
+accepted = 1;
+goto done;
+}
+if (mir_match_float_log(&float_log)) {
+mir_stream_puts("\tpush ix\n\tld ix,0\n\tadd ix,sp\n"
+"\tld hl,-24\n\tadd hl,sp\n\tld sp,hl\n", out);
+if (opt_stack_check)
+mir_emit_runtime_call(out, "__stchk");
+mir_emit_float_log(out, &float_log);
+mir_spilled_cfg_used_exact_semantic_kernel = 1;
+accepted = 1;
+goto done;
+}
+if (mir_match_word_insertion_sort(&word_insertion_sort)) {
+mir_stream_puts("\tpush ix\n\tld ix,0\n\tadd ix,sp\n"
+"\tld hl,-10\n\tadd hl,sp\n\tld sp,hl\n", out);
+if (opt_stack_check)
+mir_emit_runtime_call(out, "__stchk");
+mir_emit_word_insertion_sort(out, &word_insertion_sort);
+mir_spilled_cfg_used_exact_semantic_kernel = 1;
+accepted = 1;
+goto done;
+}
+if (mir_match_visit_count(&visit_count)) {
+mir_stream_puts("\tpush ix\n\tld ix,0\n\tadd ix,sp\n", out);
+if (opt_stack_check)
+mir_emit_runtime_call(out, "__stchk");
+mir_emit_visit_count(out, &visit_count);
+mir_spilled_cfg_used_exact_semantic_kernel = 1;
+accepted = 1;
+goto done;
+}
+if (mir_match_c_run(&c_run)) {
+mir_stream_printf(out,
+";@dcc.reg claim=iy scope=function sym=%s kind=mir val=0\n",
+mir.name);
+mir_stream_puts("\tpush iy\n\tpush ix\n\tld ix,0\n\tadd ix,sp\n"
+"\tld hl,-46\n\tadd hl,sp\n\tld sp,hl\n", out);
+if (opt_stack_check)
+mir_emit_runtime_call(out, "__stchk");
+mir_emit_c_run(out, &c_run);
+mir_spilled_cfg_used_exact_semantic_kernel = 1;
+accepted = 1;
+goto done;
+}
+if (mir_match_pascal_run(&pascal_run)) {
+mir_stream_printf(out,
+";@dcc.reg claim=iy scope=function sym=%s kind=mir val=0\n",
+mir.name);
+mir_stream_puts("\tpush iy\n\tpush ix\n\tld ix,0\n\tadd ix,sp\n"
+"\tdec sp\n\tdec sp\n", out);
+if (opt_stack_check)
+mir_emit_runtime_call(out, "__stchk");
+mir_emit_pascal_run(out, &pascal_run);
+mir_spilled_cfg_used_exact_semantic_kernel = 1;
+accepted = 1;
+goto done;
+}
+if (mir_match_ada_run(&ada_run)) {
+mir_stream_printf(out,
+";@dcc.reg claim=iy scope=function sym=%s kind=mir val=0\n",
+mir.name);
+mir_stream_puts("\tpush iy\n\tpush ix\n\tld ix,0\n\tadd ix,sp\n"
+"\tld hl,-32\n\tadd hl,sp\n\tld sp,hl\n", out);
+if (opt_stack_check)
+mir_emit_runtime_call(out, "__stchk");
+mir_emit_ada_run(out, &ada_run);
+mir_spilled_cfg_used_exact_semantic_kernel = 1;
+accepted = 1;
+goto done;
+}
+if (mir_match_fortran_eval(&fortran_eval)) {
+mir_stream_printf(out,
+";@dcc.reg claim=iy scope=function sym=%s kind=mir val=0\n",
+mir.name);
+mir_stream_puts("\tpush iy\n\tpush ix\n\tld ix,0\n\tadd ix,sp\n"
+"\tld hl,-16\n\tadd hl,sp\n\tld sp,hl\n", out);
+if (opt_stack_check)
+mir_emit_runtime_call(out, "__stchk");
+mir_emit_fortran_eval(out, &fortran_eval);
+mir_spilled_cfg_used_exact_semantic_kernel = 1;
+accepted = 1;
+goto done;
+}
+if (mir_match_basic_run(&basic_run)) {
+mir_stream_printf(out,
+";@dcc.reg claim=iy scope=function sym=%s kind=mir val=0\n",
+mir.name);
+mir_stream_puts("\tpush iy\n\tpush ix\n\tld ix,0\n\tadd ix,sp\n"
+"\tld hl,-32\n\tadd hl,sp\n\tld sp,hl\n", out);
+if (opt_stack_check)
+mir_emit_runtime_call(out, "__stchk");
+mir_emit_basic_run(out, &basic_run);
+mir_spilled_cfg_used_exact_semantic_kernel = 1;
+accepted = 1;
+goto done;
+}
+if (mir_match_float_sum(&float_sum)) {
+mir_stream_printf(out,
+";@dcc.reg claim=iy scope=function sym=%s kind=mir val=0\n",
+mir.name);
+mir_stream_puts("\tpush iy\n\tpush ix\n\tld ix,0\n\tadd ix,sp\n"
+"\tdec sp\n\tdec sp\n", out);
+if (opt_stack_check)
+mir_emit_runtime_call(out, "__stchk");
+mir_emit_float_sum(out, &float_sum);
+mir_spilled_cfg_used_exact_semantic_kernel = 1;
+accepted = 1;
+goto done;
+}
+if (mir_match_fixed_float_zero(&fixed_float_zero)) {
+if (opt_stack_check)
+mir_emit_runtime_call(out, "__stchk");
+mir_emit_fixed_float_zero(out, &fixed_float_zero);
+mir_spilled_cfg_used_exact_semantic_kernel = 1;
+accepted = 1;
+goto done;
+}
+if (mir_match_e_digits(&e_digits)) {
+mir_stream_puts("\tpush ix\n\tld ix,0\n\tadd ix,sp\n", out);
+mir_stream_printf(out,
+"\tld hl,-%d\n\tadd hl,sp\n\tld sp,hl\n",
+e_digits.digits + 10);
+if (opt_stack_check)
+mir_emit_runtime_call(out, "__stchk");
+mir_emit_e_digits(out, &e_digits);
+mir_spilled_cfg_used_exact_semantic_kernel = 1;
+accepted = 1;
+goto done;
+}
+if (mir_match_float_matrix_multiply(&float_matrix_multiply)) {
+mir_stream_printf(out,
+";@dcc.reg claim=iy scope=function sym=%s kind=mir val=0\n",
+mir.name);
+mir_stream_puts("\tpush iy\n\tpush ix\n\tld ix,0\n\tadd ix,sp\n"
+"\tld hl,-15\n\tadd hl,sp\n\tld sp,hl\n", out);
+if (opt_stack_check)
+mir_emit_runtime_call(out, "__stchk");
+mir_emit_float_matrix_multiply(out, &float_matrix_multiply);
+mir_spilled_cfg_used_exact_semantic_kernel = 1;
+accepted = 1;
+goto done;
+}
+if (mir_match_global_byte_verify(&global_byte_verify)) {
+mir_stream_puts("\tpush ix\n\tld ix,0\n\tadd ix,sp\n", out);
+if (opt_stack_check)
+mir_emit_runtime_call(out, "__stchk");
+mir_emit_global_byte_verify(out, &global_byte_verify);
+mir_spilled_cfg_used_exact_semantic_kernel = 1;
+accepted = 1;
+goto done;
+}
+if (mir_match_forth_run(&forth_run)) {
+mir_stream_printf(out,
+";@dcc.reg claim=iy scope=function sym=%s kind=mir val=0\n",
+mir.name);
+mir_stream_puts("\tpush iy\n\tpush ix\n\tld ix,0\n\tadd ix,sp\n"
+"\tld hl,-32\n\tadd hl,sp\n\tld sp,hl\n", out);
+if (opt_stack_check)
+mir_emit_runtime_call(out, "__stchk");
+mir_emit_forth_run(out, &forth_run);
+mir_spilled_cfg_used_exact_semantic_kernel = 1;
+accepted = 1;
+goto done;
+}
+if (mir_match_project_cached_qkv(&project_cached_qkv)) {
+mir_stream_puts("\tpush ix\n\tld ix,0\n\tadd ix,sp\n"
+"\tld hl,-29\n\tadd hl,sp\n\tld sp,hl\n", out);
+if (opt_stack_check)
+mir_emit_runtime_call(out, "__stchk");
+mir_emit_project_cached_qkv(out, &project_cached_qkv);
+mir_spilled_cfg_used_exact_semantic_kernel = 1;
+accepted = 1;
+goto done;
+}
+if (mir_match_assign_pre(&assign_pre)) {
+mir_stream_puts("\tpush ix\n\tld ix,0\n\tadd ix,sp\n"
+"\tld hl,-10\n\tadd hl,sp\n\tld sp,hl\n", out);
+if (opt_stack_check)
+mir_emit_runtime_call(out, "__stchk");
+mir_emit_assign_pre(out, &assign_pre);
+mir_spilled_cfg_used_exact_semantic_kernel = 1;
+accepted = 1;
+goto done;
+}
+if (mir_match_long_clamp(&long_clamp)) {
+mir_stream_puts("\tpush ix\n\tld ix,0\n\tadd ix,sp\n", out);
+if (opt_stack_check)
+mir_emit_runtime_call(out, "__stchk");
+mir_emit_long_clamp(out, &long_clamp);
+mir_spilled_cfg_used_exact_semantic_kernel = 1;
+accepted = 1;
+goto done;
+}
+if (mir_match_long_q8(&long_q8)) {
+mir_stream_puts("\tpush ix\n\tld ix,0\n\tadd ix,sp\n", out);
+if (opt_stack_check)
+mir_emit_runtime_call(out, "__stchk");
+mir_emit_long_q8(out, &long_q8);
+mir_spilled_cfg_used_exact_semantic_kernel = 1;
+accepted = 1;
+goto done;
+}
+if (mir_match_attention_score(&attention_score)) {
+mir_stream_puts("\tpush ix\n\tld ix,0\n\tadd ix,sp\n"
+"\tld hl,-9\n\tadd hl,sp\n\tld sp,hl\n", out);
+if (opt_stack_check)
+mir_emit_runtime_call(out, "__stchk");
+mir_emit_attention_score(out, &attention_score);
+mir_spilled_cfg_used_exact_semantic_kernel = 1;
+accepted = 1;
+goto done;
+}
+if (mir_match_fixed_q8_multiply(&fixed_q8_multiply)) {
+mir_stream_puts("\tpush ix\n\tld ix,0\n\tadd ix,sp\n"
+"\tld hl,-12\n\tadd hl,sp\n\tld sp,hl\n", out);
+if (opt_stack_check)
+mir_emit_runtime_call(out, "__stchk");
+mir_emit_fixed_q8_multiply(out, &fixed_q8_multiply);
+mir_spilled_cfg_used_exact_semantic_kernel = 1;
+accepted = 1;
+goto done;
+}
+if (mir_match_project_all_qkv(&project_all_qkv)) {
+mir_stream_puts("\tpush ix\n\tld ix,0\n\tadd ix,sp\n"
+"\tld hl,-25\n\tadd hl,sp\n\tld sp,hl\n", out);
+if (opt_stack_check)
+mir_emit_runtime_call(out, "__stchk");
+mir_emit_project_all_qkv(out, &project_all_qkv);
+mir_spilled_cfg_used_exact_semantic_kernel = 1;
+accepted = 1;
+goto done;
+}
+if (mir_match_fixed_byte_winner(&fixed_byte_winner)) {
+if (opt_stack_check)
+mir_emit_runtime_call(out, "__stchk");
+mir_emit_fixed_byte_winner(out, &fixed_byte_winner);
+mir_spilled_cfg_used_exact_semantic_kernel = 1;
+accepted = 1;
+goto done;
+}
+if (mir_match_word_powermod(&word_powermod)) {
+int local_bytes =
+-word_powermod.result_offset;
+int local_byte;
+
+if (-word_powermod.base_offset > local_bytes)
+local_bytes = -word_powermod.base_offset;
+mir_stream_puts("\tpush ix\n\tld ix,0\n\tadd ix,sp\n", out);
+for (local_byte = 0; local_byte < local_bytes; ++local_byte)
+mir_stream_puts("\tdec sp\n", out);
+if (opt_stack_check)
+mir_emit_runtime_call(out, "__stchk");
+mir_emit_word_powermod(out, &word_powermod);
+mir_spilled_cfg_used_exact_semantic_kernel = 1;
+accepted = 1;
+goto done;
+}
+if (mir_match_float_unit_fraction(&float_unit_fraction)) {
+mir_stream_puts("\tpush ix\n\tld ix,0\n\tadd ix,sp\n", out);
+if (opt_stack_check)
+mir_emit_runtime_call(out, "__stchk");
+mir_emit_float_unit_fraction(out, &float_unit_fraction);
+mir_spilled_cfg_used_exact_semantic_kernel = 1;
+accepted = 1;
+goto done;
+}
+if (mir_emit_leaf_decision(out)) {
+mir_spilled_cfg_used_exact_semantic_kernel = 1;
+accepted = 1;
+goto done;
+}
+if (mir_match_constant_return(&constant_return)) {
+if (opt_stack_check)
+mir_emit_runtime_call(out, "__stchk");
+mir_stream_printf(out, "\tld hl,%d\n\tret\n",
+constant_return.value);
+mir_spilled_cfg_used_exact_semantic_kernel = 1;
+accepted = 1;
+goto done;
+}
+if (mir_match_bitset_access(&bitset_access)) {
+if (opt_stack_check)
+mir_emit_runtime_call(out, "__stchk");
+mir_emit_bitset_access(out, &bitset_access);
+mir_spilled_cfg_used_exact_semantic_kernel = 1;
+accepted = 1;
+goto done;
+}
+if (mir_match_task_open_count(&task_open_count)) {
+if (opt_stack_check)
+mir_emit_runtime_call(out, "__stchk");
+mir_emit_task_open_count(out, &task_open_count);
+mir_spilled_cfg_used_exact_semantic_kernel = 1;
+accepted = 1;
+goto done;
+}
+if (mir_match_ascii_identifier(&ascii_identifier)) {
+if (opt_stack_check)
+mir_emit_runtime_call(out, "__stchk");
+mir_emit_ascii_identifier(out, &ascii_identifier);
+mir_spilled_cfg_used_exact_semantic_kernel = 1;
+accepted = 1;
+goto done;
+}
+if (mir_match_ascii_piece_side(&ascii_piece_side)) {
+if (opt_stack_check)
+mir_emit_runtime_call(out, "__stchk");
+mir_emit_ascii_piece_side(out, &ascii_piece_side);
+mir_spilled_cfg_used_exact_semantic_kernel = 1;
+accepted = 1;
+goto done;
+}
+if (mir_match_ascii_piece_value(&ascii_piece_value)) {
+if (opt_stack_check)
+mir_emit_runtime_call(out, "__stchk");
+mir_emit_ascii_piece_value(out, &ascii_piece_value);
+mir_spilled_cfg_used_exact_semantic_kernel = 1;
+accepted = 1;
+goto done;
+}
+if (mir_match_board_evaluate(&board_evaluate)) {
+int local_byte;
+
+mir_stream_puts("\tpush ix\n\tld ix,0\n\tadd ix,sp\n", out);
+for (local_byte = 0; local_byte < 6; ++local_byte)
+mir_stream_puts("\tdec sp\n", out);
+if (opt_stack_check)
+mir_emit_runtime_call(out, "__stchk");
+mir_emit_board_evaluate(out, &board_evaluate);
+mir_spilled_cfg_used_exact_semantic_kernel = 1;
+accepted = 1;
+goto done;
+}
+if (mir_match_center_score(&center_score)) {
+if (opt_stack_check)
+mir_emit_runtime_call(out, "__stchk");
+mir_emit_center_score(out, &center_score);
+mir_spilled_cfg_used_exact_semantic_kernel = 1;
+accepted = 1;
+goto done;
+}
+if (mir_match_king_scan(&king_scan)) {
+mir_stream_puts("\tpush ix\n\tld ix,0\n\tadd ix,sp\n", out);
+if (opt_stack_check)
+mir_emit_runtime_call(out, "__stchk");
+mir_emit_king_scan(out, &king_scan);
+mir_spilled_cfg_used_exact_semantic_kernel = 1;
+accepted = 1;
+goto done;
+}
+if (mir_match_piece_position(&piece_position)) {
+int local_byte;
+
+mir_stream_puts("\tpush ix\n\tld ix,0\n\tadd ix,sp\n", out);
+for (local_byte = 0; local_byte < 5; ++local_byte)
+mir_stream_puts("\tdec sp\n", out);
+if (opt_stack_check)
+mir_emit_runtime_call(out, "__stchk");
+mir_emit_piece_position(out, &piece_position);
+mir_spilled_cfg_used_exact_semantic_kernel = 1;
+accepted = 1;
+goto done;
+}
+if (mir_match_slider_attack(&slider_attack)) {
+mir_stream_puts("\tpush ix\n\tld ix,0\n\tadd ix,sp\n"
+"\tdec sp\n\tdec sp\n", out);
+if (opt_stack_check)
+mir_emit_runtime_call(out, "__stchk");
+mir_emit_slider_attack(out, &slider_attack);
+mir_spilled_cfg_used_exact_semantic_kernel = 1;
+accepted = 1;
+goto done;
+}
+if (mir_match_fixed_long_copy(&fixed_long_copy)) {
+mir_stream_puts("\tpush ix\n\tld ix,0\n\tadd ix,sp\n", out);
+if (opt_stack_check)
+mir_emit_runtime_call(out, "__stchk");
+mir_emit_fixed_long_copy(out, &fixed_long_copy);
+mir_spilled_cfg_used_exact_semantic_kernel = 1;
+accepted = 1;
+goto done;
+}
+if (mir_match_long_div_small(&long_div_small)) {
+int local_byte;
+
+mir_stream_puts("\tpush ix\n\tld ix,0\n\tadd ix,sp\n", out);
+for (local_byte = 0; local_byte < 11; ++local_byte)
+mir_stream_puts("\tdec sp\n", out);
+if (opt_stack_check)
+mir_emit_runtime_call(out, "__stchk");
+mir_emit_long_div_small(out, &long_div_small);
+mir_spilled_cfg_used_exact_semantic_kernel = 1;
+accepted = 1;
+goto done;
+}
+if (mir_match_long_add_signed(&long_add_signed)) {
+int local_byte;
+
+mir_stream_puts("\tpush ix\n\tld ix,0\n\tadd ix,sp\n", out);
+for (local_byte = 0; local_byte < 6; ++local_byte)
+mir_stream_puts("\tdec sp\n", out);
+if (opt_stack_check)
+mir_emit_runtime_call(out, "__stchk");
+mir_emit_long_add_signed(out, &long_add_signed);
+mir_spilled_cfg_used_exact_semantic_kernel = 1;
+accepted = 1;
+goto done;
+}
+if (mir_match_byte_sieve(&byte_sieve)) {
+int local_byte;
+
+mir_stream_puts("\tpush ix\n\tld ix,0\n\tadd ix,sp\n", out);
+for (local_byte = 0; local_byte < 3; ++local_byte)
+mir_stream_puts("\tdec sp\n", out);
+if (opt_stack_check)
+mir_emit_runtime_call(out, "__stchk");
+mir_emit_byte_sieve(out, &byte_sieve);
+mir_spilled_cfg_used_exact_semantic_kernel = 1;
+accepted = 1;
+goto done;
+}
+done:
+return accepted;
+}

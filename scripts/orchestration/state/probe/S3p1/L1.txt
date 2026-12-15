@@ -1,0 +1,84 @@
+M 1_not_in_4 fn=r01 pos=7996 name=d kind=local type=1
+F fn=r01 pre=2 scan1=2 cap=2 bind=1 probe=1 param=0 final_gen=3
+N fn=r01 d:local:7996:7998:8117:1:0 d:local:8009:8011:8056:2:0 d:local:8009:8011:8056:2:0
+M 1_not_in_4 fn=r02 pos=8138 name=a kind=local type=1
+F fn=r02 pre=2 scan1=2 cap=2 bind=1 probe=1 param=0 final_gen=3
+N fn=r02 a:local:8138:8142:8266:1:4 a:local:8151:8163:8195:1:4 a:local:8151:8163:8195:1:4
+M 1_not_in_4 fn=r03 pos=8286 name=x kind=local type=2
+F fn=r03 pre=1 scan1=1 cap=1 bind=0 probe=0 param=0 final_gen=3
+N fn=r03 x:local:8286:8288:8369:2:0
+M 1_not_in_4 fn=r04 pos=8389 name=i kind=local type=2
+M 1_not_in_4 fn=r04 pos=8398 name=s kind=local type=2
+M shape fn=r04 pos=8414 name=i 1:3/1 vs 4:3/0
+F fn=r04 pre=3 scan1=3 cap=3 bind=1 probe=1 param=0 final_gen=3
+N fn=r04 i:local:8389:8391:8522:2:0 s:local:8398:8400:8522:2:0 i:local:8414:8416:8441:2:1 i:local:8414:8416:8441:2:1
+M 1_not_in_4 fn=r05 pos=8543 name=i kind=local type=1
+M 1_not_in_4 fn=r05 pos=8554 name=s kind=local type=2
+M shape fn=r05 pos=8570 name=i 1:3/1 vs 4:3/0
+F fn=r05 pre=3 scan1=3 cap=3 bind=1 probe=1 param=0 final_gen=3
+N fn=r05 i:local:8543:8545:8669:1:0 s:local:8554:8556:8669:2:0 i:local:8570:8572:8602:2:1 i:local:8570:8572:8602:2:1
+F fn=r06 pre=1 scan1=1 cap=1 bind=1 probe=1 param=1 final_gen=3
+N fn=r06 v:param:8681:8682:-1:2:0 q:local:8703:8704:8761:2:0 q:local:8703:8704:8761:2:0
+M 1_not_in_4 fn=r07 pos=8848 name=L kind=local type=2
+F fn=r07 pre=1 scan1=1 cap=1 bind=0 probe=0 param=0 final_gen=3
+N fn=r07 L:local:8848:8850:8942:2:0
+M 1_not_in_4 fn=r08 pos=8965 name=A kind=enum type=2
+M 1_not_in_4 fn=r08 pos=8972 name=B kind=enum type=2
+M 1_not_in_4 fn=r08 pos=8983 name=C kind=enum type=2
+F fn=r08 pre=3 scan1=3 cap=3 bind=0 probe=0 param=0 final_gen=3
+N fn=r08 A:enum:8965:8970:9102:2:0 B:enum:8972:8981:9102:2:0 C:enum:8983:8993:9102:2:0
+M 1_not_in_4 fn=r09 pos=9127 name=K kind=enum type=2
+F fn=r09 pre=1 scan1=1 cap=1 bind=0 probe=1 param=0 final_gen=3
+N fn=r09 K:enum:9127:9137:9218:2:0 K:enum:9127:9137:9152:2:0 K:enum:9127:9137:9152:2:0
+M 1_not_in_4 fn=r10 pos=9243 name=K kind=enum type=2
+F fn=r10 pre=1 scan1=1 cap=1 bind=0 probe=1 param=0 final_gen=3
+N fn=r10 K:enum:9243:9249:9315:2:0 K:enum:9243:9249:9264:2:0 K:enum:9243:9249:9264:2:0
+M 1_not_in_4 fn=r11 pos=9335 name=s kind=local type=2
+F fn=r11 pre=2 scan1=2 cap=2 bind=1 probe=1 param=0 final_gen=3
+N fn=r11 s:local:9335:9337:9447:2:0 s:local:9348:9350:9362:2:0 s:local:9348:9350:9362:2:0
+M 1_not_in_4 fn=r12 pos=9467 name=v kind=local type=2
+F fn=r12 pre=3 scan1=3 cap=3 bind=2 probe=2 param=0 final_gen=3
+N fn=r12 v:local:9467:9469:9574:2:0 r:local:9480:9482:9519:2:0 v:local:9491:9493:9519:2:0 r:local:9480:9482:9519:2:0 v:local:9491:9493:9519:2:0
+M 1_not_in_4 fn=r13 pos=9594 name=n kind=local type=2
+M 1_not_in_4 fn=r13 pos=9621 name=s kind=local type=640
+F fn=r13 pre=2 scan1=2 cap=2 bind=0 probe=0 param=0 final_gen=3
+N fn=r13 n:local:9594:9596:9704:2:0 s:local:9621:9622:9704:640:0
+M 1_not_in_4 fn=r14 pos=9729 name=v kind=local type=384
+M 1_not_in_4 fn=r14 pos=9736 name=d kind=local type=2
+F fn=r14 pre=2 scan1=2 cap=2 bind=0 probe=0 param=0 final_gen=3
+N fn=r14 v:local:9729:9730:9825:384:0 d:local:9736:9738:9825:2:0
+M 1_not_in_4 fn=r15 pos=9852 name=sv kind=static type=2
+F fn=r15 pre=2 scan1=2 cap=2 bind=1 probe=1 param=0 final_gen=3
+N fn=r15 sv:static:9852:9855:9953:2:0 sv:local:9866:9869:9882:2:0 sv:local:9866:9869:9882:2:0
+M 1_not_in_4 fn=r16 pos=9980 name=sv kind=static type=2
+F fn=r16 pre=1 scan1=1 cap=1 bind=0 probe=0 param=0 final_gen=3
+N fn=r16 sv:static:9980:9983:10073:2:0
+F fn=r17 pre=1 scan1=1 cap=1 bind=1 probe=1 param=0 final_gen=3
+N fn=r17 T:local:10095:10097:10114:2:0 T:local:10095:10097:10114:2:0
+M 1_not_in_4 fn=r18 pos=10214 name=t kind=local type=2
+F fn=r18 pre=2 scan1=2 cap=2 bind=1 probe=1 param=0 final_gen=3
+N fn=r18 t:local:10214:10216:10351:2:0 t2:local:10234:10237:10256:2:0 t2:local:10234:10237:10256:2:0
+F fn=r19 pre=1 scan1=1 cap=1 bind=1 probe=1 param=1 final_gen=3
+N fn=r19 p:param:10363:10364:-1:2:0 p:local:10374:10376:10388:2:0 p:local:10374:10376:10388:2:0
+M 1_not_in_4 fn=r20 pos=10484 name=gd kind=local type=2
+F fn=r20 pre=2 scan1=2 cap=2 bind=1 probe=1 param=0 final_gen=3
+N fn=r20 gd:local:10484:10487:10605:2:0 gd:extern:10505:10507:10522:2:0 gd:extern:10505:10507:10522:2:0
+M 1_not_in_4 fn=r21 pos=10625 name=r kind=local type=2
+M 1_not_in_4 fn=r21 pos=10637 name=gd kind=local type=2
+F fn=r21 pre=2 scan1=2 cap=2 bind=0 probe=0 param=0 final_gen=3
+N fn=r21 r:local:10625:10627:10726:2:0 gd:local:10637:10640:10726:2:0
+M 1_not_in_4 fn=r22 pos=10746 name=s kind=local type=2
+M shape fn=r22 pos=10762 name=i 1:3/1 vs 4:3/0
+M shape fn=r22 pos=10769 name=j 1:3/1 vs 4:3/0
+F fn=r22 pre=3 scan1=3 cap=3 bind=2 probe=2 param=0 final_gen=3
+N fn=r22 s:local:10746:10748:10870:2:0 i:local:10762:10764:10800:2:1 j:local:10769:10771:10800:2:1 i:local:10762:10764:10800:2:1 j:local:10769:10771:10800:2:1
+M 1_not_in_4 fn=r23 pos=10890 name=n kind=local type=2
+M 1_not_in_4 fn=r23 pos=10897 name=s kind=local type=2
+F fn=r23 pre=3 scan1=3 cap=3 bind=1 probe=1 param=0 final_gen=3
+N fn=r23 n:local:10890:10892:11035:2:0 s:local:10897:10899:11035:2:0 t:local:10924:10926:10946:2:0 t:local:10924:10926:10946:2:0
+M 1_not_in_4 fn=r24 pos=11055 name=c kind=local type=2
+M 1_not_in_4 fn=r24 pos=11062 name=t kind=local type=2
+F fn=r24 pre=3 scan1=3 cap=3 bind=1 probe=1 param=0 final_gen=3
+N fn=r24 c:local:11055:11057:11120:2:0 t:local:11062:11064:11120:2:0 t:local:11078:11080:11107:2:0 t:local:11078:11080:11107:2:0
+F fn=main pre=0 scan1=0 cap=0 bind=0 probe=0 param=0 final_gen=3
+N fn=main

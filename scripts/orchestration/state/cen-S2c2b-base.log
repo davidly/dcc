@@ -1,0 +1,5 @@
+CENSUS (measured weights): local shard 0/3 (w=126.4, 87%) mint shard 1/3 (w=8.4, 6%) bee shard 2/3 (w=10.2, 7%)
+    local 3132 compiles 231s rc=0 | mint 210 compiles 26s rc=0 | bee 252 compiles 23s rc=0
+CENSUS merged: never hit (7): A4.lvalue_reversible_pending D.compound_address M10.compound_opaque M2.retype_unary M4.member_opaque M5.index_indirect_stride M6.conditional_phi |   FAIL tests/default/tgnuexpr.c: dcc: 3 error(s) |   FAIL tests/stackcheck/tgnuexpr.c: dcc: 3 error(s) |   FAIL tests/nonarrow/tgnuexpr.c: dcc: 3 error(s) | compiles: 3594, failures: 3 | wrote /home/dave/dcc-wt/s2c2b-base/build/bind-stats-3f3003b5.tsv (full table: /home/dave/dcc-wt/s2c2b-base/build/fuzzsplit/S2c2b-base-CENSUS-merged.txt)
+speed CENSUS: local 4.373 seeds/s/job (x1.00 of local), 70.0 seeds/s, 79% share | mint 0.344 seeds/s/job (x0.08 of local), 8.2 seeds/s, 9% share | bee 0.441 seeds/s/job (x0.10 of local), 10.6 seeds/s, 12% share
+fuzzsplit S2c2b-base: PASS in 242s (logs: /home/dave/dcc-wt/s2c2b-base/build/fuzzsplit)

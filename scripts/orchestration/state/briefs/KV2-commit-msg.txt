@@ -1,0 +1,59 @@
+Bind block-local identifiers in the AST
+
+Flip ast_ident_symbol to the declaration record and bind non-struct
+block-local identifier uses during AST construction. Enums, redeclarations
+and the name-keyed barrier classes keep their documented fallbacks. Add 60
+digest-gated kernel records, site-limited machine-view growth, a census
+test, and the accepted residual performance rows.
+
+A bound block-local carries a bind-overlay view (a Sym with is_view: type
+and shape, no frame slot, offset or replay state). mir_ident_resolve(node,
+mode) gives each consumer the contract it needs:
+- MIR_IDENT_OBJECT (mir_ident_symbol) answers "which object" (frame slot,
+  store destination, replay state, register-address and va checks) and
+  declines a view, so an unreplayed block-local keys its object by name.
+- MIR_IDENT_METADATA (mir_ident_metadata_symbol) answers "what type and
+  shape" and returns the view, except a one-byte view behind a hidden
+  outer symbol, which keeps the deferred type the declaration's replay
+  repairs.
+- MIR_IDENT_INCDEC is the type ++/-- applies and uses a one-byte view only
+  in a for-loop step.
+Every call site is classified object or metadata. The ast_sizeof noted
+declaration pointers are cleared before each AST arena reset.
+
+Tests: scripts/tests/test_mir_kview.py and test_mir_kview_census.py, and
+the new tviewfb and tviewhb programs (a byte counter in a nested do-while,
+and a one-byte block-local hiding a global). No dead code was removed; the
+deferred and by-name paths remain live outside the bound classes. The typed
+block-local narrow update and pointer-index dialect causes the documented
+generic-selector residuals.
+
+Re-recorded performance cells:
+tblkcnv peep_cycles 14326 -> 14432 (+0.74 %)
+tblkcnv nopeep_cycles 14725 -> 14851 (+0.86 %)
+tblkptr peep_cycles 67431 -> 67446 (+0.02 %)
+tblkpv nopeep_cycles 14602 -> 14707 (+0.72 %)
+tblkword peep_cycles 375608 -> 375633 (+0.01 %)
+tc99scpe peep_cycles 28666 -> 28873 (+0.72 %)
+tc99scpe nopeep_cycles 29320 -> 29510 (+0.65 %)
+tc99scpe nopeep_size 4480 -> 4608 (+2.86 %)
+tcommbk peep_cycles 128176 -> 134057 (+4.59 %)
+tcommbk nopeep_cycles 132142 -> 137802 (+4.28 %)
+tcommbk peep_size 7296 -> 7936 (+8.77 %)
+tcommbk nopeep_size 7680 -> 8448 (+10.00 %)
+tenumshd peep_cycles 241450 -> 242106 (+0.27 %)
+tenumshd nopeep_cycles 247106 -> 247887 (+0.32 %)
+terrno nopeep_cycles 509892 -> 509930 (+0.01 %)
+tfixptr peep_cycles 42751 -> 43661 (+2.13 %)
+tfixptr nopeep_cycles 53659 -> 54519 (+1.60 %)
+tforhome nopeep_cycles 303102 -> 305953 (+0.94 %)
+tfuzzcl6 peep_cycles 126854 -> 126903 (+0.04 %)
+tfuzzcl6 nopeep_cycles 129953 -> 130126 (+0.13 %)
+tfuzzscp peep_cycles 157057 -> 157101 (+0.03 %)
+tfzscp2 peep_cycles 143341 -> 143357 (+0.01 %)
+tpostcmp peep_cycles 38839 -> 38935 (+0.25 %)
+tpostcmp nopeep_cycles 39381 -> 39429 (+0.12 %)
+tregdecl nopeep_cycles 93316 -> 93335 (+0.02 %)
+tswblk peep_cycles 19254 -> 19930 (+3.51 %)
+
+Co-authored-by: Copilot <223556219+Copilot@users.noreply.github.com>

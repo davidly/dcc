@@ -1,0 +1,10 @@
+fuzzsplit: local, mint busy; splitting over bee
+BLK1 (measured weights): bee 200 seeds (w=0.4)
+FRONT (measured-other-window weights): bee 34 seeds (w=24.0)
+BLK1 200 programs: limit-only 39, ok 161
+BLK1 frontend 17 programs: ok 17
+    bee 200 seeds 452s rc=0
+FRONT 34 programs: ok 34
+    bee 34 seeds 1s rc=0
+speed BLK1: bee 0.018 seeds/s/job (x1.00 of bee), 0.4 seeds/s, 100% share
+fuzzsplit fdecl: PASS in 486s (logs: /home/dave/dcc-wt/fdecl/build/fuzzsplit)

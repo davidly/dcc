@@ -1,0 +1,48 @@
+diff --git a/src/dcc/dcc_func.c b/src/dcc/dcc_func.c
+index a2d4340f..251904e1 100644
+--- a/src/dcc/dcc_func.c
++++ b/src/dcc/dcc_func.c
+@@ -2747,6 +2747,16 @@ static void spec_parse_restore(const SpecParseState *s)
+  * Bails (returns 0, the safe default) if the speculative parse cannot
+  * reach the block's closing brace - e.g. some construct ast_build_stmt
+  * cannot handle at all - rather than guess. */
++/* S3p6n experiment: DCC_NOSCAN1=1 makes scan 1 keep everything wide */
++static int s6_skip_scan1(void)
++{
++    static int env = -1;
++
++    if (env < 0)
++        env = getenv("DCC_NOSCAN1") != NULL;
++    return env && g_s3p1_pass == S3P1_SCAN1;
++}
++
+ int try_narrow_local_int_array(const char *name, int type, int arrlen, int total_elems)
+ {
+     LexState _ls;
+@@ -2756,7 +2766,7 @@ int try_narrow_local_int_array(const char *name, int type, int arrlen, int total
+     struct AstNode *seq;
+     int result;
+ 
+-    if (opt_no_narrow)
++    if (opt_no_narrow || s6_skip_scan1())
+         return 0;
+     if ((type & 15) != TYPE_INT || type_ptr_depth(type) != 0 || type_is_struct_object(type) ||
+         (arrlen <= 0 && total_elems <= 0) || g_lex.tok.kind == '=' || g_last_array_dim_count > 1)
+@@ -2854,7 +2864,7 @@ int try_narrow_register_scalar(const char *name, int type, int is_register,
+     struct AstNode *seq;
+     int result;
+ 
+-    if (opt_no_narrow)
++    if (opt_no_narrow || s6_skip_scan1())
+         return 0;
+     if (!is_register || (type & 15) != TYPE_INT || type_ptr_depth(type) != 0 ||
+         type_is_struct_object(type) || arrlen > 0 || total_elems > 0 || g_lex.tok.kind == '=')
+@@ -2901,7 +2911,7 @@ int try_narrow_for_counter(const char *name, int type, int arrlen, int total_ele
+     struct AstNode *seq;
+     int result;
+ 
+-    if (opt_no_narrow)
++    if (opt_no_narrow || s6_skip_scan1())
+         return 0;
+     if ((type & 15) != TYPE_INT || type_ptr_depth(type) != 0 ||
+         type_is_struct_object(type) || arrlen > 0 || total_elems > 0 || g_lex.tok.kind == '=')

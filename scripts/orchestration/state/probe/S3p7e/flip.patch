@@ -1,0 +1,258 @@
+diff --git a/src/dcc/dcc.h b/src/dcc/dcc.h
+index f846d614..aef2f297 100644
+--- a/src/dcc/dcc.h
++++ b/src/dcc/dcc.h
+@@ -314,6 +314,7 @@ struct Sym {
+     int *init_sizes;
+     int is_array;
+     int is_vla;     /* C99 variable-length array: slot holds a runtime pointer */
++    int is_view;    /* bind-overlay view: carries the type, has no frame slot */
+     int vla_size_offset; /* frame slot holding the runtime byte size for sizeof */
+     int array_len;
+     int elem_size; /* stride per first-dimension element */
+@@ -1323,6 +1324,9 @@ short s3p1_ident_rec(const char *name, long pos);
+ enum { S3P6A_CAP, S3P6A_SZCNT, S3P6A_SZFOR, S3P6A_MIR, S3P6A_SITES };
+ struct AstNode;
+ struct Sym *s3p1_reader_local(const struct AstNode *n, int site);
++struct AstArena;
++void s3p1_ident_use(struct AstNode *n, const struct AstArena *ar);
++struct Sym *s3p1_ident_sym(const struct AstNode *n, struct Sym *old);
+ extern int g_s3p1_replay;       /* inside the record-only walk of a rejected statement */
+ /* What the callee identity map knows of a declaration of an inline callee (S3p4). */
+ enum { S3P4_PARAM = 1, S3P4_LOCAL, S3P4_OTHER };
+diff --git a/src/dcc/dcc_ast_build.c b/src/dcc/dcc_ast_build.c
+index 1d987d27..65aad5e3 100644
+--- a/src/dcc/dcc_ast_build.c
++++ b/src/dcc/dcc_ast_build.c
+@@ -126,7 +126,7 @@ struct Sym *ast_ident_symbol(const struct AstNode *n)
+      * visible after the identifier was parsed. */
+     if (symbol != NULL && symbol == n->hidden_sym)
+         bind_stat("A1.ident_hidden");
+-    return symbol == n->hidden_sym ? NULL : symbol;
++    return s3p1_ident_sym(n, symbol == n->hidden_sym ? NULL : symbol);
+ }
+ 
+ int ast_ident_enum_index(const struct AstNode *n)
+@@ -938,8 +938,10 @@ static struct AstNode *p_primary(struct AstArena *ar)
+                 n->decl_id = 0;
+             }
+         }
+-        if (ar == &g_ast_arena || ar == &g_ast_init_arena)
++        if (ar == &g_ast_arena || ar == &g_ast_init_arena) {
+             n->rec = s3p1_ident_rec(n->sval, g_lex.tok_start_pos);
++            s3p1_ident_use(n, ar);
++        }
+         if (g_s3p1_verify)
+             s3p1_use(g_lex.tok.text, g_lex.tok_start_pos, n->sym, n->hidden_sym,
+                      ast_bind_building(ar), 0, n->decl_id);
+diff --git a/src/dcc/dcc_declarator.c b/src/dcc/dcc_declarator.c
+index 52143457..9749eb75 100644
+--- a/src/dcc/dcc_declarator.c
++++ b/src/dcc/dcc_declarator.c
+@@ -710,6 +710,7 @@ void decl_fill_sym_view(struct Sym *s, const struct LocalDeclResult *r)
+     int is_array = r->arrlen != 0 || r->dim_count > 0;
+ 
+     memset(s, 0, sizeof(*s));
++    s->is_view = 1;
+     s->s3p1_pos = r->s3p1_pos;
+     snprintf(s->name, sizeof(s->name), "%s", r->source_name);
+     s->type = r->type;
+diff --git a/src/dcc/dcc_mir.c b/src/dcc/dcc_mir.c
+index c2f36e47..deaf9c71 100644
+--- a/src/dcc/dcc_mir.c
++++ b/src/dcc/dcc_mir.c
+@@ -1057,7 +1057,7 @@ static int mir_user_label(const char *name)
+ static int mir_object_eligible(const struct Sym *sym)
+ {
+     const char *separator;
+-    if (sym == NULL || opt_debug)
++    if (sym == NULL || opt_debug || sym->is_view)
+         return 0;
+     if (sym->storage != SC_LOCAL && sym->storage != SC_PARAM)
+         return 0;
+@@ -1797,8 +1797,8 @@ static struct Sym *mir_ident_symbol(const struct AstNode *node)
+     name = mir_ident_name(node);
+     symbol = find_sym(name);
+     if (node->hidden_sym != NULL && symbol == node->hidden_sym) {
+-        bind_stat("A1.mir_ident_symbol_hidden");
+-        return NULL;
++        return node->sym != NULL && strcmp(node->sym->name, name) == 0
++            ? node->sym : NULL;
+     }
+     if (symbol != NULL)
+         return symbol;
+@@ -5332,7 +5332,8 @@ static int mir_lower_expr_impl(const struct AstNode *node)
+         if (type_is_struct_object(assignment_type)) {
+             if (node->b != NULL && node->b->kind == AST_CALL &&
+                 node->a->kind == AST_IDENT) {
+-                struct Sym *destination_symbol = node->a->sym != NULL
++                struct Sym *destination_symbol =
++                    node->a->sym != NULL && !node->a->sym->is_view
+                     ? node->a->sym : find_sym(node->a->sval);
+                 value = mir_lower_aggregate_call_address(node->b,
+                                                           destination_symbol);
+@@ -21352,6 +21353,15 @@ int mir_verify_and_dump(void)
+     struct MirAllocationSummary allocation;
+     int i;
+ 
++    if (getenv("DCC_S7B_DUMP") != NULL) {
++        fprintf(stderr, "; RAW function=%s insns=%d\n", mir.name, mir.count);
++        for (i = 0; i < mir.count; ++i) {
++            const struct MirInsn *r = &mir.insns[i];
++            fprintf(stderr, ";RAW %4d %-8s d=%d s=%d,%d t=%d fl=%d dc=%d %s\n", i,
++                    mir_opcode_name(r->opcode), r->dst, r->src1, r->src2, r->type,
++                    r->memory_flags, r->deferred_operand_types, r->name);
++        }
++    }
+     if (!mir_verify_structure())
+         return 0;
+     defined = (unsigned char *)calloc((size_t)mir.next_value, 1);
+diff --git a/src/dcc/dcc_mir_machine_emit.c b/src/dcc/dcc_mir_machine_emit.c
+index c01d514f..32bcaaca 100644
+--- a/src/dcc/dcc_mir_machine_emit.c
++++ b/src/dcc/dcc_mir_machine_emit.c
+@@ -687,9 +687,15 @@ int mir_try_emit_scheduled_machine_cfg(MirStream *out)
+     int instruction = -1;
+     int mutated;
+     int result;
++    extern MirStream *g_s7b_watch;
+ 
++    if (getenv("DCC_S7B_BT") != NULL) {
++        fprintf(stderr, "; S7B-TRY function=%s\n", mir.name);
++        g_s7b_watch = out;
++    }
+     mutated = mir_machine_apply_diagnostic_mutation(&saved, &instruction);
+     result = mir_try_emit_scheduled_machine_cfg_once(out);
++    g_s7b_watch = NULL;
+     if (mutated) {
+         mir.insns[instruction] = saved;
+         mir_invalidate_use_cache();
+diff --git a/src/dcc/dcc_mir_machine_validation_runners.c b/src/dcc/dcc_mir_machine_validation_runners.c
+index 50d61921..0ed9741d 100644
+--- a/src/dcc/dcc_mir_machine_validation_runners.c
++++ b/src/dcc/dcc_mir_machine_validation_runners.c
+@@ -3096,8 +3096,10 @@ static int mir_file_io_instruction_metadata(void)
+         case MIR_BINARY:
+         case MIR_STORE_INDIRECT:
+             if (insn->src1 < 0 || insn->src2 < 0 ||
+-                insn->secondary_offset !=
+-                    (insn->opcode == MIR_BINARY ? 2 : 0) ||
++                (insn->secondary_offset !=
++                    (insn->opcode == MIR_BINARY ? 2 : 0) &&
++                 !(insn->opcode == MIR_BINARY &&
++                   insn->secondary_offset == (TYPE_INT | TYPE_PTR))) ||
+                 (insn->opcode == MIR_INDEX_ADDRESS &&
+                  insn->immediate != 1) ||
+                 (insn->opcode == MIR_STORE_INDIRECT &&
+diff --git a/src/dcc/dcc_mir_stream.c b/src/dcc/dcc_mir_stream.c
+index 1ad70583..62ad3e88 100644
+--- a/src/dcc/dcc_mir_stream.c
++++ b/src/dcc/dcc_mir_stream.c
+@@ -22,6 +22,22 @@ struct MirStream {
+     size_t  position;  /* current read/write cursor, 0..length */
+ };
+ 
++/* S3p7b scratch: backtrace of the first write into a watched stream. */
++#include <execinfo.h>
++MirStream *g_s7b_watch;
++static void s7b_hit(MirStream *stream)
++{
++    void *frames[8];
++    int n;
++
++    if (stream != g_s7b_watch || stream == NULL)
++        return;
++    g_s7b_watch = NULL;
++    n = backtrace(frames, 8);
++    fprintf(stderr, "; S7B-BT\n");
++    backtrace_symbols_fd(frames, n, 2);
++}
++
+ static void mir_stream_reserve(MirStream *stream, size_t need)
+ {
+     size_t newcap;
+@@ -65,6 +81,7 @@ void mir_stream_close(MirStream *stream)
+  * and extends length/keeps the buffer NUL-terminated at the new length. */
+ static void mir_stream_grow_for_write(MirStream *stream, size_t extra)
+ {
++    s7b_hit(stream);
+     mir_stream_reserve(stream, stream->position + extra + 1);
+     if (stream->position + extra > stream->length) {
+         stream->length = stream->position + extra;
+@@ -78,6 +95,7 @@ int mir_stream_vprintf(MirStream *stream, const char *format, va_list args)
+     size_t avail;
+     int n;
+ 
++    s7b_hit(stream);
+     va_copy(copy, args);
+     avail = stream->capacity - stream->position;
+     n = vsnprintf(stream->data + stream->position, avail, format, args);
+diff --git a/src/dcc/dcc_s3p1.c b/src/dcc/dcc_s3p1.c
+index 5f820161..5b45fe2f 100644
+--- a/src/dcc/dcc_s3p1.c
++++ b/src/dcc/dcc_s3p1.c
+@@ -1046,3 +1046,64 @@ struct Sym *s3p1_reader_local(const struct AstNode *n, int site)
+         fail("a reader's local symbol differs from the position lookup", n->sval, n->pos);
+     return ans;
+ }
++
++/* ---- S3p7b scratch: flip + USE (ported from the S3p7a prototype) ---------- */
++
++static int s7b_mode(void)
++{
++    static int mode = -1;
++
++    if (mode < 0) {
++        const char *e = getenv("DCC_S7B");
++
++        mode = e != NULL ? atoi(e) : 0;
++    }
++    return mode;
++}
++
++/* USE: bind n->sym to the live Sym of a block local the record names. */
++void s3p1_ident_use(struct AstNode *n, const struct AstArena *ar)
++{
++    const struct S3Row *rr;
++    struct Sym *live;
++
++    if (n->rec <= 0 || n->sym != NULL || (s7b_mode() & 4) || ar != &g_ast_arena || s_incomplete)
++        return;
++    if (n->rec > s_nrow || strcmp(s_row[n->rec - 1].name, n->sval) != 0)
++        return;
++    rr = &s_row[n->rec - 1];
++    if (rr->kind == K_ENUM || rr->redecl || barrier_class(rr) != NULL)
++        return;
++    live = live_sym(rr);
++    if (live != NULL && !type_is_struct_object(live->type))
++        n->sym = live;
++}
++
++/* FLIP: the identifier's symbol from its record. */
++struct Sym *s3p1_ident_sym(const struct AstNode *n, struct Sym *old)
++{
++    const struct S3Row *rr;
++    struct Sym *live;
++
++    if ((s7b_mode() & 1) || n->rec == 0)
++        return old;
++    if (n->rec == AST_REC_NONE)
++        return sym_in(old, globals, MAX_SYMS) ? old : NULL;
++    if (n->rec == AST_REC_CLONE || n->rec < 0)
++        return old;
++    if (n->rec > s_nrow || s_incomplete || strcmp(s_row[n->rec - 1].name, n->sval) != 0)
++        return old;
++    rr = &s_row[n->rec - 1];
++    if (barrier_class(rr) != NULL)
++        return old;
++    if (rr->kind == K_BLOCKFN)
++        return sym_in(old, globals, MAX_SYMS) ? old : NULL;
++    if (rr->kind == K_ENUM)
++        return NULL;
++    if (rr->redecl)
++        return sym_in(old, globals, MAX_SYMS) ? old : NULL;
++    live = live_sym(rr);
++    if (live != NULL)
++        return live;
++    return sym_in(old, globals, MAX_SYMS) ? old : NULL;
++}

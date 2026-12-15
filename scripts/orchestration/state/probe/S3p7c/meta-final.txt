@@ -1,0 +1,69 @@
+     9  no seed
+    28  parent=DIFF(CE) p1=DIFF(CE)
+     3  parent=DIFF(CE) p1=DIFF(TO)
+    33  parent=DIFF(CE) p1=ref
+     9  parent=DIFF(OK) p1=DIFF(OK)
+     3  parent=DIFF(OK) p1=ref
+     1  parent=DIFF(TO) p1=ref
+    12  parent=DIFF(WRONG) p1=DIFF(WRONG)
+    72  parent=DIFF(WRONG) p1=ref
+     3  parent=ref p1=DIFF(WRONG)
+  5091  parent=ref p1=ref
+    60  seed CE
+    40  seed TO
+P1 mismatches by file: 19
+a000225.c default WRONG CE CE P.c:13: error DCC-E1101: external declaration expected near 'while'
+a000225.c nonarrow WRONG CE CE P.c:13: error DCC-E1101: external declaration expected near 'while'
+a000225.c nopeep WRONG CE CE P.c:13: error DCC-E1101: external declaration expected near 'while'
+a000289.c default WRONG CE CE P.c:22: error DCC-E1102: expected ';' near '+='
+a000289.c nonarrow WRONG CE CE P.c:22: error DCC-E1102: expected ';' near '+='
+a000289.c nopeep WRONG CE CE P.c:22: error DCC-E1102: expected ';' near '+='
+a000467.c default WRONG WRONG WRONG line 2: want 'F1=201' got 'F1=191'
+a000467.c nonarrow WRONG WRONG WRONG line 2: want 'F1=201' got 'F1=191'
+a000467.c nopeep WRONG WRONG WRONG line 2: want 'F1=201' got 'F1=238'
+a000543.c default WRONG OK OK 
+a000543.c nonarrow WRONG OK OK 
+a000543.c nopeep WRONG OK OK 
+a000706.c default OK OK WRONG line 1: want 'char post++: old=t new=u' got 'char post++: old=ì new=ì'
+a000706.c nonarrow OK OK WRONG line 1: want 'char post++: old=t new=u' got 'char post++: old=ì new=ì'
+a000706.c nopeep OK OK WRONG line 1: want 'char post++: old=t new=u' got 'char post++: old=ê new=ê'
+a000963.c default OK CE CE P.c:15: error DCC-E1101: external declaration expected near 'return'
+a000963.c nonarrow OK CE CE P.c:15: error DCC-E1101: external declaration expected near 'return'
+a000963.c nopeep OK CE CE P.c:15: error DCC-E1101: external declaration expected near 'return'
+a001047.c default OK CE TO run timed out after 20s
+a001047.c nonarrow OK CE TO run timed out after 20s
+a001047.c nopeep OK CE TO run timed out after 20s
+a001210.c default WRONG CE CE P.c:20: error DCC-E1101: external declaration expected near 'while'
+a001210.c nonarrow WRONG CE CE P.c:20: error DCC-E1101: external declaration expected near 'while'
+a001210.c nopeep WRONG CE CE P.c:20: error DCC-E1101: external declaration expected near 'while'
+a001378.c default OK CE CE P.c:33: error DCC-E0920: incompatible integer to pointer assignment ne
+a001378.c nonarrow OK CE CE P.c:33: error DCC-E0920: incompatible integer to pointer assignment ne
+a001378.c nopeep OK CE CE P.c:33: error DCC-E0920: incompatible integer to pointer assignment ne
+a001410.c default WRONG WRONG WRONG line 1: want '25' got '13'
+a001410.c nonarrow WRONG WRONG WRONG line 1: want '25' got '13'
+a001410.c nopeep WRONG WRONG WRONG line 1: want '25' got '13'
+a001417.c default WRONG WRONG WRONG line 2: want 'F1=204' got 'F1=233'
+a001417.c nonarrow WRONG WRONG WRONG line 2: want 'F1=204' got 'F1=233'
+a001417.c nopeep WRONG WRONG WRONG line 2: want 'F1=204' got 'F1=223'
+a001452.c default OK CE CE P.c:117: error DCC-E0001: va_start needs the last named parameter near
+a001452.c nonarrow OK CE CE P.c:117: error DCC-E0001: va_start needs the last named parameter near
+a001452.c nopeep OK CE CE P.c:117: error DCC-E0001: va_start needs the last named parameter near
+a001526.c default WRONG WRONG WRONG line 2: want 'F1=15' got 'F1=8'
+a001526.c nonarrow WRONG WRONG WRONG line 2: want 'F1=15' got 'F1=8'
+a001526.c nopeep WRONG WRONG WRONG line 2: want 'F1=15' got 'F1=8'
+a002020.c default WRONG OK OK 
+a002020.c nonarrow WRONG OK OK 
+a002020.c nopeep WRONG OK OK 
+a002044.c default WRONG CE CE P.c:13: error DCC-E1101: external declaration expected near '}'
+a002044.c nonarrow WRONG CE CE P.c:13: error DCC-E1101: external declaration expected near '}'
+a002044.c nopeep WRONG CE CE P.c:13: error DCC-E1101: external declaration expected near '}'
+a002045.c default OK CE CE P.c:28: error DCC-E0920: incompatible integer to pointer assignment ne
+a002045.c nonarrow OK CE CE P.c:28: error DCC-E0920: incompatible integer to pointer assignment ne
+a002045.c nopeep OK CE CE P.c:28: error DCC-E0920: incompatible integer to pointer assignment ne
+a002078.c default WRONG CE CE P.c:22: error DCC-E1101: external declaration expected near '*'
+a002078.c nonarrow WRONG CE CE P.c:22: error DCC-E1101: external declaration expected near '*'
+a002078.c nopeep WRONG CE CE P.c:22: error DCC-E1101: external declaration expected near '*'
+a002090.c default WRONG OK OK 
+a002090.c nonarrow WRONG OK OK 
+a002090.c nopeep WRONG OK OK 
+a002200.c nopeep WRONG CE CE P.c:14: error DCC-E1102: expected ';' near '+='

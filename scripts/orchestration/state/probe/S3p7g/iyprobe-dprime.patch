@@ -1,0 +1,21 @@
+PROBE ONLY (not landable, not gated on the parent): candidate D' for tswblk. A constant whose uses are binary
+operations is an immediate operand of those emitters, so those uses do not read the IY/backend slot and should not count
+towards the IY register-home threshold (>= 12 accesses). Measured single-app on s3p7g-flip (flip + proto2):
+tswblk peep 19,930 -> 19,254 (= checked row), nopeep 20,920 -> 21,003 (checked row 21,195); tstrval unchanged.
+diff --git a/src/dcc/dcc_mir_spilled_cfg.c b/src/dcc/dcc_mir_spilled_cfg.c
+--- a/src/dcc/dcc_mir_spilled_cfg.c
++++ b/src/dcc/dcc_mir_spilled_cfg.c
+@@ -16148,6 +16148,13 @@ static int mir_choose_iy_register_slot(int *accesses_out)
+             continue;
+         }
+         accesses[slot] += mir_value_use_count(value) + 1;
++        if (definition->opcode == MIR_CONST) {
++            int k;
++            for (k = 0; k < mir.count; ++k)
++                if (mir.insns[k].opcode == MIR_BINARY &&
++                    (mir.insns[k].src1 == value || mir.insns[k].src2 == value))
++                    --accesses[slot];
++        }
+         if (definition->opcode == MIR_PHI)
+             has_phi[slot] = 1;
+     }

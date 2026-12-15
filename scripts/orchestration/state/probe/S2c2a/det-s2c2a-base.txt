@@ -1,0 +1,73 @@
+key                                     total   apps
+A1.hidden_sym                             353     22
+A1.ident_hidden                          1252     22
+A1.mir_ident_name_hidden                   12      1
+A1.mir_ident_symbol_hidden                329     19
+A10.block_enum_shadowed                     6      2
+A10.block_enum_value                      123      5
+A12.call_result_int                       163     11
+A13.unique_field                          331     21
+A13.unique_field_ambiguous                302     17
+A2.base_unresolved                      39421    530
+A2.deferred_types_binary                36941    490
+A2.deferred_types_cond                    461     32
+A4.by_form_hidden                         595     72
+A4.by_form_unresolved                    1126     34
+A4.reverse_pending                        269      6
+A5.ident_type_int                      180986    634
+A5.sz_deferred_declined                  4867    130
+A5.sz_deferred_ident_type                2230    157
+A7.peek_differs                          8528    166
+D.conversion_type                         156     36
+D.incdec_type                             798    110
+D.member_address                          112     17
+D.operand_types                          4558    193
+D.pointer_difference                       71     34
+D.sizeof                                 1392    132
+M1.alias_noted                           4145    241
+M1.alias_rewrite                          736    239
+M1.object_rebind                            1      1
+M11.probe_home                             26     11
+M2.declared_constant                       23     10
+M2.retype_address                        5623    314
+M2.retype_load                             27      2
+M2.retype_store                            35     16
+M2.retype_untyped                       23456    720
+M2.struct_load_addr                        12      3
+M3.deferred_sizeof                        223    132
+M3.register                               783     16
+M3.resolve                                783     16
+M4.apply_member_metadata                   30     17
+M4.infer_pointee                          579    208
+M4.member_address                          18     11
+M4.member_retry                             3      3
+M4.retry_metadata                           3      3
+M5.array_subscript                       1149    415
+M5.index_address                          172     90
+M5.index_stride                            36     19
+M5.pointer_offset_scaling                  38     27
+M6.binary_types                           406    137
+M6.deferred_const_extend                   15     10
+M6.float_types                             11      9
+M6.refresh_args                            47     33
+M6.scoped_types                           293    112
+M6.widening                                 2      1
+M7.pointer_difference                       8      5
+M8.conversion                              28      9
+M8.incdec                                  29     23
+MX.funcptr_call                             5      5
+MX.struct_call_store                        1      1
+MX.struct_unary_elide                       5      5
+P1.for_probe                             1413     53
+P1.for_probe_mir                          471     53
+P2.block_probe                          10875    223
+P2.block_probe_mir                       3625    223
+P3.decl_neutralized                       229     50
+P3.decl_preserved                        2834    202
+P3.neutralize_since                       240     52
+never hit (10): A4.lvalue_reversible_pending D.compound_address M10.compound_opaque M2.merge_to_load M2.retype_unary M4.member_opaque M5.index_indirect_stride M5.index_load_type M6.conditional_phi MX.call_arg_types
+  FAIL tests/default/tgnuexpr.c: dcc: 3 error(s)
+  FAIL tests/stackcheck/tgnuexpr.c: dcc: 3 error(s)
+  FAIL tests/nonarrow/tgnuexpr.c: dcc: 3 error(s)
+compiles: 2394, failures: 3
+wrote /home/dave/dcc-wt/s2c2a-base/build/bind-stats-cd0cbd25.tsv

@@ -1,0 +1,18 @@
+m001288.c rc base=1 p1=1|err same|mac same|
+a000042.c rc base=1 p1=0|err DIFFERS|1d0|< dcc: fatal: MIR emission is required|mac DIFFERS (786 vs 3109 lines)|
+a000076.c rc base=1 p1=0|err DIFFERS|1d0|< dcc: fatal: MIR emission is required|mac DIFFERS (30 vs 1804 lines)|
+a000135.c rc base=1 p1=1|err DIFFERS|1c1|< dcc: fatal: function 'F0' is too large to compile: 141006 MIR instructions x 136503 values exceeds the analysis limit (536870912 cells, 8192 values); split it into smaller functions|---|> dcc: fatal: function 'F0' is too large to compile: 141005 MIR instructions x 136502 values exceeds the analys
+a000389.c rc base=1 p1=0|err DIFFERS|1d0|< dcc: fatal: MIR emission is required|mac DIFFERS (42 vs 2605 lines)|
+a000589.c rc base=1 p1=0|err DIFFERS|1d0|< dcc: fatal: MIR emission is required|mac DIFFERS (42 vs 2149 lines)|
+a000667.c rc base=1 p1=0|err DIFFERS|1,4d0|< /home/dave/dcc-plan/probe/S3p7c/mut/a000667.c:18: error DCC-E1002: unsupported for statement near 'for'|<         for (int row = 0; row < rows; ++row)|<         ^|mac DIFFERS (46 vs 1188 lines)|
+a000690.c rc base=1 p1=0|err DIFFERS|1d0|< dcc: fatal: MIR emission is required|mac DIFFERS (4 vs 2078 lines)|
+a000772.c rc base=1 p1=0|err DIFFERS|1d0|< dcc: fatal: MIR emission is required|mac DIFFERS (4 vs 5867 lines)|
+a000853.c rc base=1 p1=0|err DIFFERS|1d0|< dcc: fatal: MIR emission is required|mac DIFFERS (8 vs 1738 lines)|
+a001033.c rc base=1 p1=0|err DIFFERS|1d0|< dcc: fatal: MIR emission is required|mac DIFFERS (38 vs 316 lines)|
+a001047.c rc base=1 p1=0|err DIFFERS|1d0|< dcc: fatal: MIR emission is required|mac DIFFERS (8 vs 1049 lines)|
+a001052.c rc base=1 p1=1|err DIFFERS|1c1|< dcc: fatal: function 'F0' is too large to compile: 20219 MIR instructions x 14216 values exceeds the analysis limit (536870912 cells, 8192 values); split it into smaller functions|---|> dcc: fatal: function 'F0' is too large to compile: 20005 MIR instructions x 14002 values exceeds the analysis l
+a001143.c rc base=1 p1=1|err DIFFERS|1c1|< dcc: fatal: function 'F0' is too large to compile: 69509 MIR instructions x 67256 values exceeds the analysis limit (536870912 cells, 8192 values); split it into smaller functions|---|> dcc: fatal: function 'F0' is too large to compile: 69505 MIR instructions x 67252 values exceeds the analysis l
+a001452.c rc base=1 p1=0|err DIFFERS|1,7d0|< /home/dave/dcc-plan/probe/S3p7c/mut/a001452.c:117: error DCC-E0001: va_start needs the last named parameter near ')'|<         __va_start(*q,(*&tag));|<                              ^|mac DIFFERS (1104 vs 3932 lines)|
+a001489.c rc base=1 p1=1|err DIFFERS|1c1|< dcc: fatal: function 'F0' is too large to compile: 13019 MIR instructions x 11011 values exceeds the analysis limit (536870912 cells, 8192 values); split it into smaller functions|---|> dcc: fatal: function 'F0' is too large to compile: 13009 MIR instructions x 11004 values exceeds the analysis l
+a001688.c rc base=1 p1=0|err DIFFERS|1d0|< dcc: fatal: MIR emission is required|mac DIFFERS (8 vs 913 lines)|
+a001796.c rc base=1 p1=0|err DIFFERS|1d0|< dcc: fatal: MIR emission is required|mac DIFFERS (42 vs 5921 lines)|

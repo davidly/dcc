@@ -1,0 +1,6 @@
+/home/dave/dcc-plan/gaps/S2e3x1.c:8: error DCC-E1002: unsupported AST statement near '{'
+        { row3 tr = m; r += tr[0][1]; }
+        ^
+dcc: 1 error(s)
+command failed: './dcc' '-stack' '4096' '-ffloatio' '-flongio' '-I' '.' '/home/dave/dcc-plan/gaps/S2e3x1.c' '-o' '/home/dave/dcc-plan/gaps/w-S2e3x1-peep/b/T.MAC'
++ './dcc' '-stack' '4096' '-ffloatio' '-flongio' '-I' '.' '/home/dave/dcc-plan/gaps/S2e3x1.c' '-o' '/home/dave/dcc-plan/gaps/w-S2e3x1-peep/b/T.MAC'

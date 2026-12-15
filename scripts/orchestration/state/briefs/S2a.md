@@ -1,0 +1,39 @@
+# Brief: S2a (make declarator resolve environment-driven; no output change)
+
+Read `~/dcc-plan/worker-template.md` first and follow it exactly (rules 1-10 and the report format). Fill its fields as follows.
+
+- Batch: **S2a** (Parameterize `decl_resolve_declarator` with an explicit environment; add `pruned` and `const_value` to `LocalDeclResult`; extend `SpecParseState`). Type: **refactor batch** (RG: raw `.MAC` identical, no new tests, no perf row).
+- Worktree: `/home/dave/dcc-wt/s2a` on branch `bind/s2a`, based on `main` at `3f8af3b9`.
+- Plan: `~/dcc-plan/ast-binding-plan.md` §0, §1, §3, then S1 (done, for context) and **S2** (line ~886). **Then read `~/dcc-plan/reports/rd-s2.md` in full: it is a design review of S2 against live code and corrects the plan. Where it disagrees with the plan, rd-s2 wins.** Also skim `~/dcc-plan/reports/S1.md`.
+- Focus apps: `tblkshd tblkhide tblkbind tblkstor tc89decl`. Fuzz windows: `BLK1 FRONT`. Test names reserved: none (refactor). Bug numbers if you must park something: BUG-130..139. Next free bug is BUG-110 if the plan numbering matters.
+- Known pre-existing gate failures: none. `tests/known-bugs` has bug104..bug109 failing (expected; do not touch).
+- Runs in parallel with **S2b** (`bind/s2b`, worktree `/home/dave/dcc-wt/s2b`). Ownership split so you do not collide: **S2b owns `dcc_symbols.c` (the rename-name formatters and counters) and `dcc_ast_build.c` / `dcc_ast_internal.h` (the build scope stack).** You own `dcc_declarator.c`, the `LocalDeclResult`/`DeclMode`/environment parts of `dcc.h`, `SpecParseState` in `dcc_func.c`, and the `dcc_expr.c` prototype cleanup. Do not edit `dcc_symbols.c` or `dcc_ast_build.c` except for the minimum a signature change forces (then keep it mechanical so a rebase onto S2b is trivial).
+
+## Why (one paragraph)
+
+S2c will run the declarator front end at AST-build time ("BIND") to produce bound declarations before replay. Today `decl_resolve_declarator` (and `decl_resolve_static_declarator`) read and write live replay state: they call `enter_for_decl_rename`/`enter_block_decl_rename`/`enter_static_local_rename` (push the rename stack, bump counters, `fatal` on mismatch), `find_local_decl` (reads `locals[]`), `try_const_fold_local` (calls `add_local_known`, `nlocals++`, `g_ident_counts[].declared`), `try_narrow_*` (read the live table), and `declare_block_function`. They also consume `static_local_seq` and leave the parser globals (`g_last_array_*`, `g_ptr_array_*`, `g_funcptr_*`, `current_field_array_elem_size`, `g_vla_*`) set. S2a makes every one of those reads/writes go through an explicit environment so S2c can supply a different one. **In S2a the only environment is the live one and nothing observable changes.**
+
+## Scope
+
+1. **Environment.** Add a `struct DeclEnv` (in `dcc.h`, next to `LocalDeclResult`) carrying the operations resolve uses for: (a) the local lookup (`find_local_decl` equivalent), (b) the rename decision for for-init, block and static-local declarators (returns the internal name; the live version is today's `enter_*_rename`), (c) the const-fold attempt (`try_const_fold_local` equivalent, split so that "decide" is separate from "install the known local": the decision returns whether the declarator folds and the value; the live environment installs, a later bind environment will not), (d) the narrowing look-aheads (`try_narrow_local_int_array`, `try_narrow_register_scalar`, `try_narrow_for_counter`) as one callback each, (e) `declare_block_function`, (f) allocation of the static backing name (`__sl<func>_<seq>`, today `static_local_seq++`). Add a `DECL_ENV_LIVE` (a single static instance in `dcc_declarator.c`) and make `decl_resolve_declarator`, `decl_resolve_static_declarator` and `decl_parse_*` take `const struct DeclEnv *`. All three existing callers pass the live environment. Keep it small: only the operations above, no generic plug-in framework, no unused hooks. If a hook has exactly one implementation after S2c is added it still counts as part of the environment; do not add hooks S2c does not need (rd-s2 sections 1 and 3 list what it needs).
+2. **`LocalDeclResult` gets `pruned` and `const_value`.** Today the prune decision runs after the initializer in `decl_prune_unreferenced_local` (dcc_declarator.c ~542, uses `local_name_used_ahead`) and a folded constant is only visible through `r->existing`/the installed Sym. Add `int pruned` and `long const_value` (+ `int is_const_folded`, or whatever the live code needs) as resolve outputs, filled by the same logic and consumed by the install and prune steps exactly as before. `decl_prune_unreferenced_local` becomes a pure function of the result plus the lexical look-ahead; the install stays the only writer of frame/locals state. No behavior change: RG identical.
+3. **`SpecParseState` completeness (dcc_func.c ~2581).** Extend it with the parser globals S1's report listed as omitted plus `static_local_seq` (and any other global a BIND call or a speculative resolve can leave modified: check `g_last_array_dims`, `g_last_array_dim_count`, `g_ptr_array_*`, `g_funcptr_decl_array_len`, `g_funcptr_*`, `g_typedef_*proto`, `current_field_array_elem_size`, `g_vla_pending`, `g_vla_dim_*`, `g_for_decl_saw_nonobject`, `g_decl` fields). `spec_parse_save`/`spec_parse_restore` stay the only save/restore sites. Add a unit-level self-check only if it is cheap; do not add tests that restate the struct.
+4. **Delete the redundant prototype** of `scan_static_local_decl_after_type` at `dcc_expr.c` ~981 (`dcc.h` ~1199 already declares it). Also remove anything else this batch orphans (rule 1: dead code must go in the same commit; run `~/dcc-plan/bin/deadcode.sh /home/dave/dcc-wt/s2a /tmp/dead-s2a.txt` and compare to the reference `sort /tmp/dead-main2.txt` — count must stay 103 or drop).
+5. **Documentation.** Update the `dcc_declarator.c` file header comment and the `dcc-project` skill / `src/dcc/README.md` source map if they describe resolve's effects (they say resolve is "read-only"; make that true or reword it to say which environment calls mutate live state).
+
+## Out of scope (do NOT do)
+
+- No `DECL_MODE_BIND`, no `AstBoundDecl`, no build-time calls to resolve (S2c).
+- No changes to rename counters, `block_seq`/`for_seq` mirroring, or the name formatters (S2b owns them). If your environment's rename hook needs a formatter, call the existing `enter_*_rename` functions through the live environment unchanged.
+- No new diagnostics, no `DCC_BIND_AUDIT` (S2b/S2c).
+
+## Procedure
+
+- Keep the live behavior byte-identical: first build the parent compiler (`cp dcc build/dcc-parent` on `3f8af3b9` in a scratch worktree or before your first edit) and prove RG per plan §0.4: raw `.MAC` identical for every `tests/*.c` and `tests/extended-tests`, peep and nopeep, plain and `-g`/`-gline` (`scripts/mir-current-vs-parent.py --parent-compiler build/dcc-parent` plus a `diff -r` over `./dcc ... -o` output; `tstdc` may differ only in `__TIME__`). Run it before the final gate and state the counts in the report.
+- Also run the DCC_BIND_STATS census once at the end, sharded across all hosts: `python3 ~/dcc-plan/bin/fuzzsplit.py /home/dave/dcc-wt/s2a S2a CENSUS` (needs the built `./dcc`). The merged counters must equal main's (A-side totals may vary by 2..5 between runs because of the rebuild counters; explain any other difference).
+- Gates and fuzz exactly as in the template (`gate-auto.py`, `fuzzsplit.py BLK1 FRONT`). There are three hosts now (local, mint, bee); the tools handle them. After main moves, `git rebase main` before the final gate.
+- Raw `.MAC` of every test must be identical to base; no perf row may change (rule 6).
+
+## Exit criteria
+
+`full PASS clean` for the exact HEAD; RG identical (peep, nopeep, `-g`, `-gline`); census equals main; deadcode count <= 103; fuzz clean; no existing perf row changed; one commit, subject in repo style, ending `(S2a)`.

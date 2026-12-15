@@ -1,0 +1,7 @@
+fuzzsplit: every host is busy (local, mint, bee); waiting for the first to free up
+RG (measured weights, 1 straggler files): 982 files x 5 modes; local 313 files (w=143.7, 33%) mint 310 files (w=134.0, 31%) bee 359 files (w=155.0, 36%)
+    local 313 files 73s rc=0
+    mint 310 files 13s rc=0
+    bee 359 files 13s rc=0
+speed RG: local 9.312 compiles/s/job (x1.00 of local), 34% share | mint 5.542 compiles/s/job (x0.60 of local), 31% share | bee 6.355 compiles/s/job (x0.68 of local), 35% share
+RG PASS: 982 files x 5 modes identical (local 32% mint 32% bee 37%, 78s)

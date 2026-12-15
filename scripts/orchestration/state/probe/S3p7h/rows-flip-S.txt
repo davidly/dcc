@@ -1,0 +1,15 @@
+- tblkcnv (nopeep) 14,725 -> 14,851 cycles
+- tblkcnv (peep) 14,326 -> 14,432 cycles
+- tblkptr (peep) 67,431 -> 67,446 cycles
+- tblkpv (nopeep) 14,602 -> 14,707 cycles
+- tblkword (peep) 375,608 -> 375,633 cycles
+- tenumshd (nopeep) 247,106 -> 247,887 cycles
+- tenumshd (peep) 241,450 -> 242,106 cycles
+- terrno (nopeep) 509,892 -> 509,930 cycles
+- tforhome (nopeep) 303,102 -> 305,953 cycles
+- tfuzzcl6 (nopeep) 129,953 -> 130,126 cycles
+- tfuzzcl6 (peep) 126,854 -> 126,903 cycles
+- tfuzzscp (peep) 157,057 -> 157,101 cycles
+- tpostcmp (nopeep) 39,381 -> 39,429 cycles
+- tpostcmp (peep) 38,839 -> 38,935 cycles
+- tregdecl (nopeep) 93,316 -> 93,335 cycles

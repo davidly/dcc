@@ -1,0 +1,279 @@
+diff --git a/src/dcc/dcc.h b/src/dcc/dcc.h
+index 96aaa16d..a85f50a1 100644
+--- a/src/dcc/dcc.h
++++ b/src/dcc/dcc.h
+@@ -828,6 +828,12 @@ void bind_stat(const char *key);
+ /* Counts a key composed at run time, `a.b[.c]`; the key is interned. */
+ void bind_stat_join(const char *a, const char *b, const char *c);
+ void bind_stats_flush(const char *function);
++/* D-r5 scratch experiment (never merged): DCC_D5=1 traces arena builds. */
++extern int g_d5_pass;
++extern const char *g_d5_tag;
++extern const char *g_d5_ctx;
++int d5_on(void);
++void d5_build(const char *tag, long pos);
+ void source_location_at(long ofs, char *filebuf, int filebufsz, int *linep);
+ const char *dcc_diag_code_for_message(const char *msg);
+ void dcc_error_at(const char *file, int line, long ofs, const char *msg, const char *near_text);
+diff --git a/src/dcc/dcc_ast_build.c b/src/dcc/dcc_ast_build.c
+index 87230122..6f38cddd 100644
+--- a/src/dcc/dcc_ast_build.c
++++ b/src/dcc/dcc_ast_build.c
+@@ -927,6 +927,19 @@ static struct AstNode *p_primary(struct AstArena *ar)
+                 n->decl_id = 0;
+             }
+         }
++        if (d5_on()) {
++            const char *tag = g_d5_tag;
++
++            if (tag == NULL)
++                tag = ar == &g_ast_init_arena ? "init" :
++                      ar == &g_ast_inline_arena ? "inline" :
++                      scan_mode == 2 ? "scan" :
++                      ast_bind_building(ar) ? "real" : "arena0";
++            fprintf(stderr, "D5I fn=%s pass=%d tag=%s pos=%ld name=%s sym=%d hid=%d did=%d enum=%d\n",
++                    g_current_compiling_func, g_d5_pass, tag, n->pos, n->sval,
++                    n->sym != NULL, n->hidden_sym != NULL, n->decl_id,
++                    find_enum_const(n->sval) >= 0);
++        }
+         next_token();
+         return n;
+     case '(':
+@@ -1593,7 +1606,11 @@ struct AstNode *ast_build_expr(struct AstArena *ar)
+  * acting as the comma operator. */
+ struct AstNode *ast_build_assign_expr(struct AstArena *ar)
+ {
+-    struct AstNode *n = p_assign(ar);
++    struct AstNode *n;
++
++    if (ar == &g_ast_init_arena)
++        d5_build("init", g_lex.tok_start_pos);
++    n = p_assign(ar);
+     ast_normalize_vla_row_dereferences(ar, n);
+     return n;
+ }
+@@ -2542,7 +2559,9 @@ void ast_replay_decl_span(const struct AstNode *n)
+     struct DeclSpan *sp = (struct DeclSpan *)n->aux;
+     LexState _ls = lex_save();
+     struct AstBindCursor cursor;
++    const char *d5_save = g_d5_ctx;
+ 
++    g_d5_ctx = "replay";
+     if (!scan_mode)
+         ast_bind_replay_enter(&cursor, sp->bound, sp->bind_state, sp->tok_line);
+     g_lex.posi = sp->posi;
+@@ -2576,13 +2595,16 @@ void ast_replay_decl_span(const struct AstNode *n)
+     if (!scan_mode)
+         ast_bind_replay_leave(&cursor);
+     lex_restore(&_ls);
++    g_d5_ctx = d5_save;
+ }
+ 
+ void ast_scan_decl_span(const struct AstNode *n)
+ {
+     struct DeclSpan *sp = (struct DeclSpan *)n->aux;
+     LexState saved = lex_save();
++    const char *d5_save = g_d5_ctx;
+ 
++    g_d5_ctx = "scandecl";
+     g_lex.posi = sp->posi;
+     g_lex.tok_start_pos = sp->tok_start_pos;
+     g_lex.line_no = sp->line_no;
+@@ -2608,6 +2630,7 @@ void ast_scan_decl_span(const struct AstNode *n)
+             scan_local_decl_after_type(type);
+     }
+     lex_restore(&saved);
++    g_d5_ctx = d5_save;
+ }
+ 
+ /* Block declarations being built, innermost last, and for each enum
+@@ -3115,12 +3138,13 @@ static void ast_decl_span_bind(struct AstArena *ar, const struct AstNode *n, int
+     if (ok && g_lex.tok.kind != ';') {
+         decl_base_capture(&decl_base, base);
+         for (;;) {
+-            enum DeclResolveStatus status = is_static
++            enum DeclResolveStatus status = (g_d5_ctx = "bind", is_static
+                 ? decl_resolve_static_declarator(&DECL_ENV_BIND, &decl_base, &r)
+-                : decl_resolve_declarator(&DECL_ENV_BIND, &decl_base, DECL_MODE_BIND, &r);
++                : decl_resolve_declarator(&DECL_ENV_BIND, &decl_base, DECL_MODE_BIND, &r));
+             struct AstBoundDecl *rec;
+             int depth = 0;
+ 
++            g_d5_ctx = "top";
+             if (status == DECL_RESOLVE_ABORT || status == DECL_RESOLVE_STOP) {
+                 ok = 0;
+                 break;
+diff --git a/src/dcc/dcc_declarator.c b/src/dcc/dcc_declarator.c
+index 3ee2a637..1e4ca4cb 100644
+--- a/src/dcc/dcc_declarator.c
++++ b/src/dcc/dcc_declarator.c
+@@ -413,12 +413,19 @@ enum DeclResolveStatus decl_resolve_declarator(const struct DeclEnv *env,
+     int type;
+     int bytes = 0;
+     int has_array;
++    long d5pos;
+     struct Sym *s;
+ 
+     memset(r, 0, sizeof(*r));
++    d5pos = g_lex.tok_start_pos;
+     status = decl_parse_declarator(env, base, mode, r);
+-    if (status != DECL_RESOLVE_OBJECT)
++    if (status != DECL_RESOLVE_OBJECT) {
++        if (d5_on())
++            fprintf(stderr, "D5D fn=%s pass=%d ctx=%s mode=%d sm=%d pos=%ld name=%s status=%d\n",
++                    g_current_compiling_func, g_d5_pass, g_d5_ctx, (int)mode, scan_mode,
++                    d5pos, r->source_name, (int)status);
+         return status;
++    }
+     type = r->type;
+ 
+     /* Scan and capture must reach the same conclusion for the same declarator:
+@@ -484,6 +491,11 @@ enum DeclResolveStatus decl_resolve_declarator(const struct DeclEnv *env,
+ 
+         r->pruned = !is_vla && !local_name_used_ahead(r->source_name);
+     }
++    if (d5_on())
++        fprintf(stderr, "D5D fn=%s pass=%d ctx=%s mode=%d sm=%d pos=%ld name=%s status=0 type=%d bytes=%d nk=%d fold=%d prune=%d exist=%d arr=%d\n",
++                g_current_compiling_func, g_d5_pass, g_d5_ctx, (int)mode, scan_mode, d5pos,
++                r->source_name, r->type, r->bytes, r->narrow_kind, r->is_const_folded,
++                r->pruned, r->existing != NULL, r->arrlen);
+     return DECL_RESOLVE_OBJECT;
+ }
+ 
+@@ -531,6 +543,10 @@ enum DeclResolveStatus decl_resolve_static_declarator(const struct DeclEnv *env,
+     r->name[sizeof(r->name) - 1] = 0;
+     r->existing = env->find_local(r->name);
+     decl_snapshot_globals(r);
++    if (d5_on())
++        fprintf(stderr, "D5D fn=%s pass=%d ctx=%s mode=9 sm=%d pos=0 name=%s status=0 type=%d bytes=%d nk=0 fold=0 prune=0 exist=%d arr=%d\n",
++                g_current_compiling_func, g_d5_pass, g_d5_ctx, scan_mode, r->source_name,
++                r->type, r->bytes, r->existing != NULL, r->arrlen);
+     return DECL_RESOLVE_OBJECT;
+ }
+ 
+diff --git a/src/dcc/dcc_diag_emit.c b/src/dcc/dcc_diag_emit.c
+index bacb869f..0400de99 100644
+--- a/src/dcc/dcc_diag_emit.c
++++ b/src/dcc/dcc_diag_emit.c
+@@ -28,6 +28,26 @@ int bind_stats_enabled(void)
+     return g_bind_stats_enabled;
+ }
+ 
++int g_d5_pass;
++const char *g_d5_tag;
++const char *g_d5_ctx = "top";
++
++int d5_on(void)
++{
++    static int on = -1;
++
++    if (on < 0)
++        on = getenv("DCC_D5") != NULL;
++    return on;
++}
++
++void d5_build(const char *tag, long pos)
++{
++    if (d5_on())
++        fprintf(stderr, "D5B fn=%s pass=%d tag=%s pos=%ld\n",
++                g_current_compiling_func, g_d5_pass, tag, pos);
++}
++
+ void bind_stat(const char *key)
+ {
+     int i;
+diff --git a/src/dcc/dcc_func.c b/src/dcc/dcc_func.c
+index 18ec6a1d..1abc297e 100644
+--- a/src/dcc/dcc_func.c
++++ b/src/dcc/dcc_func.c
+@@ -428,7 +428,7 @@ static int try_scan_inline_local_decl(struct Sym *fn, struct AstNode *body)
+         name[sizeof(name) - 1] = 0;
+         next_token();
+         if (accept('=')) {
+-            init_expr = ast_build_expr(&g_ast_inline_arena);
++            init_expr = (d5_build("inl_init", g_lex.tok_start_pos), ast_build_expr(&g_ast_inline_arena));
+             if (init_expr != NULL && g_lex.tok.kind == ';' &&
+                 inline_expr_is_simple(fn, init_expr) &&
+                 !inline_local_is_reassigned(name, body))
+@@ -657,6 +657,7 @@ static void record_inline_function_if_simple(struct Sym *s)
+      * asm_suppress_depth marks the parse as inert so dcc_error_at drops
+      * any such false positive. */
+     asm_suppress_depth++;
++    d5_build("inl_body", g_lex.tok_start_pos);
+     body = ast_build_stmt(&g_ast_inline_arena);
+     asm_suppress_depth--;
+ 
+@@ -863,6 +864,7 @@ static void record_narrow_return_expr_if_simple(struct Sym *s)
+      * trip a false-positive diagnostic; asm_suppress_depth marks the parse
+      * as inert so dcc_error_at drops it. */
+     asm_suppress_depth++;
++    d5_build("narr_ret", g_lex.tok_start_pos);
+     body = ast_build_stmt(&g_ast_inline_arena);
+     asm_suppress_depth--;
+ 
+@@ -2761,7 +2763,10 @@ int try_narrow_local_int_array(const char *name, int type, int arrlen, int total
+      * reference to one can misresolve and trip a false-positive diagnostic;
+      * asm_suppress_depth marks the parse as inert so dcc_error_at drops it. */
+     asm_suppress_depth++;
++    g_d5_tag = "narr_a";
++    d5_build("narr_a", g_lex.tok_start_pos);
+     seq = narrow_build_speculative_scope(&narrow_scratch_arena);
++    g_d5_tag = NULL;
+     asm_suppress_depth--;
+     result = (seq != NULL) ? narrow_array_is_byte_safe(seq, name) : 0;
+ 
+@@ -2852,7 +2857,10 @@ int try_narrow_register_scalar(const char *name, int type, int is_register,
+     _sp = spec_parse_save();
+ 
+     asm_suppress_depth++;
++    g_d5_tag = "narr_s";
++    d5_build("narr_s", g_lex.tok_start_pos);
+     seq = narrow_build_speculative_scope(&narrow_scalar_scratch_arena);
++    g_d5_tag = NULL;
+     asm_suppress_depth--;
+     result = (seq != NULL) ? narrow_scalar_is_byte_safe(seq, name) : 0;
+ 
+@@ -2897,7 +2905,10 @@ int try_narrow_for_counter(const char *name, int type, int arrlen, int total_ele
+     _sp = spec_parse_save();
+ 
+     asm_suppress_depth++;
++    g_d5_tag = "narr_f";
++    d5_build("narr_f", g_lex.tok_start_pos);
+     seq = narrow_build_speculative_scope(&narrow_for_scratch_arena);
++    g_d5_tag = NULL;
+     asm_suppress_depth--;
+     result = (seq != NULL) ? narrow_for_counter_is_byte_safe(seq, name, (type & TYPE_UNSIGNED) != 0) : 0;
+ 
+@@ -3701,6 +3712,7 @@ void parse_function_or_global(int base_type)
+                 current_function_has_vla = 0;
+                 g_func_pass.static_local_func_index = (int)(s - globals);
+                 g_func_pass.static_local_seq = 0;
++                g_d5_pass = 1;
+                 asm_suppress_depth++;
+                 scan_function_body();
+                 asm_suppress_depth--;
+@@ -3726,9 +3738,15 @@ void parse_function_or_global(int base_type)
+ 
+                 g_func_pass.static_local_func_index = (int)(s - globals);
+                 g_func_pass.static_local_seq = 0;
++                g_d5_pass = 2;
+                 asm_suppress_depth++;
+-                scan_function_body();
++                if (getenv("DCC_D5_NS2") == NULL)
++                    scan_function_body();
+                 asm_suppress_depth--;
++                if (d5_on())
++                    fprintf(stderr, "D5F fn=%s scan1=%d scan2=%d\n", name,
++                            current_local_bytes, g_frame.local_size);
++                g_d5_pass = 3;
+ 
+                 lex_restore(&_ls);
+                 nenum_consts = saved_nenum_consts;
+@@ -3789,6 +3807,7 @@ void parse_function_or_global(int base_type)
+                 }
+                 nenum_consts = saved_nenum_consts;
+                 enum_file_count = 0;
++                g_d5_pass = 0;
+ 
+                 /* Emit the __mrun shim that start: dispatches to.  When main has
+                  * no args the shim omits any reference to __build_argv/__argc/argv

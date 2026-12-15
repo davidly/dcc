@@ -1,0 +1,63 @@
+Fold *&x to x when the AST is built (S3p7c1)
+
+C11 6.5.3.2p3: `*&E` is E, neither operator is evaluated. The AST builder
+already cancelled the pair for an unresolved nested-block local and for a
+pointer object at the two-level type limit, so block locals got `*&x` for
+free while a resolved function-scope local kept `&x`: MIR emitted an
+address and an indirect load, treated x as an escaped memory object and
+never folded the value (`if (1 > (*&b10))` was 108 bytes as a block local
+and 533 bytes at function scope; it is now 50). p_unary_operand now also
+returns the identifier for a resolved scalar, pointer or float object.
+
+Not folded, so their lowering and diagnostics are untouched: register
+objects (`&x` is still diagnosed), arrays, VLAs, struct/union objects,
+function designators and function-pointer variables, enum constants and
+non-lvalues. The lexer pre-scan keeps marking x address-taken, so an object
+whose address really escapes elsewhere stays in memory. va_start's second
+operand must be a bare identifier, and GCC and clang accept `*&last` there;
+a counter keeps the existing "va_start needs the last named parameter"
+error for it, so no diagnostic and no return code changes.
+
+The whole-function recognizer pointer-condition-main (tests/tptrcnd.c main,
+exact MIR) lost five `(*(&wp))` address+indirect-load pairs to the fold and
+fell back to the generic selector in bare builds (9984 -> 13568 bytes, no
+perf row sees it). Its tables keep the source numbering; a logical-to-
+physical map now skips the five folded pairs, the count is 2446 and the two
+semantic signatures are recomputed. tptrcnd .mac is byte-identical to the
+parent in plain, -g, -gline, -fstack-check, -fno-narrow, -ffloatio and -c.
+
+Effect (flip OFF): 0 regressing perf rows; improved: tfuzzblk 6016 -> 5248
+bytes (-12.8%) and -2.5% cycles, tfconv, tfuzzcl7, tmirlife (12 improved
+cells in 4 apps). With the S3p7a flip applied on top (a143ec68), the 149
+regressing rows become 133: tfuzzblk tfuzzcl3 tfuzzcl5 tfuzzcl7 tfuzzclo
+recover. Generated `*&x` programs (2503 mutants of the corpora) compile to
+exactly the size of their un-mutated seed in 65.5% of the cases, 11.3% on
+the old compiler.
+
+RG over tests and six private corpora (13627 files x 6 modes): .mac differs
+only for programs containing `*&x`; 12 programs the parent rejected or died
+on ("MIR emission is required" on an inline function that reads its
+parameter as `*&a`; unsupported for statement) now compile and match clang;
+four "function is too large" messages carry a count that moved by the folded
+insns. The clang oracle over the changed programs and their seeds (the
+parent's output on the seed is the reference for a mutant) agrees with the
+seed in 5200 of 5255 comparable rows; the two oracle REGRESSION rows
+(a000706, a002398) are existing bugs the old shape hid: `char *p = *&arr;`
+miscompiles and a global read before a same-named local declared later in
+the same function reads the later object. Both reproduce on the parent
+without `*&`; neither is fixed here.
+
+Dead code: mir_addressed_ident_deferred and its three call-site branches
+(compound rhs, compound lvalue, incdec) are removed. The builder folds every
+`*&ident` whose symbol is unresolved, so the function never returns true: an
+instrumented build printed nothing over 13630 files x 2 modes. deadcode.sh
+stays at 103 entries.
+
+Tests: tests/tstarand.c (clang baseline, perf row appended, no existing row
+changes), tests/diagnostics register-deref-of-address and
+va-start-deref-of-address, scripts/tests/test_s3p7c.py (the starred form
+compiles to the plain form's .mac in plain, -g and -fno-narrow; the
+register, va_start and rvalue diagnostics are pinned; 39 subtests fail on
+the parent).
+
+Co-authored-by: Copilot <223556219+Copilot@users.noreply.github.com>

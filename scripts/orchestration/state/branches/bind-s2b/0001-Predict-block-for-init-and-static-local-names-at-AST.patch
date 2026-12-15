@@ -1,0 +1,792 @@
+From d54ff72ece7adcc7ef35a79429a55e2fadf8327a Mon Sep 17 00:00:00 2001
+From: Dave Glover <dglover.au@hotmail.com>
+Date: Tue, 8 Dec 2026 15:50:27 +1100
+Subject: [PATCH] Predict block, for-init and static-local names at AST build
+ (S2b)
+
+Add a build-time scope mirror (ast_bind_scope_*) in dcc_ast_build.c that
+tracks block_seq, for_seq, static_local_seq and the per-scope rename
+ordinals while ast_build_bound_stmt builds a statement tree, and records
+the internal name each block-local, for-init and static-local declarator
+will receive on the DeclSpan. DCC_BIND_AUDIT=1 (dcc_ast_bind_audit.c)
+compares each prediction with the name replay assigns and fails the
+compile on a mismatch; DCC_BIND_STATS shows S2b.audit_names.
+
+The inline name formatting in enter_block_decl_rename and
+enter_static_local_rename becomes pure formatters shared with the mirror
+(format_block_decl_name, format_static_local_name,
+format_static_backing_name); dcc_declarator.c uses the backing formatter.
+
+No output change: raw .MAC identical to the parent for tests/*.c in
+default, -g, -gline, -fno-narrow and -fstack-check. No perf row changed.
+Shapes the mirror cannot predict (replay-time inline statement-body
+expansion; gate probes before replaying a dead statement with a re-entry
+label) are reported, not repaired.
+
+Co-authored-by: Copilot <223556219+Copilot@users.noreply.github.com>
+---
+ scripts/tests/test_bind_names.py | 119 ++++++++++++++++++
+ src/dcc/CMakeLists.txt           |   1 +
+ src/dcc/README.md                |   3 +-
+ src/dcc/dcc.h                    |  14 +++
+ src/dcc/dcc_ast.h                |  13 ++
+ src/dcc/dcc_ast_bind_audit.c     |  88 ++++++++++++++
+ src/dcc/dcc_ast_build.c          | 203 ++++++++++++++++++++++++++++++-
+ src/dcc/dcc_ast_metadata.c       |   2 +
+ src/dcc/dcc_ast_stmt_meta.c      |   2 +-
+ src/dcc/dcc_declarator.c         |   5 +-
+ src/dcc/dcc_stmt.c               |   2 +-
+ src/dcc/dcc_symbols.c            |  33 ++++-
+ 12 files changed, 472 insertions(+), 13 deletions(-)
+ create mode 100644 scripts/tests/test_bind_names.py
+ create mode 100644 src/dcc/dcc_ast_bind_audit.c
+
+diff --git a/scripts/tests/test_bind_names.py b/scripts/tests/test_bind_names.py
+new file mode 100644
+index 00000000..96b41b96
+--- /dev/null
++++ b/scripts/tests/test_bind_names.py
+@@ -0,0 +1,119 @@
++import os
++from pathlib import Path
++import re
++import subprocess
++import tempfile
++import unittest
++
++
++ROOT = Path(__file__).resolve().parents[2]
++DCC = ROOT / "dcc"
++
++NESTED = """
++#include <stdio.h>
++static int g;
++static int f(int n)
++{
++    int total = 0;
++    static int top_static = 1;
++    int i;
++    for (i = 0; i < n; ++i) {
++        int x = i;
++        static int s1 = 3;
++        int w = i + 2;
++        {
++            int x = i + 1;
++            static int s1 = 4;
++            total += x + s1;
++        }
++        for (int j = 0; j < 2; ++j) {
++            int x = j;
++            total += x + s1;
++        }
++        total += x + w;
++    }
++    switch (n) {
++    case 1: {
++        int y = 5;
++        static int sy = 6;
++        total += y + sy;
++        break;
++    }
++    case 2:
++        {
++            int y = 7, z = 8, *p = &y;
++            total += *p + z;
++        }
++        break;
++    default:
++        for (int a = 0, b = 10; a < b; a += 3) {
++            int a2 = a * 2;
++            total += a2 + b;
++        }
++        break;
++    }
++    for (;;) {
++        int q = 1;
++        total += q;
++        break;
++    }
++    {
++        int x = 3, arr[4], (*pa)[4] = &arr, (*fp)(int) = 0;
++        static char sc[3], *sp = 0;
++        arr[0] = x;
++        total += (*pa)[0] + sc[0] + (sp == 0) + (fp == 0);
++    }
++    top_static += total;
++    return total + top_static;
++}
++int main(void)
++{
++    int n;
++    for (n = 0; n < 3; ++n) {
++        int v = f(n);
++        {
++            int v = n;
++            g += v;
++        }
++        printf("%d\\n", v);
++    }
++    return g;
++}
++"""
++
++
++def audit(source):
++    env = dict(os.environ, DCC_BIND_AUDIT="1", DCC_BIND_STATS="1")
++    done = subprocess.run(
++        [str(DCC), str(source), "-o", str(source.with_suffix(".mac"))],
++        env=env, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
++        check=False)
++    compared = sum(int(n) for n in
++                   re.findall(r"S2b\.audit_names=(\d+)", done.stderr))
++    return done, compared
++
++
++class BindNameAudit(unittest.TestCase):
++    def test_nested_scopes_predict_live_names(self):
++        with tempfile.TemporaryDirectory(dir=str(ROOT / "build")) as work:
++            source = Path(work) / "nested.c"
++            source.write_text(NESTED)
++            done, compared = audit(source)
++        self.assertEqual(done.returncode, 0, done.stderr)
++        self.assertNotIn("bind audit", done.stderr)
++        self.assertGreaterEqual(compared, 20)
++
++    def test_corpus_block_programs_predict_live_names(self):
++        for name in ("tblkshd", "tblkhide", "tblkbind", "tblkstor"):
++            with self.subTest(name=name):
++                with tempfile.TemporaryDirectory(dir=str(ROOT / "build")) as work:
++                    copy = Path(work) / (name + ".c")
++                    copy.write_text((ROOT / "tests" / (name + ".c")).read_text())
++                    done, compared = audit(copy)
++                self.assertEqual(done.returncode, 0, done.stderr)
++                self.assertNotIn("bind audit", done.stderr)
++                self.assertGreater(compared, 0)
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff --git a/src/dcc/CMakeLists.txt b/src/dcc/CMakeLists.txt
+index c5705ee5..4314b595 100644
+--- a/src/dcc/CMakeLists.txt
++++ b/src/dcc/CMakeLists.txt
+@@ -80,6 +80,7 @@ set(DCC_SOURCES
+     dcc_data.c
+     dcc_ast.c           # function-local AST (arena + nodes)
+     dcc_ast_build.c     # function-local AST builder
++    dcc_ast_bind_audit.c # DCC_BIND_AUDIT scaffold: predicted vs live declarator names (removed in S8)
+     dcc_ast_metadata.c  # non-emitting function-body metadata replay
+     dcc_ast_classify.c           # AST classifiers / type & lvalue resolvers
+     dcc_ast_support.c   # AST support dispatch, calls/structs/folds
+diff --git a/src/dcc/README.md b/src/dcc/README.md
+index 245eb6fe..5fdef93d 100644
+--- a/src/dcc/README.md
++++ b/src/dcc/README.md
+@@ -192,7 +192,8 @@ The arrows above show the dominant direction, not a hard layering restriction.
+ | [`dcc_symbols.c`](dcc_symbols.c) | Symbol tables, string pool, scope/VLA metadata, layout predicates, sizeof/offsetof parsing, and deferred EXTRN bookkeeping. No symbol load/store body emitter remains. |
+ | [`dcc_fold.c`](dcc_fold.c) | The `cf_*` typed constant-folding engine; records values rather than emitting instructions. |
+ | [`dcc_ast.h`](dcc_ast.h), [`dcc_ast.c`](dcc_ast.c) | Function-local AST node definitions, list helpers, arena allocation, and debug dumping. |
+-| [`dcc_ast_build.c`](dcc_ast_build.c) | AST builder for expressions and statements, including declaration-span capture for local declarations. |
++| [`dcc_ast_build.c`](dcc_ast_build.c) | AST builder for expressions and statements, including declaration-span capture for local declarations and the scope-counter mirror that predicts block-local, for-init and static-local internal names. |
++| [`dcc_ast_bind_audit.c`](dcc_ast_bind_audit.c) | Scaffold (removed in S8): with `DCC_BIND_AUDIT=1`, checks the predicted declarator names against the ones replay assigns. |
+ | [`dcc_ast_classify.c`](dcc_ast_classify.c), [`dcc_ast_support.c`](dcc_ast_support.c), [`dcc_ast_capture.c`](dcc_ast_capture.c), [`dcc_ast_stmt_classify.c`](dcc_ast_stmt_classify.c), [`dcc_ast_internal.h`](dcc_ast_internal.h) | Shared AST type/support classifiers and local-initializer compatibility helpers. Function-body statement emission has been removed. |
+ | [`dcc_ast_metadata.c`](dcc_ast_metadata.c), [`dcc_ast_stmt_meta.c`](dcc_ast_stmt_meta.c) | Non-emitting declaration, scope/VLA, inline, string, label, diagnostic, debug, and frame-sizing metadata walks. |
+ | [`dcc_expr.c`](dcc_expr.c) | Declarator/sizeof parsing, initializer-shape counting, user labels, callable/aggregate queries, and type lookahead. |
+diff --git a/src/dcc/dcc.h b/src/dcc/dcc.h
+index 81ca7bf9..53d46bf1 100644
+--- a/src/dcc/dcc.h
++++ b/src/dcc/dcc.h
+@@ -640,6 +640,20 @@ const char *enter_for_decl_rename(const char *name);
+ const char *enter_block_decl_rename(const char *name);
+ const char *enter_static_local_rename(const char *name,
+                                       const char *backing_name);
++
++/* Internal names of block-local, for-init and static-local declarators. The
++ * rename functions above and the build-side scope mirror (dcc_ast_build.c)
++ * both format through these. */
++#define RENAME_NAME_SIZE 64
++void format_block_decl_name(char *dst, int dstsz, const char *name, int block_id, int ordinal);
++void format_static_local_name(char *dst, int dstsz, const char *name, const char *backing_name);
++void format_static_backing_name(char *dst, int dstsz, int func_index, int seq);
++void block_scope_rename_seed(int depth, int *block_id, int *ordinal);
++
++/* DCC_BIND_AUDIT scaffold (dcc_ast_bind_audit.c, removed in S8): the rename
++ * functions report each internal name they assign. */
++enum BindNameKind { BIND_NAME_BLOCK = 1, BIND_NAME_FOR, BIND_NAME_STATIC };
++void ast_bind_audit_name(enum BindNameKind kind, const char *source, const char *live);
+ void push_for_rename(const char *from, const char *to);
+ void pop_for_rename(void);
+ 
+diff --git a/src/dcc/dcc_ast.h b/src/dcc/dcc_ast.h
+index 812fe3b2..feccbe06 100644
+--- a/src/dcc/dcc_ast.h
++++ b/src/dcc/dcc_ast.h
+@@ -413,6 +413,19 @@ void ast_build_init(void);
+ struct AstNode *ast_build_expr(struct AstArena *ar);  /* full expression       */
+ struct AstNode *ast_build_assign_expr(struct AstArena *ar); /* no-comma expr    */
+ struct AstNode *ast_build_stmt(struct AstArena *ar);  /* one statement, or NULL */
++/* The build of a function's statement (ast_process_statement, the dead-code
++ * build): ast_build_stmt plus the scope-counter mirror that predicts the
++ * internal names of block-local, for-init and static-local declarators. */
++struct AstNode *ast_build_bound_stmt(struct AstArena *ar);
++/* Predicted declarators of an AST_DECL span, in source order: the BindNameKind
++ * and the source and internal names at INDEX, 0 past the last one, -1 if the
++ * span was not built under the mirror. */
++int ast_decl_span_predicted_name(const struct AstNode *n, int index,
++                                 const char **source, const char **internal);
++/* DCC_BIND_AUDIT scaffold (dcc_ast_bind_audit.c): bracket one real replay of
++ * an AST_DECL span; the rename functions report to ast_bind_audit_name. */
++void ast_bind_audit_begin(const struct AstNode *decl);
++void ast_bind_audit_end(void);
+ const char *ast_kind_name(int kind);
+ void ast_dump(const struct AstNode *n, int depth);
+ 
+diff --git a/src/dcc/dcc_ast_bind_audit.c b/src/dcc/dcc_ast_bind_audit.c
+new file mode 100644
+index 00000000..b4c47f82
+--- /dev/null
++++ b/src/dcc/dcc_ast_bind_audit.c
+@@ -0,0 +1,88 @@
++/**
++ * @file dcc_ast_bind_audit.c
++ * @brief Scaffold: checks the build-time predicted declarator names against replay.
++ *
++ * @par Role
++ * With DCC_BIND_AUDIT set, compares every internal name the rename functions
++ * assign during the real replay of an AST_DECL span (a block-local, for-init
++ * or static-local declarator) with the name the build-side scope mirror
++ * (dcc_ast_build.c) predicted for it, and stops with a diagnostic naming the
++ * source line, the declarator and both names on the first difference. Inert
++ * and free of effects when the variable is unset. Removed in S8 once the bound
++ * names are consumed.
++ *
++ * @par Key entry points
++ * ast_bind_audit_begin(), ast_bind_audit_end() and ast_bind_audit_name().
++ *
++ * @par Boundary
++ * Only the real replay (dcc_ast_metadata.c replay_declaration) brackets a
++ * span: the gate probe, the frame-sizing scan and top-level declarations
++ * rename too, but are not predicted and are never compared.
++ */
++#include "dcc_ast_internal.h"
++
++static const struct AstNode *audit_decl;
++static int audit_index;
++static int audit_state = -1;
++
++static int audit_enabled(void)
++{
++    if (audit_state < 0) {
++        const char *v = getenv("DCC_BIND_AUDIT");
++
++        audit_state = v != NULL && v[0] != 0 && v[0] != '0';
++    }
++    return audit_state;
++}
++
++static void audit_fail(const char *what, const char *source,
++                       const char *predicted, const char *live)
++{
++    fprintf(stderr, "dcc: bind audit: %s:%d: declarator '%s': %s: predicted '%s', live '%s'\n",
++            audit_decl->file != NULL ? audit_decl->file : "<input>", audit_decl->line,
++            source, what, predicted, live);
++    fatal("bind audit mismatch");
++}
++
++void ast_bind_audit_begin(const struct AstNode *decl)
++{
++    const char *source;
++    const char *internal;
++
++    audit_decl = NULL;
++    if (!audit_enabled() || ast_decl_span_predicted_name(decl, 0, &source, &internal) < 0)
++        return;
++    audit_decl = decl;
++    audit_index = 0;
++}
++
++void ast_bind_audit_end(void)
++{
++    const char *source;
++    const char *internal;
++
++    if (audit_decl == NULL)
++        return;
++    if (errors == 0 &&
++        ast_decl_span_predicted_name(audit_decl, audit_index, &source, &internal) > 0)
++        audit_fail("never renamed by replay", source, internal, "");
++    audit_decl = NULL;
++}
++
++void ast_bind_audit_name(enum BindNameKind kind, const char *source, const char *live)
++{
++    const char *psource;
++    const char *pinternal;
++    int pkind;
++
++    if (audit_decl == NULL)
++        return;
++    pkind = ast_decl_span_predicted_name(audit_decl, audit_index++, &psource, &pinternal);
++    if (pkind <= 0)
++        audit_fail("renamed by replay but not predicted", source, "", live);
++    if (pkind != (int)kind || strncmp(psource, source, RENAME_NAME_SIZE - 1) != 0)
++        audit_fail("declarator order", source, pinternal, live);
++    if (strcmp(pinternal, live) != 0)
++        audit_fail("internal name", source, pinternal, live);
++    bind_stat("S2b.audit_names");
++}
+diff --git a/src/dcc/dcc_ast_build.c b/src/dcc/dcc_ast_build.c
+index cf8d7100..7dd4969d 100644
+--- a/src/dcc/dcc_ast_build.c
++++ b/src/dcc/dcc_ast_build.c
+@@ -15,7 +15,9 @@
+  *
+  * @par Boundary
+  * This module emits no target code. MIR capture, metadata replay, and retained
+- * semantic classifiers consume its trees.
++ * semantic classifiers consume its trees. A scope mirror (ast_bind_scope_*)
++ * predicts the internal names replay gives block, for-init and static-local
++ * declarators; DCC_BIND_AUDIT=1 checks the predictions (dcc_ast_bind_audit.c).
+  */
+ #include "dcc.h"
+ #include "dcc_ast.h"
+@@ -1796,6 +1798,97 @@ static struct AstNode *ast_build_do_stmt(struct AstArena *ar)
+     return n;
+ }
+ 
++/*
++ * Build-side mirror of the replay's rename counters (S2b scaffold, consumed
++ * only by the DCC_BIND_AUDIT audit until S2c).
++ *
++ * Replay names a block-local `x#b<block>#<ordinal>`, a for-init object
++ * `x#<for>#<index>` and a static `x#__sl<func>_<seq>` from counters that
++ * enter_scope (compound and switch), walk_for and the static installer advance
++ * in source order. The build advances none of them, so this keeps its own,
++ * seeded from the live values when the outermost statement starts and moved by
++ * the same constructs: a compound or switch takes a block id and a scope depth,
++ * a for takes a for id (declaration or not) and no scope, a block or static
++ * declarator takes the next ordinal of the innermost scope (shared). A
++ * statement is replayed right after it is built and the gate restores the live
++ * counters, so every root starts from the live values replay will start from.
++ *
++ * The mirror is on only inside ast_build_bound_stmt, i.e. the generate-pass
++ * build of ast_process_statement and the dead-code build of process_compound.
++ * It is off for the builds whose result is never replayed against live
++ * counters: the narrowing probes (try_narrow_*, which restore the live state
++ * they disturb), the inline-body pre-builds (dcc_func.c) and ast_scan_for_stmt
++ * (a scan pass that does not allocate names at build). It is reset at every
++ * root, since a failed build returns NULL part way up without unwinding.
++ */
++struct AstBindScope {
++    int on;
++    int depth;
++    int block_seq;
++    int for_seq;
++    int static_seq;
++    int ids[MAX_SCOPE_DEPTH];
++    int counts[MAX_SCOPE_DEPTH];
++};
++
++static struct AstBindScope ast_bind_scope;
++
++static void ast_bind_scope_begin(void)
++{
++    struct AstBindScope *m = &ast_bind_scope;
++    int open = g_func_pass.scope_depth;
++
++    m->on = open > 0 && open < MAX_SCOPE_DEPTH;
++    if (!m->on)
++        return;
++    m->depth = open;
++    m->block_seq = g_func_pass.block_seq;
++    m->for_seq = g_func_pass.for_seq;
++    m->static_seq = g_func_pass.static_local_seq;
++    block_scope_rename_seed(open - 1, &m->ids[open - 1], &m->counts[open - 1]);
++}
++
++/* A compound statement or switch body opens a scope (enter_scope). */
++static void ast_bind_scope_push(void)
++{
++    struct AstBindScope *m = &ast_bind_scope;
++
++    if (!m->on)
++        return;
++    if (m->depth >= MAX_SCOPE_DEPTH) {
++        m->on = 0;                       /* enter_scope fatals at replay */
++        return;
++    }
++    m->ids[m->depth] = m->block_seq++;
++    m->counts[m->depth] = 0;
++    ++m->depth;
++}
++
++static void ast_bind_scope_pop(void)
++{
++    if (ast_bind_scope.on)
++        --ast_bind_scope.depth;
++}
++
++/* A for statement takes the next for id; -1 when the mirror is off. */
++static int ast_bind_scope_for_enter(void)
++{
++    return ast_bind_scope.on ? ast_bind_scope.for_seq++ : -1;
++}
++
++static void ast_bind_scope_predict(struct AstArena *ar, const struct AstNode *decl,
++                                   int for_seq);
++
++struct AstNode *ast_build_bound_stmt(struct AstArena *ar)
++{
++    struct AstNode *n;
++
++    ast_bind_scope_begin();
++    n = ast_build_stmt(ar);
++    ast_bind_scope.on = 0;
++    return n;
++}
++
+ /* The case values of each switch being built, to diagnose a duplicate case
+  * value or a second default label, which the switch lowering cannot
+  * represent. Values are compared converted to the promoted controlling type. */
+@@ -1913,7 +2006,7 @@ static struct AstNode *ast_build_decl_span(struct AstArena *ar);
+ 
+ static void ast_decl_span_bind_tags(const struct AstNode *n);
+ 
+-static struct AstNode *ast_build_for_stmt_scoped(struct AstArena *ar)
++static struct AstNode *ast_build_for_stmt_scoped(struct AstArena *ar, int for_seq)
+ {
+     struct AstNode *n;
+     struct AstNode *init = NULL;
+@@ -1934,6 +2027,7 @@ static struct AstNode *ast_build_for_stmt_scoped(struct AstArena *ar)
+         if (init == NULL)
+             return NULL;
+         ast_decl_span_bind_tags(init);
++        ast_bind_scope_predict(ar, init, for_seq);
+     } else {
+         if (g_lex.tok.kind != ';' && (init = ast_build_expr(ar)) == NULL)
+             return NULL;
+@@ -1985,6 +2079,7 @@ static struct AstNode *ast_build_for_stmt(struct AstArena *ar)
+     int enum_base = nenum_consts;
+     int enum_scope = enum_scope_base;
+     int enum_floor = ast_block_enum_floor;
++    int for_seq = ast_bind_scope_for_enter();
+ 
+     /* Enumerators the init declares fold to their values as the statement is
+      * built, as a block's do, even when the for is not inside a built block. */
+@@ -1992,7 +2087,7 @@ static struct AstNode *ast_build_for_stmt(struct AstArena *ar)
+         ast_block_enum_floor = nenum_consts;
+     enum_scope_base = nenum_consts;
+     enter_tag_scope();
+-    n = ast_build_for_stmt_scoped(ar);
++    n = ast_build_for_stmt_scoped(ar, for_seq);
+     leave_tag_scope();
+     nenum_consts = enum_base;
+     enum_scope_base = enum_scope;
+@@ -2026,7 +2121,9 @@ static struct AstNode *ast_build_switch_stmt(struct AstArena *ar)
+         sw->wide = type_size(ast_promoted_operand_type(ctrl)) == 4;
+     }
+     ++ast_switch_depth;
++    ast_bind_scope_push();
+     body = ast_build_stmt(ar);
++    ast_bind_scope_pop();
+     --ast_switch_depth;
+     if (body == NULL)
+         return NULL;
+@@ -2049,6 +2146,10 @@ struct DeclBinding {
+     const char *name;
+     struct DeclBinding *next;
+     int is_array;
++    /* The internal name replay gives this declarator and its BindNameKind
++     * (names only; set by ast_bind_scope_predict, read by the audit). */
++    const char *internal;
++    int name_kind;
+ };
+ 
+ struct DeclSpan {
+@@ -2070,6 +2171,11 @@ struct DeclSpan {
+     int names_overflow;
+     /* Declarators alone, without the conservative matches used in proofs. */
+     struct DeclBinding *bindings;
++    /* Bindings that get an internal name, in source order, when the span was
++     * built under the scope mirror (predicted != 0). */
++    struct DeclBinding **named;
++    int named_count;
++    int predicted;
+     /* `[register] int NAME = <decimal literal>;` exactly: counter_name is
+      * NAME and counter_init its value; otherwise counter_name[0] == 0. */
+     char counter_name[DECL_SPAN_NAME_LEN];
+@@ -2154,6 +2260,9 @@ static struct AstNode *ast_build_decl_span(struct AstArena *ar)
+     sp->declared_count = 0;
+     sp->names_overflow = 0;
+     sp->bindings = NULL;
++    sp->named = NULL;
++    sp->named_count = 0;
++    sp->predicted = 0;
+     sp->counter_name[0] = 0;
+     sp->counter_init = 0;
+     sp->simple_type = 0;
+@@ -2181,6 +2290,8 @@ static struct AstNode *ast_build_decl_span(struct AstArena *ar)
+ 
+             binding->name = ast_arena_strdup(ar, identifier);
+             binding->is_array = depth == 0 && kind == '[';
++            binding->internal = NULL;
++            binding->name_kind = 0;
+             binding->next = sp->bindings;
+             sp->bindings = binding;
+             recorded_declarator = 1;
+@@ -2547,6 +2658,88 @@ void ast_scan_decl_span(const struct AstNode *n)
+     lex_restore(&saved);
+ }
+ 
++/* Predicts the internal name replay gives each object declarator of DECL, a
++ * span just built, with the scope mirror's counters: FOR_SEQ >= 0 for a
++ * for-init declaration, else a block declaration (a static declaration when it
++ * starts with `static`, as replay decides). DeclSpan.bindings is the object
++ * declarators, newest first; function declarators take no name and are not in
++ * it. Names only: nothing reads them but the DCC_BIND_AUDIT audit. */
++static void ast_bind_scope_predict(struct AstArena *ar, const struct AstNode *decl,
++                                   int for_seq)
++{
++    struct AstBindScope *m = &ast_bind_scope;
++    struct DeclSpan *sp;
++    struct DeclBinding *b;
++    int total = 0;
++    int index = 0;
++    int i;
++
++    if (!m->on || decl == NULL || decl->kind != AST_DECL ||
++        (sp = (struct DeclSpan *)decl->aux) == NULL)
++        return;
++    if (for_seq >= 0 && sp->unsupported_for_storage)
++        return;                          /* the gate declines the statement */
++
++    for (b = sp->bindings; b != NULL; b = b->next)
++        ++total;
++    sp->named = (struct DeclBinding **)ast_arena_alloc(
++        ar, (size_t)(total > 0 ? total : 1) * sizeof(*sp->named));
++    sp->named_count = 0;
++    sp->predicted = 1;
++
++    for (i = total - 1; i >= 0; --i) {
++        char source[RENAME_NAME_SIZE];
++        char name[RENAME_NAME_SIZE];
++        int kind;
++        int k;
++
++        b = sp->bindings;
++        for (k = 0; k < i; ++k)
++            b = b->next;
++        strncpy(source, b->name, sizeof(source) - 1);
++        source[sizeof(source) - 1] = 0;
++
++        if (for_seq >= 0) {
++            make_for_rename_name(name, sizeof(name), source, for_seq, index++);
++            kind = BIND_NAME_FOR;
++        } else if (sp->tok.kind == TOK_STATIC) {
++            char backing[64];
++
++            format_static_backing_name(backing, sizeof(backing),
++                                       g_func_pass.static_local_func_index,
++                                       m->static_seq++);
++            format_static_local_name(name, sizeof(name), source, backing);
++            ++m->counts[m->depth - 1];
++            kind = BIND_NAME_STATIC;
++        } else if (m->depth > 1) {
++            format_block_decl_name(name, sizeof(name), source,
++                                   m->ids[m->depth - 1],
++                                   m->counts[m->depth - 1]++);
++            kind = BIND_NAME_BLOCK;
++        } else
++            continue;                    /* function body block: not renamed */
++
++        b->internal = ast_arena_strdup(ar, name);
++        b->name_kind = kind;
++        sp->named[sp->named_count++] = b;
++    }
++}
++
++int ast_decl_span_predicted_name(const struct AstNode *n, int index,
++                                 const char **source, const char **internal)
++{
++    const struct DeclSpan *sp = n != NULL && n->kind == AST_DECL
++        ? (const struct DeclSpan *)n->aux : NULL;
++
++    if (sp == NULL || !sp->predicted)
++        return -1;
++    if (index >= sp->named_count)
++        return 0;
++    *source = sp->named[index]->name;
++    *internal = sp->named[index]->internal;
++    return sp->named[index]->name_kind;
++}
++
+ /* Block declarations being built, innermost last, and for each enum
+  * constant a block declaration defined, how many of them were open then.
+  * A reference to such a constant folds to its value while the AST is built:
+@@ -2758,6 +2951,7 @@ static struct AstNode *ast_build_compound_stmt(struct AstArena *ar)
+         ast_block_enum_floor = nenum_consts;
+     enum_scope_base = nenum_consts;
+     enter_tag_scope();
++    ast_bind_scope_push();
+     next_token();                        /* consume '{' */
+     n = ast_new(ar, AST_COMPOUND);
+ 
+@@ -2782,6 +2976,7 @@ static struct AstNode *ast_build_compound_stmt(struct AstArena *ar)
+             } else {
+                 ast_decl_span_bind_tags(child);
+                 ast_decl_span_bind_functions(child);
++                ast_bind_scope_predict(ar, child, -1);
+             }
+             ast_list_push(ar, n, child);
+             continue;
+@@ -2799,6 +2994,7 @@ static struct AstNode *ast_build_compound_stmt(struct AstArena *ar)
+                                    (input_name ? input_name : "<input>"));
+     n->end_line = g_lex.tok_line;
+     next_token();                        /* consume '}' */
++    ast_bind_scope_pop();
+     leave_tag_scope();
+     leave_typedef_scope(typedef_base);
+     nenum_consts = enum_base;
+@@ -2808,6 +3004,7 @@ static struct AstNode *ast_build_compound_stmt(struct AstArena *ar)
+     return n;
+ 
+ fail:
++    ast_bind_scope_pop();
+     leave_tag_scope();
+     leave_typedef_scope(typedef_base);
+     nenum_consts = enum_base;
+diff --git a/src/dcc/dcc_ast_metadata.c b/src/dcc/dcc_ast_metadata.c
+index c2de003e..b2cc34c4 100644
+--- a/src/dcc/dcc_ast_metadata.c
++++ b/src/dcc/dcc_ast_metadata.c
+@@ -285,7 +285,9 @@ static void replay_declaration(const struct AstNode *node)
+         ast_scan_decl_span(node);
+     } else {
+         mir_begin_declaration(node);
++        ast_bind_audit_begin(node);
+         ast_replay_decl_span(node);
++        ast_bind_audit_end();
+         mir_end_declaration();
+     }
+ }
+diff --git a/src/dcc/dcc_ast_stmt_meta.c b/src/dcc/dcc_ast_stmt_meta.c
+index 2628bc92..2a6d17a6 100644
+--- a/src/dcc/dcc_ast_stmt_meta.c
++++ b/src/dcc/dcc_ast_stmt_meta.c
+@@ -544,7 +544,7 @@ int ast_process_statement(void)
+     sv_block_seq = g_func_pass.block_seq;
+ 
+     errors_before = errors;
+-    n = ast_build_stmt(&g_ast_arena);
++    n = ast_build_bound_stmt(&g_ast_arena);
+ 
+     _le = lex_save();
+ 
+diff --git a/src/dcc/dcc_declarator.c b/src/dcc/dcc_declarator.c
+index 6523d2f9..01af2d9b 100644
+--- a/src/dcc/dcc_declarator.c
++++ b/src/dcc/dcc_declarator.c
+@@ -378,8 +378,9 @@ enum DeclResolveStatus decl_resolve_static_declarator(const struct DeclBase *bas
+         strncpy(r->backing_name, l->link_name, sizeof(r->backing_name) - 1);
+         r->backing_name[sizeof(r->backing_name) - 1] = 0;
+     } else {
+-        sprintf(r->backing_name, "__sl%d_%d", g_func_pass.static_local_func_index,
+-                g_func_pass.static_local_seq++);
++        format_static_backing_name(r->backing_name, sizeof(r->backing_name),
++                                   g_func_pass.static_local_func_index,
++                                   g_func_pass.static_local_seq++);
+     }
+ 
+     renamed = enter_static_local_rename(r->source_name, r->backing_name);
+diff --git a/src/dcc/dcc_stmt.c b/src/dcc/dcc_stmt.c
+index 27143caf..5379a67d 100644
+--- a/src/dcc/dcc_stmt.c
++++ b/src/dcc/dcc_stmt.c
+@@ -81,7 +81,7 @@ void process_compound(void)
+                 LexState start = lex_save();
+                 int errors_before = errors;
+ 
+-                n = ast_build_stmt(&g_ast_arena);
++                n = ast_build_bound_stmt(&g_ast_arena);
+                 if (n != NULL)
+                     ast_support_cache_begin();
+                 if (n == NULL || !ast_stmt_supported(n)) {
+diff --git a/src/dcc/dcc_symbols.c b/src/dcc/dcc_symbols.c
+index 00d9d22c..b2f0c098 100644
+--- a/src/dcc/dcc_symbols.c
++++ b/src/dcc/dcc_symbols.c
+@@ -31,8 +31,6 @@ static int block_enum_scope_bases[MAX_SCOPE_DEPTH];
+  * pointer handed out by enter_*_rename or resolve_local_rename stays valid
+  * while the tables grow; slots are reused, never freed, within the compile.
+  */
+-#define RENAME_NAME_SIZE 64
+-
+ struct RenameNameTable {
+     char **names;
+     int capacity;
+@@ -163,6 +161,29 @@ void add_for_scope_rename(int for_seq, const char *from)
+     scope->count = n + 1;
+ }
+ 
++void format_block_decl_name(char *dst, int dstsz, const char *name, int block_id, int ordinal)
++{
++    snprintf(dst, (size_t)dstsz, "%s#b%d#%d", name, block_id, ordinal);
++}
++
++void format_static_local_name(char *dst, int dstsz, const char *name, const char *backing_name)
++{
++    snprintf(dst, (size_t)dstsz, "%s#%s", name, backing_name);
++}
++
++void format_static_backing_name(char *dst, int dstsz, int func_index, int seq)
++{
++    snprintf(dst, (size_t)dstsz, "__sl%d_%d", func_index, seq);
++}
++
++/* The block id and next rename ordinal of the open block at depth index DEPTH,
++ * for the build-side scope mirror (dcc_ast_build.c) to continue from. */
++void block_scope_rename_seed(int depth, int *block_id, int *ordinal)
++{
++    *block_id = block_scope_ids[depth];
++    *ordinal = block_scope_rename_counts[depth];
++}
++
+ const char *enter_for_decl_rename(const char *name)
+ {
+     struct ForScopeRenames *scope;
+@@ -181,6 +202,7 @@ const char *enter_for_decl_rename(const char *name)
+     scope = for_scope_entry(g_func_pass.for_decl_seq);
+     push_for_rename(scope->from.names[n], scope->to.names[n]);
+     g_func_pass.for_decl_rename_index = n + 1;
++    ast_bind_audit_name(BIND_NAME_FOR, name, scope->to.names[n]);
+     return scope->to.names[n];
+ }
+ 
+@@ -195,10 +217,10 @@ const char *enter_block_decl_rename(const char *name)
+     depth = g_func_pass.scope_depth - 1;
+     ordinal = block_scope_rename_counts[depth];
+     renamed = rename_name_slot(&block_rename_names[depth], ordinal);
+-    snprintf(renamed, RENAME_NAME_SIZE, "%s#b%d#%d", name,
+-             block_scope_ids[depth], ordinal);
++    format_block_decl_name(renamed, RENAME_NAME_SIZE, name, block_scope_ids[depth], ordinal);
+     push_for_rename(name, renamed);
+     block_scope_rename_counts[depth] = ordinal + 1;
++    ast_bind_audit_name(BIND_NAME_BLOCK, name, renamed);
+     return renamed;
+ }
+ 
+@@ -214,9 +236,10 @@ const char *enter_static_local_rename(const char *name,
+     depth = g_func_pass.scope_depth - 1;
+     ordinal = block_scope_rename_counts[depth];
+     renamed = rename_name_slot(&static_rename_names[depth], ordinal);
+-    snprintf(renamed, RENAME_NAME_SIZE, "%s#%s", name, backing_name);
++    format_static_local_name(renamed, RENAME_NAME_SIZE, name, backing_name);
+     push_for_rename(name, renamed);
+     block_scope_rename_counts[depth] = ordinal + 1;
++    ast_bind_audit_name(BIND_NAME_STATIC, name, renamed);
+     return renamed;
+ }
+ 
+-- 
+2.53.0
+

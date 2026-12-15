@@ -1,0 +1,3 @@
+functions 2208
+TOTAL {'real_idents': 33611, 'real_idents_also_in_scan': 16964}
+note kinds {}

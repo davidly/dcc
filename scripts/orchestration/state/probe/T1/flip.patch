@@ -1,0 +1,621 @@
+diff --git a/src/dcc/dcc.h b/src/dcc/dcc.h
+index 96aaa16d..bcf00d24 100644
+--- a/src/dcc/dcc.h
++++ b/src/dcc/dcc.h
+@@ -815,7 +815,7 @@ void dcc_copy_str(char *dst, size_t dstsz, const char *src);
+  * With DCC_BIND_STATS set, every guess or repair the AST-binding series
+  * deletes counts itself under a "<id>.<what>" key, and each function prints
+  * `; BIND-STATS fn=NAME key=count ...` to stderr. Off by default. */
+-#define BIND_STATS_MAX 512
++#define BIND_STATS_MAX 2048
+ struct BindStat {
+     const char *key;
+     unsigned long count;
+@@ -929,7 +929,48 @@ int starts_type(void);
+ /* ---- symbols ---- */
+ struct Sym *find_local(const char *name);
+ struct Sym *find_global(const char *name);
+-struct Sym *find_sym(const char *name);
++struct AstBoundDecl;
++struct AstArena;
++struct Sym *find_sym_live(const char *name);
++/* T1 scratch: find_sym is intercepted for the identifier nodes the flip
++ * covers (pointer-keyed by sval); `who` is the reader, for the census. */
++struct Sym *find_sym_at(const char *name, const char *who);
++#define find_sym(x) find_sym_at((x), __func__)
++/* Cause of the guess an identifier node would take (AstNode.t1_cause). */
++enum {
++    T1C_NONE = 0,
++    T1C_FLIP_UNSEEN,    /* no symbol in the table, a bound record names it */
++    T1C_FLIP_HIDDEN,    /* the table has an outer symbol, a bound record hides it */
++    T1C_LIVE,           /* the table symbol is right; a record exists */
++    T1C_NOREC_SCAN,     /* arena built without the bind (scan_mode) */
++    T1C_NOREC_OTHER,    /* scratch arena (narrowing pre-scan, prototype, ...) */
++    T1C_NOREC_BARRIER_TAG,   /* span the bind gave up on: defines a tag */
++    T1C_NOREC_BARRIER_OTHER, /* span the bind gave up on: other */
++    T1C_NOREC_UNBOUND0,      /* span the bind never attempted */
++    T1C_NOREC_PRUNED,        /* record exists, not visible (pruned/extern) */
++    T1C_NOREC_NONOBJECT,     /* function declarator */
++    T1C_NOREC_NONE,          /* nothing declares it nested (global / unknown) */
++    T1C_NOREC_INIT,          /* initializer arena */
++    T1C_NOREC_INLINE,        /* inline-callee arena */
++    T1C_NOREC_NARROW_ARRAY,  /* array narrowing pre-scan arena */
++    T1C_NOREC_NARROW_SCALAR, /* register-scalar narrowing pre-scan arena */
++    T1C_NOREC_NARROW_FOR,    /* for-counter narrowing pre-scan arena */
++    T1C_COUNT
++};
++extern int g_t1_flip;
++extern int g_t1_census;
++int t1_off(const char *site);
++void t1_note_flipped(struct AstNode *n, const struct AstBoundDecl *rec);
++int t1_flipped(const struct AstNode *n);
++int t1_flipped_at(const struct AstNode *n, const char *site);
++void t1_flipped_clear(void);
++void t1_mir_swap(void);
++void t1_guess(const char *key, const struct AstNode *n);
++const struct AstBoundDecl *ast_t1_lookup(const char *name);
++const struct AstBoundDecl *ast_t1_node_rec(const struct AstNode *n);
++void t1_register_arena(const struct AstArena *ar, int cause);
++int t1_arena_cause(const struct AstArena *ar);
++void t1_view_audit(const struct AstBoundDecl *rec, const struct Sym *s);
+ int is_global_char_array_sym(struct Sym *s);
+ struct Sym *add_global(const char *name, int type, int storage);
+ struct Sym *add_local_known(const char *name, int type, int storage, int offset, int bytes);
+diff --git a/src/dcc/dcc_ast.c b/src/dcc/dcc_ast.c
+index 76d4c84c..257ecbcd 100644
+--- a/src/dcc/dcc_ast.c
++++ b/src/dcc/dcc_ast.c
+@@ -90,6 +90,8 @@ void ast_arena_reset(struct AstArena *ar)
+     /* Keep the first block (amortises re-allocation across functions) and
+      * release the rest. */
+     int i;
++    if (ar == &g_ast_arena)
++        t1_flipped_clear();
+     for (i = 1; i < ar->nblocks; i++)
+         free(ar->blocks[i]);
+     if (ar->nblocks > 0) {
+@@ -120,6 +122,9 @@ struct AstNode *ast_new(struct AstArena *ar, int kind)
+     n->decl_id = 0;
+     n->hides_enum = 0;
+     n->sym = NULL;
++    n->bound_rec = NULL;
++    n->t1_cause = 0;
++    n->t1_psym = NULL;
+     n->sval = NULL;
+     n->a = NULL;
+     n->b = NULL;
+diff --git a/src/dcc/dcc_ast.h b/src/dcc/dcc_ast.h
+index 2286c596..bfc1e5fe 100644
+--- a/src/dcc/dcc_ast.h
++++ b/src/dcc/dcc_ast.h
+@@ -133,6 +133,9 @@ struct AstNode {
+     int decl_id;            /* IDENT: id of the bound declaration it names, 0 if none */
+     int hides_enum;         /* IDENT: names a nested declaration, not the enum constant of its spelling */
+     struct Sym *sym;        /* resolved symbol for IDENT/DECL/CALL/GOTO     */
++    const struct AstBoundDecl *bound_rec; /* T1 scratch: bound record the IDENT names */
++    int t1_cause;           /* T1 scratch: census cause of the IDENT        */
++    struct Sym *t1_psym;    /* T1 scratch: the parent's n->sym while flipped */
+     char *sval;             /* identifier / string / member-name text       */
+ 
+     struct AstNode *a;      /* generic child 0 (see per-kind comments)      */
+diff --git a/src/dcc/dcc_ast_bind_audit.c b/src/dcc/dcc_ast_bind_audit.c
+index 4be0bdd1..f980bc08 100644
+--- a/src/dcc/dcc_ast_bind_audit.c
++++ b/src/dcc/dcc_ast_bind_audit.c
+@@ -1124,6 +1124,7 @@ static void bind_publish(struct AstBoundDecl *rec, const struct LocalDeclResult
+         rec->installed_type = live->type;
+     }
+     rec->published = 1;
++    t1_view_audit(rec, s);
+     s_last_published = rec;
+     if (rec->is_static && rec->visible && !rec->for_init && !bind_static_name_fits(rec))
+         bind_stat("S2e7.static_name_long");
+@@ -1348,3 +1349,256 @@ void ast_bind_publish(const struct LocalDeclResult *live, const struct Sym *s,
+         audit_symbol(&rec->view, s, live->source_name, rec->tags);
+     bind_stat("S2c1.audit_decls");
+ }
++
++/* ------------------------------------------------------------------------- *
++ * T1 scratch (never merged): flip switch, census tables, view audit.
++ * ------------------------------------------------------------------------- */
++#undef find_sym
++int g_t1_flip = 0;
++int g_t1_census;
++static int s_t1_ready;
++static const char *s_t1_off;
++static struct AstNode **t1_nodes;
++static int t1_n, t1_cap;
++static int *t1_hash;
++static int t1_hcap;
++
++static void t1_init(void)
++{
++    const char *e;
++
++    if (s_t1_ready)
++        return;
++    s_t1_ready = 1;
++    e = getenv("T1_FLIP");
++    g_t1_flip = e != NULL ? atoi(e) : 0;
++    g_t1_census = bind_stats_enabled();
++    s_t1_off = getenv("T1_OFF");
++}
++
++int t1_off(const char *site)
++{
++    const char *p = s_t1_off;
++    size_t len = strlen(site);
++
++    while (p != NULL && *p != 0) {
++        const char *end = strchr(p, ',');
++        size_t n = end != NULL ? (size_t)(end - p) : strlen(p);
++
++        if ((n == len && !strncmp(p, site, n)) ||
++            (n == 1 && *p == '*' && strcmp(site, "by_form") && strcmp(site, "lvalue_rev") &&
++             strcmp(site, "reverse") && strcmp(site, "hook_sym")))
++            return 1;
++        if (end == NULL)
++            break;
++        p = end + 1;
++    }
++    return 0;
++}
++
++static const char *const t1_cause_names[T1C_COUNT] = {
++    "none", "flip_unseen", "flip_hidden", "live", "norec_scan", "norec_other",
++    "norec_barrier_tag", "norec_barrier_other", "norec_unbound0",
++    "norec_pruned", "norec_nonobject", "norec_none", "norec_init", "norec_inline",
++    "norec_narrow_array", "norec_narrow_scalar", "norec_narrow_for"
++};
++
++static const struct AstArena *s_t1_arenas[3];
++static int s_t1_arena_causes[3];
++
++void t1_register_arena(const struct AstArena *ar, int cause)
++{
++    int i;
++
++    for (i = 0; i < 3; ++i) {
++        if (s_t1_arenas[i] == ar)
++            return;
++        if (s_t1_arenas[i] == NULL) {
++            s_t1_arenas[i] = ar;
++            s_t1_arena_causes[i] = cause;
++            return;
++        }
++    }
++}
++
++int t1_arena_cause(const struct AstArena *ar)
++{
++    int i;
++
++    for (i = 0; i < 3 && s_t1_arenas[i] != NULL; ++i)
++        if (s_t1_arenas[i] == ar)
++            return s_t1_arena_causes[i];
++    return T1C_NOREC_OTHER;
++}
++
++static unsigned t1_hh(const void *p)
++{
++    return (unsigned)(((unsigned long)p >> 3) * 2654435761u);
++}
++
++static void t1_hash_insert(int index)
++{
++    unsigned h = t1_hh(t1_nodes[index]->sval) & (unsigned)(t1_hcap - 1);
++
++    while (t1_hash[h] != 0)
++        h = (h + 1) & (unsigned)(t1_hcap - 1);
++    t1_hash[h] = index + 1;
++}
++
++void t1_note_flipped(struct AstNode *n, const struct AstBoundDecl *rec)
++{
++    int i;
++
++    n->bound_rec = rec;
++    if (t1_n >= t1_cap) {
++        t1_cap = t1_cap != 0 ? t1_cap * 2 : 256;
++        t1_nodes = (struct AstNode **)realloc(t1_nodes, (size_t)t1_cap * sizeof(*t1_nodes));
++        if (t1_nodes == NULL)
++            fatal("out of memory");
++    }
++    if ((t1_n + 1) * 2 > t1_hcap) {
++        t1_hcap = t1_hcap != 0 ? t1_hcap * 2 : 1024;
++        free(t1_hash);
++        t1_hash = (int *)calloc((size_t)t1_hcap, sizeof(int));
++        if (t1_hash == NULL)
++            fatal("out of memory");
++        for (i = 0; i < t1_n; ++i)
++            t1_hash_insert(i);
++    }
++    t1_nodes[t1_n] = n;
++    t1_hash_insert(t1_n);
++    ++t1_n;
++}
++
++void t1_flipped_clear(void)
++{
++    if (t1_n != 0) {
++        t1_n = 0;
++        memset(t1_hash, 0, (size_t)t1_hcap * sizeof(int));
++    }
++}
++
++static struct AstNode *t1_find(const char *sval)
++{
++    unsigned h = t1_hh(sval) & (unsigned)(t1_hcap - 1);
++
++    while (t1_hash[h] != 0) {
++        struct AstNode *n = t1_nodes[t1_hash[h] - 1];
++
++        if (n->sval == sval)
++            return n;
++        h = (h + 1) & (unsigned)(t1_hcap - 1);
++    }
++    return NULL;
++}
++
++/* A node the flip rewrote: a bound record answers instead of the guess. */
++int t1_flipped(const struct AstNode *n)
++{
++    if (g_t1_flip == 0 || n == NULL || n->kind != AST_IDENT || n->bound_rec == NULL)
++        return 0;
++    return n->t1_cause == T1C_FLIP_UNSEEN || n->t1_cause == T1C_FLIP_HIDDEN ||
++           (g_t1_flip >= 2 && n->t1_cause == T1C_LIVE);
++}
++
++int t1_flipped_at(const struct AstNode *n, const char *site)
++{
++    return t1_flipped(n) && !t1_off(site);
++}
++
++void t1_mir_swap(void)
++{
++    int i;
++
++    for (i = 0; i < t1_n; ++i) {
++        struct AstNode *n = t1_nodes[i];
++
++        if (t1_flipped(n)) {
++            struct Sym *tmp = n->sym;
++
++            n->sym = n->t1_psym;
++            n->t1_psym = tmp;
++        }
++    }
++}
++
++void t1_guess(const char *key, const struct AstNode *n)
++{
++    int cause = n != NULL ? n->t1_cause : 0;
++
++    if (!bind_stats_enabled())
++        return;
++    bind_stat_join(key, t1_cause_names[cause < 0 || cause >= T1C_COUNT ? 0 : cause],
++                   t1_flipped(n) ? "flipped" : NULL);
++}
++
++const struct AstBoundDecl *ast_t1_lookup(const char *name)
++{
++    t1_init();
++    return bind_innermost(name, 0, 0);
++}
++
++const struct AstBoundDecl *ast_t1_node_rec(const struct AstNode *n)
++{
++    t1_init();
++    return n != NULL ? n->bound_rec : NULL;
++}
++
++struct Sym *find_sym_at(const char *name, const char *who)
++{
++    struct Sym *live = find_sym_live(name);
++    struct AstNode *n;
++    const struct AstBoundDecl *rec;
++    int active;
++
++    if (t1_n == 0 || (n = t1_find(name)) == NULL)
++        return live;
++    active = t1_flipped(n) && !t1_off(who);
++    bind_stat_join(active ? "T1.flip.reader" : "T1.would.reader", who, NULL);
++    if (!active)
++        return live;
++    rec = n->bound_rec;
++    if (live != NULL && rec->published && !strcmp(live->name, rec->internal_name) &&
++        live->offset == rec->offset && live->type == rec->installed_type)
++        return live;
++    return (struct Sym *)&rec->view;
++}
++
++/* What the view lacks against the real install, one counter per field. */
++void t1_view_audit(const struct AstBoundDecl *rec, const struct Sym *s)
++{
++    const struct Sym *v = &rec->view;
++    int i;
++
++    if (!bind_stats_enabled() || s == NULL)
++        return;
++    bind_stat("T1.view.published");
++#define T1D(f) do { if (v->f != s->f) bind_stat("T1.view.diff." #f); } while (0)
++#define T1S(f) do { if (strcmp(v->f, s->f)) bind_stat("T1.view.diff." #f); } while (0)
++    if (strcmp(v->name, s->name))
++        bind_stat("T1.view.diff.name");
++    T1S(link_name);
++    T1D(type); T1D(storage); T1D(offset); T1D(size); T1D(has_init);
++    T1D(is_array); T1D(is_vla); T1D(vla_size_offset); T1D(array_len);
++    T1D(elem_size); T1D(dim_count);
++    for (i = 0; i < MAX_ARRAY_DIMS; ++i)
++        if (v->dims[i] != s->dims[i]) {
++            bind_stat("T1.view.diff.dims");
++            break;
++        }
++    T1D(pointee_dim_count); T1D(pointee_elem_size);
++    for (i = 0; i < MAX_ARRAY_DIMS; ++i)
++        if (v->pointee_dims[i] != s->pointee_dims[i]) {
++            bind_stat("T1.view.diff.pointee_dims");
++            break;
++        }
++    T1S(runtime_stride_name);
++    T1D(needs_extrn); T1D(is_defined); T1D(is_static);
++    T1D(is_volatile); T1D(pointee_is_volatile); T1D(pointee_volatile_mask);
++    T1D(is_register); T1D(bank_pointee_const); T1D(is_narrowed_for_counter);
++    T1D(is_funcptr); T1D(funcptr_return_type); T1D(funcptr_result_prototype);
++    T1D(has_proto); T1D(proto_nargs); T1D(proto_variadic);
++    T1D(is_const_value); T1D(const_value); T1D(has_addr_cache);
++#undef T1D
++#undef T1S
++}
+diff --git a/src/dcc/dcc_ast_build.c b/src/dcc/dcc_ast_build.c
+index 87230122..f1d983a6 100644
+--- a/src/dcc/dcc_ast_build.c
++++ b/src/dcc/dcc_ast_build.c
+@@ -117,7 +117,47 @@ static int ast_block_enum_floor;
+ static int ast_block_decl_hides(const char *name);
+ static int ast_block_decl_is_array(const char *name);
+ static int ast_expr_is_array_row(const struct AstNode *n);
++static int t1_residue_cause(const char *name);
+ 
++/* T1 scratch: classify the identifier against the bound declarations and,
++ * with the flip on, replace the guess by the bound record's view. */
++static void t1_ident_hook(struct AstArena *ar, struct AstNode *n)
++{
++    const struct AstBoundDecl *rec = NULL;
++    int building = ast_bind_building(ar);
++    int live = n->sym != NULL;
++    int hidden = n->hidden_sym != NULL;
++
++    if (building)
++        rec = ast_t1_lookup(n->sval);
++    else
++        (void)ast_t1_node_rec(NULL);
++    if (rec != NULL && rec->is_object && rec->visible && !rec->barrier) {
++        n->t1_cause = live ? T1C_LIVE : hidden ? T1C_FLIP_HIDDEN : T1C_FLIP_UNSEEN;
++        t1_note_flipped(n, rec);
++        if (t1_flipped(n)) {
++            n->t1_psym = n->sym;
++            if (!t1_off("hook_sym")) {
++                n->sym = (struct Sym *)&rec->view;
++                if (!live)
++                    ast_row_bind_ident(n, n->sym);
++            }
++        }
++    } else if (!building)
++        n->t1_cause = ar == &g_ast_arena ? T1C_NOREC_SCAN
++                    : ar == &g_ast_init_arena ? T1C_NOREC_INIT
++                    : ar == &g_ast_inline_arena ? T1C_NOREC_INLINE : t1_arena_cause(ar);
++    else if (rec != NULL)
++        n->t1_cause = !rec->is_object ? T1C_NOREC_NONOBJECT : T1C_NOREC_PRUNED;
++    else if (live && !hidden)
++        n->t1_cause = T1C_NOREC_NONE;
++    else
++        n->t1_cause = t1_residue_cause(n->sval);
++    if (!live || hidden)
++        t1_guess("T1.c.ident", n);
++    else
++        t1_guess("T1.c.live", n);
++}
+ struct Sym *ast_ident_symbol(const struct AstNode *n)
+ {
+     struct Sym *symbol = find_sym(n->sval);
+@@ -208,6 +248,7 @@ int ast_expr_type_for_sizeof(const struct AstNode *n)
+         s = n->sym != NULL ? n->sym : ast_ident_symbol(n);
+         if (s == NULL) {
+             bind_stat("A5.ident_type_int");
++            t1_guess("T1.g.ident_type_int", n);
+             return TYPE_INT;
+         }
+         return s->type;
+@@ -474,6 +515,7 @@ static int ast_expr_base_ident_unresolved(const struct AstNode *n)
+         case AST_IDENT:
+             if (ast_ident_symbol(n) == NULL && ast_ident_enum_index(n) < 0) {
+                 bind_stat("A2.base_unresolved");
++                t1_guess("T1.g.base_unresolved", n);
+                 return 1;
+             }
+             return 0;
+@@ -927,6 +969,7 @@ static struct AstNode *p_primary(struct AstArena *ar)
+                 n->decl_id = 0;
+             }
+         }
++        t1_ident_hook(ar, n);
+         next_token();
+         return n;
+     case '(':
+@@ -1031,8 +1074,9 @@ static int ast_integer_by_form(const struct AstNode *n)
+     case AST_IDENT: {
+         struct Sym *symbol = ast_ident_symbol(n);
+ 
+-        if (ast_block_decl_hides(n->sval)) {
++        if (!t1_flipped_at(n, "by_form") && ast_block_decl_hides(n->sval)) {
+             bind_stat("A4.by_form_hidden");
++            t1_guess("T1.g.by_form_hidden", n);
+             return 0;
+         }
+         /* Not hidden by a pending block declaration and not yet in the
+@@ -1040,6 +1084,7 @@ static int ast_integer_by_form(const struct AstNode *n)
+          * would make the subscript meaningless. */
+         if (symbol == NULL) {
+             bind_stat("A4.by_form_unresolved");
++            t1_guess("T1.g.by_form_unresolved", n);
+             return 1;
+         }
+         return symbol->storage != SC_FUNC && !symbol->is_array &&
+@@ -1069,9 +1114,11 @@ static int ast_lvalue_subscript_reversible(const struct AstNode *index)
+         return 0;
+     if (index->a->kind == AST_INT_LIT)
+         return 1;
+-    if (index->b->kind == AST_IDENT && ast_block_decl_hides(index->b->sval) &&
++    if (index->b->kind == AST_IDENT && !t1_flipped_at(index->b, "lvalue_rev") &&
++        ast_block_decl_hides(index->b->sval) &&
+         ast_integer_by_form(index->a)) {
+         bind_stat("A4.lvalue_reversible_pending");
++        t1_guess("T1.g.lvalue_reversible", index->b);
+         return 1;
+     }
+     return 0;
+@@ -1092,12 +1139,13 @@ static int ast_reverse_subscript(struct AstNode *index, int lvalue)
+     if (!ast_pointer_expr_type(right, &pointer_type, &no_deref)) {
+         /* A pointer declared in a pending nested block has no type yet, and
+          * a store through it is only lowered with the pointer as the base. */
+-        if (right->kind != AST_IDENT ||
++        if (right->kind != AST_IDENT || t1_flipped_at(right, "reverse") ||
+             !(ast_block_decl_is_array(right->sval) ||
+               ((lvalue || ast_integer_by_form(left)) &&
+                ast_block_decl_hides(right->sval))))
+             return 0;
+         bind_stat("A4.reverse_pending");
++        t1_guess("T1.g.reverse_pending", right);
+     } else if (!lvalue && left->kind == AST_INT_LIT &&
+                !type_is_struct_object(type_decay_ptr(pointer_type)) &&
+                type_size(type_decay_ptr(pointer_type)) <= 2) {
+@@ -3207,6 +3255,26 @@ static int ast_block_decl_hides(const char *name)
+     return ast_block_decl_binding(name) != NULL;
+ }
+ 
++/* T1 scratch: why no bound record answers for `name` although a pending
++ * nested declaration (or nothing at all) hides the table symbol. */
++static int t1_residue_cause(const char *name)
++{
++    int i;
++
++    for (i = ast_block_decl_count - 1; i >= 0; --i) {
++        const struct DeclSpan *span = ast_block_decls[i]->aux;
++
++        if (!ast_decl_span_declares_name(ast_block_decls[i], name))
++            continue;
++        if (span->bind_state == 2)
++            return span->defines_tag ? T1C_NOREC_BARRIER_TAG : T1C_NOREC_BARRIER_OTHER;
++        if (span->bind_state == 0)
++            return T1C_NOREC_UNBOUND0;
++        return T1C_NOREC_NONOBJECT;
++    }
++    return T1C_NOREC_NONE;
++}
++
+ static int ast_block_decl_is_array(const char *name)
+ {
+     const struct DeclBinding *binding = ast_block_decl_binding(name);
+diff --git a/src/dcc/dcc_ast_sizeof.c b/src/dcc/dcc_ast_sizeof.c
+index a7ceaf19..907855cc 100644
+--- a/src/dcc/dcc_ast_sizeof.c
++++ b/src/dcc/dcc_ast_sizeof.c
+@@ -121,9 +121,11 @@ static int sz_deferred_ident_type(const struct AstNode *n)
+         }
+         type = ast_decl_span_simple_type(sz_noted_decls[i], n->sval);
+     }
+-    if (declarers == 1)
++    if (declarers == 1) {
+         bind_stat(type != 0 ? "A5.sz_deferred_ident_type"
+                             : "A5.sz_deferred_declined");
++        t1_guess(type != 0 ? "T1.g.sz_deferred_type" : "T1.g.sz_deferred_declined", n);
++    }
+     return declarers == 1 ? type : 0;
+ }
+ 
+diff --git a/src/dcc/dcc_func.c b/src/dcc/dcc_func.c
+index 18ec6a1d..8a744630 100644
+--- a/src/dcc/dcc_func.c
++++ b/src/dcc/dcc_func.c
+@@ -2748,6 +2748,7 @@ int try_narrow_local_int_array(const char *name, int type, int arrlen, int total
+ 
+     if (!narrow_scratch_inited) {
+         ast_arena_init(&narrow_scratch_arena);
++        t1_register_arena(&narrow_scratch_arena, T1C_NOREC_NARROW_ARRAY);
+         narrow_scratch_inited = 1;
+     }
+     ast_arena_reset(&narrow_scratch_arena);
+@@ -2844,6 +2845,7 @@ int try_narrow_register_scalar(const char *name, int type, int is_register,
+ 
+     if (!narrow_scalar_scratch_inited) {
+         ast_arena_init(&narrow_scalar_scratch_arena);
++        t1_register_arena(&narrow_scalar_scratch_arena, T1C_NOREC_NARROW_SCALAR);
+         narrow_scalar_scratch_inited = 1;
+     }
+     ast_arena_reset(&narrow_scalar_scratch_arena);
+@@ -2889,6 +2891,7 @@ int try_narrow_for_counter(const char *name, int type, int arrlen, int total_ele
+ 
+     if (!narrow_for_scratch_inited) {
+         ast_arena_init(&narrow_for_scratch_arena);
++        t1_register_arena(&narrow_for_scratch_arena, T1C_NOREC_NARROW_FOR);
+         narrow_for_scratch_inited = 1;
+     }
+     ast_arena_reset(&narrow_for_scratch_arena);
+diff --git a/src/dcc/dcc_mir.c b/src/dcc/dcc_mir.c
+index e6d9c29b..72aaf797 100644
+--- a/src/dcc/dcc_mir.c
++++ b/src/dcc/dcc_mir.c
+@@ -24,6 +24,8 @@
+ #include "dcc_ast_internal.h"
+ #include "dcc_mir.h"
+ #include "dcc_mir_internal.h"
++#undef find_sym
++#define find_sym(x) find_sym_live(x)
+ 
+ 
+ struct MirFunction mir;
+@@ -6542,7 +6544,9 @@ void mir_capture_stmt(const struct AstNode *stmt)
+         for (i = 0; i < mir.deferred_sizeof_count; ++i)
+             mir.deferred_sizeof_nodes[i] = NULL;
+         ast_sizeof_reset_stmt();
++        t1_mir_swap();
+         mir_lower_stmt(stmt);
++        t1_mir_swap();
+     }
+ }
+ 
+diff --git a/src/dcc/dcc_mir_emit_common.c b/src/dcc/dcc_mir_emit_common.c
+index 45f4625e..940a6349 100644
+--- a/src/dcc/dcc_mir_emit_common.c
++++ b/src/dcc/dcc_mir_emit_common.c
+@@ -25,6 +25,8 @@
+ #include "dcc_mir.h"
+ #include "dcc_mir_internal.h"
+ #include "dcc_mir_machine_internal.h"
++#undef find_sym
++#define find_sym(x) find_sym_live(x)
+ 
+ static int mir_homed_parameter_has_byte_partition(int value);
+ static int mir_emit_homed_immediate_value(MirStream *out,const struct MirInsn *insn);
+diff --git a/src/dcc/dcc_symbols.c b/src/dcc/dcc_symbols.c
+index 5a7c48da..2c5e1d30 100644
+--- a/src/dcc/dcc_symbols.c
++++ b/src/dcc/dcc_symbols.c
+@@ -636,13 +636,15 @@ struct Sym *find_global(const char *name)
+     return NULL;
+ }
+ 
+-struct Sym *find_sym(const char *name)
++#undef find_sym
++struct Sym *find_sym_live(const char *name)
+ {
+     struct Sym *s;
+     s = find_local(name);
+     if (s) return s;
+     return find_global(name);
+ }
++#define find_sym(x) find_sym_live(x)
+ 
+ 
+ int is_global_char_array_sym(struct Sym *s)

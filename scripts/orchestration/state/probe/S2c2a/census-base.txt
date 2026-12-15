@@ -1,0 +1,76 @@
+key                                     total   apps
+A1.hidden_sym                           12930    416
+A1.ident_hidden                         53690    416
+A1.mir_ident_name_hidden                  105      8
+A1.mir_ident_symbol_hidden              19025    413
+A10.block_enum_shadowed                     6      2
+A10.block_enum_value                      123      5
+A12.call_result_int                       163     11
+A13.unique_field                          392     42
+A13.unique_field_ambiguous               1279    187
+A2.base_unresolved                      98027    930
+A2.deferred_types_binary                77042    890
+A2.deferred_types_cond                   1059    198
+A4.by_form_hidden                        4275    331
+A4.by_form_unresolved                    2769    200
+A4.reverse_pending                        872    130
+A5.ident_type_int                      436616   1034
+A5.sz_deferred_declined                 11852    530
+A5.sz_deferred_ident_type                4917    540
+A7.peek_differs                         55308    566
+D.conversion_type                         444    240
+D.incdec_type                            5610    509
+D.member_address                          458    187
+D.operand_types                         24315    593
+D.pointer_difference                      452    273
+D.sizeof                                15059    532
+M1.alias_noted                          26534    641
+M1.alias_rewrite                         3499    639
+M1.object_rebind                            1      1
+M11.probe_home                           1021    321
+M2.declared_constant                      121     95
+M2.merge_to_load                          170    137
+M2.retype_address                       62878    714
+M2.retype_load                            346    160
+M2.retype_store                           283    108
+M2.retype_untyped                      129338   1120
+M2.struct_load_addr                        29     18
+M3.deferred_sizeof                       3674    532
+M3.register                              1693    289
+M3.resolve                               1693    289
+M4.apply_member_metadata                  268    183
+M4.infer_pointee                         3550    608
+M4.member_address                          82     58
+M4.member_retry                            10     10
+M4.retry_metadata                          10     10
+M5.array_subscript                       6931    815
+M5.index_address                         3132    490
+M5.index_load_type                          3      3
+M5.index_stride                           553    298
+M5.pointer_offset_scaling                2124    426
+M6.binary_types                          4296    537
+M6.deferred_const_extend                   85     78
+M6.float_types                             11      9
+M6.refresh_args                           179    102
+M6.scoped_types                          2314    512
+M6.widening                                11     10
+M7.pointer_difference                      21     18
+M8.conversion                             201    141
+M8.incdec                                 909    387
+MX.call_arg_types                           8      7
+MX.funcptr_call                             5      5
+MX.struct_call_store                        4      3
+MX.struct_unary_elide                      68     63
+P1.for_probe                             5391    428
+P1.for_probe_mir                         1797    428
+P2.block_probe                          74205    623
+P2.block_probe_mir                      24735    623
+P3.decl_neutralized                      2227    422
+P3.decl_preserved                       20855    602
+P3.neutralize_since                      2238    424
+never hit (7): A4.lvalue_reversible_pending D.compound_address M10.compound_opaque M2.retype_unary M4.member_opaque M5.index_indirect_stride M6.conditional_phi
+  FAIL tests/default/tgnuexpr.c: dcc: 3 error(s)
+  FAIL tests/stackcheck/tgnuexpr.c: dcc: 3 error(s)
+  FAIL tests/nonarrow/tgnuexpr.c: dcc: 3 error(s)
+compiles: 3594, failures: 3
+wrote /home/dave/dcc-wt/s2c2a-base/build/bind-stats-cd0cbd25.tsv

@@ -1,0 +1,19 @@
+diff --git a/src/dcc/dcc_mir.c b/src/dcc/dcc_mir.c
+index 99d86557..957b0ae5 100644
+--- a/src/dcc/dcc_mir.c
++++ b/src/dcc/dcc_mir.c
+@@ -3422,10 +3422,13 @@ static int mir_lower_deferred_arm(int value, int conditional_type)
+  * yet, so the type of the object it names is only repaired later. */
+ static int mir_addressed_ident_deferred(const struct AstNode *n)
+ {
+-    return n != NULL && n->kind == AST_UNARY && n->op == '*' &&
++    int hit = n != NULL && n->kind == AST_UNARY && n->op == '*' &&
+            n->a != NULL && n->a->kind == AST_UNARY && n->a->op == '&' &&
+            n->a->a != NULL && n->a->a->kind == AST_IDENT &&
+            mir_ident_symbol(n->a->a) == NULL;
++    if (hit)
++        fprintf(stderr, "S7C-HIT mir_addressed_ident_deferred\n");
++    return hit;
+ }
+ 
+ /* Whether a compound assignment's rhs derives from a nested-block local, whose

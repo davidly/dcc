@@ -1,0 +1,37 @@
+diff --git a/src/dcc/dcc_mir_spilled_cfg.c b/src/dcc/dcc_mir_spilled_cfg.c
+index af5ac141..063cfab3 100644
+--- a/src/dcc/dcc_mir_spilled_cfg.c
++++ b/src/dcc/dcc_mir_spilled_cfg.c
+@@ -15704,6 +15704,32 @@ static int mir_prepare_backend_slots(void)
+                         continue;
+                     }
+                 }
++                if (getenv("DCC_S7F_SLOTWHY") != NULL &&
++                    !strcmp(getenv("DCC_S7F_SLOTWHY"), mir.name)) {
++                    int w[16];
++                    w[0] = last[value] <= first[value];
++                    w[1] = definition != NULL && definition->opcode == MIR_NOP;
++                    w[2] = mir_scalar_constant_is_rematerializable(value);
++                    w[3] = fused_away[value] == 1;
++                    w[4] = mir_value_is_selfstore_incdec(value);
++                    w[5] = mir_value_is_selfstore_incdec_source(value);
++                    w[6] = mir_backend_slot_forwardable(value, units, i);
++                    w[7] = mir_stack_backend_slot_forwardable(value, units, i);
++                    w[8] = mir_value_only_used_by_dead_stores(value);
++                    w[9] = mir_value_only_used_by_dead_unary(value);
++                    w[10] = mir_binary_only_constant(value);
++                    w[11] = mir_call_argument_slot_forwardable(value, units, i);
++                    w[12] = mir_local_constant_byte_store_slot_forwardable(value, units, i);
++                    w[13] = mir_value_has_direct_named_home(value);
++                    w[14] = mir_planned_stack_consumer(value, i);
++                    w[15] = force_slot;
++                    fprintf(stderr, "; S7F slotwhy %s v%d first=%d last=%d op=%s ty=%d le=%d nop=%d remat=%d fused=%d sinc=%d sincs=%d fwd=%d stk=%d deadst=%d deadun=%d binc=%d callarg=%d cbst=%d named=%d plan=%d force=%d\n",
++                            mir.name, value, first[value], last[value],
++                            definition ? mir_opcode_name(definition->opcode) : "-",
++                            definition ? definition->type : -1,
++                            w[0], w[1], w[2], w[3], w[4], w[5], w[6], w[7], w[8],
++                            w[9], w[10], w[11], w[12], w[13], w[14], w[15]);
++                }
+                 if (!force_slot &&
+                     (last[value] <= first[value] ||
+                                         (definition != NULL &&

@@ -1,0 +1,21 @@
+fuzzsplit: every host is busy (local, mint, bee); waiting for the first to free up
+fuzzsplit: local, mint still busy; splitting over bee
+BLK1 (measured weights): bee 200 seeds (w=0.4)
+BLK2 (measured weights): bee 200 seeds (w=0.5)
+FLT (measured weights): bee 120 seeds (w=1.1)
+FRONT (measured-other-window weights): bee 34 seeds (w=24.0)
+BLK1 200 programs: limit-only 39, ok 161
+BLK1 frontend 17 programs: ok 17
+    bee 200 seeds 461s rc=0
+BLK2 200 programs: limit-only 29, ok 171
+BLK2 frontend 17 programs: ok 17
+    bee 200 seeds 413s rc=0
+FLT 120 programs: INVALID 2, ok 118
+FLT frontend 17 programs: ok 17
+    bee 120 seeds 105s rc=0
+FRONT 34 programs: ok 34
+    bee 34 seeds 2s rc=0
+speed BLK1: bee 0.018 seeds/s/job (x1.00 of bee), 0.4 seeds/s, 100% share
+speed BLK2: bee 0.019 seeds/s/job (x1.00 of bee), 0.5 seeds/s, 100% share
+speed FLT: bee 0.046 seeds/s/job (x1.00 of bee), 1.1 seeds/s, 100% share
+fuzzsplit fdecl: PASS in 1035s (logs: /home/dave/dcc-wt/fdecl/build/fuzzsplit)

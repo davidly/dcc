@@ -1,0 +1,51 @@
+diff --git a/src/dcc/dcc_ast_build.c b/src/dcc/dcc_ast_build.c
+index dd9da9f7..4ff78ff0 100644
+--- a/src/dcc/dcc_ast_build.c
++++ b/src/dcc/dcc_ast_build.c
+@@ -739,12 +739,18 @@ static int ast_va_cursor_check(const struct AstNode *c, const char *builtin)
+     return 1;
+ }
+ 
++/* Number of `*&x` pairs p_unary_operand has cancelled for a named object;
++ * va_start compares it around its second operand, which must be spelt as a
++ * bare identifier. */
++static unsigned ast_deref_address_folds;
++
+ /* `__va_start(ap, last)`, `__va_arg(ap, type)`, `__va_end(ap)` and
+  * `__va_copy(dst, src)`, the builtins behind <stdarg.h>. */
+ static struct AstNode *ast_build_va_builtin(struct AstArena *ar, int kind,
+                                             const char *builtin)
+ {
+     struct AstNode *n = ast_new(ar, kind);
++    unsigned folds;
+ 
+     next_token();
+     if (g_lex.tok.kind != '(') {
+@@ -758,10 +764,12 @@ static struct AstNode *ast_build_va_builtin(struct AstArena *ar, int kind,
+     n->type = TYPE_VOID;
+     if (kind == AST_VA_START || kind == AST_VA_COPY) {
+         expect(',');
++        folds = ast_deref_address_folds;
+         n->b = p_assign(ar);
+         if (n->b == NULL)
+             return NULL;
+-        if (kind == AST_VA_START && n->b->kind != AST_IDENT) {
++        if (kind == AST_VA_START &&
++            (n->b->kind != AST_IDENT || ast_deref_address_folds != folds)) {
+             error_here("va_start needs the last named parameter");
+             return NULL;
+         }
+@@ -1315,6 +1323,13 @@ static struct AstNode *p_unary_operand(struct AstArena *ar)
+              * unknown; `*&x` is x whatever it is. */
+             if (symbol == NULL && ast_ident_enum_index(operand->a) < 0)
+                 return operand->a;
++            /* C11 6.5.3.2p3: neither operator is evaluated and the result is
++             * x itself, so x's address is never taken. A register object
++             * keeps its `&x` so MIR lowering still diagnoses it. */
++            if (symbol != NULL && !symbol->is_register) {
++                ++ast_deref_address_folds;
++                return operand->a;
++            }
+         }
+         unary = ast_unary(ar, k, operand, 0);
+         unary->type = ast_expr_type_for_sizeof(unary);

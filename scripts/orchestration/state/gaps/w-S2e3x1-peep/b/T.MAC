@@ -1,0 +1,38 @@
+; built with dcc v4.0.0-185-g2ce4d6e6
+	; dcc stage-1d output
+
+      cseg
+;@dcc.lto begin _main
+
+	public _main
+_main:
+;@dcc.lto end _main
+
+;@dcc.lto begin __mrun
+	public __mrun
+__mrun:
+	call _main
+	ret
+;@dcc.lto end __mrun
+
+	; string literals
+S0:
+	db 37,100,10,0
+
+	; initialized globals
+
+	public	__stack_size
+__stack_size	equ	4096
+
+	public	__data_end
+__data_end:
+	public	__bssb
+__bssb:
+	public	__bssn
+__bssn	equ	0
+__bsse	equ	__bssb+0
+__hstart	equ	__bsse
+	public	__bsse
+	public	__hstart
+
+	end

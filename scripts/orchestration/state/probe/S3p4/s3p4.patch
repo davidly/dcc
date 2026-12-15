@@ -1,0 +1,407 @@
+diff --git a/src/dcc/dcc.h b/src/dcc/dcc.h
+index 2051020c..14aaf084 100644
+--- a/src/dcc/dcc.h
++++ b/src/dcc/dcc.h
+@@ -383,6 +383,10 @@ struct Sym {
+     char inline_local_name[64];
+     struct AstNode *inline_local_init;
+     int inline_local_type;
++    long inline_param_pos[MAX_PROTO_PARAMS]; /* S3p4 probe: declarator position of each parameter */
++    long inline_local_pos;                    /* S3p4 probe: declarator position of the local */
++    void *s3p4_rows;                          /* S3p4 probe: copy of the callee records */
++    int s3p4_n;
+     struct AstNode *narrow_return_expr; /* captured return expr of a zero-arg,
+                                          * single-return function - independent
+                                          * of is_inline, used only to bound
+@@ -1288,6 +1292,12 @@ void s3p1_span(long open, long end);
+ void s3p1_body_span(long open, long end);
+ void s3p1_use(const char *name, long pos, const struct Sym *sym, const struct Sym *hidden,
+               int bind_arena, int is_enum, int decl_id);
++extern int g_s3p4;
++void s3p4_capture(struct Sym *fn);
++void s3p4_count(const char *key);
++void s3p4_ident(int path, const struct Sym *fn, const struct AstNode *src, int old_kind,
++                int old_index, int in_local_init, int depth);
++void s3p4_record(const struct Sym *fn);
+ struct Sym *ast_bind_overlay_find(const char *name);
+ /* The record of a declaration id of the current function, NULL for 0 or an id
+  * not allocated. */
+diff --git a/src/dcc/dcc_ast_capture.c b/src/dcc/dcc_ast_capture.c
+index 93799bbf..de203be6 100644
+--- a/src/dcc/dcc_ast_capture.c
++++ b/src/dcc/dcc_ast_capture.c
+@@ -339,7 +339,8 @@ static unsigned long g_inline_live_temp_mask;
+  * it at all. */
+ static const char *g_inline_local_src_name;
+ static const char *g_inline_local_temp_name;
+-
++static int g_inline_expand_depth;
++static int g_s3p4_in_init;
+ static int prepare_inline_arg_temps(
+     const struct AstNode *n, struct Sym *fn,
+     const char **temp_names,
+@@ -448,6 +449,20 @@ static struct AstNode *clone_inline_expr(struct AstArena *ar, struct Sym *fn,
+     if (src == NULL)
+         return NULL;
+     if (src->kind == AST_IDENT) {
++        if (g_s3p4) {
++            int ok_ = 0, oi_ = -1;
++
++            if (g_inline_local_src_name != NULL && !strcmp(src->sval, g_inline_local_src_name)) {
++                ok_ = 2;
++            } else {
++                oi_ = inline_param_index_for_call(fn, src->sval);
++                if (oi_ >= 0 && oi_ < call->list_len)
++                    ok_ = 1;
++                else
++                    oi_ = -1;
++            }
++            s3p4_ident(0, fn, src, ok_, oi_, g_s3p4_in_init, g_inline_expand_depth);
++        }
+         if (g_inline_local_src_name != NULL && !strcmp(src->sval, g_inline_local_src_name)) {
+             dst = ast_new(ar, AST_IDENT);
+             dst->type = src->type;
+@@ -537,7 +552,9 @@ static int prepare_inline_local_temp(
+     save_temp_name = g_inline_local_temp_name;
+     g_inline_local_src_name = NULL;
+     g_inline_local_temp_name = NULL;
++    g_s3p4_in_init = 1;
+     init_substituted = clone_inline_expr(&g_ast_arena, fn, fn->inline_local_init, call, temp_names);
++    g_s3p4_in_init = 0;
+     g_inline_local_src_name = save_src_name;
+     g_inline_local_temp_name = save_temp_name;
+ 
+diff --git a/src/dcc/dcc_func.c b/src/dcc/dcc_func.c
+index a2d4340f..39989d54 100644
+--- a/src/dcc/dcc_func.c
++++ b/src/dcc/dcc_func.c
+@@ -404,6 +404,7 @@ static int try_scan_inline_local_decl(struct Sym *fn, struct AstNode *body)
+     char name[64];
+     struct AstNode *init_expr;
+     int ok;
++    long name_pos = 0;
+     size_t namelen;
+ 
+     if (fn->proto_nargs >= MAX_PROTO_PARAMS - 1)
+@@ -424,6 +425,7 @@ static int try_scan_inline_local_decl(struct Sym *fn, struct AstNode *body)
+     while (accept('*'))
+         type = type_add_ptr(type);
+     if (g_lex.tok.kind == TOK_ID && type_size(type) == 2) {
++        name_pos = g_lex.tok_start_pos;
+         strncpy(name, g_lex.tok.text, sizeof(name) - 1);
+         name[sizeof(name) - 1] = 0;
+         next_token();
+@@ -448,6 +450,7 @@ static int try_scan_inline_local_decl(struct Sym *fn, struct AstNode *body)
+     fn->inline_local_name[namelen] = 0;
+     fn->inline_local_init = init_expr;
+     fn->inline_local_type = type;
++    fn->inline_local_pos = name_pos;
+     fn->has_inline_local = 1;
+     return 1;
+ }
+@@ -640,6 +643,7 @@ static void record_inline_function_if_simple(struct Sym *s)
+                 namelen = sizeof(s->inline_param_names[nparams]) - 1;
+             memcpy(s->inline_param_names[nparams], locals[i].name, namelen);
+             s->inline_param_names[nparams][namelen] = 0;
++            s->inline_param_pos[nparams] = locals[i].s3p1_pos;
+             nparams++;
+         }
+     }
+@@ -3715,6 +3719,7 @@ void parse_function_or_global(int base_type)
+                 saved_stack_check = opt_stack_check;
+                 s3p1_body_begin(name);
+                 record_inline_function_if_simple(s);
++                s3p4_record(s);
+                 record_narrow_return_expr_if_simple(s);
+                 if (function_body_may_need_inline_temps())
+                     reserve_inline_temp_locals();
+@@ -3737,6 +3742,9 @@ void parse_function_or_global(int base_type)
+                 g_s3p1_pass = S3P1_SCAN1;
+                 scan_function_body();
+                 g_s3p1_pass = S3P1_OUT;
++                if (s->inline_return_expr != NULL || s->inline_stmt_expr != NULL ||
++                    s->inline_stmt_body != NULL)
++                    s3p4_capture(s);
+                 asm_suppress_depth--;
+                 _le = lex_save();
+                 current_local_bytes = g_frame.local_size;
+diff --git a/src/dcc/dcc_mir.c b/src/dcc/dcc_mir.c
+index 7d9bf315..85c74fe5 100644
+--- a/src/dcc/dcc_mir.c
++++ b/src/dcc/dcc_mir.c
+@@ -141,6 +141,7 @@ static int mir_inline_temp_ids[MAX_PROTO_PARAMS];
+ static const char *mir_inline_local_src_name;
+ static const char *mir_inline_local_temp_name;
+ static int mir_inline_expand_depth;
++static int g_mir_s3p4_in_init;
+ 
+ struct MirInlineCallScope {
+     unsigned long live_temp_mask;
+@@ -2026,6 +2027,21 @@ static struct AstNode *mir_clone_inline_expr(struct AstArena *arena,
+     if (src == NULL)
+         return NULL;
+     if (src->kind == AST_IDENT) {
++        if (g_s3p4) {
++            int ok_ = 0, oi_ = -1;
++
++            if (mir_inline_local_src_name != NULL &&
++                !strcmp(src->sval, mir_inline_local_src_name)) {
++                ok_ = 2;
++            } else {
++                oi_ = mir_inline_param_index_for_call(fn, src->sval);
++                if (oi_ >= 0 && oi_ < call->list_len)
++                    ok_ = 1;
++                else
++                    oi_ = -1;
++            }
++            s3p4_ident(1, fn, src, ok_, oi_, g_mir_s3p4_in_init, mir_inline_expand_depth);
++        }
+         if (mir_inline_local_src_name != NULL &&
+             !strcmp(src->sval, mir_inline_local_src_name)) {
+             dst = ast_new(arena, AST_IDENT);
+@@ -2227,9 +2243,11 @@ static int mir_emit_inline_local_temp(struct Sym *fn_sym,
+     saved_temp_name = mir_inline_local_temp_name;
+     mir_inline_local_src_name = NULL;
+     mir_inline_local_temp_name = NULL;
++    g_mir_s3p4_in_init = 1;
+     init_substituted = mir_clone_inline_expr(&g_ast_arena, fn_sym,
+                                              fn_sym->inline_local_init,
+                                              call, temp_names);
++    g_mir_s3p4_in_init = 0;
+     mir_inline_local_src_name = saved_src_name;
+     mir_inline_local_temp_name = saved_temp_name;
+     tmp->type = fn_sym->inline_local_type;
+diff --git a/src/dcc/dcc_s3p1.c b/src/dcc/dcc_s3p1.c
+index 5a86e4c8..f8300fc1 100644
+--- a/src/dcc/dcc_s3p1.c
++++ b/src/dcc/dcc_s3p1.c
+@@ -78,7 +78,8 @@ int g_s3p1_pass;
+ int g_s3p1_narrow;
+ long g_s3p1_name_pos;
+ int g_s3p1_verify;
+-
++int g_s3p4;
++static int s_p4_abort;
+ static int s_verify_init;
+ static const char *s_verify_path;
+ static struct S3Row *s_row;
+@@ -91,7 +92,7 @@ static unsigned s_stamp;
+ static long s_body_end;
+ static char s_fn[64];
+ static int s_resolved_rows, s_resolved_ivs;
+-static struct S3Count s_cnt[512];
++static struct S3Count s_cnt[2048];
+ static int s_ncnt;
+ static const struct S3Row *s_sort_rows;
+ 
+@@ -111,7 +112,7 @@ static void count(const char *key)
+             s_cnt[i].n++;
+             return;
+         }
+-    if (s_ncnt < 512) {
++    if (s_ncnt < 2048) {
+         snprintf(s_cnt[s_ncnt].key, sizeof(s_cnt[0].key), "%s", key);
+         s_cnt[s_ncnt++].n = 1;
+     }
+@@ -172,8 +173,17 @@ static void fail_pending(void)
+ static void verify_init(void)
+ {
+     const char *v = getenv("DCC_S3P1_VERIFY");
++    const char *v4 = getenv("DCC_S3P4_VERIFY");
+ 
+     s_verify_init = 1;
++    if (v4 != NULL && v4[0] != 0 && strcmp(v4, "0") != 0) {
++        g_s3p4 = 1;
++        s_p4_abort = getenv("DCC_S3P4_ABORT") != NULL;
++        if (strcmp(v4, "1") != 0) {
++            s_verify_path = v4;
++            atexit(dump_counts);
++        }
++    }
+     if (v == NULL || v[0] == 0 || strcmp(v, "0") == 0)
+         return;
+     g_s3p1_verify = 1;
+@@ -793,3 +803,183 @@ void s3p1_func_end(void)
+     count("functions");
+     fail_pending();
+ }
++
++/* ---- S3p4 probe: callee records and the clone-map shadow ----------------- */
++
++void s3p4_count(const char *key)
++{
++    count(key);
++}
++
++void s3p4_capture(struct Sym *fn)
++{
++    int i, n = 0;
++    struct S3Row *cp;
++    char key[40];
++
++    if (!g_s3p4)
++        return;
++    resolve();
++    for (i = 0; i < s_nrow; ++i)
++        if (s_row[i].ns == NS_ORD)
++            n++;
++    cp = (struct S3Row *)malloc(((size_t)n + 1) * sizeof(*cp));
++    if (cp == NULL)
++        fatal("out of memory");
++    n = 0;
++    for (i = 0; i < s_nrow; ++i)
++        if (s_row[i].ns == NS_ORD)
++            cp[n++] = s_row[i];
++    free(fn->s3p4_rows);
++    fn->s3p4_rows = cp;
++    fn->s3p4_n = n;
++    count("cap.fn");
++    snprintf(key, sizeof(key), "cap.rows.%02d", n > 20 ? 20 : n);
++    count(key);
++}
++
++static void walk_kept(const struct AstNode *n, const char *tag)
++{
++    char key[64];
++    int i;
++
++    if (n == NULL)
++        return;
++    if (n->kind == AST_IDENT) {
++        const char *cls = n->sym == NULL ? "nosym"
++                          : sym_in(n->sym, locals, MAX_LOCALS) ? "param"
++                          : sym_in(n->sym, globals, MAX_SYMS)
++                                ? (n->sym->storage == SC_FUNC ? "func" : "var")
++                                : "other";
++        snprintf(key, sizeof(key), "rec.kept.%s.%s", tag, cls);
++        count(key);
++    }
++    walk_kept(n->a, tag);
++    walk_kept(n->b, tag);
++    walk_kept(n->c, tag);
++    walk_kept(n->d, tag);
++    for (i = 0; i < n->list_len; ++i)
++        walk_kept(n->list[i], tag);
++}
++
++void s3p4_record(const struct Sym *fn)
++{
++    if (!g_s3p4)
++        return;
++    count("rec.fn");
++    if (fn->inline_return_expr == NULL && fn->inline_stmt_expr == NULL &&
++        fn->inline_stmt_body == NULL)
++        return;
++    count("rec.fn.kept");
++    if (fn->has_inline_local)
++        count("rec.fn.kept.local");
++    walk_kept(fn->inline_return_expr, "ret");
++    walk_kept(fn->inline_stmt_expr, "stmt");
++    walk_kept(fn->inline_stmt_body, "body");
++    walk_kept(fn->inline_local_init, "linit");
++}
++
++/* old_kind: 0 left to the caller's scope by name, 1 parameter, 2 the captured local. */
++void s3p4_ident(int path, const struct Sym *fn, const struct AstNode *src, int old_kind,
++                int old_index, int in_local_init, int depth)
++{
++    const struct S3Row *rows = (const struct S3Row *)fn->s3p4_rows;
++    const struct S3Row *best = NULL;
++    const char *p = path ? "mir" : "ast";
++    const char *cause = NULL;
++    int new_kind = 0, new_index = -1, i, agree;
++    char key[96];
++
++    if (!g_s3p4)
++        return;
++    snprintf(key, sizeof(key), "cl.%s.idents.d%d", p, depth > 2 ? 2 : depth);
++    count(key);
++    if (in_local_init) {
++        snprintf(key, sizeof(key), "cl.%s.in_local_init", p);
++        count(key);
++    }
++    if (rows == NULL) {
++        snprintf(key, sizeof(key), "cl.%s.NOREC", p);
++        count(key);
++        return;
++    }
++    if (src->pos <= 0) {
++        snprintf(key, sizeof(key), "cl.%s.NOPOS", p);
++        count(key);
++        return;
++    }
++    for (i = 0; i < fn->s3p4_n; ++i) {
++        const struct S3Row *r = &rows[i];
++
++        if (r->kind == K_TYPEDEF || strcmp(r->name, src->sval))
++            continue;
++        if (r->decl_end > src->pos || r->scope_end <= src->pos)
++            continue;
++        if (best == NULL || r->decl_end >= best->decl_end)
++            best = r;
++    }
++    if (best != NULL) {
++        if (best->kind == K_PARAM || best->kind == K_KR) {
++            new_kind = 1;
++            new_index = -1;
++            for (i = 0; i < MAX_PROTO_PARAMS; ++i)
++                if (fn->inline_param_pos[i] == best->pos) {
++                    new_index = i;
++                    break;
++                }
++        } else if (best->kind == K_LOCAL && best->pos == fn->inline_local_pos) {
++            new_kind = 2;
++        } else {
++            new_kind = 3;
++        }
++    }
++    agree = new_kind == old_kind && (new_kind != 1 || new_index == old_index);
++    if (!agree) {
++        snprintf(key, sizeof(key), "cl.%s.BAD.old%d_new%d%s", p, old_kind, new_kind,
++                 new_kind == 1 && new_index < 0 ? "_noidx" : "");
++        count(key);
++        if (s_p4_abort)
++            abort();
++        return;
++    }
++    snprintf(key, sizeof(key), "cl.%s.ok.%s", p,
++             new_kind == 0 ? "none" : new_kind == 1 ? "param" : "local");
++    count(key);
++    if (new_kind != 0 || !path)
++        return;
++    /* none: the symbol the caller's scope names against the callee-time file-scope one */
++    {
++        struct Sym *os = find_sym(src->sval);
++        const struct Sym *ns = NULL;
++        int enumc = find_enum_const(src->sval) >= 0;
++        int frozen = src->sym != NULL && sym_in(src->sym, globals, MAX_SYMS) &&
++                     !strcmp(src->sym->name, src->sval);
++
++        if (frozen)
++            ns = src->sym;
++        else if (src->sym == NULL)
++            ns = find_global(src->sval);
++        if (os == NULL && frozen)
++            os = src->sym;
++        if (ns == NULL && src->sym != NULL && !frozen) {
++            cause = "stale_sym";
++        } else if (os == ns) {
++            cause = ns == NULL ? (enumc ? "same_enum" : "same_none") : "same_global";
++        } else if (os != NULL && sym_in(os, locals, MAX_LOCALS) && ns != NULL) {
++            cause = "p10_caller_local";
++        } else if (os != NULL && sym_in(os, locals, MAX_LOCALS)) {
++            cause = "p10_caller_local_noglobal";
++        } else if (os != NULL && ns != NULL) {
++            cause = "p10_other_global";
++        } else if (os == NULL && ns != NULL) {
++            cause = "old_null_new_global";
++        } else {
++            cause = "old_other_new_null";
++        }
++        snprintf(key, sizeof(key), "cl.%s.sym.%s%s", p, cause,
++                 fn->auto_inline_boolean ? ".boolleaf" : "");
++        count(key);
++        if (s_p4_abort && !strncmp(cause, "stale", 5))
++            abort();
++    }
++}

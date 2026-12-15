@@ -1,0 +1,5 @@
+fuzzsplit: local, bee busy; splitting over mint
+RG (measured weights, 0 straggler files): 980 files x 5 modes; mint 980 files (w=156.2, 100%)
+    mint 980 files 128s rc=0
+speed RG: mint 5.881 compiles/s/job (x1.00 of mint), 100% share
+RG PASS: 980 files x 5 modes identical (mint 100%, 155s)

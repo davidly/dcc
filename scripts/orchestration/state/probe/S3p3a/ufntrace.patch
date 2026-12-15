@@ -1,0 +1,48 @@
+diff --git a/src/dcc/dcc.h b/src/dcc/dcc.h
+index 96aaa16d..1d9df847 100644
+--- a/src/dcc/dcc.h
++++ b/src/dcc/dcc.h
+@@ -475,6 +475,7 @@ struct StructDef {
+     int scope_depth;
+     int for_depth; /* block depth of a for-init tag, whose scope_depth is its loop's */
+     int definition_had_errors;
++    int local_anon;
+     long definition_pos;
+     long definition_generation;
+ };
+diff --git a/src/dcc/dcc_ast_classify.c b/src/dcc/dcc_ast_classify.c
+index d6a173c3..7fa875f4 100644
+--- a/src/dcc/dcc_ast_classify.c
++++ b/src/dcc/dcc_ast_classify.c
+@@ -1990,6 +1990,19 @@ struct FieldDef *ast_unique_field_by_name(const char *name)
+     if (name == NULL)
+         return NULL;
+     match = NULL;
++    if (getenv("DCC_S3A") != NULL) {
++        int total = 0, loc = 0;
++        for (i = 0; i < nfield_defs; ++i)
++            if (!strcmp(field_defs[i].name, name)) {
++                int p = field_defs[i].parent_struct_id;
++                ++total;
++                if (p > 0 && p <= nstruct_defs && struct_defs[p - 1].local_anon)
++                    ++loc;
++            }
++        fprintf(stderr, "S3A-UFN fn=%s name=%s total=%d loc=%d res=%s\n",
++                g_current_compiling_func, name, total, loc,
++                total == 0 ? "none" : total == 1 ? "unique" : "ambig");
++    }
+     for (i = 0; i < nfield_defs; ++i) {
+         if (!strcmp(field_defs[i].name, name)) {
+             if (match != NULL) {
+diff --git a/src/dcc/dcc_types.c b/src/dcc/dcc_types.c
+index eed2bbcf..7cd1378f 100644
+--- a/src/dcc/dcc_types.c
++++ b/src/dcc/dcc_types.c
+@@ -1193,6 +1193,7 @@ int parse_base_type(void)
+                 }
+                 sprintf(sname, "__anon_%d", ++g_anon_struct_counter);
+                 sid = add_struct_def(sname, 1, 1);
++                struct_defs[sid - 1].local_anon = tag_scope_depth() > 0;
+             } else {
+                 error_here("struct/union name or '{' expected");
+                 sprintf(sname, "__anon_%d", ++g_anon_struct_counter);

@@ -1,0 +1,5 @@
+tcapblk base=2.021 noscan2=2.036 nonarrow=2.046
+tbigfunc base=1.333 noscan2=1.327 nonarrow=1.310
+fint base=.9766 noscan2=.9536 nonarrow=.9610
+cint base=.8833 noscan2=.8830 nonarrow=.8863
+tptrrhs base=.7263 noscan2=.7406 nonarrow=.7583

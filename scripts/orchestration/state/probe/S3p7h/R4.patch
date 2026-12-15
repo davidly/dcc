@@ -1,0 +1,38 @@
+diff --git a/src/dcc/dcc_mir_spilled_cfg.c b/src/dcc/dcc_mir_spilled_cfg.c
+index b98675b7..8e93df7d 100644
+--- a/src/dcc/dcc_mir_spilled_cfg.c
++++ b/src/dcc/dcc_mir_spilled_cfg.c
+@@ -976,20 +976,27 @@ static int mir_const_is_transparent_zero_rhs_operand(int instruction)
+ {
+     const struct MirInsn *constant;
+     const struct MirInsn *binary;
++    int next = instruction + 1;
+ 
+     if (instruction < 0 || instruction + 1 >= mir.count)
+         return 0;
++    /* A nop (say, a conversion a normalization folded away) emits nothing,
++     * so it cannot separate a zero from the equality test that consumes it. */
++    while (next + 1 < mir.count && mir.insns[next].opcode == MIR_NOP)
++        ++next;
+     constant = &mir.insns[instruction];
+-    binary = &mir.insns[instruction + 1];
++    binary = &mir.insns[next];
+     if (constant->opcode != MIR_CONST || binary->opcode != MIR_BINARY ||
+         binary->src2 != constant->dst)
+         return 0;
+-    if (mir_binary_is_fusable_comparison(instruction + 1) > 0 &&
+-        (mir_fused_compare_is_const_zero_rhs(instruction + 1) ||
+-         mir_fused_compare_small_word_equality(instruction + 1) ||
+-         mir_fused_compare_is_signed_zero_sign_test(instruction + 1)))
++    if (next == instruction + 1 &&
++        mir_binary_is_fusable_comparison(next) > 0 &&
++        (mir_fused_compare_is_const_zero_rhs(next) ||
++         mir_fused_compare_small_word_equality(next) ||
++         mir_fused_compare_is_signed_zero_sign_test(next)))
+         return 1;
+-    if ((binary->immediate == '+' || binary->immediate == '-') &&
++    if (next == instruction + 1 &&
++        (binary->immediate == '+' || binary->immediate == '-') &&
+         !mir.has_vla && type_size(binary->type) == 2 &&
+         type_size(binary->secondary_offset) == 2 &&
+         mir_binary_only_constant(constant->dst))

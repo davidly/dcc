@@ -1,0 +1,8 @@
+init {'3': 1469, '1': 1, '2': 1}
+inl_body {'0': 52}
+inl_init {'0': 3}
+narr_a {'1': 19, '2': 19, '3': 19}
+narr_f {'1': 963, '2': 963, '3': 999}
+narr_ret {'0': 472}
+narr_s {'1': 9, '2': 9, '3': 12}
+narrowing builds per distinct (fn,tag,pos) site histogram {3: 907, 4: 1, 7: 41}

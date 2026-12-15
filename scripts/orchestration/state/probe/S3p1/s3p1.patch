@@ -1,0 +1,541 @@
+diff --git a/src/dcc/dcc.h b/src/dcc/dcc.h
+index d1f2fc59..3423cc0e 100644
+--- a/src/dcc/dcc.h
++++ b/src/dcc/dcc.h
+@@ -299,6 +299,7 @@ typedef struct EmitSink {
+ struct AstNode;
+ 
+ struct Sym {
++    long s3p1_pos;  /* S3p1 scratch: declarator name position */
+     char name[64];
+     char link_name[64];
+     int type;
+@@ -1194,6 +1195,7 @@ struct LocalDeclResult {
+     int ptr_elem_size;
+     int ptr_dims[MAX_ARRAY_DIMS];
+     int vla_pending;            /* g_vla_pending */
++    long s3p1_pos;              /* S3p1 scratch: declarator name position */
+     struct VlaBoundSnapshot vla_bound;  /* g_vla_dim_* */
+     struct FuncptrProtoSnapshot funcptr;    /* g_funcptr_* and g_typedef_*proto */
+     int is_extern;              /* g_decl.is_extern/is_register/volatile*; decide_const_fold_local reads g_decl.is_const live */
+@@ -1260,6 +1262,24 @@ struct AstBoundDecl {
+ };
+ 
+ extern int g_bind_overlay_on;
++extern int g_s3p1_pass, g_s3p1_narrow, g_s3p1_in_def, g_s3p1_txn;
++extern long g_s3p1_name_pos, g_s3p1_leave_pos;
++int s3p1_mask(void);
++void s3p1_func_begin(const char *name);
++void s3p1_par_reset(void);
++void s3p1_func_end(void);
++void s3p1_decl(int mode, int is_static, int status_function, const struct LocalDeclResult *r,
++               long end, int has_init);
++void s3p1_enum(const char *name, long pos);
++void s3p1_typedef(const char *name, int type, long pos);
++void s3p1_tag(const char *name, long pos);
++void s3p1_param(const char *name, int type, int kr, long pos);
++void s3p1_kr_type(const char *name, int type);
++void s3p1_scope_leave(void);
++void s3p1_for_pop(int for_seq);
++void s3p1_use(const char *name, long pos, const struct Sym *sym, const struct Sym *hidden,
++              int bind_arena, int is_enum, int decl_id);
++void s3p1_prepass(struct Sym *fn, int type);
+ struct Sym *ast_bind_overlay_find(const char *name);
+ /* The record of a declaration id of the current function, NULL for 0 or an id
+  * not allocated. */
+diff --git a/src/dcc/dcc_ast.c b/src/dcc/dcc_ast.c
+index 76d4c84c..f143a5db 100644
+--- a/src/dcc/dcc_ast.c
++++ b/src/dcc/dcc_ast.c
+@@ -139,6 +139,7 @@ struct AstNode *ast_new(struct AstArena *ar, int kind)
+     n->pos = g_lex.tok_start_pos;
+     n->end_file = NULL;
+     n->end_line = 0;
++    n->end_pos = 0;
+     n->height = 0;
+     n->row_type = 0;
+     n->row_ndims = 0;
+diff --git a/src/dcc/dcc_ast.h b/src/dcc/dcc_ast.h
+index 2286c596..39e3acfc 100644
+--- a/src/dcc/dcc_ast.h
++++ b/src/dcc/dcc_ast.h
+@@ -160,6 +160,7 @@ struct AstNode {
+     long pos;               /* source offset of its first token, for carets */
+     char *end_file;         /* AST_COMPOUND closing-brace source filename  */
+     int end_line;           /* AST_COMPOUND closing-brace source line      */
++    long end_pos;           /* start of the token after the statement (S3p1 probe) */
+     int height;             /* expression: longest operand chain below it  */
+ 
+     /* Array geometry of an expression whose value is a pointer to an array
+diff --git a/src/dcc/dcc_ast_bind_audit.c b/src/dcc/dcc_ast_bind_audit.c
+index 4be0bdd1..043db6ca 100644
+--- a/src/dcc/dcc_ast_bind_audit.c
++++ b/src/dcc/dcc_ast_bind_audit.c
+@@ -788,7 +788,7 @@ void ast_bind_begin(int scope_mark)
+     memcpy(st->proto_types, g_proto_types, sizeof(st->proto_types));
+     st->frame = g_frame;
+     s_cur_snap = NULL;
+-    if (ast_bind_audit_enabled()) {
++    if (ast_bind_audit_enabled() && !g_s3p1_txn) {
+         s_cur_snap = (struct BindTagSnap *)calloc(1, sizeof(*s_cur_snap));
+         if (s_cur_snap == NULL)
+             fatal("out of memory binding declarations");
+@@ -806,9 +806,9 @@ void ast_bind_begin(int scope_mark)
+     st->residue.label_id = label_id;
+     funcptr_prototype_snapshot_capture(&st->funcptr);
+ 
+-    s_busy = 1;
++    s_busy = !g_s3p1_txn;
+     s_scope_mark = scope_mark;
+-    g_bind_overlay_on = 1;
++    g_bind_overlay_on = !g_s3p1_txn;
+     s_placeholder_id = 0;
+     asm_suppress_depth++;
+ }
+@@ -860,7 +860,8 @@ void ast_bind_end(void)
+         bind_snapshot_tags(s_cur_snap);
+     nstruct_defs = st->nstruct_defs;
+     nfield_defs = st->nfield_defs;
+-    bind_check_residue(&st->residue);
++    if (!g_s3p1_txn)
++        bind_check_residue(&st->residue);
+     g_funcptr_return_type = fp->direct_return_type;
+     g_funcptr_result_prototype = fp->direct_result_prototype;
+     g_funcptr_has_proto = fp->direct_has_proto;
+diff --git a/src/dcc/dcc_ast_build.c b/src/dcc/dcc_ast_build.c
+index 87230122..96dc4fa7 100644
+--- a/src/dcc/dcc_ast_build.c
++++ b/src/dcc/dcc_ast_build.c
+@@ -898,6 +898,7 @@ static struct AstNode *p_primary(struct AstArena *ar)
+ 
+             if (ast_block_enum_value(g_lex.tok.text, &enum_value)) {
+                 bind_stat("A10.block_enum_value");
++                s3p1_use(g_lex.tok.text, g_lex.tok_start_pos, NULL, NULL, ast_bind_building(ar), 1, 0);
+                 next_token();
+                 return ast_int_lit(ar, enum_value, TYPE_INT);
+             }
+@@ -927,6 +928,8 @@ static struct AstNode *p_primary(struct AstArena *ar)
+                 n->decl_id = 0;
+             }
+         }
++        s3p1_use(g_lex.tok.text, g_lex.tok_start_pos, n->sym, n->hidden_sym, ast_bind_building(ar), 0,
++                 n->decl_id);
+         next_token();
+         return n;
+     case '(':
+@@ -3313,6 +3316,8 @@ struct AstNode *ast_build_stmt(struct AstArena *ar)
+     }
+     ++depth;
+     n = ast_build_stmt_at_depth(ar);
++    if (n != NULL && n->end_pos == 0)
++        n->end_pos = g_lex.tok_start_pos;
+     --depth;
+     return n;
+ }
+diff --git a/src/dcc/dcc_ast_metadata.c b/src/dcc/dcc_ast_metadata.c
+index c2de003e..6d4a81f1 100644
+--- a/src/dcc/dcc_ast_metadata.c
++++ b/src/dcc/dcc_ast_metadata.c
+@@ -329,6 +329,7 @@ static void walk_for(const struct AstNode *node)
+ 
+     while (rename_count-- > 0)
+         pop_for_rename();
++    g_s3p1_leave_pos = node->end_pos;
+     leave_for_tags(for_seq);
+     nenum_consts = enum_base;
+     enum_scope_base = enum_scope;
+@@ -445,6 +446,7 @@ void ast_process_stmt_metadata(const struct AstNode *node)
+         ast_process_stmt_metadata(node->b);
+         --metadata_switch_depth;
+         --nflow;
++        g_s3p1_leave_pos = node->end_pos;
+         leave_scope();
+         return;
+     case AST_COMPOUND: {
+@@ -476,6 +478,7 @@ void ast_process_stmt_metadata(const struct AstNode *node)
+         mir_end_scope_replay();
+         if (!dead)
+             ast_record_debug_location(node->end_file, node->end_line);
++        g_s3p1_leave_pos = node->end_pos;
+         leave_scope();
+         return;
+     }
+diff --git a/src/dcc/dcc_ast_stmt_classify.c b/src/dcc/dcc_ast_stmt_classify.c
+index 508958a0..3c3c2d61 100644
+--- a/src/dcc/dcc_ast_stmt_classify.c
++++ b/src/dcc/dcc_ast_stmt_classify.c
+@@ -1294,6 +1294,7 @@ int ast_stmt_supported(const struct AstNode *n)
+             g_func_pass.static_local_seq = s_static_seq;
+             g_func_pass.scope_depth = s_scope_depth;
+             current_function_has_call = s_has_call;
++            g_s3p1_leave_pos = n->end_pos;
+             leave_for_tags(for_seq);
+             nenum_consts = s_nenum;
+             enum_scope_base = s_enum_scope;
+@@ -1412,6 +1413,7 @@ int ast_stmt_supported(const struct AstNode *n)
+                 else
+                     dead = ast_stmt_exits(c);
+             }
++            g_s3p1_leave_pos = n->end_pos;
+             leave_scope();
+             scan_mode = s_scan_mode;
+ 
+diff --git a/src/dcc/dcc_declarator.c b/src/dcc/dcc_declarator.c
+index 3ee2a637..d329b364 100644
+--- a/src/dcc/dcc_declarator.c
++++ b/src/dcc/dcc_declarator.c
+@@ -75,6 +75,7 @@ static int decl_parse_head(const struct DeclBase *base, int allow_paren_array,
+     } else {
+         if (g_lex.tok.kind != TOK_ID)
+             return 0;
++        g_s3p1_name_pos = g_lex.tok_start_pos;
+         strncpy(r->name, g_lex.tok.text, sizeof(r->name) - 1);
+         r->name[sizeof(r->name) - 1] = 0;
+         next_token();
+@@ -414,9 +415,16 @@ enum DeclResolveStatus decl_resolve_declarator(const struct DeclEnv *env,
+     int bytes = 0;
+     int has_array;
+     struct Sym *s;
++    long s3_end;
++    int s3_init;
+ 
+     memset(r, 0, sizeof(*r));
+     status = decl_parse_declarator(env, base, mode, r);
++    s3_end = g_lex.tok_start_pos;
++    s3_init = g_lex.tok.kind == '=';
++    r->s3p1_pos = g_s3p1_name_pos;
++    if (status == DECL_RESOLVE_FUNCTION)
++        s3p1_decl((int)mode, 0, 1, r, s3_end, 0);
+     if (status != DECL_RESOLVE_OBJECT)
+         return status;
+     type = r->type;
+@@ -484,6 +492,7 @@ enum DeclResolveStatus decl_resolve_declarator(const struct DeclEnv *env,
+ 
+         r->pruned = !is_vla && !local_name_used_ahead(r->source_name);
+     }
++    s3p1_decl((int)mode, 0, 0, r, s3_end, s3_init);
+     return DECL_RESOLVE_OBJECT;
+ }
+ 
+@@ -501,11 +510,16 @@ enum DeclResolveStatus decl_resolve_static_declarator(const struct DeclEnv *env,
+     int type;
+     int arrlen;
+     int bytes;
++    long s3_end;
++    int s3_init;
+ 
+     memset(r, 0, sizeof(*r));
+     status = decl_parse_static_declarator(base, r);
+     if (status != DECL_RESOLVE_OBJECT)
+         return status;
++    s3_end = g_lex.tok_start_pos;
++    s3_init = g_lex.tok.kind == '=';
++    r->s3p1_pos = g_s3p1_name_pos;
+     type = r->type;
+     arrlen = r->arrlen;
+ 
+@@ -531,6 +545,7 @@ enum DeclResolveStatus decl_resolve_static_declarator(const struct DeclEnv *env,
+     r->name[sizeof(r->name) - 1] = 0;
+     r->existing = env->find_local(r->name);
+     decl_snapshot_globals(r);
++    s3p1_decl(-1, 1, 0, r, s3_end, s3_init);
+     return DECL_RESOLVE_OBJECT;
+ }
+ 
+@@ -590,6 +605,7 @@ struct Sym *decl_install_local(struct LocalDeclResult *r, enum DeclMode mode)
+     r->freshly_allocated = 0;
+     if (s == NULL && r->is_const_folded) {
+         s = add_local_known(r->name, r->type, SC_LOCAL, 0, 0);
++        s->s3p1_pos = r->s3p1_pos;
+         s->is_const_value = 1;
+         s->const_value = r->const_value;
+     }
+@@ -605,6 +621,7 @@ struct Sym *decl_install_local(struct LocalDeclResult *r, enum DeclMode mode)
+             s->is_register = r->is_register;
+         s->is_narrowed_for_counter = r->narrowed_as_counter;
+         r->freshly_allocated = 1;
++        s->s3p1_pos = r->s3p1_pos;
+         if (r->arrlen > 0 || r->dim_count > 0) {
+             int i;
+ 
+@@ -691,6 +708,7 @@ void decl_fill_sym_view(struct Sym *s, const struct LocalDeclResult *r)
+     int is_array = r->arrlen != 0 || r->dim_count > 0;
+ 
+     memset(s, 0, sizeof(*s));
++    s->s3p1_pos = r->s3p1_pos;
+     snprintf(s->name, sizeof(s->name), "%s", r->source_name);
+     s->type = r->type;
+     s->size = r->bytes;
+@@ -785,6 +803,7 @@ void decl_install_static(struct LocalDeclResult *r)
+ 
+     if (!l) {
+         l = add_local_known(r->name, r->type, SC_GLOBAL, 0, r->bytes);
++        l->s3p1_pos = r->s3p1_pos;
+         copy_funcptr_prototype_snapshot_to_sym(l, r->direct_funcptr, &r->funcptr);
+         l->is_volatile = r->is_volatile;
+         l->pointee_is_volatile = r->pointee_is_volatile;
+diff --git a/src/dcc/dcc_expr.c b/src/dcc/dcc_expr.c
+index 6e1c3fbe..7cd17ec3 100644
+--- a/src/dcc/dcc_expr.c
++++ b/src/dcc/dcc_expr.c
+@@ -271,6 +271,7 @@ int parse_funcptr_declarator(int *ptype, char *name, int namesz)
+         }
+         if (g_lex.tok.kind == TOK_ID) {
+             if (name != NULL) {
++                g_s3p1_name_pos = g_lex.tok_start_pos;
+                 strncpy(name, g_lex.tok.text, namesz - 1);
+                 name[namesz - 1] = 0;
+             }
+@@ -330,6 +331,7 @@ int parse_funcptr_declarator(int *ptype, char *name, int namesz)
+ 
+     if (g_lex.tok.kind == TOK_ID) {
+         if (name != NULL) {
++            g_s3p1_name_pos = g_lex.tok_start_pos;
+             strncpy(name, g_lex.tok.text, namesz - 1);
+             name[namesz - 1] = 0;
+         }
+@@ -777,6 +779,7 @@ int parse_parenthesized_array_declarator(int base_type, char *name, int namesz,
+         lex_restore(&saved);
+         return 0;
+     }
++    g_s3p1_name_pos = g_lex.tok_start_pos;
+     strncpy(name, g_lex.tok.text, (size_t)namesz - 1);
+     name[namesz - 1] = 0;
+     next_token();
+diff --git a/src/dcc/dcc_func.c b/src/dcc/dcc_func.c
+index edfc6b7d..ea617ea9 100644
+--- a/src/dcc/dcc_func.c
++++ b/src/dcc/dcc_func.c
+@@ -1808,11 +1808,16 @@ void parse_old_style_param_id_list(void)
+             error_here("parameter name expected");
+             break;
+         }
++        g_s3p1_name_pos = g_lex.tok_start_pos;
+         strncpy(name, g_lex.tok.text, sizeof(name) - 1);
+         name[sizeof(name) - 1] = 0;
+         next_token();
+-        if (!g_prototype_params_only)
+-            add_param_alloc(name, TYPE_INT);
++        if (!g_prototype_params_only) {
++            struct Sym *kp = add_param_alloc(name, TYPE_INT);
++
++            kp->s3p1_pos = g_s3p1_name_pos;
++            s3p1_param(name, TYPE_INT, 1, g_s3p1_name_pos);
++        }
+         if (!accept(','))
+             break;
+     }
+@@ -1869,6 +1874,7 @@ void parse_old_style_param_declarations(void)
+             } else {
+                 int pi;
+                 s->type = type;
++                s3p1_kr_type(name, type);
+                 s->is_register = base_is_register;
+                 s->is_volatile = g_decl.is_volatile;
+                 s->pointee_is_volatile = g_decl.pointee_is_volatile;
+@@ -1970,6 +1976,7 @@ void parse_param_list(void)
+             sprintf(name, "__p%d", g_frame.param_offset);
+             unnamed_id = 1;
+         } else if (g_lex.tok.kind == TOK_ID) {
++            g_s3p1_name_pos = g_lex.tok_start_pos;
+             strncpy(name, g_lex.tok.text, sizeof(name) - 1);
+             name[sizeof(name) - 1] = 0;
+             next_token();
+@@ -1979,6 +1986,7 @@ void parse_param_list(void)
+              * Give such parameters private dummy names so function
+              * definitions using named parameters continue to work exactly
+              * as before, while header prototypes are accepted. */
++            g_s3p1_name_pos = g_lex.tok_start_pos;
+             sprintf(name, "__p%d", g_frame.param_offset);
+             unnamed_id = 1;
+         }
+@@ -1997,6 +2005,9 @@ void parse_param_list(void)
+             if (!g_prototype_params_only) {
+                 add_param_alloc(name, type);
+                 ps = find_local(name);
++                if (ps != NULL)
++                    ps->s3p1_pos = g_s3p1_name_pos;
++                s3p1_param(name, type, 0, g_s3p1_name_pos);
+             }
+             if (ps != NULL) {
+                 ps->bank_pointee_const = bank_base_const;
+@@ -2761,7 +2772,9 @@ int try_narrow_local_int_array(const char *name, int type, int arrlen, int total
+      * reference to one can misresolve and trip a false-positive diagnostic;
+      * asm_suppress_depth marks the parse as inert so dcc_error_at drops it. */
+     asm_suppress_depth++;
++    g_s3p1_narrow++;
+     seq = narrow_build_speculative_scope(&narrow_scratch_arena);
++    g_s3p1_narrow--;
+     asm_suppress_depth--;
+     result = (seq != NULL) ? narrow_array_is_byte_safe(seq, name) : 0;
+ 
+@@ -2852,7 +2865,9 @@ int try_narrow_register_scalar(const char *name, int type, int is_register,
+     _sp = spec_parse_save();
+ 
+     asm_suppress_depth++;
++    g_s3p1_narrow++;
+     seq = narrow_build_speculative_scope(&narrow_scalar_scratch_arena);
++    g_s3p1_narrow--;
+     asm_suppress_depth--;
+     result = (seq != NULL) ? narrow_scalar_is_byte_safe(seq, name) : 0;
+ 
+@@ -2897,7 +2912,9 @@ int try_narrow_for_counter(const char *name, int type, int arrlen, int total_ele
+     _sp = spec_parse_save();
+ 
+     asm_suppress_depth++;
++    g_s3p1_narrow++;
+     seq = narrow_build_speculative_scope(&narrow_for_scratch_arena);
++    g_s3p1_narrow--;
+     asm_suppress_depth--;
+     result = (seq != NULL) ? narrow_for_counter_is_byte_safe(seq, name, (type & TYPE_UNSIGNED) != 0) : 0;
+ 
+@@ -3140,6 +3157,7 @@ void parse_typedef_decl(void)
+                 expect(';');
+                 return;
+             }
++            g_s3p1_name_pos = g_lex.tok_start_pos;
+             strncpy(name, g_lex.tok.text, sizeof(name) - 1);
+             name[sizeof(name) - 1] = 0;
+             next_token();
+@@ -3181,6 +3199,7 @@ void parse_typedef_decl(void)
+             typedef_array_len = typedef_dim_count > 0 ? product : 0;
+             add_typedef_name_ex(name, type, typedef_array_len, is_func,
+                     is_volatile, pointee_is_volatile);
++            s3p1_typedef(name, type, g_s3p1_name_pos);
+             ti = find_typedef(name);
+             if (ti >= 0) {
+                 typedefs[ti].bank_is_const = bank_base_const;
+@@ -3617,6 +3636,7 @@ void parse_function_or_global(int base_type)
+ 
+         /* Function declarator or definition. */
+         if (is_funcret_funcptr_decl || (g_funcptr_decl_array_len == 0 && accept('('))) {
++            s3p1_par_reset();
+             s = declare_function_declarator(name, type, is_funcret_funcptr_decl,
+                                             pointee_is_volatile, volatile_mask, 0);
+ 
+@@ -3682,12 +3702,17 @@ void parse_function_or_global(int base_type)
+                  * the rewound source position; the rewind block further
+                  * below restores it again alongside posi/tok/nlocals. */
+                 saved_stack_check = opt_stack_check;
++                s3p1_func_begin(name);
++                if ((s3p1_mask() & 2) && !(s3p1_mask() & 32))
++                    s3p1_prepass(s, type);
+                 record_inline_function_if_simple(s);
+                 record_narrow_return_expr_if_simple(s);
+                 if (function_body_may_need_inline_temps())
+                     reserve_inline_temp_locals();
+                 scan_function_body_ident_counts();
+                 opt_stack_check = saved_stack_check;
++                if ((s3p1_mask() & 2) && (s3p1_mask() & 32))
++                    s3p1_prepass(s, type);
+ 
+                 _ls = lex_save();
+                 saved_nlocals = g_frame.nlocals;
+@@ -3702,7 +3727,9 @@ void parse_function_or_global(int base_type)
+                 g_func_pass.static_local_func_index = (int)(s - globals);
+                 g_func_pass.static_local_seq = 0;
+                 asm_suppress_depth++;
++                g_s3p1_pass = 2;
+                 scan_function_body();
++                g_s3p1_pass = 0;
+                 asm_suppress_depth--;
+                 _le = lex_save();
+                 current_local_bytes = g_frame.local_size;
+@@ -3749,6 +3776,7 @@ void parse_function_or_global(int base_type)
+                 g_func_pass.compound_literal_seq = 0;
+                 g_func_pass.licm_seq = 0;
+                 opt_stack_check = s->stack_check_enabled;
++                g_s3p1_pass = 3;
+                 if (static_inline_body_can_be_buffered(s) ||
+                     plain_static_body_can_be_buffered(s, name)) {
+                     EmitSink saved_sink;
+@@ -3775,6 +3803,8 @@ void parse_function_or_global(int base_type)
+                                            (type & 15) == TYPE_INT &&
+                                            type_ptr_depth(type) == 0);
+                 }
++                g_s3p1_pass = 0;
++                s3p1_func_end();
+                 nenum_consts = saved_nenum_consts;
+                 enum_file_count = 0;
+ 
+diff --git a/src/dcc/dcc_symbols.c b/src/dcc/dcc_symbols.c
+index 5a7c48da..f9b92598 100644
+--- a/src/dcc/dcc_symbols.c
++++ b/src/dcc/dcc_symbols.c
+@@ -525,6 +525,7 @@ void leave_scope(void)
+     /* Block-local names leave scope.  local_size is intentionally left alone:
+      * storage is monotonic (slots are never reused), so the frame size still
+      * equals the sum over every scope. */
++    s3p1_scope_leave();
+     --g_func_pass.scope_depth;
+     leave_typedef_scope(block_typedef_bases[g_func_pass.scope_depth]);
+     nenum_consts = block_enum_bases[g_func_pass.scope_depth];
+@@ -618,6 +619,33 @@ static void global_hash_insert(int index)
+     global_hash_buckets[h] = index + 1;
+ }
+ 
++unsigned long s3p1_global_hash_digest(void)
++{
++    unsigned long h = 14695981039346656037UL;
++    int i;
++
++    for (i = 0; i < GLOBAL_HASH_BUCKETS; ++i)
++        h = (h ^ (unsigned long)global_hash_buckets[i]) * 1099511628211UL;
++    for (i = 0; i < nglobals; ++i)
++        h = (h ^ (unsigned long)global_hash_next[i]) * 1099511628211UL;
++    return h;
++}
++
++void s3p1_globals_rollback(int n)
++{
++    int i;
++
++    for (i = nglobals - 1; i >= n; --i) {
++        unsigned h = global_name_hash(globals[i].name);
++
++        if (global_hash_buckets[h] == i + 1)
++            global_hash_buckets[h] = global_hash_next[i];
++        global_hash_next[i] = 0;
++        memset(&globals[i], 0, sizeof(globals[i]));
++    }
++    nglobals = n;
++}
++
+ struct Sym *find_global(const char *name)
+ {
+     unsigned h;
+diff --git a/src/dcc/dcc_types.c b/src/dcc/dcc_types.c
+index 4a2d4e02..32ba59fe 100644
+--- a/src/dcc/dcc_types.c
++++ b/src/dcc/dcc_types.c
+@@ -508,6 +508,7 @@ void leave_for_tags(int for_seq)
+     for (i = nstruct_defs - 1; i >= 0; --i)
+         if (struct_defs[i].scope_depth == FOR_TAG_DEPTH_BASE + for_seq)
+             struct_defs[i].scope_depth = -1;
++    s3p1_for_pop(for_seq);
+ }
+ 
+ /* The function-local anonymous definition whose '{' is the current token, if
+@@ -1271,12 +1272,14 @@ int parse_base_type(void)
+                     char ename[64];
+                     int ei;
+                     int dup;
++                    long epos;
+                     if (g_lex.tok.kind != TOK_ID) {
+                         error_here("enum constant name expected");
+                         while (g_lex.tok.kind != TOK_EOF && g_lex.tok.kind != '}')
+                             next_token();
+                         break;
+                     }
++                    epos = g_lex.tok_start_pos;
+                     dcc_copy_str(ename, sizeof(ename), g_lex.tok.text);
+                     next_token();
+ 
+@@ -1310,6 +1313,7 @@ int parse_base_type(void)
+                         dcc_copy_str(enum_const_names[nenum_consts], sizeof(enum_const_names[nenum_consts]), ename);
+                         enum_const_values[nenum_consts] = cur_val;
+                         nenum_consts++;
++                        s3p1_enum(ename, epos);
+                     }
+                     cur_val++;
+                     if (!accept(',')) break;

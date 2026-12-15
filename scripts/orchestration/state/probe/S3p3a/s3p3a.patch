@@ -1,0 +1,265 @@
+diff --git a/src/dcc/dcc.h b/src/dcc/dcc.h
+index 96aaa16d..9e8142b0 100644
+--- a/src/dcc/dcc.h
++++ b/src/dcc/dcc.h
+@@ -733,6 +733,8 @@ extern int g_typedef_proto_types[MAX_PROTO_PARAMS];
+ 
+ /* counter for naming anonymous structs/unions uniquely */
+ extern int g_anon_struct_counter;
++extern const char *g_s3a_ctx;
++extern const char *g_s3a_sub;
+ 
+ /* most recently parsed function prototype/parameter-list metadata */
+ extern int g_proto_has;
+diff --git a/src/dcc/dcc_ast_build.c b/src/dcc/dcc_ast_build.c
+index 87230122..d7c38fc3 100644
+--- a/src/dcc/dcc_ast_build.c
++++ b/src/dcc/dcc_ast_build.c
+@@ -2542,7 +2542,9 @@ void ast_replay_decl_span(const struct AstNode *n)
+     struct DeclSpan *sp = (struct DeclSpan *)n->aux;
+     LexState _ls = lex_save();
+     struct AstBindCursor cursor;
++    const char *s3a_prev_sub = g_s3a_sub;
+ 
++    g_s3a_sub = scan_mode ? "scandecl" : "replay";
+     if (!scan_mode)
+         ast_bind_replay_enter(&cursor, sp->bound, sp->bind_state, sp->tok_line);
+     g_lex.posi = sp->posi;
+@@ -2575,6 +2577,7 @@ void ast_replay_decl_span(const struct AstNode *n)
+ 
+     if (!scan_mode)
+         ast_bind_replay_leave(&cursor);
++    g_s3a_sub = s3a_prev_sub;
+     lex_restore(&_ls);
+ }
+ 
+@@ -2723,6 +2726,7 @@ static void ast_decl_span_bind_tags(const struct AstNode *n)
+     if (!ast_decl_span_seek(n, &save))
+         return;
+     s_proof.owner = n;
++    g_s3a_sub = "tags";
+     while (g_lex.tok.kind != TOK_EOF) {
+         if (g_lex.tok.kind == TOK_ENUM || g_lex.tok.kind == TOK_STRUCT ||
+             g_lex.tok.kind == TOK_UNION) {
+@@ -2774,6 +2778,7 @@ static void ast_decl_span_bind_tags(const struct AstNode *n)
+         next_token();
+     }
+     ast_decl_span_restore(&save);
++    g_s3a_sub = "";
+     for (i = first; i < nenum_consts; ++i) {
+         ast_block_enum_decl_depth[i] = ast_block_decl_count;
+         ast_block_enum_bind_mark[i] = ast_bind_scope_mark();
+@@ -3092,6 +3097,7 @@ static void ast_decl_span_bind(struct AstArena *ar, const struct AstNode *n, int
+     ast_block_decl_count = 0;
+     ast_block_enum_floor = -1;
+     ast_bind_begin(scope_mark);
++    g_s3a_sub = "bind";
+     tail = &sp->bound;
+     g_decl.is_extern = 0;
+     is_static = g_lex.tok.kind == TOK_STATIC;
+@@ -3144,6 +3150,7 @@ static void ast_decl_span_bind(struct AstArena *ar, const struct AstNode *n, int
+         }
+     }
+     ast_bind_end();
++    g_s3a_sub = "";
+     if (saved_decls != NULL) {
+         memcpy((void *)ast_block_decls, (const void *)saved_decls,
+                (size_t)saved_decl_count * sizeof(*saved_decls));
+diff --git a/src/dcc/dcc_expr.c b/src/dcc/dcc_expr.c
+index 6e1c3fbe..494031bf 100644
+--- a/src/dcc/dcc_expr.c
++++ b/src/dcc/dcc_expr.c
+@@ -76,6 +76,17 @@ int type_is_struct_object(int type)
+ 
+ int same_struct_type(int a, int b)
+ {
++    if (type_is_struct_object(a) && type_is_struct_object(b) &&
++        type_struct_id(a) != type_struct_id(b) && getenv("DCC_S3A") != NULL) {
++        const struct StructDef *x = &struct_defs[type_struct_id(a) - 1];
++        const struct StructDef *y = &struct_defs[type_struct_id(b) - 1];
++
++        if (x->definition_generation == y->definition_generation &&
++            x->definition_pos == y->definition_pos)
++            fprintf(stderr, "S3A same_struct_type differs-by-id-same-pos %d %d ctx=%s/%s fn=%s\n",
++                    type_struct_id(a), type_struct_id(b), g_s3a_ctx, g_s3a_sub,
++                    g_current_compiling_func);
++    }
+     return type_is_struct_object(a) && type_is_struct_object(b) &&
+            type_struct_id(a) == type_struct_id(b);
+ }
+diff --git a/src/dcc/dcc_func.c b/src/dcc/dcc_func.c
+index 18ec6a1d..350bbca3 100644
+--- a/src/dcc/dcc_func.c
++++ b/src/dcc/dcc_func.c
+@@ -2637,11 +2637,14 @@ typedef struct SpecParseState {
+     int funcptr_is_funcret_decl;
+     int vla_pending;
+     struct VlaBoundSnapshot vla_bound;
++    const char *s3a_prev;
+ } SpecParseState;
+ 
+ static SpecParseState spec_parse_save(void)
+ {
+     SpecParseState s;
++    s.s3a_prev = g_s3a_ctx;
++    g_s3a_ctx = "narr";
+     s.nulabels = nulabels;
+     s.for_seq = g_func_pass.for_seq;
+     s.forren_n = g_func_pass.forren_n;
+@@ -2681,6 +2684,7 @@ static SpecParseState spec_parse_save(void)
+ 
+ static void spec_parse_restore(const SpecParseState *s)
+ {
++    g_s3a_ctx = s->s3a_prev;
+     nulabels = s->nulabels;
+     g_func_pass.for_seq = s->for_seq;
+     g_func_pass.forren_n = s->forren_n;
+@@ -3682,10 +3686,12 @@ void parse_function_or_global(int base_type)
+                  * the rewound source position; the two rewind blocks further
+                  * below each restore it again alongside posi/tok/nlocals. */
+                 saved_stack_check = opt_stack_check;
++                g_s3a_ctx = "rec";
+                 record_inline_function_if_simple(s);
+                 record_narrow_return_expr_if_simple(s);
+                 if (function_body_may_need_inline_temps())
+                     reserve_inline_temp_locals();
++                g_s3a_ctx = "idc";
+                 scan_function_body_ident_counts();
+                 opt_stack_check = saved_stack_check;
+ 
+@@ -3702,6 +3708,7 @@ void parse_function_or_global(int base_type)
+                 g_func_pass.static_local_func_index = (int)(s - globals);
+                 g_func_pass.static_local_seq = 0;
+                 asm_suppress_depth++;
++                g_s3a_ctx = "scan1";
+                 scan_function_body();
+                 asm_suppress_depth--;
+                 _le = lex_save();
+@@ -3727,8 +3734,10 @@ void parse_function_or_global(int base_type)
+                 g_func_pass.static_local_func_index = (int)(s - globals);
+                 g_func_pass.static_local_seq = 0;
+                 asm_suppress_depth++;
++                g_s3a_ctx = "scan2";
+                 scan_function_body();
+                 asm_suppress_depth--;
++                g_s3a_ctx = "real";
+ 
+                 lex_restore(&_ls);
+                 nenum_consts = saved_nenum_consts;
+@@ -3789,6 +3798,7 @@ void parse_function_or_global(int base_type)
+                 }
+                 nenum_consts = saved_nenum_consts;
+                 enum_file_count = 0;
++                g_s3a_ctx = "top";
+ 
+                 /* Emit the __mrun shim that start: dispatches to.  When main has
+                  * no args the shim omits any reference to __build_argv/__argc/argv
+diff --git a/src/dcc/dcc_state.c b/src/dcc/dcc_state.c
+index 891e015e..82dcc437 100644
+--- a/src/dcc/dcc_state.c
++++ b/src/dcc/dcc_state.c
+@@ -187,6 +187,8 @@ int g_typedef_proto_types[MAX_PROTO_PARAMS];
+ 
+ /* Counter for naming anonymous structs/unions uniquely */
+ int g_anon_struct_counter;
++const char *g_s3a_ctx = "top";
++const char *g_s3a_sub = "";
+ 
+ /* Most recently parsed function prototype/parameter-list metadata. */
+ int g_proto_has;
+diff --git a/src/dcc/dcc_types.c b/src/dcc/dcc_types.c
+index eed2bbcf..60c93747 100644
+--- a/src/dcc/dcc_types.c
++++ b/src/dcc/dcc_types.c
+@@ -510,6 +510,63 @@ void leave_for_tags(int for_seq)
+             struct_defs[i].scope_depth = -1;
+ }
+ 
++static int s3a_env(const char *name)
++{
++    const char *e = getenv(name);
++
++    if (e != NULL && !strcmp(name, "DCC_S3A_REUSE"))
++        return e[0] == '1' || e[0] == '2' || e[0] == '3';
++    return e != NULL && e[0] == '1';
++}
++
++/* REUSE=1: reuse the entry and skip a replayed body; 2: reuse, always re-parse the body */
++static int s3a_skip_body(void)
++{
++    const char *e = getenv("DCC_S3A_REUSE");
++
++    return e != NULL && e[0] == '1';
++}
++
++/* DCC_S3A_CTX=<comma list of ctx or ctx/sub> limits reuse to those passes */
++static int s3a_ctx_ok(void)
++{
++    const char *e = getenv("DCC_S3A_CTX");
++    char key[64];
++
++    if (e == NULL)
++        return 1;
++    sprintf(key, ",%s,", g_s3a_ctx);
++    if (strstr(e, key) != NULL)
++        return 1;
++    sprintf(key, ",%s/%s,", g_s3a_ctx, g_s3a_sub);
++    return strstr(e, key) != NULL;
++}
++
++static int s3a_find_anon(void)
++{
++    int i;
++
++    for (i = nstruct_defs - 1; i >= 0; --i)
++        if (struct_defs[i].definition_generation == g_src_generation &&
++            struct_defs[i].definition_pos == g_lex.tok_start_pos &&
++            strncmp(struct_defs[i].name, "__anon_", 7) == 0)
++            return i + 1;
++    return 0;
++}
++
++static void s3a_trace(const char *act, int kw_union, int sid)
++{
++    if (!s3a_env("DCC_S3A"))
++        return;
++    fprintf(stderr,
++            "S3A fn=%s ctx=%s/%s gen=%ld pos=%ld line=%d act=%s kw=%s sid=%d ctr=%d "
++            "nsd=%d nfd=%d depth=%d bias=%d spd=%d\n",
++            g_current_compiling_func, g_s3a_ctx, g_s3a_sub, g_src_generation,
++            g_lex.tok_start_pos, g_lex.tok_line, act, kw_union ? "union" : "struct",
++            sid, g_anon_struct_counter, nstruct_defs, nfield_defs,
++            tag_scope_depth(), g_ast_tag_scope_bias, g_func_pass.scope_depth);
++}
++
+ int add_struct_def(const char *name, int declares_tag, int anonymous)
+ {
+     int id;
+@@ -603,7 +660,8 @@ static void parse_tag_definition(int sid)
+     struct StructDef *tag = &struct_defs[sid - 1];
+     int diagnostics_before = g_diag_error_count;
+     TagTypedefState typedef_state;
+-    if (tag->is_complete && tag->scope_depth > 0 &&
++    if (tag->is_complete && (tag->scope_depth > 0 ||
++        (s3a_skip_body() && strncmp(tag->name, "__anon_", 7) == 0)) &&
+         !tag->definition_had_errors &&
+         tag->definition_generation == g_src_generation &&
+         tag->definition_pos == g_lex.tok_start_pos) {
+@@ -1191,8 +1249,15 @@ int parse_base_type(void)
+                     saw_tag = 1;
+                     continue;
+                 }
+-                sprintf(sname, "__anon_%d", ++g_anon_struct_counter);
+-                sid = add_struct_def(sname, 1, 1);
++                sid = s3a_env("DCC_S3A_REUSE") && g_s3a_ctx[0] != 't' && s3a_ctx_ok()
++                          ? s3a_find_anon() : 0;
++                if (sid) {
++                    s3a_trace("reuse", is_union_kw, sid);
++                } else {
++                    sprintf(sname, "__anon_%d", ++g_anon_struct_counter);
++                    sid = add_struct_def(sname, 1, 1);
++                    s3a_trace("new", is_union_kw, sid);
++                }
+             } else {
+                 error_here("struct/union name or '{' expected");
+                 sprintf(sname, "__anon_%d", ++g_anon_struct_counter);

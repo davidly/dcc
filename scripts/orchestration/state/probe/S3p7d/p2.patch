@@ -1,0 +1,179 @@
+diff --git a/src/dcc/dcc_mir.c b/src/dcc/dcc_mir.c
+index 99d86557..9a8eb7da 100644
+--- a/src/dcc/dcc_mir.c
++++ b/src/dcc/dcc_mir.c
+@@ -19804,6 +19804,130 @@ int mir_narrow_demanded_loads(void)
+     return changed;
+ }
+ 
++static int mir_implied_conversion_integer(int type)
++{
++    return type != 0 && !type_is_float(type) && !type_is_bool(type) &&
++           !type_is_struct_object(type) && type_ptr_depth(type) == 0;
++}
++
++/* A logical value (&&, ||, ?:) reaches its store through a phi: the
++ * phi-slot candidates are costed with the explicit widening, keep it. */
++static int mir_implied_conversion_phi_derived(const struct MirInsn *value)
++{
++    int hops;
++
++    for (hops = 0; value != NULL && hops < 4; ++hops) {
++        if (value->opcode == MIR_PHI)
++            return 1;
++        if (value->opcode != MIR_UNARY || value->immediate != 0 ||
++            value->src1 < 0)
++            return 0;
++        value = mir_definition(value->src1);
++    }
++    return 0;
++}
++
++/* The indirect-store and word-shift emitters extend or truncate a byte, word
++ * or long definition by its own type: the store to its width, the shift
++ * count to its low byte. An explicit conversion that only feeds one of them
++ * adds a live value and moves. Costed like the other normalizations, so a
++ * stream that loses an exact schedule by this is never selected. */
++int mir_fold_implied_store_conversions(void)
++{
++    const char *knob = getenv("DCC_S7D");
++    int kinds = knob != NULL ? atoi(knob) : 3;
++    int i, changed = 0;
++    const char *only = getenv("DCC_S7D_FN");
++
++    if (only != NULL && strcmp(only, mir.name) != 0)
++        return 0;
++    for (i = 0; i < mir.count; ++i) {
++        struct MirInsn *consumer = &mir.insns[i];
++        int slot;
++
++        for (slot = 0; slot < 2; ++slot) {
++            struct MirInsn *conversion;
++            const struct MirInsn *source;
++            const struct MirInsn *found;
++            int *operand = slot == 0 ? &consumer->src1 : &consumer->src2;
++            int role;
++            int op = (int)consumer->immediate;
++
++            if (consumer->opcode == MIR_STORE_INDIRECT && slot == 1 &&
++                (kinds & 1))
++                role = 1;
++            else if (consumer->opcode == MIR_BINARY && slot == 1 &&
++                     (op == TOK_SHL || op == TOK_SHR) && (kinds & 2))
++                role = 2;
++            else if (consumer->opcode == MIR_BINARY && (kinds & 4) &&
++                     op != TOK_SHL && op != TOK_SHR && op != '/' &&
++                     op != '%')
++                role = 4;
++            else if (consumer->opcode == MIR_RETURN && slot == 0 &&
++                     (kinds & 16))
++                role = 16;
++            else
++                continue;
++            if (*operand < 0 || consumer->bit_width != 0 ||
++                (consumer->memory_flags & MIR_MEMORY_FLAG_VOLATILE) != 0 ||
++                (role != 16 && !mir_implied_conversion_integer(consumer->type)))
++                continue;
++            found = mir_definition(*operand);
++            if (found == NULL || found->opcode != MIR_UNARY ||
++                found->immediate != 0 || found->memory_flags != 0 ||
++                found->src1 < 0 ||
++                !mir_implied_conversion_integer(found->type))
++                continue;
++            conversion = &mir.insns[found - mir.insns];
++            source = mir_definition(conversion->src1);
++            if (source == NULL || source->opcode == MIR_CONST ||
++                (!(kinds & 8) && mir_implied_conversion_phi_derived(source)) ||
++                source->bit_width != 0 ||
++                !mir_implied_conversion_integer(source->type))
++                continue;
++            if (role == 2) {
++                if (type_size(consumer->type) > 2 ||
++                    type_size(consumer->secondary_offset) > 2 ||
++                    type_size(conversion->type) > 2)
++                    continue;
++            } else if (role == 1) {
++                int store_bytes = type_size(consumer->type);
++                int source_bytes = type_size(source->type);
++                int widened_bytes = type_size(conversion->type);
++
++                if ((consumer->memory_size != 0 &&
++                     consumer->memory_size != store_bytes) ||
++                    (source_bytes != 1 && source_bytes != 2) ||
++                    (widened_bytes != 2 && widened_bytes != 4) ||
++                    widened_bytes <= source_bytes ||
++                    (store_bytes != 1 && store_bytes != 2 &&
++                     store_bytes != 4) ||
++                    store_bytes > widened_bytes)
++                    continue;
++            } else {
++                int computed = role == 16 ? mir.return_type
++                                          : consumer->secondary_offset;
++
++                if (!mir_implied_conversion_integer(computed) ||
++                    type_size(computed) != 2 ||
++                    type_size(conversion->type) != 2 ||
++                    type_size(source->type) != 1)
++                    continue;
++            }
++            if (mir_value_use_count(conversion->dst) != 1)
++                continue;
++            if (getenv("DCC_S7D_CENSUS") != NULL)
++                fprintf(stderr, "; S7D fold kind=%d function=%s\n", role,
++                        mir.name);
++            *operand = conversion->src1;
++            mir_make_nop(conversion);
++            mir_invalidate_use_cache();
++            ++changed;
++        }
++    }
++    return changed;
++}
++
+ /* A normalized unsigned byte already represents the same numeric value
+  * after promotion to a word, or a cast back to unsigned byte. Preserve loads
+  * and their evaluation order; only alias the redundant conversion result. */
+diff --git a/src/dcc/dcc_mir_internal.h b/src/dcc/dcc_mir_internal.h
+index c9ab1e4d..673bd91d 100644
+--- a/src/dcc/dcc_mir_internal.h
++++ b/src/dcc/dcc_mir_internal.h
+@@ -833,6 +833,7 @@ int mir_optimize_integer_expressions(void);
+ int mir_reuse_wide_equality_predicates(void);
+ int mir_narrow_demanded_loads(void);
+ int mir_fold_normalized_byte_conversions(void);
++int mir_fold_implied_store_conversions(void);
+ int mir_optimize_byte_checks(void);
+ int mir_fold_byte_range_checks(void);
+ int mir_optimize_boolean_multiplication(void);
+diff --git a/src/dcc/dcc_mir_select.c b/src/dcc/dcc_mir_select.c
+index ac4f5c45..6c8f2ec7 100644
+--- a/src/dcc/dcc_mir_select.c
++++ b/src/dcc/dcc_mir_select.c
+@@ -4649,7 +4649,7 @@ void mir_end_function(void)
+     }
+     for (normalization_pass = 0;
+          failure_reason == NULL && generated != NULL && !opt_debug &&
+-             normalization_pass < 11;
++             normalization_pass < 12;
+          ++normalization_pass) {
+         struct MirInsn *original_insns = NULL;
+         MirStream *alternative = NULL;
+@@ -4759,6 +4759,8 @@ void mir_end_function(void)
+             }
+         } else if (normalization_pass == 9) {
+             integer_changed = mir_reuse_wide_equality_predicates();
++        } else if (normalization_pass == 11) {
++            integer_changed = mir_fold_implied_store_conversions();
+         } else {
+             int range_pass;
+             integer_changed = mir_optimize_byte_checks();
+@@ -4797,6 +4799,9 @@ void mir_end_function(void)
+                   mir_stream_instruction_count(generated))))
+             use_alternative = 1;
+         if (use_alternative) {
++            if (normalization_pass == 11 &&
++                getenv("DCC_S7D_CENSUS") != NULL)
++                fprintf(stderr, "; S7D selected function=%s\n", mir.name);
+             mir_stream_close(generated);
+             generated = alternative;
+             alternative = NULL;

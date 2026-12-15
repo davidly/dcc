@@ -1,0 +1,11 @@
+fuzzsplit: every host is busy (local, mint, bee); waiting for the first to free up
+RG (measured weights, 1 straggler files): 981 files x 2 modes; local 307 files (w=133.5, 33%) mint 305 files (w=125.0, 31%) bee 369 files (w=150.8, 37%)
+DIFF tests/mm.c g mac
+DIFF tests/mm.c plain mac
+DIFF tests/tregdecl.c g mac
+DIFF tests/tregdecl.c plain mac
+    local 307 files 4s rc=0
+    mint 305 files 4s rc=0
+    bee 369 files 5s rc=0
+speed RG: local 10.366 compiles/s/job (x1.00 of local), 33% share | mint 6.509 compiles/s/job (x0.63 of local), 31% share | bee 7.534 compiles/s/job (x0.73 of local), 36% share
+RG FAIL: 4 difference(s) in 981 files x 2 modes (local 31% mint 31% bee 38%, 34s; logs /home/dave/dcc-wt/fdecl/build/rgsplit)

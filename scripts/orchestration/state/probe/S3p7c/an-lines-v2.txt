@@ -1,0 +1,4 @@
+mutants with a compilable seed and a compilable mutant (parent or current): 2292 (skipped 208)
+line count == seed: parent 259 (11.3%)   current 1508 (65.8%)
+parent : no output 16 | equal 259 | bigger than seed 1830 (median +35 max +22133) | smaller 187 (median -7)
+current: no output 0 | equal 1508 | bigger than seed 512 (median +7 max +250) | smaller 272 (median -4)

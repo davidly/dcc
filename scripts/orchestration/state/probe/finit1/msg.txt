@@ -1,0 +1,59 @@
+Bind multi-dimensional array designators and arrays of structs with nested braces (finit1)
+
+BUG-107: `int16_t a[2][2] = { [1][0] = 3 }` (also three dimensions, continuation
+after the chain, row strings, an unsized outer dimension) was DCC-E1107 for a
+local array. One chain parser, init_array_designators(), serves the local and
+file-scope walkers, and initializer_array_extent() follows the same chain with
+the declared dimensions.
+
+BUG-108: a designator that subscripts a multi-dimensional array member
+(`.m[1][0] = 3`, `.m[1] = {...}`, `[i].m[j][k]`, `.m = { [1][1] = 9 }`,
+`.name[1] = "ab"`) was DCC-E1002. The local member walker is offset based and
+shares the InitArray description with the scalar and struct-array walkers; a
+member walked with forward designators now zeroes the elements it skips
+instead of leaving garbage. The file-scope member walker takes a subscript
+chain and a braceless continuation.
+
+BUG-109: a multi-dimensional array of structs with nested braces was DCC-E1003
+locally and DCC-E1103 at file scope. Both scopes walk the array's dimensions
+(parse_global_init_grid_level, parse_auto_init_array_level) and a `[k]`
+designator names row k. dcc's flattened form that gives one brace group per
+struct (tests/too.c) is kept for an omitted outer dimension and for local
+arrays: a group holding the fields of one struct is a leaf
+(struct_array_brace_rank). A sized file-scope or static array reads each brace
+group as one row, as C does and as the parent did.
+
+Dead code removed: parse_global_array_designator, the flat leaf walker in
+parse_auto_struct_array_initializer_list, parse_auto_struct_array_field_initializer_level
+and the multi-dimensional member designator error. deadcode.sh: 103 entries
+before and after.
+
+Tests: tmdarr1..3 promoted from tests/known-bugs (bug107..109) and widened
+(tmdarr3 covers sized row forms at file, static and local scope);
+tests/diagnostics/designator-multidim-member.c (now valid) replaced by
+designator-multidim-range.c; perf rows added; BUG-107..109 closed in
+compiler-bugs.md. Raw .MAC of every other test is identical to the parent.
+
+Captured, not fixed (tests/known-bugs): BUG-160 (a later row brace does not
+clear an earlier designated element at file/static scope), BUG-161 (last row of
+an unsized file-scope array not zero-padded), BUG-162 (oversized unsized
+file-scope array not diagnosed), BUG-163 (initializer after a designated member
+element, `.m[1] = 3, 4`), BUG-164 (sized local struct arrays read each brace
+group as one struct).
+
+Mid-row braces: after brace-elided items a `{` opens the next element of the
+innermost still-open subarray (init_array_brace_level), not a new row, in the
+local and file-scope struct-grid walkers and in the scalar-element walkers
+(`short v[3][2][2] = {1, 2, {3, 4}, {5, 6}}`); a braced scalar leaf is accepted
+locally; initializer_array_extent mirrors the walker (type_brace_atoms_at for a
+brace inside a half-consumed struct, the typedef's own dimensions for
+`grid v[] = {...}`). Validated byte for byte against the host compiler on
+~8000 random 1-3 dimensional shapes. File-scope `.p.a` on an array member is now
+diagnosed like the local form. BUG-165 (local positional initializer after a
+designated member `[0][1].a = 1, 2`) captured, not fixed.
+
+tstr2d perf row: tests/tstr2d.c (finit2, never on origin/main) has `{ [1] = "xy" }`,
+whose row 0 was left uninitialised; the walker now zeroes it (+57 cycles), so the
+row recorded from the latently wrong code is updated.
+
+Co-authored-by: Copilot <223556219+Copilot@users.noreply.github.com>

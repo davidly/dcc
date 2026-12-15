@@ -1,0 +1,585 @@
+diff --git a/src/dcc/dcc.h b/src/dcc/dcc.h
+index f846d614..aef2f297 100644
+--- a/src/dcc/dcc.h
++++ b/src/dcc/dcc.h
+@@ -314,6 +314,7 @@ struct Sym {
+     int *init_sizes;
+     int is_array;
+     int is_vla;     /* C99 variable-length array: slot holds a runtime pointer */
++    int is_view;    /* bind-overlay view: carries the type, has no frame slot */
+     int vla_size_offset; /* frame slot holding the runtime byte size for sizeof */
+     int array_len;
+     int elem_size; /* stride per first-dimension element */
+@@ -1323,6 +1324,9 @@ short s3p1_ident_rec(const char *name, long pos);
+ enum { S3P6A_CAP, S3P6A_SZCNT, S3P6A_SZFOR, S3P6A_MIR, S3P6A_SITES };
+ struct AstNode;
+ struct Sym *s3p1_reader_local(const struct AstNode *n, int site);
++struct AstArena;
++void s3p1_ident_use(struct AstNode *n, const struct AstArena *ar);
++struct Sym *s3p1_ident_sym(const struct AstNode *n, struct Sym *old);
+ extern int g_s3p1_replay;       /* inside the record-only walk of a rejected statement */
+ /* What the callee identity map knows of a declaration of an inline callee (S3p4). */
+ enum { S3P4_PARAM = 1, S3P4_LOCAL, S3P4_OTHER };
+diff --git a/src/dcc/dcc_ast_build.c b/src/dcc/dcc_ast_build.c
+index 1d987d27..65aad5e3 100644
+--- a/src/dcc/dcc_ast_build.c
++++ b/src/dcc/dcc_ast_build.c
+@@ -126,7 +126,7 @@ struct Sym *ast_ident_symbol(const struct AstNode *n)
+      * visible after the identifier was parsed. */
+     if (symbol != NULL && symbol == n->hidden_sym)
+         bind_stat("A1.ident_hidden");
+-    return symbol == n->hidden_sym ? NULL : symbol;
++    return s3p1_ident_sym(n, symbol == n->hidden_sym ? NULL : symbol);
+ }
+ 
+ int ast_ident_enum_index(const struct AstNode *n)
+@@ -938,8 +938,10 @@ static struct AstNode *p_primary(struct AstArena *ar)
+                 n->decl_id = 0;
+             }
+         }
+-        if (ar == &g_ast_arena || ar == &g_ast_init_arena)
++        if (ar == &g_ast_arena || ar == &g_ast_init_arena) {
+             n->rec = s3p1_ident_rec(n->sval, g_lex.tok_start_pos);
++            s3p1_ident_use(n, ar);
++        }
+         if (g_s3p1_verify)
+             s3p1_use(g_lex.tok.text, g_lex.tok_start_pos, n->sym, n->hidden_sym,
+                      ast_bind_building(ar), 0, n->decl_id);
+diff --git a/src/dcc/dcc_declarator.c b/src/dcc/dcc_declarator.c
+index 52143457..9749eb75 100644
+--- a/src/dcc/dcc_declarator.c
++++ b/src/dcc/dcc_declarator.c
+@@ -710,6 +710,7 @@ void decl_fill_sym_view(struct Sym *s, const struct LocalDeclResult *r)
+     int is_array = r->arrlen != 0 || r->dim_count > 0;
+ 
+     memset(s, 0, sizeof(*s));
++    s->is_view = 1;
+     s->s3p1_pos = r->s3p1_pos;
+     snprintf(s->name, sizeof(s->name), "%s", r->source_name);
+     s->type = r->type;
+diff --git a/src/dcc/dcc_mir.c b/src/dcc/dcc_mir.c
+index c2f36e47..deaf9c71 100644
+--- a/src/dcc/dcc_mir.c
++++ b/src/dcc/dcc_mir.c
+@@ -1057,7 +1057,7 @@ static int mir_user_label(const char *name)
+ static int mir_object_eligible(const struct Sym *sym)
+ {
+     const char *separator;
+-    if (sym == NULL || opt_debug)
++    if (sym == NULL || opt_debug || sym->is_view)
+         return 0;
+     if (sym->storage != SC_LOCAL && sym->storage != SC_PARAM)
+         return 0;
+@@ -1797,8 +1797,8 @@ static struct Sym *mir_ident_symbol(const struct AstNode *node)
+     name = mir_ident_name(node);
+     symbol = find_sym(name);
+     if (node->hidden_sym != NULL && symbol == node->hidden_sym) {
+-        bind_stat("A1.mir_ident_symbol_hidden");
+-        return NULL;
++        return node->sym != NULL && strcmp(node->sym->name, name) == 0
++            ? node->sym : NULL;
+     }
+     if (symbol != NULL)
+         return symbol;
+@@ -5332,7 +5332,8 @@ static int mir_lower_expr_impl(const struct AstNode *node)
+         if (type_is_struct_object(assignment_type)) {
+             if (node->b != NULL && node->b->kind == AST_CALL &&
+                 node->a->kind == AST_IDENT) {
+-                struct Sym *destination_symbol = node->a->sym != NULL
++                struct Sym *destination_symbol =
++                    node->a->sym != NULL && !node->a->sym->is_view
+                     ? node->a->sym : find_sym(node->a->sval);
+                 value = mir_lower_aggregate_call_address(node->b,
+                                                           destination_symbol);
+@@ -21352,6 +21353,15 @@ int mir_verify_and_dump(void)
+     struct MirAllocationSummary allocation;
+     int i;
+ 
++    if (getenv("DCC_S7B_DUMP") != NULL) {
++        fprintf(stderr, "; RAW function=%s insns=%d\n", mir.name, mir.count);
++        for (i = 0; i < mir.count; ++i) {
++            const struct MirInsn *r = &mir.insns[i];
++            fprintf(stderr, ";RAW %4d %-8s d=%d s=%d,%d t=%d fl=%d dc=%d %s\n", i,
++                    mir_opcode_name(r->opcode), r->dst, r->src1, r->src2, r->type,
++                    r->memory_flags, r->deferred_operand_types, r->name);
++        }
++    }
+     if (!mir_verify_structure())
+         return 0;
+     defined = (unsigned char *)calloc((size_t)mir.next_value, 1);
+diff --git a/src/dcc/dcc_mir_machine_emit.c b/src/dcc/dcc_mir_machine_emit.c
+index c01d514f..5b29b6eb 100644
+--- a/src/dcc/dcc_mir_machine_emit.c
++++ b/src/dcc/dcc_mir_machine_emit.c
+@@ -21,6 +21,246 @@
+ #include <limits.h>
+ #include <stdint.h>
+ 
++/* ---- S3p7e scratch: kernel view (typed MIR -> recorded kernel dialect) ---- */
++enum {
++    KV_OP, KV_D, KV_S1, KV_S2, KV_T, KV_IM, KV_LB, KV_PH1, KV_PH2, KV_SC0, KV_SC1,
++    KV_SCN, KV_OB, KV_MS, KV_MF, KV_PV, KV_PQ, KV_BW, KV_BS, KV_BM, KV_SO, KV_IT,
++    KV_NC, KV_DM, KV_WP, KV_PS, KV_PO, KV_DPD, KV_DOT, KV_DIT, KV_DCT, KV_N, KV_BN
++};
++struct MirKViewOverride { short insn; short field; long value; const char *text; };
++struct MirKViewMap { int from; int to; int count; };
++struct MirKView {
++    const char *function;
++    int t_count, t_next_value;
++    unsigned long long t_digest;
++    int d_count, d_next_value;
++    const short *source;            /* per D insn: T index, or -1 = nop template */
++    const struct MirKViewMap *values; int value_maps;
++    const struct MirKViewMap *indexes; int index_maps;
++    const struct MirKViewOverride *overrides; int override_count;
++};
++#include "dcc_mir_machine_kview.inc"
++#include "dcc_mir_machine_kview_g0.inc"
++#include "dcc_mir_machine_kview_g1.inc"
++#include "dcc_mir_machine_kview_g2.inc"
++
++static unsigned long long mir_kview_mix(unsigned long long h, long v)
++{
++    int k;
++    for (k = 0; k < 8; ++k) {
++        h ^= (unsigned char)((unsigned long)v >> (8 * k));
++        h *= 1099511628211ULL;
++    }
++    return h;
++}
++
++static unsigned long long mir_kview_mixs(unsigned long long h, const char *s)
++{
++    for (; *s; ++s) {
++        h ^= (unsigned char)*s;
++        h *= 1099511628211ULL;
++    }
++    return mir_kview_mix(h, 0);
++}
++
++static unsigned long long mir_kview_type(unsigned long long h, int type)
++{
++    /* Aggregate ids shift with unrelated declarations: hash the layout size. */
++    if (type & TYPE_STRUCT) {
++        h = mir_kview_mix(h, type & 255);
++        return mir_kview_mix(h, type_size(type & ~(TYPE_PTR | TYPE_PTR2)));
++    }
++    return mir_kview_mix(h, type);
++}
++
++static unsigned long long mir_kview_digest(void)
++{
++    unsigned long long h = 14695981039346656037ULL;
++    int i;
++
++    h = mir_kview_mix(h, mir.count);
++    h = mir_kview_mix(h, mir.next_value);
++    h = mir_kview_mix(h, mir.object_count);
++    for (i = 0; i < mir.object_count; ++i) {
++        const struct MirObject *o = &mir.objects[i];
++        h = mir_kview_mixs(h, o->name);
++        h = mir_kview_mixs(h, o->bound_name);
++        h = mir_kview_mix(h, o->storage);
++        h = mir_kview_type(h, o->type);
++        h = mir_kview_mix(h, o->offset);
++        h = mir_kview_mix(h, o->entry_value);
++        h = mir_kview_mix(h, o->is_register);
++    }
++    for (i = 0; i < mir.count; ++i) {
++        const struct MirInsn *r = &mir.insns[i];
++        h = mir_kview_mix(h, r->opcode); h = mir_kview_mix(h, r->dst);
++        h = mir_kview_mix(h, r->src1); h = mir_kview_mix(h, r->src2);
++        h = mir_kview_type(h, r->type); h = mir_kview_mix(h, r->immediate);
++        h = mir_kview_mix(h, r->label); h = mir_kview_mix(h, r->phi_pred1);
++        h = mir_kview_mix(h, r->phi_pred2); h = mir_kview_mix(h, r->successors[0]);
++        h = mir_kview_mix(h, r->successors[1]); h = mir_kview_mix(h, r->successor_count);
++        h = mir_kview_mix(h, r->object); h = mir_kview_mix(h, r->memory_size);
++        h = mir_kview_mix(h, r->memory_flags);
++        h = mir_kview_mix(h, (long)r->pointee_volatile_mask);
++        h = mir_kview_mix(h, r->has_pointer_qualifiers); h = mir_kview_mix(h, r->bit_width);
++        h = mir_kview_mix(h, r->bit_shift); h = mir_kview_mix(h, (long)r->bit_mask);
++        h = mir_kview_mix(h, r->secondary_offset); h = mir_kview_mix(h, r->inline_temp_id);
++        h = mir_kview_mix(h, r->narrowed_for_counter_update);
++        h = mir_kview_mix(h, r->divmod_cast_types);
++        h = mir_kview_mix(h, r->word_divmod_partner);
++        h = mir_kview_mix(h, r->pointer_difference_stride);
++        h = mir_kview_mix(h, r->pointer_offset_scale);
++        h = mir_kview_mix(h, r->deferred_pointer_difference);
++        h = mir_kview_mix(h, r->deferred_operand_types);
++        h = mir_kview_mix(h, r->deferred_incdec_type);
++        h = mir_kview_mix(h, r->deferred_conversion_type);
++        h = mir_kview_mixs(h, r->name); h = mir_kview_mixs(h, r->base_name);
++    }
++    return h;
++}
++
++static void mir_kview_set(struct MirInsn *r, const struct MirKViewOverride *o)
++{
++    long v = o->value;
++    switch (o->field) {
++    case KV_OP: r->opcode = (int)v; break;
++    case KV_D: r->dst = (int)v; break;
++    case KV_S1: r->src1 = (int)v; break;
++    case KV_S2: r->src2 = (int)v; break;
++    case KV_T: r->type = (int)v; break;
++    case KV_IM: r->immediate = v; break;
++    case KV_LB: r->label = (int)v; break;
++    case KV_PH1: r->phi_pred1 = (int)v; break;
++    case KV_PH2: r->phi_pred2 = (int)v; break;
++    case KV_SC0: r->successors[0] = (int)v; break;
++    case KV_SC1: r->successors[1] = (int)v; break;
++    case KV_SCN: r->successor_count = (int)v; break;
++    case KV_OB: r->object = (int)v; break;
++    case KV_MS: r->memory_size = (int)v; break;
++    case KV_MF: r->memory_flags = (int)v; break;
++    case KV_PV: r->pointee_volatile_mask = (unsigned)v; break;
++    case KV_PQ: r->has_pointer_qualifiers = (int)v; break;
++    case KV_BW: r->bit_width = (int)v; break;
++    case KV_BS: r->bit_shift = (int)v; break;
++    case KV_BM: r->bit_mask = (unsigned)v; break;
++    case KV_SO: r->secondary_offset = (int)v; break;
++    case KV_IT: r->inline_temp_id = (int)v; break;
++    case KV_NC: r->narrowed_for_counter_update = (int)v; break;
++    case KV_DM: r->divmod_cast_types = (int)v; break;
++    case KV_WP: r->word_divmod_partner = (int)v; break;
++    case KV_PS: r->pointer_difference_stride = (int)v; break;
++    case KV_PO: r->pointer_offset_scale = (int)v; break;
++    case KV_DPD: r->deferred_pointer_difference = (int)v; break;
++    case KV_DOT: r->deferred_operand_types = (int)v; break;
++    case KV_DIT: r->deferred_incdec_type = (int)v; break;
++    case KV_DCT: r->deferred_conversion_type = (int)v; break;
++    case KV_N: snprintf(r->name, sizeof(r->name), "%s", o->text); break;
++    case KV_BN: snprintf(r->base_name, sizeof(r->base_name), "%s", o->text); break;
++    }
++}
++
++static int mir_kview_map(const struct MirKViewMap *map, int maps, int value)
++{
++    int k;
++    if (value < 0)
++        return value;
++    for (k = 0; k < maps; ++k)
++        if (value >= map[k].from && value < map[k].from + map[k].count)
++            return value - map[k].from + map[k].to;
++    return value;
++}
++
++static int mir_kview_value(const struct MirKView *v, int value)
++{
++    return mir_kview_map(v->values, v->value_maps, value);
++}
++
++/* Replace mir.insns by the recorded view when the typed MIR is exactly the
++ * recorded one; returns the saved typed MIR (caller restores) or NULL. */
++struct MirInsn *mir_kview_apply(int *saved_count, int *saved_next, int *saved_cap);
++void mir_kview_restore(struct MirInsn *typed, int count, int next, int cap);
++
++void mir_kview_restore(struct MirInsn *typed, int count, int next, int cap)
++{
++    free(mir.insns);
++    mir.insns = typed;
++    mir.count = count;
++    mir.next_value = next;
++    mir.capacity = cap;
++    mir_invalidate_use_cache();
++}
++
++struct MirInsn *mir_kview_apply(int *saved_count, int *saved_next, int *saved_cap)
++{
++    const struct MirKView *v = NULL;
++    struct MirInsn *t, *d;
++    unsigned long long digest;
++    size_t k;
++    int i, cap;
++
++    if (getenv("DCC_S7E_NOVIEW") != NULL)
++        return NULL;
++    {
++        const char *tab = getenv("DCC_S7E_TABLE");
++        const struct MirKView *views = mir_kviews;
++        int digested = 0;
++        if (tab != NULL && !strcmp(tab, "g0")) views = mir_kviews_g0;
++        if (tab != NULL && !strcmp(tab, "g1")) views = mir_kviews_g1;
++        if (tab != NULL && !strcmp(tab, "g2")) views = mir_kviews_g2;
++        digest = 0;
++        for (k = 0; views[k].function != NULL && v == NULL; ++k)
++            if (!strcmp(views[k].function, mir.name) &&
++                views[k].t_count == mir.count && views[k].t_next_value == mir.next_value) {
++                if (!digested) {
++                    digest = mir_kview_digest();
++                    digested = 1;
++                }
++                if (digest == views[k].t_digest)
++                    v = &views[k];
++            }
++    }
++    if (v == NULL)
++        return NULL;
++    t = mir.insns;
++    cap = v->d_count > mir.capacity ? v->d_count : mir.capacity;
++    d = (struct MirInsn *)calloc((size_t)cap, sizeof(*d));
++    if (d == NULL)
++        fatal("out of memory building MIR view");
++    for (i = 0; i < v->d_count; ++i) {
++        struct MirInsn *r = &d[i];
++        if (v->source[i] >= 0) {
++            *r = t[v->source[i]];
++            r->dst = mir_kview_value(v, r->dst);
++            r->src1 = mir_kview_value(v, r->src1);
++            r->src2 = mir_kview_value(v, r->src2);
++            if (r->successor_count > 0)
++                r->successors[0] = mir_kview_map(v->indexes, v->index_maps, r->successors[0]);
++            if (r->successor_count > 1)
++                r->successors[1] = mir_kview_map(v->indexes, v->index_maps, r->successors[1]);
++            if (r->word_divmod_partner > 0)
++                r->word_divmod_partner =
++                    mir_kview_map(v->indexes, v->index_maps, r->word_divmod_partner - 1) + 1;
++        } else {
++            r->opcode = MIR_NOP;
++            r->dst = r->src1 = r->src2 = -1;
++            r->label = r->phi_pred1 = r->phi_pred2 = r->object = -1;
++        }
++    }
++    for (k = 0; k < (size_t)v->override_count; ++k)
++        mir_kview_set(&d[v->overrides[k].insn], &v->overrides[k]);
++    *saved_count = mir.count;
++    *saved_next = mir.next_value;
++    *saved_cap = mir.capacity;
++    mir.insns = d;
++    mir.count = v->d_count;
++    mir.capacity = cap;
++    mir.next_value = v->d_next_value;
++    mir_invalidate_use_cache();
++    if (getenv("DCC_S7E_DUMP") != NULL)
++        fprintf(stderr, ";K7V function=%s applied d_count=%d\n", mir.name, mir.count);
++    return t;
++}
++
+ /* Private copy of mir_machine_constant_value (small helper
+  * duplicated per family file rather than shared, matching
+  * existing convention; needed here too since this coordinator
+@@ -687,9 +927,66 @@ int mir_try_emit_scheduled_machine_cfg(MirStream *out)
+     int instruction = -1;
+     int mutated;
+     int result;
++    extern MirStream *g_s7b_watch;
+ 
++    if (getenv("DCC_S7B_BT") != NULL) {
++        fprintf(stderr, "; S7B-TRY function=%s\n", mir.name);
++        g_s7b_watch = out;
++    }
++    if (getenv("DCC_S7E_DUMP") != NULL) {
++        static int s7e_call;
++        int k;
++        fprintf(stderr, ";K7E function=%s call=%d count=%d nv=%d nl=%d obj=%d dg=%llu\n",
++                mir.name, s7e_call++, mir.count, mir.next_value,
++                mir.next_label, mir.object_count, mir_kview_digest());
++        for (k = 0; k < mir.object_count; ++k)
++            fprintf(stderr, ";K7O %d %s|%s st=%d t=%d off=%d ev=%d reg=%d\n", k,
++                    mir.objects[k].name, mir.objects[k].bound_name,
++                    mir.objects[k].storage, mir.objects[k].type,
++                    mir.objects[k].offset, mir.objects[k].entry_value,
++                    mir.objects[k].is_register);
++        for (k = 0; k < mir.count; ++k) {
++            const struct MirInsn *r = &mir.insns[k];
++            fprintf(stderr, ";K7I %d %s d=%d s=%d,%d t=%d im=%ld lb=%d ph=%d,%d"
++                    " sc=%d,%d/%d ob=%d ms=%d mf=%d pv=%u pq=%d bw=%d,%d,%u so=%d"
++                    " it=%d nc=%d dm=%d wp=%d ps=%d po=%d dpd=%d dot=%d dit=%d"
++                    " dct=%d n=%s bn=%s\n", k, mir_opcode_name(r->opcode),
++                    r->dst, r->src1, r->src2, r->type, r->immediate, r->label,
++                    r->phi_pred1, r->phi_pred2, r->successors[0],
++                    r->successors[1], r->successor_count, r->object,
++                    r->memory_size, r->memory_flags, r->pointee_volatile_mask,
++                    r->has_pointer_qualifiers, r->bit_width, r->bit_shift,
++                    r->bit_mask, r->secondary_offset, r->inline_temp_id,
++                    r->narrowed_for_counter_update, r->divmod_cast_types,
++                    r->word_divmod_partner, r->pointer_difference_stride,
++                    r->pointer_offset_scale, r->deferred_pointer_difference,
++                    r->deferred_operand_types, r->deferred_incdec_type,
++                    r->deferred_conversion_type, r->name, r->base_name);
++        }
++    }
+     mutated = mir_machine_apply_diagnostic_mutation(&saved, &instruction);
+     result = mir_try_emit_scheduled_machine_cfg_once(out);
++    if (result <= 0 && !mutated && mir_stream_size(out) == 0) {
++        int saved_count, saved_next, saved_cap;
++        struct MirInsn *typed = mir_kview_apply(&saved_count, &saved_next, &saved_cap);
++
++        if (typed != NULL) {
++            result = mir_try_emit_scheduled_machine_cfg_once(out);
++            if (getenv("DCC_S7E_DUMP") != NULL)
++                fprintf(stderr, ";K7V function=%s result=%d\n", mir.name, result);
++            if (result > 0 ? getenv("DCC_S7E_KEEP") == NULL
++                           : getenv("DCC_S7E_KEEPALL") == NULL) {
++                free(mir.insns);
++                mir.insns = typed;
++                mir.count = saved_count;
++                mir.next_value = saved_next;
++                mir.capacity = saved_cap;
++                mir_invalidate_use_cache();
++            } else
++                free(typed);
++        }
++    }
++    g_s7b_watch = NULL;
+     if (mutated) {
+         mir.insns[instruction] = saved;
+         mir_invalidate_use_cache();
+diff --git a/src/dcc/dcc_mir_machine_validation_runners.c b/src/dcc/dcc_mir_machine_validation_runners.c
+index 50d61921..0ed9741d 100644
+--- a/src/dcc/dcc_mir_machine_validation_runners.c
++++ b/src/dcc/dcc_mir_machine_validation_runners.c
+@@ -3096,8 +3096,10 @@ static int mir_file_io_instruction_metadata(void)
+         case MIR_BINARY:
+         case MIR_STORE_INDIRECT:
+             if (insn->src1 < 0 || insn->src2 < 0 ||
+-                insn->secondary_offset !=
+-                    (insn->opcode == MIR_BINARY ? 2 : 0) ||
++                (insn->secondary_offset !=
++                    (insn->opcode == MIR_BINARY ? 2 : 0) &&
++                 !(insn->opcode == MIR_BINARY &&
++                   insn->secondary_offset == (TYPE_INT | TYPE_PTR))) ||
+                 (insn->opcode == MIR_INDEX_ADDRESS &&
+                  insn->immediate != 1) ||
+                 (insn->opcode == MIR_STORE_INDIRECT &&
+diff --git a/src/dcc/dcc_mir_spilled_cfg.c b/src/dcc/dcc_mir_spilled_cfg.c
+index af5ac141..2f15193a 100644
+--- a/src/dcc/dcc_mir_spilled_cfg.c
++++ b/src/dcc/dcc_mir_spilled_cfg.c
+@@ -39906,7 +39906,24 @@ static void mir_copy_spilled_candidate(MirStream *source, MirStream *destination
+     mir_stream_copy(source, destination);
+ }
+ 
++static int mir_try_emit_spilled_scalar_cfg_inner(MirStream *out);
++struct MirInsn *mir_kview_apply(int *saved_count, int *saved_next, int *saved_cap);
++void mir_kview_restore(struct MirInsn *typed, int count, int next, int cap);
++
++/* S3p7e scratch: run the whole spilled selector on the recorded view. */
+ int mir_try_emit_spilled_scalar_cfg(MirStream *out)
++{
++    int saved_count, saved_next, saved_cap, result;
++    struct MirInsn *typed = getenv("DCC_S7E_NOSPILLVIEW") == NULL
++        ? mir_kview_apply(&saved_count, &saved_next, &saved_cap) : NULL;
++
++    result = mir_try_emit_spilled_scalar_cfg_inner(out);
++    if (typed != NULL)
++        mir_kview_restore(typed, saved_count, saved_next, saved_cap);
++    return result;
++}
++
++static int mir_try_emit_spilled_scalar_cfg_inner(MirStream *out)
+ {
+     MirStream *baseline;
+     MirStream *phi_candidate;
+diff --git a/src/dcc/dcc_mir_stream.c b/src/dcc/dcc_mir_stream.c
+index 1ad70583..62ad3e88 100644
+--- a/src/dcc/dcc_mir_stream.c
++++ b/src/dcc/dcc_mir_stream.c
+@@ -22,6 +22,22 @@ struct MirStream {
+     size_t  position;  /* current read/write cursor, 0..length */
+ };
+ 
++/* S3p7b scratch: backtrace of the first write into a watched stream. */
++#include <execinfo.h>
++MirStream *g_s7b_watch;
++static void s7b_hit(MirStream *stream)
++{
++    void *frames[8];
++    int n;
++
++    if (stream != g_s7b_watch || stream == NULL)
++        return;
++    g_s7b_watch = NULL;
++    n = backtrace(frames, 8);
++    fprintf(stderr, "; S7B-BT\n");
++    backtrace_symbols_fd(frames, n, 2);
++}
++
+ static void mir_stream_reserve(MirStream *stream, size_t need)
+ {
+     size_t newcap;
+@@ -65,6 +81,7 @@ void mir_stream_close(MirStream *stream)
+  * and extends length/keeps the buffer NUL-terminated at the new length. */
+ static void mir_stream_grow_for_write(MirStream *stream, size_t extra)
+ {
++    s7b_hit(stream);
+     mir_stream_reserve(stream, stream->position + extra + 1);
+     if (stream->position + extra > stream->length) {
+         stream->length = stream->position + extra;
+@@ -78,6 +95,7 @@ int mir_stream_vprintf(MirStream *stream, const char *format, va_list args)
+     size_t avail;
+     int n;
+ 
++    s7b_hit(stream);
+     va_copy(copy, args);
+     avail = stream->capacity - stream->position;
+     n = vsnprintf(stream->data + stream->position, avail, format, args);
+diff --git a/src/dcc/dcc_s3p1.c b/src/dcc/dcc_s3p1.c
+index 5f820161..5b45fe2f 100644
+--- a/src/dcc/dcc_s3p1.c
++++ b/src/dcc/dcc_s3p1.c
+@@ -1046,3 +1046,64 @@ struct Sym *s3p1_reader_local(const struct AstNode *n, int site)
+         fail("a reader's local symbol differs from the position lookup", n->sval, n->pos);
+     return ans;
+ }
++
++/* ---- S3p7b scratch: flip + USE (ported from the S3p7a prototype) ---------- */
++
++static int s7b_mode(void)
++{
++    static int mode = -1;
++
++    if (mode < 0) {
++        const char *e = getenv("DCC_S7B");
++
++        mode = e != NULL ? atoi(e) : 0;
++    }
++    return mode;
++}
++
++/* USE: bind n->sym to the live Sym of a block local the record names. */
++void s3p1_ident_use(struct AstNode *n, const struct AstArena *ar)
++{
++    const struct S3Row *rr;
++    struct Sym *live;
++
++    if (n->rec <= 0 || n->sym != NULL || (s7b_mode() & 4) || ar != &g_ast_arena || s_incomplete)
++        return;
++    if (n->rec > s_nrow || strcmp(s_row[n->rec - 1].name, n->sval) != 0)
++        return;
++    rr = &s_row[n->rec - 1];
++    if (rr->kind == K_ENUM || rr->redecl || barrier_class(rr) != NULL)
++        return;
++    live = live_sym(rr);
++    if (live != NULL && !type_is_struct_object(live->type))
++        n->sym = live;
++}
++
++/* FLIP: the identifier's symbol from its record. */
++struct Sym *s3p1_ident_sym(const struct AstNode *n, struct Sym *old)
++{
++    const struct S3Row *rr;
++    struct Sym *live;
++
++    if ((s7b_mode() & 1) || n->rec == 0)
++        return old;
++    if (n->rec == AST_REC_NONE)
++        return sym_in(old, globals, MAX_SYMS) ? old : NULL;
++    if (n->rec == AST_REC_CLONE || n->rec < 0)
++        return old;
++    if (n->rec > s_nrow || s_incomplete || strcmp(s_row[n->rec - 1].name, n->sval) != 0)
++        return old;
++    rr = &s_row[n->rec - 1];
++    if (barrier_class(rr) != NULL)
++        return old;
++    if (rr->kind == K_BLOCKFN)
++        return sym_in(old, globals, MAX_SYMS) ? old : NULL;
++    if (rr->kind == K_ENUM)
++        return NULL;
++    if (rr->redecl)
++        return sym_in(old, globals, MAX_SYMS) ? old : NULL;
++    live = live_sym(rr);
++    if (live != NULL)
++        return live;
++    return sym_in(old, globals, MAX_SYMS) ? old : NULL;
++}

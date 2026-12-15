@@ -1,0 +1,19 @@
+BLK1 (measured weights): local 81 seeds (w=0.5) mint 59 seeds (w=0.4) bee 60 seeds (w=0.4)
+BLK2 (measured weights): local 82 seeds (w=0.6) mint 59 seeds (w=0.4) bee 59 seeds (w=0.4)
+FLT (measured weights): local 51 seeds (w=1.4) mint 32 seeds (w=0.9) bee 37 seeds (w=1.0)
+FRONT (measured-other-window weights): local 13 seeds (w=16.0) mint 10 seeds (w=11.5) bee 11 seeds (w=12.5)
+BLK1 200 programs: INVALID 1, limit-only 39, ok 160
+BLK1 frontend 51 programs: ok 51
+    local 81 seeds 156s rc=0 | mint 59 seeds 143s rc=0 | bee 60 seeds 145s rc=0
+BLK2 200 programs: limit-only 29, ok 171
+BLK2 frontend 51 programs: ok 51
+    local 82 seeds 140s rc=0 | mint 59 seeds 154s rc=0 | bee 59 seeds 112s rc=0
+FLT 120 programs: INVALID 2, ok 118
+FLT frontend 51 programs: ok 51
+    local 51 seeds 38s rc=0 | mint 32 seeds 36s rc=0 | bee 37 seeds 36s rc=0
+FRONT 34 programs: ok 34
+    local 13 seeds 0s rc=0 | mint 10 seeds 1s rc=0 | bee 11 seeds 1s rc=0
+speed BLK1: local 0.033 seeds/s/job (x1.00 of local), 0.5 seeds/s, 40% share | mint 0.017 seeds/s/job (x0.51 of local), 0.4 seeds/s, 30% share | bee 0.017 seeds/s/job (x0.51 of local), 0.4 seeds/s, 30% share
+speed BLK2: local 0.037 seeds/s/job (x1.00 of local), 0.6 seeds/s, 40% share | mint 0.017 seeds/s/job (x0.46 of local), 0.4 seeds/s, 28% share | bee 0.020 seeds/s/job (x0.54 of local), 0.5 seeds/s, 32% share
+speed FLT: local 0.085 seeds/s/job (x1.00 of local), 1.4 seeds/s, 42% share | mint 0.037 seeds/s/job (x0.43 of local), 0.9 seeds/s, 27% share | bee 0.042 seeds/s/job (x0.50 of local), 1.0 seeds/s, 31% share
+fuzzsplit s2e2: PASS in 387s (logs: /home/dave/dcc-wt/s2e2/build/fuzzsplit)

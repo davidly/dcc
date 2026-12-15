@@ -1,0 +1,340 @@
+diff --git a/compiler-bugs.md b/compiler-bugs.md
+index e9dab4ff..cb64e049 100644
+--- a/compiler-bugs.md
++++ b/compiler-bugs.md
+@@ -6,7 +6,7 @@ environment variables (some required `dccpeep`), except BUG-056/059, latent
+ wrong-code findings from withdrawn BUG-041 admission experiments. Fixed
+ entries and their historical diagnoses are retained below.
+ 
+-- **Compiler under test:** `7dbe99d8` plus the cluster S2 `sizeof` typing repair (2026-11-16).
++- **Compiler under test:** `main` at `3cf4788d` (2026-11-22).
+ - **Reproducers:** one program per open entry, `tests/known-bugs/bugNNN.c`,
+   with the output it should print in `tests/known-bugs/baselines/bugNNN.txt`.
+   Each baseline is the host compiler's output, and the program also runs
+@@ -25,6 +25,10 @@ entries and their historical diagnoses are retained below.
+ 
+ | ID | Issue | Kind | Defect |
+ |---|---|---|---|
++| [BUG-016](#bug-016) | #236 | wrong result | Local initializer signedness still leaks into word shifts and long division |
++| [BUG-093](#bug-093) | — | wrong result | Unsigned right shift of a signed bit-field uses an arithmetic shift |
++| [BUG-094](#bug-094) | — | compile error | Unreachable float constant division by zero is rejected as an if condition |
++| [BUG-095](#bug-095) | — | wrong result | Comparing two float member updates loses the left operand |
+ | [Seed 33500](#seed-33500) | #366 | fixed | Postfix update of a distant stack parameter rejected in a call argument |
+ | [BUG-076](#bug-076) | #367 | fixed | Struct member compound assignment with a logical RHS corrupts the stored value |
+ | [BUG-077](#bug-077) | #368 | fixed | Signed right shift after narrowing a multiplication yields a logical shift |
+@@ -44,6 +48,12 @@ entries and their historical diagnoses are retained below.
+ | [BUG-091](#bug-091) | #384 | fixed | A widened parameter postincrement multiplies the incremented value |
+ | [BUG-092](#bug-092) | #385 | fixed | A logical not over a constant division by zero is rejected |
+ 
++**Open: 4 defects — 3 wrong-result defects and 1 compile error.** Seven
++failures from the production campaigns over seeds 70001–120000 map to these
++four entries. Integer seed 105721 is an assembler target limit (code segment
++exceeds the 65535-byte REL limit), not a compiler defect; the driver now
++classifies that diagnostic as `TOOBIG`.
++
+ No findings remain open from the extended runs through seeds 24000. In the
+ seeds 30001–40000 follow-up, BUG-076–081 are fixed.
+ BUG-070 through BUG-074 are fixed on `fix/fuzz-15001-22000` below, and
+@@ -61,6 +71,91 @@ by zero, from the seeds 46001–51000 run, is fixed too. BUG-013's unsigned
+ bit-field promotion, BUG-009's hang and BUG-022's masked diagnostic are
+ fixed below.
+ 
++## BUG-016
++
++Upstream issue: [#236](https://github.com/davidly/dcc/issues/236).
++
++**Reopened: local initializer signedness still leaks into word shifts and
++long division.** The historical reproducer in `tests/tinittyp.c` remains
++correct, but these additional facets fail on `main` at `3cf4788d`:
++
++- Integer seed 70940: `int32_t d = (uint32_t)4; return x / d;` with
++  `x == -128` returns 1073741792 instead of -32.
++- Integer seed 108843: `int32_t x = (uint32_t)88; return x / (int32_t)-80;`
++  returns 0 instead of -1; `%` returns 88 instead of 8.
++- Integer seed 91438: `int16_t l = x; return (l >> 2) >> 13;` with a
++  `uint16_t x == (uint16_t)-67` returns 1 instead of -1. A single
++  `l >> 2` returns 16367 instead of -17.
++
++A signed initializer or a separate assignment is correct in these controls.
++All four production configurations fail identically. The fixed E1 path
++`mir_value_has_signedness_use` does not recognize right shifts, and its
++caller skips the typed identity for sign-bit-clear constants even when a
++long division's other operand is negative. These are residual facets of
++this existing issue, not separate issue numbers. The original E1 fix and
++historical diagnosis are retained in the section below.
++
++Parked: `tests/known-bugs/bug016.c` (five failing lines, five controls).
++Steering: `initinterpret` / `finitinterpret` split equal-width,
++mixed-signedness initializers into a typed zero declaration and an assignment.
++
++## BUG-093
++
++**Unsigned right shift of a signed bit-field uses an arithmetic shift.**
++For `struct S { int16_t b:5; };` with `s.b == -12`,
++`((uint16_t)s.b) >> 4` produces 65535 instead of 4095. The cast must make
++65524 before the shift, so this is a logical right shift with a fully defined
++result on both hosts. Returning through `uint16_t` or `int32_t`, or first
++initializing a `uint16_t` local from the field, reproduces the failure.
++
++Passing controls: dividing the cast field by 16, shifting by zero, shifting
++an ordinary signed word after the same cast, an unsigned bit-field, and
++`((uint16_t)(int32_t)s.b) >> 4` with an intermediate widening cast.
++
++Found in integer seed 86893, reduced from an 8-bit signed bit-field and a
++shift count of `(-44) & 15`. All four production configurations fail.
++Parked: `tests/known-bugs/bug093.c` (three failing lines and five controls).
++Steering: `bfunsignedshift` replaces this shift with unsigned long division
++by the corresponding power of two.
++
++## BUG-094
++
++**An unreachable float constant division by zero is rejected as an `if`
++condition.** `if (0) { if (0.001f / 0.0f) { return 2; } }` fails with
++`DCC-E1002: unsupported if condition or branch`, reported at the outer `if`.
++The division never executes, and the program has defined behavior and must
++return 1. No infinity or NaN runtime support is needed to accept it.
++
++Passing controls: a nonzero float denominator, a variable float denominator
++initialized to zero on the unreachable path, and constant integer division
++by zero on the same unreachable path. The integer constant support already
++fixed in #253 and #385 does not cover this float truth-test shape.
++
++Float seeds 77632 (`2.71828f / 0.0f`) and 82776 (`0.001f / 0.0f`) reduce to
++the same defect. All four production configurations reject it.
++Parked: `tests/known-bugs/bug094.c` (one rejected shape and three controls).
++Steering: `fconstdivzero` replaces constant zero float denominators by one.
++
++## BUG-095
++
++**Comparing two float member updates loses the left operand.** With
++`struct S { float v[2]; };` and `s.v == {4.0f, 1.5f}`,
++`(++s.v[0]) > (++s.v[1])` is false instead of true, although both stores
++correctly leave 5.0f and 2.5f. `==` is incorrectly true. Prefix and postfix
++increments and decrements reproduce it. The fields are distinct objects,
++so their unsequenced updates do not conflict.
++
++Passing controls: only one operand updated, saving each updated value to a
++separate temporary before comparing, and assigning constants in both
++operands. Two plain scalar float globals, or a scalar update paired with a
++member update, compare correctly in the manual probes.
++
++Found in float seed 94893: `(++s1[0].m2[0]) > (++s0.m2[1])`. All four
++production configurations fail. Parked: `tests/known-bugs/bug095.c` prints
++the comparison and exact IEEE bits after each shape (five failing lines,
++five passing controls). Steering: `fupdatepair` replaces the direct
++comparison of two indirect float updates with a sequenced logical test.
++
+ ## BUG-092
+ 
+ Upstream issue: [#385](https://github.com/davidly/dcc/issues/385).
+diff --git a/scripts/clang-oracle-fuzz.py b/scripts/clang-oracle-fuzz.py
+index 369c72bd..06842b29 100644
+--- a/scripts/clang-oracle-fuzz.py
++++ b/scripts/clang-oracle-fuzz.py
+@@ -209,7 +209,7 @@ def dcc_run(source, build, cfg, args):
+         first = first.replace(str(source) + ':', '')
+         if 'error DCC' in first or 'dcc: fatal' in first or 'MIR' in first:
+             return 'COMPILE', first[:200], log
+-        if 'program too large' in log:
++        if 'program too large' in log or 'segment too large: exceeds 65535-byte REL limit' in log:
+             # over 64K: a limit of the target, not a defect
+             return 'TOOBIG', 'program does not fit in 64K', log
+         return 'BUILD', first[:200], log
+diff --git a/scripts/clang_oracle_float_gen.py b/scripts/clang_oracle_float_gen.py
+index ace18774..efe02140 100644
+--- a/scripts/clang_oracle_float_gen.py
++++ b/scripts/clang_oracle_float_gen.py
+@@ -49,14 +49,29 @@ FEATURES = frozenset((
+     # forms that hit a logged dcc defect; see KNOWN_BUGS
+     'fdivround', 'fconstfold', 'icasgf', 'fnegcmp', 'fretconv',
+     'fintprodadd', 'fu32cast', 'fnegzero_not', 'fparamcmp', 'finittype',
+-    'fconstjump', 'fselfop', 'fconstcond', 'floopcallarg', 'fptrparam', 'farrloopindex'))
++    'fconstjump', 'fselfop', 'fconstcond', 'floopcallarg', 'fptrparam', 'farrloopindex',
++    'finitinterpret', 'fconstdivzero', 'fupdatepair'))
+ 
+ # Features switched off by `--off known`, with the entry in compiler-bugs.md
+ # that each one would otherwise keep rediscovering.
+ KNOWN_BUGS = {
++    'finitinterpret': 'BUG-016',
++    'fconstdivzero': 'BUG-094',
++    'fupdatepair': 'BUG-095',
+ }
+ 
+ 
++def float_const_div_zero(e):
++    return e.op == 'bin' and e.a == '/' and ty(e) is F32 \
++        and is_anyconst(e.k[0]) and e.k[1].op == 'const' and e.k[1].a == 0
++
++
++def float_update_pair(e):
++    """Both comparison operands update indirect float objects (BUG-095)."""
++    return e.op == 'bin' and e.a in CMP and all(
++        k.op == 'incdec' and ty(k) is F32 and k.k[0].op != 'var' for k in e.k)
++
++
+ def is_fconst(e):
+     """A float expression made only of constants (dcc has to fold it)."""
+     if e.op == 'const':
+@@ -276,6 +291,10 @@ def known_shapes(prog):
+     found = set()
+     for slot in expr_slots(prog):
+         e = slot_get(slot)
++        if float_const_div_zero(e):
++            found.add('fconstdivzero')
++        if float_update_pair(e):
++            found.add('fupdatepair')
+         if e.op == 'bin' and e.a == '/' and ty(e) is F32:
+             found.add('fdivround')
+         if e.op == 'asg' and e.a == '/=' and (ty(e.k[0]) is F32 or ty(e.k[1]) is F32):
+@@ -312,6 +331,8 @@ def known_shapes(prog):
+                 found.add('fu32cast')
+     for b in all_blocks(prog):
+         for d in b.decls:
++            if isinstance(d.init, E) and base.initializer_reinterprets(d.init, d.t):
++                found.add('finitinterpret')
+             if d.t is F32 and isinstance(d.init, E) and is_u32s(d.init):
+                 found.add('fu32cast')
+             if d.storage == 'block' and is_int(d.t) and isinstance(d.init, E) \
+@@ -1248,12 +1269,27 @@ class Gen:
+ 
+     def steer_pass(self):
+         for fn in self.prog.funcs:
++            if not self.on('finitinterpret'):
++                for b in all_blocks_of(fn):
++                    assignments = []
++                    for d in b.decls:
++                        if isinstance(d.init, E) and base.initializer_reinterprets(d.init, d.t):
++                            original = d.init
++                            d.init = self.mk('const', a=0, t=d.t)
++                            assignments.append(S('expr', [self.mk('asg', [
++                                self.mk('var', a=d), original], '=')]))
++                    b.stmts[0:0] = assignments
+             if not self.on('farrloopindex'):
+                 for lv in loop_float_array_stores(fn):
+                     lv.k[0] = self.mk('const', a=0, t=I16)
+             paramcmp = not self.on('fparamcmp')
+             for slot in expr_slots(self.prog, [fn]):
+                 e = slot_get(slot)
++                if not self.on('fconstdivzero') and float_const_div_zero(e):
++                    e.k[1] = self.mk('const', a=1.0, t=F32)
++                if not self.on('fupdatepair') and float_update_pair(e):
++                    # Retain both side effects in a sequenced logical test.
++                    e.a = '&&'
+                 # the child lists are edited in place so that the slots
+                 # collected above stay valid
+                 if paramcmp and is_paramcmp(e):
+diff --git a/scripts/clang_oracle_gen.py b/scripts/clang_oracle_gen.py
+index db851e04..73811999 100644
+--- a/scripts/clang_oracle_gen.py
++++ b/scripts/clang_oracle_gen.py
+@@ -424,6 +424,36 @@ def init_keeps_type(init, t):
+     return ty(init) is t
+ 
+ 
++def initializer_reinterprets(init, t):
++    """An unsigned initializer feeds an equal-width signed integer local.
++
++    BUG-016 also affects positive constants used by signed long division,
++    and signed word reads consumed by right shifts.
++    """
++    if not is_int(t) or not t.signed or t.bits not in (16, 32):
++        return False
++    source = init.k[0] if init.op == 'cast' and init.t is t else init
++    st = ty(source)
++    return is_int(st) and st.bits == t.bits and st.signed != t.signed
++
++
++def unsigned_bitfield_shift(e):
++    """BUG-093: a signed bit-field feeds an unsigned word right shift."""
++    if e.op != 'bin' or e.a != '>>' or ty(e.k[0]) is not U16:
++        return False
++
++    def source(x, seen):
++        if is_bitfield(x):
++            return x.a.t.signed
++        if x.op == 'cast' and ty(x).bits == 16:
++            return source(x.k[0], seen)
++        if x.op == 'var' and x.a not in seen and isinstance(x.a.init, E):
++            return source(x.a.init, seen | {x.a})
++        return False
++
++    return source(e.k[0], set())
++
++
+ def folds(e):
+     """e is a constant once an assignment of a constant is taken as its
+     value: `~3`, `-(x = 77)`."""
+@@ -720,6 +750,8 @@ def known_shapes(prog):
+                     e.k[0].op != 'const' and is_constant(e.k[0]))):
+                 found.add('negnotconst')
+         elif op == 'bin':
++            if unsigned_bitfield_shift(e):
++                found.add('bfunsignedshift')
+             if wide_increment_add(e.a, e.k):
+                 found.add('wideincadd')
+             if same_variable(e.k[0], e.k[1]):
+@@ -743,6 +775,8 @@ def known_shapes(prog):
+         if wide_block_copy(d):
+             found.add('blockwidecopy')
+         if isinstance(d.init, E):
++            if initializer_reinterprets(d.init, d.t):
++                found.add('initinterpret')
+             if is_int(d.t):
+                 stored(d.init, d)
+                 if not init_keeps_type(d.init, d.t):
+@@ -1489,12 +1523,15 @@ FEATURES = frozenset((
+     'selfand', 'widecasgbf', 'widehelperparam', 'postincvalue', 'duplabel', 'crosstypeasg', 'wideincadd',
+     'constjump', 'blockret', 'selfoperand', 'nestedifelse', 'bytesarcount', 'bytearm',
+     'armfordecl', 'blockwidecopy', 'constdivzero', 'peepsum',
+-    'loopcallarg', 'loopcopy', 'wordarm', 'peepbyteself', 'blockwordinit', 'blockcassign'))
++    'loopcallarg', 'loopcopy', 'wordarm', 'peepbyteself', 'blockwordinit', 'blockcassign',
++    'initinterpret', 'bfunsignedshift'))
+ 
+ # Features switched off by `--off known`, with the entry in compiler-bugs.md
+ # that each one would otherwise keep rediscovering. Remove a feature from this
+ # table when its bug is fixed.
+ KNOWN_BUGS = {
++    'initinterpret': 'BUG-016',
++    'bfunsignedshift': 'BUG-093',
+ }
+ 
+ 
+@@ -1514,6 +1551,13 @@ class Gen:
+     def mk(self, op, k=(), a=None, t=None):
+         if op in ('bin', 'cond', 'asg'):
+             k = self.host_sized(op, k, a)
++        if op == 'bin' and not self.on('bfunsignedshift') \
++                and unsigned_bitfield_shift(E(op, k, a, t)):
++            # Logical shift as unsigned long division by a power of two.
++            count = self.mk('bin', [k[1], mk_const(15, U16)], '&')
++            divisor = self.mk('bin', [mk_const(1, U32), count], '<<')
++            quotient = self.mk('bin', [self.mk('cast', [k[0]], t=U32), divisor], '/')
++            return self.mk('cast', [quotient], t=U16)
+         if op == 'bin' and not self.on('wideincadd') and wide_increment_add(a, k):
+             # Subtraction retains the update without using the faulty direct add.
+             a = '-'
+@@ -1944,6 +1988,8 @@ class Gen:
+         starts as expr. With `inittype` off, an expr that is not already of
+         exactly type t is assigned by a following statement instead."""
+         expr = self.stored(expr, t, storage)
++        if not self.on('initinterpret') and initializer_reinterprets(expr, t):
++            return mk_const(0, t), expr
+         if not self.on('blockwidecopy') and storage == 'block' and t.bits == 32 \
+                 and expr.op == 'var' and expr.a.storage != 'global':
+             # an expression, not a copy of the variable
+diff --git a/tests/known-bugs/README.md b/tests/known-bugs/README.md
+index c18b3763..b567e555 100644
+--- a/tests/known-bugs/README.md
++++ b/tests/known-bugs/README.md
+@@ -50,7 +50,10 @@ the `blockcassign` steer is removed. BUG-069 (`sizeof` of a
+ two-dimensional or partially indexed array struct member) is closed by T4 and
+ promoted as `tests/tszmdim.c`.
+ 
+-Open reproducers: none. The extended seeds 15001–22000 findings are promoted as:
++Open reproducers: **4** (`bug016`, `bug093`, `bug094`, `bug095`), from the
++production oracle campaigns over seeds 70001–120000. BUG-016/#236 has new
++residual facets; its previously promoted `tinittyp` coverage still passes.
++Integer seed 105721 is an assembler size limit, not a parked defect. The extended seeds 15001–22000 findings are promoted as:
+ 
+ - BUG-070: `tests/tbfrhs.c`, compound division/remainder by bit-fields.
+ - BUG-071: `tests/tfcmexpr.c`, integer compounds consuming float expressions.

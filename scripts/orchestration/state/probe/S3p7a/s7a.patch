@@ -1,0 +1,276 @@
+diff --git a/src/dcc/dcc.h b/src/dcc/dcc.h
+index ba6a4a94..2b768945 100644
+--- a/src/dcc/dcc.h
++++ b/src/dcc/dcc.h
+@@ -314,6 +314,7 @@ struct Sym {
+     int *init_sizes;
+     int is_array;
+     int is_vla;     /* C99 variable-length array: slot holds a runtime pointer */
++    int is_view;    /* bind-overlay view: carries the type, has no frame slot */
+     int vla_size_offset; /* frame slot holding the runtime byte size for sizeof */
+     int array_len;
+     int elem_size; /* stride per first-dimension element */
+@@ -1334,6 +1335,10 @@ void s3p4_capture(struct Sym *fn);
+  * old_index, 2 the leading local. depth is the inline nesting of the clone. */
+ void s3p4_ident(int path, const struct Sym *fn, const struct AstNode *src, int old_kind,
+                 int old_index, int in_local_init, int depth);
++struct AstNode;
++struct AstArena;
++void s3p1_ident_rec(struct AstNode *n, const struct AstArena *ar);
++struct Sym *s3p1_ident_sym(const struct AstNode *n, struct Sym *old);
+ struct Sym *ast_bind_overlay_find(const char *name);
+ /* The record of a declaration id of the current function, NULL for 0 or an id
+  * not allocated. */
+diff --git a/src/dcc/dcc_ast.c b/src/dcc/dcc_ast.c
+index 76d4c84c..5b348365 100644
+--- a/src/dcc/dcc_ast.c
++++ b/src/dcc/dcc_ast.c
+@@ -144,6 +144,7 @@ struct AstNode *ast_new(struct AstArena *ar, int kind)
+     n->row_ndims = 0;
+     n->row_object = 0;
+     memset(n->row_dims, 0, sizeof(n->row_dims));
++    n->rec = 0;
+     return n;
+ }
+ 
+diff --git a/src/dcc/dcc_ast.h b/src/dcc/dcc_ast.h
+index def282c7..bbfa6350 100644
+--- a/src/dcc/dcc_ast.h
++++ b/src/dcc/dcc_ast.h
+@@ -171,6 +171,7 @@ struct AstNode {
+     unsigned char row_ndims;
+     unsigned char row_object;
+     unsigned short row_dims[AST_ROW_DIMS_MAX];
++    short rec;              /* IDENT: 1 + index of its S3p1 record, -1 none, 0 unset (S3p7a) */
+ };
+ 
+ #define AST_INT_UVAL_CHARLIT       1UL
+@@ -298,6 +299,8 @@ int ast_expr_yields_bool01(const struct AstNode *n);
+  * deciding whether a multiply subexpression is float-valued for fusion). */
+ int ast_expr_type_for_sizeof(const struct AstNode *n);
+ struct Sym *ast_ident_symbol(const struct AstNode *n);
++struct Sym *s7a_ais_at(const struct AstNode *n, const char *file, int line);
++#define ast_ident_symbol(n) s7a_ais_at((n), __FILE__, __LINE__)
+ /* The enum_const_values index an identifier names, -1 when it names none or a
+  * nested declaration hides the constant. */
+ int ast_ident_enum_index(const struct AstNode *n);
+diff --git a/src/dcc/dcc_ast_build.c b/src/dcc/dcc_ast_build.c
+index 9dd4f7dc..e6a96d9c 100644
+--- a/src/dcc/dcc_ast_build.c
++++ b/src/dcc/dcc_ast_build.c
+@@ -118,7 +118,8 @@ static int ast_block_decl_hides(const char *name);
+ static int ast_block_decl_is_array(const char *name);
+ static int ast_expr_is_array_row(const struct AstNode *n);
+ 
+-struct Sym *ast_ident_symbol(const struct AstNode *n)
++#undef ast_ident_symbol
++struct Sym *(ast_ident_symbol)(const struct AstNode *n)
+ {
+     struct Sym *symbol = find_sym(n->sval);
+ 
+@@ -126,8 +127,9 @@ struct Sym *ast_ident_symbol(const struct AstNode *n)
+      * visible after the identifier was parsed. */
+     if (symbol != NULL && symbol == n->hidden_sym)
+         bind_stat("A1.ident_hidden");
+-    return symbol == n->hidden_sym ? NULL : symbol;
++    return s3p1_ident_sym(n, symbol == n->hidden_sym ? NULL : symbol);
+ }
++#define ast_ident_symbol(n) s7a_ais_at((n), __FILE__, __LINE__)
+ 
+ int ast_ident_enum_index(const struct AstNode *n)
+ {
+@@ -930,6 +932,7 @@ static struct AstNode *p_primary(struct AstArena *ar)
+                 n->decl_id = 0;
+             }
+         }
++        s3p1_ident_rec(n, ar);
+         if (g_s3p1_verify)
+             s3p1_use(g_lex.tok.text, g_lex.tok_start_pos, n->sym, n->hidden_sym,
+                      ast_bind_building(ar), 0, n->decl_id);
+diff --git a/src/dcc/dcc_declarator.c b/src/dcc/dcc_declarator.c
+index 52143457..9749eb75 100644
+--- a/src/dcc/dcc_declarator.c
++++ b/src/dcc/dcc_declarator.c
+@@ -710,6 +710,7 @@ void decl_fill_sym_view(struct Sym *s, const struct LocalDeclResult *r)
+     int is_array = r->arrlen != 0 || r->dim_count > 0;
+ 
+     memset(s, 0, sizeof(*s));
++    s->is_view = 1;
+     s->s3p1_pos = r->s3p1_pos;
+     snprintf(s->name, sizeof(s->name), "%s", r->source_name);
+     s->type = r->type;
+diff --git a/src/dcc/dcc_mir.c b/src/dcc/dcc_mir.c
+index 20130338..e673ca81 100644
+--- a/src/dcc/dcc_mir.c
++++ b/src/dcc/dcc_mir.c
+@@ -1057,7 +1057,7 @@ static int mir_user_label(const char *name)
+ static int mir_object_eligible(const struct Sym *sym)
+ {
+     const char *separator;
+-    if (sym == NULL || opt_debug)
++    if (sym == NULL || opt_debug || sym->is_view)
+         return 0;
+     if (sym->storage != SC_LOCAL && sym->storage != SC_PARAM)
+         return 0;
+@@ -1798,7 +1798,8 @@ static struct Sym *mir_ident_symbol(const struct AstNode *node)
+     symbol = find_sym(name);
+     if (node->hidden_sym != NULL && symbol == node->hidden_sym) {
+         bind_stat("A1.mir_ident_symbol_hidden");
+-        return NULL;
++        return node->sym != NULL && strcmp(node->sym->name, name) == 0
++            ? node->sym : NULL;
+     }
+     if (symbol != NULL)
+         return symbol;
+@@ -5343,7 +5344,8 @@ static int mir_lower_expr_impl(const struct AstNode *node)
+         if (type_is_struct_object(assignment_type)) {
+             if (node->b != NULL && node->b->kind == AST_CALL &&
+                 node->a->kind == AST_IDENT) {
+-                struct Sym *destination_symbol = node->a->sym != NULL
++                struct Sym *destination_symbol =
++                    node->a->sym != NULL && !node->a->sym->is_view
+                     ? node->a->sym : find_sym(node->a->sval);
+                 value = mir_lower_aggregate_call_address(node->b,
+                                                           destination_symbol);
+diff --git a/src/dcc/dcc_s3p1.c b/src/dcc/dcc_s3p1.c
+index afa524f5..0ec25b67 100644
+--- a/src/dcc/dcc_s3p1.c
++++ b/src/dcc/dcc_s3p1.c
+@@ -908,3 +908,137 @@ void s3p1_func_end(void)
+     count("functions");
+     fail_pending();
+ }
++
++/* ---- S3p7a scratch prototype: identifier record ---------------------------- */
++
++static int s7a_mode(void)
++{
++    static int mode = -1;
++
++    if (mode < 0) {
++        const char *e = getenv("DCC_S7A");
++
++        mode = e != NULL ? atoi(e) : 0;
++    }
++    return mode;
++}
++
++static const char *g_s7a_file;
++static int g_s7a_line;
++
++struct Sym *s7a_ais_at(const struct AstNode *n, const char *file, int line)
++{
++    const char *slash = strrchr(file, '/');
++
++    g_s7a_file = slash != NULL ? slash + 1 : file;
++    g_s7a_line = line;
++    return (ast_ident_symbol)(n);
++}
++
++static int s7a_site_off(void)
++{
++    static const char *e;
++    static int init;
++    char key[96];
++
++    if (!init) {
++        e = getenv("DCC_S7A_OFF");
++        init = 1;
++    }
++    if (e == NULL)
++        return 0;
++    snprintf(key, sizeof(key), ",%s:%d,", g_s7a_file, g_s7a_line);
++    {
++        char all[1024];
++
++        snprintf(all, sizeof(all), ",%s,", e);
++        return strstr(all, key) != NULL;
++    }
++}
++
++static const struct Sym *s7a_live(const struct S3Row *rr, const char *name);
++
++void s3p1_ident_rec(struct AstNode *n, const struct AstArena *ar)
++{
++    const struct S3Row *rr;
++
++    if (n->sval == NULL || g_s3p1_pass != S3P1_GEN || g_s3p1_narrow > 0 ||
++        (ar != &g_ast_arena && ar != &g_ast_init_arena))
++        return;
++    resolve();
++    if (s_incomplete)
++        return;
++    rr = range_lookup(n->sval, n->pos);
++    if (rr == NULL || rr->kind == K_BLOCKFN)
++        n->rec = -1;
++    else if (rr - s_row + 1 < 32000)
++        n->rec = (short)(rr - s_row + 1);
++    if (n->rec > 0 && n->sym == NULL && !(s7a_mode() & 4) && ar == &g_ast_arena &&
++        rr->kind != K_ENUM && !rr->redecl && barrier_class(rr) == NULL) {
++        const struct Sym *live = s7a_live(rr, n->sval);
++
++        if (live != NULL && type_is_struct_object(live->type))
++            live = NULL;
++        if (live != NULL && (s7a_mode() & 16) && !live->is_view)
++            live = NULL;
++        if (live != NULL && getenv("DCC_S7A_NOPOS") != NULL) {
++            char key[32];
++            snprintf(key, sizeof(key), ",%ld,", n->pos);
++            char all[512];
++            snprintf(all, sizeof(all), ",%s,", getenv("DCC_S7A_NOPOS"));
++            if (strstr(all, key) != NULL)
++                live = NULL;
++        }
++        if (live != NULL) {
++            if (getenv("DCC_S7A_TRACE"))
++                fprintf(stderr, "S7A-USE %s %s:%d pos=%ld row.pos=%ld kind=%d\n", n->sval,
++                        n->file, n->line, n->pos, rr->pos, rr->kind);
++            if (s7a_mode() & 8) {
++                if (n->type == 0)
++                    n->type = live->type;
++            } else
++                n->sym = (struct Sym *)live;
++        }
++    }
++}
++
++static const struct Sym *s7a_live(const struct S3Row *rr, const char *name)
++{
++    const struct Sym *o;
++    int i;
++
++    for (i = g_frame.nlocals - 1; i >= 0; --i)
++        if (locals[i].s3p1_pos == rr->pos)
++            return &locals[i];
++    o = ast_bind_overlay_find(name);
++    if (o != NULL && o->s3p1_pos == rr->pos)
++        return o;
++    return NULL;
++}
++
++struct Sym *s3p1_ident_sym(const struct AstNode *n, struct Sym *old)
++{
++    const struct S3Row *rr;
++    const struct Sym *live;
++    int mode = s7a_mode();
++
++    if ((mode & 1) || n->rec == 0 || s7a_site_off())
++        return old;
++    if (n->rec < 0)
++        return sym_in(old, globals, MAX_SYMS) ? old : NULL;
++    if (n->rec > s_nrow || s_incomplete || strcmp(s_row[n->rec - 1].name, n->sval))
++        return old;
++    rr = &s_row[n->rec - 1];
++    if (!(mode & 2) && barrier_class(rr) != NULL)
++        return old;
++    if (rr->kind == K_BLOCKFN)
++        return sym_in(old, globals, MAX_SYMS) ? old : NULL;
++    if (rr->kind == K_ENUM)
++        return NULL;
++    if (rr->redecl)
++        return sym_in(old, globals, MAX_SYMS) ? old : NULL;
++    live = s7a_live(rr, n->sval);
++    if (live != NULL)
++        return (struct Sym *)live;
++    return sym_in(old, globals, MAX_SYMS) ? old : NULL;
++}

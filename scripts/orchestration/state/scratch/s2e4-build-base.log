@@ -1,0 +1,97 @@
+Build artifacts: /home/dave/dcc-wt/s2e4-base/build
+Commands: /home/dave/dcc-wt/s2e4-base
+DCC version: v4.0.0-191-g0fcd036c
+C compiler: gcc (Ubuntu 15.2.0-16ubuntu1) 15.2.0
+
+=== Compiling dcc, dccpeep, dccrtlstrip, dccmake, m80c, l80c in parallel (4 jobs) ===
+  dcc/dcc.c
+  dcc/dcc_array_narrow.c
+  dcc/dcc_asmname.c
+  dcc/dcc_ast.c
+  dcc/dcc_ast_bind_audit.c
+  dcc/dcc_ast_build.c
+  dcc/dcc_ast_capture.c
+  dcc/dcc_ast_classify.c
+  dcc/dcc_ast_metadata.c
+  dcc/dcc_ast_sizeof.c
+  dcc/dcc_ast_stmt_classify.c
+  dcc/dcc_ast_stmt_meta.c
+  dcc/dcc_ast_support.c
+  dcc/dcc_constexpr.c
+  dcc/dcc_data.c
+  dcc/dcc_decl.c
+  dcc/dcc_declarator.c
+  dcc/dcc_diag_emit.c
+  dcc/dcc_expr.c
+  dcc/dcc_fold.c
+  dcc/dcc_func.c
+  dcc/dcc_global_init.c
+  dcc/dcc_global_scan.c
+  dcc/dcc_licm.c
+  dcc/dcc_mir.c
+  dcc/dcc_mir_emit_common.c
+  dcc/dcc_mir_homed_cfg.c
+  dcc/dcc_mir_machine_aggregate_checks.c
+  dcc/dcc_mir_machine_attention.c
+  dcc/dcc_mir_machine_byte_scans.c
+  dcc/dcc_mir_machine_call_runners.c
+  dcc/dcc_mir_machine_constant_folding.c
+  dcc/dcc_mir_machine_containers.c
+  dcc/dcc_mir_machine_emit.c
+  dcc/dcc_mir_machine_endgame.c
+  dcc/dcc_mir_machine_float_recursion.c
+  dcc/dcc_mir_machine_float_reports.c
+  dcc/dcc_mir_machine_interpreter_runners.c
+  dcc/dcc_mir_machine_numeric.c
+  dcc/dcc_mir_machine_runtime_runners.c
+  dcc/dcc_mir_machine_scanners.c
+  dcc/dcc_mir_machine_structural_checks.c
+  dcc/dcc_mir_machine_validation_runners.c
+  dcc/dcc_mir_machine_wide_records.c
+  dcc/dcc_mir_schedule.c
+  dcc/dcc_mir_select.c
+  dcc/dcc_mir_spilled_cfg.c
+  dcc/dcc_mir_stream.c
+  dcc/dcc_mir_target.c
+  dcc/dcc_mir_verify.c
+  dcc/dcc_pp_expr.c
+  dcc/dcc_preproc.c
+  dcc/dcc_state.c
+  dcc/dcc_stmt.c
+  dcc/dcc_symbols.c
+  dcc/dcc_types.c
+  dccpeep/dccpeep.c
+  dccpeep/peep_analyze.c
+  dccpeep/peep_control_flow.c
+  dccpeep/peep_dataflow.c
+  dccpeep/peep_effects.c
+  dccpeep/peep_frame_alloc.c
+  dccpeep/peep_lines.c
+  dccpeep/peep_parse.c
+  dccpeep/peep_pass_control_flow.c
+  dccpeep/peep_pass_final.c
+  dccpeep/peep_pass_loops.c
+  dccpeep/peep_pass_minmax.c
+  dccpeep/peep_pass_once.c
+  dccpeep/peep_pass_stubs.c
+  dccrtlstrip/dcc_app_strip.c
+  dccrtlstrip/dccrtlstrip.c
+  dccmake/dccmake.c
+  m80c/m80c.c
+  l80c/l80c.c
+
+=== Linking dcc, dccpeep, dccrtlstrip, dccmake, m80c, l80c in parallel ===
+  dcc
+  dccpeep
+  dccrtlstrip
+  dccmake
+  m80c
+  l80c
+
+=== Build complete ===
+  /home/dave/dcc-wt/s2e4-base/dcc
+  /home/dave/dcc-wt/s2e4-base/dccpeep
+  /home/dave/dcc-wt/s2e4-base/dccrtlstrip
+  /home/dave/dcc-wt/s2e4-base/dccmake
+  /home/dave/dcc-wt/s2e4-base/m80c
+  /home/dave/dcc-wt/s2e4-base/l80c

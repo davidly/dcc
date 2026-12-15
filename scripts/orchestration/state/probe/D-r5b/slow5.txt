@@ -1,0 +1,6 @@
+2.187 tests/tcapblk.c
+1.507 tests/tbigfunc.c
+0.979 tests/fint.c
+0.894 tests/cint.c
+0.870 tests/tptrrhs.c
+0.831 tests/tbytepre.c

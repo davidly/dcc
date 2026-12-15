@@ -1,0 +1,12 @@
+     9  no seed
+    22  parent=DIFF(CE) p1=DIFF(CE)
+    42  parent=DIFF(CE) p1=ref
+     9  parent=DIFF(OK) p1=DIFF(OK)
+     3  parent=DIFF(OK) p1=ref
+     1  parent=DIFF(TO) p1=ref
+    15  parent=DIFF(WRONG) p1=DIFF(WRONG)
+    72  parent=DIFF(WRONG) p1=ref
+  5091  parent=ref p1=ref
+    60  seed CE
+    40  seed TO
+P1 mismatches by file: 16

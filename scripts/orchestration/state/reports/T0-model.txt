@@ -1,0 +1,1 @@
+model=unknown (not visible to me); reasoning_effort=10 (as shown in my instructions); context_window=unknown

@@ -1,0 +1,1 @@
+tests/tfpraw.c tests/tblkdtag.c tests/tgnarly.c tests/tfwdtag.c tests/torascop.c tests/tptrcasg.c tests/tszderiv.c tests/tforinit.c tests/tvastruc.c tests/tblkenum.c tests/tfuzzclo.c tests/tenumshd.c tests/tvacur4.c tests/tblkhide.c tests/tblkbind.c tests/tc89decl.c

@@ -9,6 +9,10 @@ Setup. The tools live in the repository; machine-local state does not. State dir
 hosts.stats.json / hosts.rgcost.json / gate-times.json, and the reports/, probe/, briefs/ and progress.md that the prompts in
 docs/ refer to. Other variables: DCC_MAIN_TREE (the repository's main working tree; default the first `git worktree list`
 entry), DCC_ORCH_WT (parent of the integration worktree used by integrate.py; default ~/dcc-wt), DCC_HEAVY_LOCK (gate-auto.py).
+The durable part of that state (progress log, briefs, reports, gap repros, calibration, hosts.conf, small probe sources) is
+kept in `state/` so it survives a machine rebuild: `state-sync.sh save` copies the state directory into `state/` (commit
+it after each milestone), `state-sync.sh restore` copies it back to `$DCC_ORCH_HOME` on a new machine; then edit
+hosts.conf, whose ssh targets are placeholders.
 Usage: `.github/skills/dcc-orchestration/SKILL.md`; the AST-binding process itself: docs/.
 
 gate-auto.py   python3 gate-auto.py <repo> <task> <fast|full> [focus-apps] [--host NAME]

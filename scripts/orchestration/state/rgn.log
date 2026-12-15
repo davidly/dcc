@@ -1,0 +1,94 @@
+fuzzsplit: every host is busy (local, mint, bee); waiting for the first to free up
+fuzzsplit: local, bee still busy; splitting over mint
+RG (measured weights, 0 straggler files): 44 files x 2 modes; mint 44 files (w=142.0, 100%)
+DIFF /home/dave/dcc-plan/probe/S3p4/cr2/cost/k001.c mirver mac
+DIFF /home/dave/dcc-plan/probe/S3p4/cr2/cost/k001.c plain mac
+DIFF /home/dave/dcc-plan/probe/S3p4/cr2/cost/k002.c mirver mac
+DIFF /home/dave/dcc-plan/probe/S3p4/cr2/cost/k002.c plain mac
+DIFF /home/dave/dcc-plan/probe/S3p4/cr2/cost/k002b.c mirver mac
+DIFF /home/dave/dcc-plan/probe/S3p4/cr2/cost/k002b.c plain mac
+DIFF /home/dave/dcc-plan/probe/S3p4/cr2/cost/k002c.c mirver mac
+DIFF /home/dave/dcc-plan/probe/S3p4/cr2/cost/k002c.c plain mac
+DIFF /home/dave/dcc-plan/probe/S3p4/cr2/cost/k002d.c mirver mac
+DIFF /home/dave/dcc-plan/probe/S3p4/cr2/cost/k002d.c plain mac
+DIFF /home/dave/dcc-plan/probe/S3p4/cr2/cost/k003.c mirver mac
+DIFF /home/dave/dcc-plan/probe/S3p4/cr2/cost/k003.c plain mac
+DIFF /home/dave/dcc-plan/probe/S3p4/cr2/cost/k003b.c mirver mac
+DIFF /home/dave/dcc-plan/probe/S3p4/cr2/cost/k003b.c plain mac
+DIFF /home/dave/dcc-plan/probe/S3p4/cr2/cost/k004.c mirver mac
+DIFF /home/dave/dcc-plan/probe/S3p4/cr2/cost/k004.c plain mac
+DIFF /home/dave/dcc-plan/probe/S3p4/cr2/cost/k004a.c mirver mac
+DIFF /home/dave/dcc-plan/probe/S3p4/cr2/cost/k004a.c plain mac
+DIFF /home/dave/dcc-plan/probe/S3p4/cr2/cost/k004b.c mirver mac
+DIFF /home/dave/dcc-plan/probe/S3p4/cr2/cost/k004b.c plain mac
+DIFF /home/dave/dcc-plan/probe/S3p4/cr2/cost/k005.c mirver mac
+DIFF /home/dave/dcc-plan/probe/S3p4/cr2/cost/k005.c plain mac
+DIFF /home/dave/dcc-plan/probe/S3p4/cr2/cost/k005b.c mirver mac
+DIFF /home/dave/dcc-plan/probe/S3p4/cr2/cost/k005b.c plain mac
+DIFF /home/dave/dcc-plan/probe/S3p4/cr2/inlheavy/k001.c mirver mac
+DIFF /home/dave/dcc-plan/probe/S3p4/cr2/inlheavy/k001.c plain mac
+DIFF /home/dave/dcc-plan/probe/S3p4/cr2/inlheavy/k002.c mirver mac
+DIFF /home/dave/dcc-plan/probe/S3p4/cr2/inlheavy/k002.c plain mac
+DIFF /home/dave/dcc-plan/probe/S3p4/cr2/inlheavy/k003.c mirver mac
+DIFF /home/dave/dcc-plan/probe/S3p4/cr2/inlheavy/k003.c plain mac
+DIFF /home/dave/dcc-plan/probe/S3p4/cr2/inlheavy/k004.c mirver mac
+DIFF /home/dave/dcc-plan/probe/S3p4/cr2/inlheavy/k004.c plain mac
+DIFF /home/dave/dcc-plan/probe/S3p4/cr2/inlheavy/tinlcap1.c mirver mac
+DIFF /home/dave/dcc-plan/probe/S3p4/cr2/inlheavy/tinlcap1.c plain mac
+DIFF /home/dave/dcc-plan/probe/S3p4/cr2/inlheavy/tinlcap2.c mirver mac
+DIFF /home/dave/dcc-plan/probe/S3p4/cr2/inlheavy/tinlcap2.c plain mac
+DIFF /home/dave/dcc-plan/probe/S3p4/cr2/inlheavy/tinlcap3.c mirver mac
+DIFF /home/dave/dcc-plan/probe/S3p4/cr2/inlheavy/tinlcap3.c plain mac
+DIFF /home/dave/dcc-plan/probe/S3p4/cr2/inlheavy/tinlcap4.c mirver mac
+DIFF /home/dave/dcc-plan/probe/S3p4/cr2/inlheavy/tinlcap4.c plain mac
+DIFF /home/dave/dcc-plan/probe/S3p4/cr2/inlheavy/tinlcap5.c mirver mac
+DIFF /home/dave/dcc-plan/probe/S3p4/cr2/inlheavy/tinlcap5.c plain mac
+DIFF /home/dave/dcc-plan/probe/S3p4/cr2/inlheavy/tinlcap6.c mirver mac
+DIFF /home/dave/dcc-plan/probe/S3p4/cr2/inlheavy/tinlcap6.c plain mac
+DIFF /home/dave/dcc-plan/probe/S3p4/cr2/m1/m001.c mirver mac
+DIFF /home/dave/dcc-plan/probe/S3p4/cr2/m1/m001.c plain mac
+DIFF /home/dave/dcc-plan/probe/S3p4/cr2/m1/m004.c mirver mac
+DIFF /home/dave/dcc-plan/probe/S3p4/cr2/m1/m004.c plain mac
+DIFF /home/dave/dcc-plan/probe/S3p4/cr2/m1/m005.c mirver mac
+DIFF /home/dave/dcc-plan/probe/S3p4/cr2/m1/m005.c plain mac
+DIFF /home/dave/dcc-plan/probe/S3p4/cr2/m1/m006.c mirver mac
+DIFF /home/dave/dcc-plan/probe/S3p4/cr2/m1/m006.c plain mac
+DIFF /home/dave/dcc-plan/probe/S3p4/cr2/m1/m007.c mirver mac
+DIFF /home/dave/dcc-plan/probe/S3p4/cr2/m1/m007.c plain mac
+DIFF /home/dave/dcc-plan/probe/S3p4/cr2/m1/m008.c mirver mac
+DIFF /home/dave/dcc-plan/probe/S3p4/cr2/m1/m008.c plain mac
+DIFF /home/dave/dcc-plan/probe/S3p4/cr2/m1/m010.c mirver mac
+DIFF /home/dave/dcc-plan/probe/S3p4/cr2/m1/m010.c plain mac
+DIFF /home/dave/dcc-plan/probe/S3p4/cr2/m3/hz01.c mirver mac
+DIFF /home/dave/dcc-plan/probe/S3p4/cr2/m3/hz01.c plain mac
+DIFF /home/dave/dcc-plan/probe/S3p4/cr2/m3/hz02.c mirver mac
+DIFF /home/dave/dcc-plan/probe/S3p4/cr2/m3/hz02.c plain mac
+DIFF /home/dave/dcc-plan/probe/S3p4/cr2/m3/tinlcap5.c mirver mac
+DIFF /home/dave/dcc-plan/probe/S3p4/cr2/m3/tinlcap5.c plain mac
+DIFF /home/dave/dcc-plan/probe/S3p4/cr2/m3/tinlcap6.c mirver mac
+DIFF /home/dave/dcc-plan/probe/S3p4/cr2/m3/tinlcap6.c plain mac
+STATS mirver: files 44 identical 11 | rc cur 0:42 1:2 other:0 parent 0:42 1:2 other:0 | lines parent 181356 cur 184098 net +2742, larger 12 smaller 8
+STATS mirver: top +1600 /home/dave/dcc-plan/probe/S3p4/cr2/cost/k004.c (7254 -> 8854)
+STATS mirver: top +1600 /home/dave/dcc-plan/probe/S3p4/cr2/inlheavy/k004.c (7254 -> 8854)
+STATS mirver: top +800 /home/dave/dcc-plan/probe/S3p4/cr2/cost/k004a.c (3653 -> 4453)
+STATS mirver: top -532 /home/dave/dcc-plan/probe/S3p4/cr2/cost/k002c.c (8920 -> 8388)
+STATS mirver: top -311 /home/dave/dcc-plan/probe/S3p4/cr2/cost/k005.c (9273 -> 8962)
+STATS mirver: top -311 /home/dave/dcc-plan/probe/S3p4/cr2/cost/k005b.c (11587 -> 11276)
+STATS mirver: top -67 /home/dave/dcc-plan/probe/S3p4/cr2/m3/hz02.c (1815 -> 1748)
+STATS mirver: top -63 /home/dave/dcc-plan/probe/S3p4/cr2/inlheavy/tinlcap4.c (434 -> 371)
+STATS mirver: top -20 /home/dave/dcc-plan/probe/S3p4/cr2/m1/m007.c (427 -> 407)
+STATS mirver: top +15 /home/dave/dcc-plan/probe/S3p4/cr2/inlheavy/tinlcap5.c (463 -> 478)
+STATS plain: files 44 identical 11 | rc cur 0:42 1:2 other:0 parent 0:42 1:2 other:0 | lines parent 181356 cur 184098 net +2742, larger 12 smaller 8
+STATS plain: top +1600 /home/dave/dcc-plan/probe/S3p4/cr2/cost/k004.c (7254 -> 8854)
+STATS plain: top +1600 /home/dave/dcc-plan/probe/S3p4/cr2/inlheavy/k004.c (7254 -> 8854)
+STATS plain: top +800 /home/dave/dcc-plan/probe/S3p4/cr2/cost/k004a.c (3653 -> 4453)
+STATS plain: top -532 /home/dave/dcc-plan/probe/S3p4/cr2/cost/k002c.c (8920 -> 8388)
+STATS plain: top -311 /home/dave/dcc-plan/probe/S3p4/cr2/cost/k005.c (9273 -> 8962)
+STATS plain: top -311 /home/dave/dcc-plan/probe/S3p4/cr2/cost/k005b.c (11587 -> 11276)
+STATS plain: top -67 /home/dave/dcc-plan/probe/S3p4/cr2/m3/hz02.c (1815 -> 1748)
+STATS plain: top -63 /home/dave/dcc-plan/probe/S3p4/cr2/inlheavy/tinlcap4.c (434 -> 371)
+STATS plain: top -20 /home/dave/dcc-plan/probe/S3p4/cr2/m1/m007.c (427 -> 407)
+STATS plain: top +15 /home/dave/dcc-plan/probe/S3p4/cr2/inlheavy/tinlcap5.c (463 -> 478)
+    mint 44 files 60s rc=0
+speed RG: mint 5.918 compiles/s/job (x1.00 of mint), 100% share
+RG FAIL: 66 difference(s) in 44 files x 2 modes (mint 100%, 87s; logs /home/dave/dcc-wt/cr-s3p4b/build/rgsplit)

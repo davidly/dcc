@@ -1,0 +1,12 @@
+gate-auto: full gate on local (16 jobs)
+PASS build (7s)
+PASS unit (31s)
+PASS diagnostics (0s)
+PASS known-bugs (1s)
+PASS diff-check (0s)
+PASS perf-rows (0s)
+PASS focus (0s)
+PASS runall-stack (14s)
+PASS runall-nostack (14s)
+GATE full PASS
+gate-auto: full PASS on local in 67s (rc=0)

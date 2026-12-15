@@ -1,0 +1,31 @@
+a000079: 1 wraps: KEEP 14 (*&acc);
+a000124: 1 wraps: KEEP 24 *&acc;
+a000207: 1 wraps: KEEP 29 (*&acc);
+a000135: 0 wraps: 
+a000053: 1 wraps: KEEP 16 (*&r);
+a000467: 1 wraps: KEEP 41 (*&n);
+a000596: 1 wraps: KEEP 15 (*&acc);
+a000362: 1 wraps: KEEP 138 *&acc;
+a000681: 6 wraps: KEEP 75 (*&buf);KEEP 79 (*&buf);KEEP 83 *&b;KEEP 92 (*&buf);KEEP 96 (*&buf);KEEP 128 (*&buf);
+a001023: 2 wraps: KEEP 242 *&g;KEEP 254 (*&buf);
+a001052: 0 wraps: 
+a000298: 2 wraps: KEEP 51 *&c;KEEP 75 *&x;
+a001111: 3 wraps: KEEP 157 (*&buf);KEEP 203 (*&buf);KEEP 275 *&r;
+a001131: 1 wraps: KEEP 103 (*&r);
+a001143: 0 wraps: 
+a001269: 0 wraps: 
+a001057: 1 wraps: KEEP 13 (*&acc);
+a001047: 1 wraps: KEEP 30 (*&b);
+a001411: 1 wraps: KEEP 72 (*&a);
+a001445: 1 wraps: KEEP 20 (*&acc);
+a001417: 2 wraps: KEEP 86 (*&buf);KEEP 123 *&k;
+a001469: 1 wraps: KEEP 19 (*&r);
+a001489: 0 wraps: 
+a001693: 1 wraps: KEEP 13 (*&acc);
+a001948: 1 wraps: KEEP 21 *&acc;
+a001993: 1 wraps: KEEP 13 (*&acc);
+a002025: 1 wraps: KEEP 154 (*&r);
+a001562: 1 wraps: KEEP 255 (*&r);
+a002056: 1 wraps: KEEP 32 (*&b);
+a002492: 1 wraps: KEEP 77 (*&h);
+a001273: 0 wraps: 

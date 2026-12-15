@@ -1,0 +1,221 @@
+diff --git a/src/dcc/dcc_expr.c b/src/dcc/dcc_expr.c
+index 6e1c3fbe..f9bb62ab 100644
+--- a/src/dcc/dcc_expr.c
++++ b/src/dcc/dcc_expr.c
+@@ -1089,6 +1089,8 @@ int find_or_alloc_user_label_index(const char *name)
+     memset(&ulabel_names[nulabels], 0, sizeof(ulabel_names[nulabels]));
+     strncpy(ulabel_names[nulabels], name, sizeof(ulabel_names[nulabels]) - 1);
+     ulabel_ids[nulabels] = new_label();
++    if (getenv("DCC_S3P3B_IDS"))
++        fprintf(stderr, "S3L %s id=%d scan_mode=%d\n", name, ulabel_ids[nulabels], scan_mode);
+     ulabel_defined[nulabels] = 0;
+     ulabel_referenced[nulabels] = 0;
+     ulabel_vla_snap_depth[nulabels] = 0;
+diff --git a/src/dcc/dcc_func.c b/src/dcc/dcc_func.c
+index 18ec6a1d..4fe34a8c 100644
+--- a/src/dcc/dcc_func.c
++++ b/src/dcc/dcc_func.c
+@@ -3063,6 +3063,131 @@ void scan_function_body(void)
+     }
+ }
+ 
++/* S3P3B SCRATCH (never committed): DCC_S3P3B=1 traces the whole-image delta of
++ * each frame-sizing scan, DCC_S3P3B_SKIP=1 skips scan 2 with compensation. */
++extern char __data_start, _end;
++static int s3_on(void)
++{
++    static int on = -1;
++
++    if (on < 0)
++        on = getenv("DCC_S3P3B") != NULL;
++    return on;
++}
++static unsigned char *s3_im[5];
++static int s3_nul0;
++static unsigned char *s3_seen[2];
++static size_t s3_n;
++static void s3_snap(int k)
++{
++    if (!s3_n)
++        s3_n = (size_t)(&_end - &__data_start) & ~(size_t)3;
++    if (!s3_im[k])
++        s3_im[k] = (unsigned char *)malloc(s3_n);
++    memcpy(s3_im[k], &__data_start, s3_n);
++}
++/* word-wise diff of image a against image b; tag D2R/D2 print every changed word
++ * with scan 1's own delta, C1/C1R print each offset once per process. */
++static void s3_diff(const char *tag, const char *fn, int a, int b, int seen)
++{
++    size_t i, nw = s3_n / 4;
++    const unsigned *pa = (const unsigned *)s3_im[a], *pb = (const unsigned *)s3_im[b];
++    const unsigned *p0 = (const unsigned *)s3_im[0], *p1 = (const unsigned *)s3_im[1];
++
++    if (seen >= 0 && !s3_seen[seen])
++        s3_seen[seen] = (unsigned char *)calloc(nw, 1);
++    for (i = 0; i < nw; ++i) {
++        if (pa[i] == pb[i])
++            continue;
++        if (seen >= 0) {
++            if (s3_seen[seen][i])
++                continue;
++            s3_seen[seen][i] = 1;
++        }
++        fprintf(stderr, "S3W %s fn=%s addr=%lx a=%x b=%x d1=%d\n", tag, fn,
++                (unsigned long)((const char *)&__data_start + i * 4), pa[i], pb[i],
++                (int)(p1[i] - p0[i]));
++    }
++}
++static unsigned s3_hash(const void *p, size_t n)
++{
++    const unsigned char *c = (const unsigned char *)p;
++    unsigned h = 2166136261u;
++
++    while (n--)
++        h = (h ^ *c++) * 16777619u;
++    return h;
++}
++static void s3_vals(long *v)
++{
++    int i = 0, k;
++    unsigned h = 2166136261u;
++
++    v[i++] = g_frame.local_size;
++    v[i++] = g_frame.nlocals;
++    v[i++] = g_frame.param_offset;
++    v[i++] = label_id;
++    v[i++] = nulabels;
++    v[i++] = errors;
++    v[i++] = g_diag_error_count;
++    v[i++] = warnings;
++    v[i++] = g_lex.posi;
++    v[i++] = g_lex.tok_start_pos;
++    v[i++] = g_lex.line_no;
++    v[i++] = g_lex.tok_line;
++    v[i++] = current_function_has_call;
++    v[i++] = current_function_has_vla;
++    v[i++] = opt_stack_check;
++    v[i++] = nenum_consts;
++    v[i++] = nstrings;
++    v[i++] = nglobals;
++    v[i++] = ntypedefs;
++    v[i++] = ndefs;
++    v[i++] = nused_extrns;
++    v[i++] = g_anon_struct_counter;
++    v[i++] = nstruct_defs;
++    v[i++] = nfield_defs;
++    v[i++] = g_src_generation;
++    v[i++] = g_func_pass.static_local_seq;
++    v[i++] = g_func_pass.for_seq;
++    v[i++] = g_func_pass.for_decl_seq;
++    v[i++] = g_func_pass.compound_literal_seq;
++    v[i++] = g_func_pass.licm_seq;
++    v[i++] = g_func_pass.block_seq;
++    v[i++] = g_func_pass.scope_depth;
++    v[i++] = g_vla_fwd_ngoto;
++    v[i++] = scan_mode;
++    v[i++] = asm_suppress_depth;
++    v[i++] = nflow;
++    for (k = 0; k < nulabels; ++k) {
++        h = h * 31u + s3_hash(ulabel_names[k], strlen(ulabel_names[k]));
++        h = h * 31u + 7u * (unsigned)ulabel_defined[k] + 13u * (unsigned)ulabel_referenced[k];
++        if (k >= s3_nul0)
++            h = h * 31u + (unsigned)(ulabel_ids[k] - ulabel_ids[s3_nul0]);
++    }
++    v[i++] = h;
++    h = 0;
++    for (k = 0; k < g_frame.nlocals; ++k)
++        h = h * 31u + s3_hash(&locals[k], sizeof(locals[k]));
++    v[i++] = h;
++    v[i++] = 0;
++}
++static const char *const s3_vn[] = {"local_size", "nlocals", "param_off", "label_id", "nulabels",
++    "errors", "diag_err", "warnings", "posi", "tokpos", "line", "tokline", "has_call", "has_vla",
++    "stack_chk", "nenum", "nstrings", "nglobals", "ntypedefs", "ndefs", "nextrns", "anon_ctr",
++    "nstructs", "nfields", "src_gen", "static_seq", "for_seq", "for_decl_seq", "cl_seq",
++    "licm_seq", "block_seq", "scope_depth", "vla_fwd", "scan_mode", "suppress", "nflow",
++    "ulabel_hash", "locals_hash", NULL};
++static void s3_pv(const char *tag, const char *fn, const long *v)
++{
++    int i;
++
++    fprintf(stderr, "S3V %s fn=%s", tag, fn);
++    for (i = 0; s3_vn[i]; ++i)
++        fprintf(stderr, " %s=%ld", s3_vn[i], v[i]);
++    fputc('\n', stderr);
++}
++
+ void parse_typedef_decl(void)
+ {
+     int base_type;
+@@ -3515,6 +3640,8 @@ void parse_function_or_global(int base_type)
+         int saved_nenum_consts;
+         int saved_nulabels;
+         int saved_stack_check;
++        long s3v0[48], s3v1[48], s3v1r[48], s3v2[48];
++        int s3_lab0 = 0, s3_lab1 = 0;
+ 
+         int base_is_func_typedef;
+         int is_funcret_funcptr_decl;
+@@ -3701,9 +3828,20 @@ void parse_function_or_global(int base_type)
+                 current_function_has_vla = 0;
+                 g_func_pass.static_local_func_index = (int)(s - globals);
+                 g_func_pass.static_local_seq = 0;
++                s3_nul0 = nulabels;
++                if (s3_on()) {
++                    s3_snap(0);
++                    s3_vals(s3v0);
++                }
++                s3_lab0 = label_id;
+                 asm_suppress_depth++;
+                 scan_function_body();
+                 asm_suppress_depth--;
++                s3_lab1 = label_id;
++                if (s3_on()) {
++                    s3_snap(1);
++                    s3_vals(s3v1);
++                }
+                 _le = lex_save();
+                 current_local_bytes = g_frame.local_size;
+                 if (current_local_bytes > max_function_local_bytes)
+@@ -3726,13 +3864,40 @@ void parse_function_or_global(int base_type)
+ 
+                 g_func_pass.static_local_func_index = (int)(s - globals);
+                 g_func_pass.static_local_seq = 0;
++                if (s3_on()) {
++                    s3_snap(2);
++                    s3_vals(s3v1r);
++                }
+                 asm_suppress_depth++;
+-                scan_function_body();
++                if (getenv("DCC_S3P3B_SKIP") == NULL)
++                    scan_function_body();
++                else
++                    label_id += s3_lab1 - s3_lab0;
+                 asm_suppress_depth--;
++                if (s3_on()) {
++                    s3_snap(3);
++                    s3_vals(s3v2);
++                }
+ 
+                 lex_restore(&_ls);
+                 nenum_consts = saved_nenum_consts;
+                 opt_stack_check = saved_stack_check;
++                if (s3_on()) {
++                    const char *fn = name;
++                    long v2r[48];
++
++                    s3_snap(4);
++                    s3_vals(v2r);
++                    s3_pv("s0", fn, s3v0);
++                    s3_pv("s1", fn, s3v1);
++                    s3_pv("s1r", fn, s3v1r);
++                    s3_pv("s2", fn, s3v2);
++                    s3_pv("s2r", fn, v2r);
++                    s3_diff("D2R", fn, 2, 4, -1);
++                    s3_diff("D2", fn, 2, 3, -1);
++                    s3_diff("C1", fn, 0, 1, 0);
++                    s3_diff("C1R", fn, 0, 2, 1);
++                }
+ 
+                 s->is_defined = 1;
+                 s->needs_extrn = 0;

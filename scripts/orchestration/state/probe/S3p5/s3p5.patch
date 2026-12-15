@@ -1,0 +1,758 @@
+diff --git a/src/dcc/dcc.h b/src/dcc/dcc.h
+index 2051020c..fed9c5a7 100644
+--- a/src/dcc/dcc.h
++++ b/src/dcc/dcc.h
+@@ -1288,6 +1288,20 @@ void s3p1_span(long open, long end);
+ void s3p1_body_span(long open, long end);
+ void s3p1_use(const char *name, long pos, const struct Sym *sym, const struct Sym *hidden,
+               int bind_arena, int is_enum, int decl_id);
++extern int g_s3p5;
++extern int g_s3p5_new;
++extern long g_s3p5_site_pos;
++extern long g_s3p5_site_end;
++extern const char *g_s3p5_site_name;
++extern int g_s3p5_mode;
++extern char g_s3p5_group[16][64];
++extern int g_s3p5_ngroup;
++extern int g_s3p5_nullwhy;
++void s3p5_enter(int kind);
++void s3p5_decl_enter(long pos);
++void s3p5_decl_exit(int reg_before);
++void s3p5_probe(int kind, struct AstNode *seq, const char *name, int type, int old_result);
++int s3p5_dep_verdict(const char *name, int is_array);
+ struct Sym *ast_bind_overlay_find(const char *name);
+ /* The record of a declaration id of the current function, NULL for 0 or an id
+  * not allocated. */
+diff --git a/src/dcc/dcc_array_narrow.c b/src/dcc/dcc_array_narrow.c
+index 6fd04437..fccac659 100644
+--- a/src/dcc/dcc_array_narrow.c
++++ b/src/dcc/dcc_array_narrow.c
+@@ -61,6 +61,10 @@ static int narrow_group_add(struct NarrowGroup *g, const char *name, int is_arra
+         return -1;
+     narrow_copy_name(g->names[g->n], sizeof(g->names[g->n]), name);
+     g->is_array[g->n] = is_array;
++    if (g_s3p5) {
++        narrow_copy_name(g_s3p5_group[g->n], 64, name);
++        g_s3p5_ngroup = g->n + 1;
++    }
+     return g->n++;
+ }
+ 
+@@ -997,6 +1001,7 @@ static int narrow_is_byte_safe_impl(const struct AstNode *scope, const char *nam
+         return 0;
+ 
+     group.n = 0;
++    g_s3p5_ngroup = 0;
+     if (narrow_group_add(&group, name, is_array) < 0)
+         return 0;
+ 
+@@ -1046,6 +1051,17 @@ static int narrow_is_byte_safe_impl(const struct AstNode *scope, const char *nam
+              * both well within a[]'s own scan window). Declining on mere
+              * prior declaration broke that case as a first attempt at fixing
+              * tpromo32's gap; has_init is the precise distinguishing fact. */
++            int nv = g_s3p5_new ? s3p5_dep_verdict(deps[j], dep_is_array[j]) : -1;
++            if (nv == 0)
++                return 0;
++            if (nv == 1) {
++                dep_sym = NULL;
++            } else if (nv == 2) {
++                dep_sym = find_global(deps[j]);
++                if (dep_sym != NULL &&
++                    !narrow_dep_is_unsigned_byte(dep_sym, dep_is_array[j]))
++                    return 0;
++            } else {
+             dep_sym = find_local(deps[j]);
+             if (dep_sym != NULL && dep_sym->storage != SC_PARAM) {
+                 if (dep_sym->has_init)
+@@ -1060,6 +1076,7 @@ static int narrow_is_byte_safe_impl(const struct AstNode *scope, const char *nam
+                     !narrow_dep_is_unsigned_byte(dep_sym, dep_is_array[j]))
+                     return 0;
+             }
++            }
+             before = group.n;
+             if (narrow_group_add(&group, deps[j], dep_is_array[j]) < 0)
+                 return 0;
+diff --git a/src/dcc/dcc_declarator.c b/src/dcc/dcc_declarator.c
+index d973d138..5c823a74 100644
+--- a/src/dcc/dcc_declarator.c
++++ b/src/dcc/dcc_declarator.c
+@@ -419,6 +419,7 @@ enum DeclResolveStatus decl_resolve_declarator(const struct DeclEnv *env,
+     long s3_end;
+     int s3_init;
+     int s3_declared;
++    int s5_reg_before;
+ 
+     memset(r, 0, sizeof(*r));
+     status = decl_parse_declarator(env, base, mode, r);
+@@ -430,6 +431,12 @@ enum DeclResolveStatus decl_resolve_declarator(const struct DeclEnv *env,
+         return status;
+     type = r->type;
+     s3_declared = type;
++    g_s3p5_site_pos = r->s3p1_pos;
++    g_s3p5_site_end = s3_end;
++    g_s3p5_site_name = r->source_name;
++    g_s3p5_mode = (int)mode;
++    s3p5_decl_enter(r->s3p1_pos);
++    s5_reg_before = g_decl.is_register;
+ 
+     /* Scan and capture must reach the same conclusion for the same declarator:
+      * both re-run the same speculative parse over the same source text. */
+@@ -452,6 +459,7 @@ enum DeclResolveStatus decl_resolve_declarator(const struct DeclEnv *env,
+         r->narrow_kind = 3;
+     }
+     r->type = type;
++    s3p5_decl_exit(s5_reg_before);
+ 
+     if (!capturing) {
+         bytes = type_size(type);
+diff --git a/src/dcc/dcc_func.c b/src/dcc/dcc_func.c
+index a2d4340f..bb25c750 100644
+--- a/src/dcc/dcc_func.c
++++ b/src/dcc/dcc_func.c
+@@ -2580,8 +2580,11 @@ static struct AstNode *narrow_build_speculative_scope(struct AstArena *ar)
+      * declarator except the last in a comma-separated declaration silently
+      * failed to narrow at all (returned NULL here, so the caller always
+      * saw "not safe to narrow" regardless of the actual proof). */
+-    if (!narrow_skip_declaration_statement())
++    g_s3p5_nullwhy = 0;
++    if (!narrow_skip_declaration_statement()) {
++        g_s3p5_nullwhy = 1;
+         return NULL;
++    }
+ 
+     seq = ast_new(ar, AST_COMPOUND);
+     for (;;) {
+@@ -2589,13 +2592,17 @@ static struct AstNode *narrow_build_speculative_scope(struct AstArena *ar)
+         if (g_lex.tok.kind == '}' || g_lex.tok.kind == TOK_EOF)
+             return seq;
+         if (starts_type() && g_lex.tok.kind != TOK_TYPEDEF) {
+-            if (!narrow_skip_declaration_statement())
++            if (!narrow_skip_declaration_statement()) {
++                g_s3p5_nullwhy = 2;
+                 return NULL;
++            }
+             continue;
+         }
+         stmt = ast_build_stmt(ar);
+-        if (stmt == NULL)
++        if (stmt == NULL) {
++            g_s3p5_nullwhy = 3;
+             return NULL;
++        }
+         ast_list_push(ar, seq, stmt);
+     }
+ }
+@@ -2762,6 +2769,7 @@ int try_narrow_local_int_array(const char *name, int type, int arrlen, int total
+         (arrlen <= 0 && total_elems <= 0) || g_lex.tok.kind == '=' || g_last_array_dim_count > 1)
+         return 0;
+ 
++    s3p5_enter(1);
+     if (!narrow_scratch_inited) {
+         ast_arena_init(&narrow_scratch_arena);
+         narrow_scratch_inited = 1;
+@@ -2782,6 +2790,7 @@ int try_narrow_local_int_array(const char *name, int type, int arrlen, int total
+     g_s3p1_narrow--;
+     asm_suppress_depth--;
+     result = (seq != NULL) ? narrow_array_is_byte_safe(seq, name) : 0;
++    s3p5_probe(1, seq, name, type, result);
+ 
+     lex_restore(&_ls);
+     spec_parse_restore(&_sp);
+@@ -2860,6 +2869,7 @@ int try_narrow_register_scalar(const char *name, int type, int is_register,
+         type_is_struct_object(type) || arrlen > 0 || total_elems > 0 || g_lex.tok.kind == '=')
+         return 0;
+ 
++    s3p5_enter(2);
+     if (!narrow_scalar_scratch_inited) {
+         ast_arena_init(&narrow_scalar_scratch_arena);
+         narrow_scalar_scratch_inited = 1;
+@@ -2875,6 +2885,7 @@ int try_narrow_register_scalar(const char *name, int type, int is_register,
+     g_s3p1_narrow--;
+     asm_suppress_depth--;
+     result = (seq != NULL) ? narrow_scalar_is_byte_safe(seq, name) : 0;
++    s3p5_probe(2, seq, name, type, result);
+ 
+     lex_restore(&_ls);
+     spec_parse_restore(&_sp);
+@@ -2907,6 +2918,7 @@ int try_narrow_for_counter(const char *name, int type, int arrlen, int total_ele
+         type_is_struct_object(type) || arrlen > 0 || total_elems > 0 || g_lex.tok.kind == '=')
+         return 0;
+ 
++    s3p5_enter(3);
+     if (!narrow_for_scratch_inited) {
+         ast_arena_init(&narrow_for_scratch_arena);
+         narrow_for_scratch_inited = 1;
+@@ -2922,6 +2934,7 @@ int try_narrow_for_counter(const char *name, int type, int arrlen, int total_ele
+     g_s3p1_narrow--;
+     asm_suppress_depth--;
+     result = (seq != NULL) ? narrow_for_counter_is_byte_safe(seq, name, (type & TYPE_UNSIGNED) != 0) : 0;
++    s3p5_probe(3, seq, name, type, result);
+ 
+     lex_restore(&_ls);
+     spec_parse_restore(&_sp);
+diff --git a/src/dcc/dcc_s3p1.c b/src/dcc/dcc_s3p1.c
+index 5a86e4c8..b84ff75f 100644
+--- a/src/dcc/dcc_s3p1.c
++++ b/src/dcc/dcc_s3p1.c
+@@ -91,11 +91,12 @@ static unsigned s_stamp;
+ static long s_body_end;
+ static char s_fn[64];
+ static int s_resolved_rows, s_resolved_ivs;
+-static struct S3Count s_cnt[512];
++static struct S3Count s_cnt[2048];
+ static int s_ncnt;
+ static const struct S3Row *s_sort_rows;
+ 
+ static void dump_counts(void);
++static void s5_reset(void);
+ 
+ static int cmp_key(const void *a, const void *b)
+ {
+@@ -111,7 +112,7 @@ static void count(const char *key)
+             s_cnt[i].n++;
+             return;
+         }
+-    if (s_ncnt < 512) {
++    if (s_ncnt < 2048) {
+         snprintf(s_cnt[s_ncnt].key, sizeof(s_cnt[0].key), "%s", key);
+         s_cnt[s_ncnt++].n = 1;
+     }
+@@ -172,8 +173,17 @@ static void fail_pending(void)
+ static void verify_init(void)
+ {
+     const char *v = getenv("DCC_S3P1_VERIFY");
++    const char *s5 = getenv("DCC_S3P5");
++    const char *s5log = getenv("DCC_S3P5_LOG");
+ 
+     s_verify_init = 1;
++    if (s5 != NULL && s5[0] && strcmp(s5, "0") != 0) {
++        g_s3p5 = strcmp(s5, "2") == 0 ? 2 : 1;
++        if (s5log != NULL && s5log[0]) {
++            s_verify_path = s5log;
++            atexit(dump_counts);
++        }
++    }
+     if (v == NULL || v[0] == 0 || strcmp(v, "0") == 0)
+         return;
+     g_s3p1_verify = 1;
+@@ -370,6 +380,7 @@ void s3p1_header_begin(void)
+     s_fn[0] = 0;
+     s_pending[0] = 0;
+     s_unscanned_enum = 0;
++    s5_reset();
+ }
+ 
+ void s3p1_body_begin(const char *name)
+@@ -780,6 +791,512 @@ void s3p1_use(const char *name, long pos, const struct Sym *sym, const struct Sy
+     }
+ }
+ 
++/* ---- S3p5 shadow (scratch prototype) ------------------------------------- */
++
++int g_s3p5;
++int g_s3p5_new;
++long g_s3p5_site_pos;
++long g_s3p5_site_end;
++const char *g_s3p5_site_name;
++int g_s3p5_mode;
++char g_s3p5_group[16][64];
++int g_s3p5_ngroup;
++int g_s3p5_nullwhy;
++
++static long s5_last_pos, s5_stmt_end;
++static int s5_stmt_reg, s5_reg_suppressed;
++static struct {
++    long pos;
++    int kind, o, n;
++} s5_tab[4096];
++static int s5_ntab;
++
++static void s5_reset(void)
++{
++    s5_ntab = 0;
++    s5_last_pos = 0;
++    s5_stmt_end = 0;
++}
++
++static const char *s5_ctx(void)
++{
++    static char b[64];
++    static const char *const pn[] = {"OUT", "S1", "GEN"};
++    static const char *const mn[] = {"scan", "cap", "bind"};
++    int m = g_s3p5_mode;
++
++    snprintf(b, sizeof(b), "%s.%s.sm%d%s%s", pn[g_s3p1_pass & 3], m >= 0 && m < 3 ? mn[m] : "m?",
++             scan_mode, g_bind_overlay_on ? ".ov" : "", g_s3p1_narrow > 0 ? ".nest" : "");
++    return b;
++}
++
++void s3p5_enter(int kind)
++{
++    char key[96];
++
++    if (!g_s3p5)
++        return;
++    snprintf(key, sizeof(key), "enter.%d.%s", kind, s5_ctx());
++    count(key);
++    g_s3p5_ngroup = 0;
++}
++
++void s3p5_decl_enter(long pos)
++{
++    long p;
++    int depth = 0;
++
++    if (!g_s3p5 || g_s3p1_narrow > 0)
++        return;
++    if (pos <= s5_last_pos || pos > s5_stmt_end) {
++        s5_stmt_reg = g_decl.is_register;
++        for (p = pos; p < src_len && src[p]; ++p) {
++            if (src[p] == '(' || src[p] == '{' || src[p] == '[')
++                depth++;
++            else if (src[p] == ')' || src[p] == '}' || src[p] == ']')
++                depth--;
++            else if (src[p] == ';' && depth <= 0)
++                break;
++        }
++        s5_stmt_end = p;
++    }
++    s5_last_pos = pos;
++    s5_reg_suppressed = s5_stmt_reg && !g_decl.is_register;
++}
++
++void s3p5_decl_exit(int reg_before)
++{
++    if (!g_s3p5 || g_s3p1_narrow > 0)
++        return;
++    if (reg_before && !g_decl.is_register)
++        count("bug110.clobbered");
++}
++
++static int s5_site_row(struct S3Row *out)
++{
++    int i = find_row(g_s3p5_site_pos, NS_ORD);
++
++    if (i >= 0) {
++        *out = s_row[i];
++        return 1;
++    }
++    memset(out, 0, sizeof(*out));
++    out->pos = g_s3p5_site_pos;
++    out->decl_end = g_s3p5_site_end;
++    out->kind = K_LOCAL;
++    snprintf(out->name, sizeof(out->name), "%s", g_s3p5_site_name ? g_s3p5_site_name : "");
++    return 0;
++}
++
++/* Visible-at-use lookup. complete: the table is final (generation pass);
++ * otherwise only declarations scan 1 has seen so far exist, and a block counts
++ * as closed only when its interval was filed. */
++static int s5_lookup(const char *name, long pos, struct S3Row *out)
++{
++    const struct S3Row *best = NULL;
++    int complete = g_s3p1_pass == S3P1_GEN;
++
++    if (complete) {
++        resolve();
++        best = range_lookup(name, pos);
++    } else if (s_hmask != 0) {
++        struct S3Bucket *b = &s_nb[hash_name(name) & (unsigned)s_hmask];
++        int i, k;
++
++        if (b->stamp == s_stamp)
++            for (i = b->head; i >= 0; i = s_row[i].nnext) {
++                const struct S3Row *r = &s_row[i];
++                int gone = 0;
++
++                if (r->ns != NS_ORD || r->kind == K_TYPEDEF || strcmp(r->name, name) || r->decl_end > pos)
++                    continue;
++                if (r->kind != K_PARAM && r->kind != K_KR)
++                    for (k = 0; k < s_niv; ++k)
++                        if (s_iv[k].open <= r->pos && r->pos < s_iv[k].end && s_iv[k].end <= pos) {
++                            gone = 1;
++                            break;
++                        }
++                if (gone)
++                    continue;
++                if (best == NULL || r->decl_end >= best->decl_end)
++                    best = r;
++            }
++    }
++    if (!complete && g_s3p5_site_name != NULL && !strcmp(name, g_s3p5_site_name) &&
++        g_s3p5_site_end <= pos && (best == NULL || g_s3p5_site_end >= best->decl_end)) {
++        s5_site_row(out);
++        return 1;
++    }
++    if (best != NULL) {
++        *out = *best;
++        return 1;
++    }
++    return 0;
++}
++
++int s3p5_dep_verdict(const char *name, int is_array)
++{
++    int i, type;
++    const struct S3Row *r;
++
++    if (name[0] != 1)
++        return 2;
++    i = find_row(atol(name + 1), NS_ORD);
++    if (i < 0)
++        return 2;
++    r = &s_row[i];
++    if (r->kind == K_PARAM || r->kind == K_KR) {
++        type = r->type;
++        if (is_array && !(r->flags & F_ARRAY))
++            type = type_decay_ptr(type);
++        return (type & 15) == TYPE_CHAR && (type & TYPE_UNSIGNED) != 0 && type_ptr_depth(type) == 0;
++    }
++    if (r->pos < g_s3p5_site_pos)
++        return r->has_init ? 0 : 1;
++    return 1;
++}
++
++struct S5Id {
++    char name[64];
++    long pos;       /* record position, 0 if none */
++};
++
++static int s5_key(char *out, size_t n, const char *spell, long pos)
++{
++    if (pos > 0)
++        return snprintf(out, n, "R%ld", pos);
++    return snprintf(out, n, "G:%s", spell);
++}
++
++static int s5_cmp_str(const void *a, const void *b)
++{
++    return strcmp((const char *)a, (const char *)b);
++}
++
++struct S5Walk {
++    struct S5Id ids[512];
++    int nids;
++    void *mem[512];
++    int nmem;
++    int nunres, nconf_target;
++    int later_any, later_nonint, later_init, later_arr, conflated, unres_local;
++    long pos_by_spell_first[512];
++};
++
++static void s5_walk(struct S5Walk *w, struct AstNode *n, long site, const char *src_name)
++{
++    int i;
++    struct S3Row row;
++
++    if (n == NULL)
++        return;
++    if (n->kind == AST_IDENT && n->sval != NULL && n->sval[0] != 1) {
++        int found = s5_lookup(n->sval, n->pos, &row);
++        long rp = 0;
++        char key[48];
++
++        if (found && (row.kind == K_PARAM || row.kind == K_KR || row.kind == K_LOCAL ||
++                      row.kind == K_STATIC || row.kind == K_EXTERN))
++            rp = row.pos;
++        if (found && rp == 0) {
++            count("ident.nonobject_record");
++            if (getenv("DCC_S3P5_DBG"))
++                fprintf(stderr, "NONOBJ %s kind %d fn %s use %ld\n", row.name, (int)row.kind, s_fn, n->pos);
++        }
++        if (rp > 0) {
++            char *nm = (char *)malloc(24);
++            int k;
++
++            if (nm != NULL && w->nmem < 512) {
++                w->mem[w->nmem++] = nm;
++                snprintf(nm, 24, "\001%ld", rp);
++            } else if (nm != NULL) {
++                free(nm);
++                nm = NULL;
++            }
++            if (nm != NULL) {
++                for (k = 0; k < w->nids; ++k)
++                    if (!strcmp(w->ids[k].name, n->sval) && w->ids[k].pos != rp)
++                        w->conflated = 1;
++                if (w->nids < 512) {
++                    snprintf(w->ids[w->nids].name, 64, "%s", n->sval);
++                    w->ids[w->nids++].pos = rp;
++                }
++                if (n->sym != NULL && n->sym->s3p1_pos != 0) {
++                    count(n->sym->s3p1_pos == rp ? "ident.symkey_ok" : "ident.symkey_BAD");
++                    if (n->sym->s3p1_pos != rp && getenv("DCC_S3P5_DBG"))
++                        fprintf(stderr, "SYMBAD %s fn %s use %ld lookup %ld symkey %ld site %ld pass %d\n", row.name, s_fn,
++                                n->pos, rp, (long)n->sym->s3p1_pos, site, (int)g_s3p1_pass);
++                } else if (n->sym != NULL && n->sym >= locals && n->sym < locals + MAX_LOCALS)
++                    count("ident.symnokey");
++                if (n->decl_id > 0) {
++                    const struct AstBoundDecl *bd = ast_bind_decl(n->decl_id);
++
++                    if (bd != NULL && bd->r.s3p1_pos != 0)
++                        count(bd->r.s3p1_pos == rp ? "ident.bindid_ok" : "ident.bindid_BAD");
++                }
++                if (rp > site) {
++                    w->later_any = 1;
++                    if (type_norm(row.type) != TYPE_INT)
++                        w->later_nonint = 1;
++                    if (row.has_init)
++                        w->later_init = 1;
++                    if (row.flags & (F_ARRAY | F_FPTR | F_PTRDIM))
++                        w->later_arr = 1;
++                }
++                n->sval = nm;
++                count("ident.bound");
++            }
++        } else {
++            (void)key;
++            if (n->sym != NULL && n->sym >= locals && n->sym < locals + MAX_LOCALS) {
++                w->unres_local = 1;
++                if (getenv("DCC_S3P5_DBG"))
++                    fprintf(stderr, "UNRES %s pos %ld found %d pass %d site %ld symkey %ld\n", n->sval, n->pos, found,
++                            (int)g_s3p1_pass, site, (long)n->sym->s3p1_pos);
++                count("ident.unresolved_but_live_local");
++            } else {
++                count("ident.unbound_global_or_other");
++            }
++        }
++    }
++    s5_walk(w, n->a, site, src_name);
++    s5_walk(w, n->b, site, src_name);
++    s5_walk(w, n->c, site, src_name);
++    s5_walk(w, n->d, site, src_name);
++    for (i = 0; i < n->list_len; ++i)
++        s5_walk(w, n->list[i], site, src_name);
++}
++
++static const char *s5_kn(int kind)
++{
++    return kind == 1 ? "arr" : kind == 2 ? "sca" : "for";
++}
++
++void s3p5_probe(int kind, struct AstNode *seq, const char *name, int type, int old_result)
++{
++    char key[160];
++    char oldk[16][80], newk[16][80];
++    char oldg[16][64];
++    int oldn = 0, newn = 0, i, j;
++    struct S5Walk *w;
++    struct S3Row site_row;
++    long site;
++    char tname[32];
++    int nres = 0, same_set;
++    const char *cause = NULL;
++    const char *src_name;
++    int ran_new = 0;
++
++    if (!g_s3p5)
++        return;
++    snprintf(key, sizeof(key), "site.%s.%s.%s", s5_kn(kind), s5_ctx(), old_result ? "narrow" : "keep");
++    count(key);
++    if (seq == NULL) {
++        count(g_s3p5_nullwhy == 1   ? "new.unavailable.seq_null.rest_of_decl_has_init"
++              : g_s3p5_nullwhy == 2 ? "new.unavailable.seq_null.later_decl_has_init"
++                                    : "new.unavailable.seq_null.stmt_build_null");
++        g_s3p5_ngroup = 0;
++        return;
++    }
++    if (g_s3p1_pass == S3P1_OUT || g_s3p5_site_pos <= 0) {
++        count("new.unavailable.no_pass_or_pos");
++        g_s3p5_ngroup = 0;
++        return;
++    }
++    if (kind == 3) {
++        oldn = 1;
++        snprintf(oldg[0], 64, "%s", name);
++    } else {
++        oldn = g_s3p5_ngroup;
++        for (i = 0; i < oldn; ++i)
++            snprintf(oldg[i], 64, "%s", g_s3p5_group[i]);
++    }
++    g_s3p5_ngroup = 0;
++    site = g_s3p5_site_pos;
++    src_name = g_s3p5_site_name ? g_s3p5_site_name : name;
++
++    if (kind == 3 && s5_reg_suppressed && g_s3p1_narrow == 0) {
++        count("bug110.suppressed_site");
++        if (!old_result && narrow_scalar_is_byte_safe(seq, name))
++            count("bug110.WOULD_NARROW");
++        g_s3p5_ngroup = 0;
++    }
++
++    /* OLD identity of each group member: what the live lookup says at the site */
++    for (i = 0; i < oldn; ++i) {
++        struct Sym *l;
++
++        if (!strcmp(oldg[i], name) || !strcmp(oldg[i], src_name))
++            s5_key(oldk[i], 80, oldg[i], site);
++        else if ((l = find_local(oldg[i])) != NULL && l->s3p1_pos != 0)
++            s5_key(oldk[i], 80, oldg[i], l->s3p1_pos);
++        else if (l != NULL)
++            snprintf(oldk[i], 80, "L?:%s", oldg[i]);
++        else
++            s5_key(oldk[i], 80, oldg[i], 0);
++    }
++
++    w = (struct S5Walk *)calloc(1, sizeof(*w));
++    if (w == NULL)
++        return;
++    s5_walk(w, seq, site, src_name);
++    snprintf(tname, sizeof(tname), "\001%ld", site);
++    /* the target also must be spelled by its identity when the walk never met it */
++    g_s3p5_new = 1;
++    if (kind == 1)
++        nres = narrow_array_is_byte_safe(seq, tname);
++    else if (kind == 2)
++        nres = narrow_scalar_is_byte_safe(seq, tname);
++    else
++        nres = narrow_for_counter_is_byte_safe(seq, tname, (type & TYPE_UNSIGNED) != 0);
++    g_s3p5_new = 0;
++    ran_new = 1;
++    if (kind == 3) {
++        newn = 1;
++        s5_key(newk[0], 80, name, site);
++    } else {
++        newn = g_s3p5_ngroup;
++        for (i = 0; i < newn; ++i) {
++            if (g_s3p5_group[i][0] == 1)
++                snprintf(newk[i], 80, "R%ld", atol(g_s3p5_group[i] + 1));
++            else
++                snprintf(newk[i], 80, "G:%s", g_s3p5_group[i]);
++        }
++    }
++    g_s3p5_ngroup = 0;
++    for (i = 0; i < oldn; ++i)
++        if (!strncmp(oldk[i], "L?:", 3) || oldk[i][0] == 'G')
++            ; /* normalised below */
++    qsort(oldk, (size_t)oldn, 80, s5_cmp_str);
++    qsort(newk, (size_t)newn, 80, s5_cmp_str);
++    same_set = oldn == newn;
++    for (i = 0; same_set && i < oldn; ++i)
++        if (strcmp(oldk[i], newk[i]))
++            same_set = 0;
++
++    if (w->later_any)
++        count("expose.later_decl_referenced");
++    if (w->later_nonint)
++        count("expose.later_decl_nonint");
++    if (w->later_init)
++        count("expose.later_decl_has_init");
++    if (w->later_arr)
++        count("expose.later_decl_array_or_ptr");
++    if (w->conflated)
++        count("expose.conflated_spelling");
++    if (w->unres_local)
++        count("expose.unresolved_live_local");
++
++    if (nres == old_result && same_set) {
++        snprintf(key, sizeof(key), "cmp.%s.agree.%s", s5_kn(kind), old_result ? "narrow" : "keep");
++        count(key);
++    } else {
++        /* name the first differing pair */
++        if (!same_set) {
++            if (oldn == 0 && newn > 0)
++                cause = "old_group_empty_target_hidden_by_later_shadow";
++            for (i = 0; i < oldn && cause == NULL; ++i) {
++                int found = 0;
++
++                for (j = 0; j < newn; ++j)
++                    if (!strcmp(oldk[i], newk[j]))
++                        found = 1;
++                if (found)
++                    continue;
++                if (oldk[i][0] == 'R')
++                    cause = "old_member_missing_in_new";
++                else
++                    cause = "old_name_member_not_in_new";
++                for (j = 0; j < newn; ++j) {
++                    int f2 = 0, k;
++
++                    for (k = 0; k < oldn; ++k)
++                        if (!strcmp(oldk[k], newk[j]))
++                            f2 = 1;
++                    if (!f2 && newk[j][0] == 'R' && atol(newk[j] + 1) > site) {
++                        struct Sym *gs;
++                        const char *sp = "";
++                        int k2;
++
++                        for (k2 = 0; k2 < w->nids; ++k2)
++                            if (w->ids[k2].pos == atol(newk[j] + 1))
++                                sp = w->ids[k2].name;
++                        gs = find_global(sp);
++                        cause = oldk[i][0] == 'R' ? "conflate_later_shadow_of_live_local"
++                                                   : gs != NULL ? "later_local_read_as_global"
++                                                                : "later_local_unknown_to_old";
++                    }
++                }
++            }
++            for (j = 0; j < newn && cause == NULL; ++j) {
++                int f2 = 0;
++
++                for (i = 0; i < oldn; ++i)
++                    if (!strcmp(oldk[i], newk[j]))
++                        f2 = 1;
++                if (!f2)
++                    cause = newk[j][0] == 'R' ? "new_member_not_in_old_record" : "new_member_not_in_old_name";
++            }
++        } else if (kind == 3 && strcmp(name, src_name) != 0) {
++            cause = "renamed_counter_spelling";
++        } else if (w->conflated) {
++            cause = "conflate_same_spelling";
++        } else if (w->later_any) {
++            cause = "later_decl_outside_read";
++        }
++        if (cause == NULL)
++            cause = "UNCLASSIFIED";
++        snprintf(key, sizeof(key), "cmp.%s.%s.%s.%s", s5_kn(kind), nres == old_result ? "DEPSET" : "DECISION",
++                 cause, old_result ? "oldnarrow" : "oldkeep");
++        count(key);
++        if (getenv("DCC_S3P5_DBG")) {
++            fprintf(stderr, "S3P5MIS %s fn %s site %ld name %s kind %d old %d new %d pass %d\n  old:", cause, s_fn,
++                    site, name, kind, old_result, nres, (int)g_s3p1_pass);
++            for (i = 0; i < oldn; ++i)
++                fprintf(stderr, " %s", oldk[i]);
++            fprintf(stderr, "\n  new:");
++            for (i = 0; i < newn; ++i)
++                fprintf(stderr, " %s", newk[i]);
++            fprintf(stderr, "\n");
++        }
++        if (!strcmp(cause, "UNCLASSIFIED") && g_s3p5 == 2 && g_s3p1_pass == S3P1_GEN) {
++            fprintf(stderr, "S3p5 UNCLASSIFIED: function %s site %ld name %s kind %d old %d new %d same_set %d\n",
++                    s_fn, site, name, kind, old_result, nres, same_set);
++            abort();
++        }
++    }
++    (void)ran_new;
++    (void)site_row;
++    (void)newn;
++
++    /* cross-pass stability */
++    if (g_s3p1_narrow == 0) {
++        for (i = 0; i < s5_ntab; ++i)
++            if (s5_tab[i].pos == site && s5_tab[i].kind == kind)
++                break;
++        if (i == s5_ntab) {
++            if (g_s3p1_pass == S3P1_SCAN1 && s5_ntab < 4096) {
++                s5_tab[s5_ntab].pos = site;
++                s5_tab[s5_ntab].kind = kind;
++                s5_tab[s5_ntab].o = old_result;
++                s5_tab[s5_ntab++].n = nres;
++            } else if (g_s3p1_pass == S3P1_GEN) {
++                count("xpass.gen_site_not_in_scan1");
++            }
++        } else if (g_s3p1_pass == S3P1_GEN) {
++            count(s5_tab[i].o == old_result ? "xpass.old_same" : "xpass.old_DIFF");
++            snprintf(key, sizeof(key), "xpass.new.%s", s5_tab[i].n == nres ? "same" : "DIFF");
++            count(key);
++            if (s5_tab[i].n != nres && s5_tab[i].o == old_result)
++                count("xpass.new_DIFF_old_same");
++        }
++    }
++    for (i = 0; i < w->nmem; ++i)
++        free(w->mem[i]);
++    free(w);
++}
++
+ void s3p1_func_end(void)
+ {
+     int i;

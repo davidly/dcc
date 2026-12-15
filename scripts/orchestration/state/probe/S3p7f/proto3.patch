@@ -1,0 +1,1053 @@
+diff --git a/src/dcc/dcc_mir.c b/src/dcc/dcc_mir.c
+index c2f36e47..ae7d0e2d 100644
+--- a/src/dcc/dcc_mir.c
++++ b/src/dcc/dcc_mir.c
+@@ -19820,6 +19820,168 @@ int mir_fold_normalized_byte_conversions(void)
+     return changed;
+ }
+ 
++/* S7F prototype: remove one instruction, keeping debug and declaration
++ * coordinates attached to the instructions that follow it (the inverse of
++ * mir_insert_instruction_before). */
++static void mir_s7f_remove_instruction(int index)
++{
++    int declaration;
++    int declaration_count;
++    int event;
++    int event_count;
++    int old_count = mir.count;
++
++    if (index < 0 || index >= mir.count)
++        return;
++    memmove(&mir.insns[index], &mir.insns[index + 1],
++            (size_t)(mir.count - index - 1) * sizeof(*mir.insns));
++    --mir.count;
++    event_count = mir.debug_events != NULL ? mir.debug_event_count : 0;
++    if (event_count < 0)
++        event_count = 0;
++    if (event_count > mir.debug_event_capacity)
++        event_count = mir.debug_event_capacity;
++    mir_invalidate_debug_event_index();
++    for (event = 0; event < event_count; ++event)
++        if (mir.debug_events[event].point > index &&
++            mir.debug_events[event].point <= old_count)
++            --mir.debug_events[event].point;
++    declaration_count = mir.declaration_count;
++    if (declaration_count < 0)
++        declaration_count = 0;
++    if (declaration_count > mir.declaration_capacity)
++        declaration_count = mir.declaration_capacity;
++    for (declaration = 0; declaration < declaration_count; ++declaration) {
++        if (mir.declaration_placeholders[declaration] > index &&
++            mir.declaration_placeholders[declaration] < old_count)
++            --mir.declaration_placeholders[declaration];
++        if (mir.declaration_scope_ends[declaration] > index &&
++            mir.declaration_scope_ends[declaration] <= old_count)
++            --mir.declaration_scope_ends[declaration];
++    }
++}
++
++static int mir_s7f_integer(int type)
++{
++    return type != 0 && !type_is_float(type) && !type_is_bool(type) &&
++           !type_is_struct_object(type) && type_ptr_depth(type) == 0;
++}
++
++/* S7F prototype: the implicit-conversion form of the deferred dialect. The
++ * emitters extend a narrow operand, stored value, shift count or returned
++ * value by its own type (block locals rely on it on the parent), so an
++ * explicit widening that only feeds such a consumer can be left implicit.
++ * Roles (DCC_S7F_KINDS bitmask, default 15): 1 indirect-store value,
++ * 2 shift count, 4 non-shift binary operand, 8 return value. The folded
++ * conversion is removed (DCC_S7F_NOP=1 keeps a nop in place). */
++int mir_s7f_fold_implicit_conversions(void)
++{
++    const char *knob = getenv("DCC_S7F_KINDS");
++    const char *only = getenv("DCC_S7F_FN");
++    int kinds = knob != NULL ? atoi(knob) : 15;
++    int keep_nop = getenv("DCC_S7F_NOP") != NULL;
++    int i, changed = 0;
++
++    if (kinds == 0 || (only != NULL && strcmp(only, mir.name) != 0))
++        return 0;
++    for (i = 0; i < mir.count; ++i) {
++        struct MirInsn *consumer = &mir.insns[i];
++        int slot;
++
++        for (slot = 0; slot < 2; ++slot) {
++            struct MirInsn *conversion;
++            const struct MirInsn *source;
++            const struct MirInsn *found;
++            int *operand = slot == 0 ? &consumer->src1 : &consumer->src2;
++            int op = (int)consumer->immediate;
++            int role;
++            int source_bytes;
++            int widened_bytes;
++
++            if (consumer->opcode == MIR_STORE_INDIRECT && slot == 1)
++                role = 1;
++            else if (consumer->opcode == MIR_BINARY && slot == 1 &&
++                     (op == TOK_SHL || op == TOK_SHR))
++                role = 2;
++            else if (consumer->opcode == MIR_BINARY &&
++                     op != TOK_SHL && op != TOK_SHR)
++                role = 4;
++            else if (consumer->opcode == MIR_RETURN && slot == 0)
++                role = 8;
++            else
++                continue;
++            if (!(kinds & role) || *operand < 0 ||
++                consumer->bit_width != 0 ||
++                (consumer->memory_flags & MIR_MEMORY_FLAG_VOLATILE) != 0 ||
++                (role != 8 && !mir_s7f_integer(consumer->type)))
++                continue;
++            found = mir_definition(*operand);
++            if (found == NULL || found->opcode != MIR_UNARY ||
++                found->immediate != 0 || found->memory_flags != 0 ||
++                found->src1 < 0 || found->object >= 0 ||
++                !mir_s7f_integer(found->type) ||
++                mir_value_use_count(found->dst) != 1)
++                continue;
++            conversion = &mir.insns[found - mir.insns];
++            source = mir_definition(conversion->src1);
++            if (source == NULL || source->opcode == MIR_CONST ||
++                source->bit_width != 0 || !mir_s7f_integer(source->type))
++                continue;
++            source_bytes = type_size(source->type);
++            widened_bytes = type_size(conversion->type);
++            if (widened_bytes < source_bytes)
++                continue;
++            if (role == 2) {
++                if (type_size(consumer->type) > 2 ||
++                    type_size(consumer->secondary_offset) > 2 ||
++                    widened_bytes > 2)
++                    continue;
++            } else if (role == 1) {
++                int store_bytes = type_size(consumer->type);
++
++                if ((consumer->memory_size != 0 &&
++                     consumer->memory_size != store_bytes) ||
++                    (source_bytes != 1 && source_bytes != 2) ||
++                    (widened_bytes != 2 && widened_bytes != 4) ||
++                    widened_bytes <= source_bytes ||
++                    (store_bytes != 1 && store_bytes != 2 &&
++                     store_bytes != 4) ||
++                    store_bytes > widened_bytes)
++                    continue;
++            } else if (role == 4) {
++                int computed = consumer->secondary_offset;
++
++                if (!mir_s7f_integer(computed) ||
++                    type_size(computed) != widened_bytes ||
++                    (widened_bytes == 2 && (op == '/' || op == '%')))
++                    continue;
++            } else {
++                if (!mir_s7f_integer(mir.return_type) ||
++                    type_size(mir.return_type) != 2 ||
++                    widened_bytes != 2 || source_bytes > 2)
++                    continue;
++            }
++            if (getenv("DCC_S7F_REPORT") != NULL)
++                fprintf(stderr, "; S7F fold role=%d function=%s at=%d\n",
++                        role, mir.name, (int)(conversion - mir.insns));
++            *operand = conversion->src1;
++            mir_make_nop(conversion);
++            conversion->immediate = 0x5737;
++            mir_invalidate_use_cache();
++            ++changed;
++        }
++    }
++    if (changed && !keep_nop)
++        for (i = mir.count - 1; i >= 0; --i)
++            if (mir.insns[i].opcode == MIR_NOP &&
++                mir.insns[i].immediate == 0x5737 &&
++                mir.insns[i].object < 0 && mir.insns[i].name[0] == 0)
++                mir_s7f_remove_instruction(i);
++    if (changed)
++        mir_invalidate_use_cache();
++    return changed;
++}
++
+ /* Collect a closed, nontrapping address calculation invariant in a natural
+  * loop. Loads are permitted only from unescaped scalar homes with no writes
+  * in the loop; arbitrary memory reads and calls are never speculated. */
+diff --git a/src/dcc/dcc_mir_internal.h b/src/dcc/dcc_mir_internal.h
+index c9ab1e4d..09a617b4 100644
+--- a/src/dcc/dcc_mir_internal.h
++++ b/src/dcc/dcc_mir_internal.h
+@@ -833,6 +833,7 @@ int mir_optimize_integer_expressions(void);
+ int mir_reuse_wide_equality_predicates(void);
+ int mir_narrow_demanded_loads(void);
+ int mir_fold_normalized_byte_conversions(void);
++int mir_s7f_fold_implicit_conversions(void);
+ int mir_optimize_byte_checks(void);
+ int mir_fold_byte_range_checks(void);
+ int mir_optimize_boolean_multiplication(void);
+diff --git a/src/dcc/dcc_mir_select.c b/src/dcc/dcc_mir_select.c
+index ac4f5c45..fc4091ad 100644
+--- a/src/dcc/dcc_mir_select.c
++++ b/src/dcc/dcc_mir_select.c
+@@ -13,6 +13,7 @@
+  * generated candidates; lowering and verification live in dcc_mir.c, while
+  * candidate implementations live in the emitter modules.
+  */
++#include <ctype.h>
+ #include <stdio.h>
+ #include <stdlib.h>
+ #include <string.h>
+@@ -4556,6 +4557,801 @@ static int mir_boolean_candidate_is_validated(void)
+            mir_has_member_address();
+ }
+ 
++/* S7F prototype: one candidate stream reduced to its control skeleton
++ * (labels by definition order; every jump, call, return, block-repeat and
++ * data line, with label operands renamed to those ordinals) and the nominal
++ * T-states of each straight-line run between two skeleton lines. */
++struct MirS7fShape {
++    char **skeleton;
++    double *run_tstates;
++    int skeleton_count;
++    int block_count;
++    int bytes;
++};
++
++static int mir_s7f_is_skeleton(const char *mnemonic, const char *text)
++{
++    static const char *const control[] = {
++        "jp", "jr", "djnz", "call", "ret", "reti", "retn", "rst", "halt",
++        "ldir", "lddr", "cpir", "cpdr", "inir", "indr", "otir", "otdr",
++        "db", "dw", "ds", "defb", "defw", "defs", "equ", NULL
++    };
++    int k;
++
++    (void)text;
++    for (k = 0; control[k] != NULL; ++k)
++        if (!strcmp(mnemonic, control[k]))
++            return 1;
++    return 0;
++}
++
++/* Labels and branches end a basic block; calls, block repeats and data are
++ * skeleton lines inside one. */
++static int mir_s7f_ends_block(const char *mnemonic, const char *text)
++{
++    size_t length = strlen(text);
++
++    return (length > 0 && text[length - 1] == ':') ||
++           !strcmp(mnemonic, "jp") || !strcmp(mnemonic, "jr") ||
++           !strcmp(mnemonic, "djnz") || !strcmp(mnemonic, "ret") ||
++           !strcmp(mnemonic, "reti") || !strcmp(mnemonic, "retn") ||
++           !strcmp(mnemonic, "halt");
++}
++
++static void mir_s7f_free_shape(struct MirS7fShape *shape)
++{
++    int i;
++
++    for (i = 0; i < shape->skeleton_count; ++i)
++        free(shape->skeleton[i]);
++    free(shape->skeleton);
++    free(shape->run_tstates);
++    memset(shape, 0, sizeof(*shape));
++}
++
++static int mir_s7f_build_shape(MirStream *stream, struct MirS7fShape *shape)
++{
++    char buffer[512];
++    char **lines = NULL;
++    char **labels = NULL;
++    int count = 0, capacity = 0, label_count = 0;
++    long position;
++    double run = 0.0;
++    int i;
++
++    memset(shape, 0, sizeof(*shape));
++    position = mir_stream_tell(stream);
++    if (position < 0 || mir_stream_seek(stream, 0, SEEK_SET) != 0)
++        return 0;
++    while (mir_stream_gets(buffer, sizeof(buffer), stream) != NULL) {
++        char *text = buffer;
++        char *end;
++
++        while (*text == ' ' || *text == '\t')
++            ++text;
++        end = text + strlen(text);
++        while (end > text && (end[-1] == '\n' || end[-1] == '\r' ||
++                              end[-1] == ' ' || end[-1] == '\t'))
++            --end;
++        *end = 0;
++        if (text[0] == 0 || text[0] == ';' || !strncmp(text, "extrn ", 6) ||
++            !strncmp(text, "public ", 7) || !strncmp(text, "cseg", 4) ||
++            !strncmp(text, "dseg", 4))
++            continue;
++        if (count == capacity) {
++            capacity = capacity == 0 ? 256 : capacity * 2;
++            lines = (char **)realloc(lines, (size_t)capacity * sizeof(*lines));
++            if (lines == NULL)
++                fatal("out of memory comparing MIR candidates");
++        }
++        lines[count] = (char *)malloc(strlen(text) + 1);
++        if (lines[count] == NULL)
++            fatal("out of memory comparing MIR candidates");
++        strcpy(lines[count], text);
++        if (end > text && end[-1] == ':') {
++            labels = (char **)realloc(labels,
++                                      (size_t)(label_count + 1) * sizeof(*labels));
++            if (labels == NULL)
++                fatal("out of memory comparing MIR candidates");
++            labels[label_count++] = lines[count];
++        }
++        ++count;
++    }
++    mir_stream_seek(stream, position, SEEK_SET);
++    shape->skeleton = (char **)calloc((size_t)count + 1, sizeof(char *));
++    shape->run_tstates = (double *)calloc((size_t)count + 2, sizeof(double));
++    if (shape->skeleton == NULL || shape->run_tstates == NULL)
++        fatal("out of memory comparing MIR candidates");
++    for (i = 0; i < count; ++i) {
++        const char *text = lines[i];
++        size_t length = strlen(text);
++        char mnemonic[16];
++        const char *space = strchr(text, ' ');
++        const char *rest = space != NULL ? space + 1 : "";
++        size_t mlen = space != NULL ? (size_t)(space - text) : length;
++        char normalized[600];
++        size_t out = 0;
++        const char *p;
++
++        if (mlen >= sizeof(mnemonic))
++            mlen = sizeof(mnemonic) - 1;
++        memcpy(mnemonic, text, mlen);
++        mnemonic[mlen] = 0;
++        if (text[length - 1] != ':' && !mir_s7f_is_skeleton(mnemonic, text)) {
++            double tstates = 0.0;
++            int bytes = 0;
++            const char *branch_target;
++            const char *call_target;
++
++            mir_cost_v1_instruction_cost(mnemonic, rest, 0.0, &tstates,
++                                         &bytes, &branch_target, &call_target);
++            run += tstates;
++            shape->bytes += bytes;
++            continue;
++        }
++        if (text[length - 1] != ':') {
++            double tstates = 0.0;
++            int bytes = 0;
++            const char *branch_target;
++            const char *call_target;
++
++            mir_cost_v1_instruction_cost(mnemonic, rest, 0.0, &tstates,
++                                         &bytes, &branch_target, &call_target);
++            shape->bytes += bytes;
++        }
++        /* Rename label words to their definition ordinals. */
++        for (p = text; *p != 0 && out + 16 < sizeof(normalized);) {
++            if (isalpha((unsigned char)*p) || *p == '_' || *p == '?' ||
++                *p == '@' || *p == '$') {
++                const char *word = p;
++                size_t wlen;
++                int k;
++
++                while (isalnum((unsigned char)*p) || *p == '_' || *p == '?' ||
++                       *p == '@' || *p == '$')
++                    ++p;
++                wlen = (size_t)(p - word);
++                for (k = 0; k < label_count; ++k)
++                    if (strlen(labels[k]) == wlen + 1 &&
++                        !strncmp(labels[k], word, wlen))
++                        break;
++                if (k < label_count) {
++                    out += (size_t)snprintf(normalized + out,
++                                            sizeof(normalized) - out, "@%d", k);
++                } else {
++                    if (out + wlen + 1 >= sizeof(normalized))
++                        break;
++                    memcpy(normalized + out, word, wlen);
++                    out += wlen;
++                }
++            } else {
++                normalized[out++] = *p++;
++            }
++        }
++        normalized[out] = 0;
++        if (mir_s7f_ends_block(mnemonic, text)) {
++            shape->run_tstates[shape->block_count++] = run;
++            run = 0.0;
++        }
++        shape->skeleton[shape->skeleton_count] =
++            (char *)malloc(strlen(normalized) + 1);
++        if (shape->skeleton[shape->skeleton_count] == NULL)
++            fatal("out of memory comparing MIR candidates");
++        strcpy(shape->skeleton[shape->skeleton_count], normalized);
++        ++shape->skeleton_count;
++    }
++    shape->run_tstates[shape->block_count++] = run;
++    for (i = 0; i < count; ++i)
++        free(lines[i]);
++    free(lines);
++    free(labels);
++    return 1;
++}
++
++/* S7F prototype: exact, weight-free dominance. With an identical control
++ * skeleton both streams execute the same runs the same number of times, so
++ * a candidate whose every run costs no more nominal T-states, and that is
++ * not larger, is no slower on any path and no larger. */
++static int mir_s7f_blockwise_dominates(MirStream *candidate,
++                                       MirStream *incumbent,
++                                       const char **reason)
++{
++    struct MirS7fShape c, n;
++    int i, strict = 0, result = 1;
++
++    *reason = "dominates";
++    if (!mir_s7f_build_shape(candidate, &c))
++        return 0;
++    if (!mir_s7f_build_shape(incumbent, &n)) {
++        mir_s7f_free_shape(&c);
++        return 0;
++    }
++    if (c.skeleton_count != n.skeleton_count ||
++        c.block_count != n.block_count) {
++        *reason = "skeleton-count";
++        result = 0;
++    }
++    for (i = 0; result && i < c.skeleton_count; ++i)
++        if (strcmp(c.skeleton[i], n.skeleton[i]) != 0) {
++            *reason = "skeleton-text";
++            result = 0;
++        }
++    for (i = 0; result && i < c.block_count; ++i) {
++        if (c.run_tstates[i] > n.run_tstates[i] + 0.001) {
++            *reason = "run-slower";
++            result = 0;
++            if (getenv("DCC_S7F_REPORT") != NULL &&
++                atoi(getenv("DCC_S7F_REPORT")) > 1)
++                fprintf(stderr, "; S7F run-slower function=%s block=%d/%d "
++                        "candidate=%.1f incumbent=%.1f bytes=%d/%d\n",
++                        mir.name, i, c.block_count, c.run_tstates[i],
++                        n.run_tstates[i], c.bytes, n.bytes);
++            break;
++        }
++        if (c.run_tstates[i] < n.run_tstates[i] - 0.001)
++            strict = 1;
++    }
++    if (result && c.bytes > n.bytes) {
++        *reason = "bytes";
++        result = 0;
++    }
++    if (result && !strict && c.bytes == n.bytes) {
++        *reason = "equal";
++        result = 0;
++    }
++    mir_s7f_free_shape(&c);
++    mir_s7f_free_shape(&n);
++    return result;
++}
++
++/* S7F prototype, segment dominance. The stream is cut at its MIR block
++ * labels (asm labels base..base+next_label-1, which every generic emitter
++ * allocates first) and at emitter labels reached from another segment.
++ * Inside a segment the remaining branches are local and forward, so the
++ * T-states from the segment entry to each successor (a MIR block, a shared
++ * emitter label, a return or the fall-through) are bounded by a min and a
++ * max over the local paths. Both streams implement the same MIR CFG, so an
++ * execution visits the same segment/successor sequence in both: when every
++ * candidate max is <= the incumbent min, no path is slower. */
++#define MIR_S7F_MAX_EXITS 16
++struct MirS7fExit { char name[24]; double min, max; };
++struct MirS7fSegment {
++    char name[24];
++    int first, last;          /* line range [first, last) */
++    int rigid;                /* loop, computed jump, block repeat, call+branch */
++    int exit_count;
++    struct MirS7fExit exits[MIR_S7F_MAX_EXITS];
++};
++struct MirS7fStream {
++    char **line;
++    int count;
++    int bytes;
++    char **label;             /* defined label names */
++    int *label_line;
++    int *label_anchor;
++    int *label_ordinal;       /* anchor ordinal among emitter anchors */
++    int label_count;
++    struct MirS7fSegment *segment;
++    int segment_count;
++    int ok;
++};
++
++static void mir_s7f_split_mnemonic(const char *text, char *mnemonic,
++                                   size_t size, const char **rest)
++{
++    const char *space = strchr(text, ' ');
++    size_t length = space != NULL ? (size_t)(space - text) : strlen(text);
++
++    if (length >= size)
++        length = size - 1;
++    memcpy(mnemonic, text, length);
++    mnemonic[length] = 0;
++    *rest = space != NULL ? space + 1 : "";
++}
++
++static int mir_s7f_find_label(const struct MirS7fStream *s, const char *word,
++                              size_t length)
++{
++    int k;
++
++    for (k = 0; k < s->label_count; ++k)
++        if (strlen(s->label[k]) == length &&
++            !strncmp(s->label[k], word, length))
++            return k;
++    return -1;
++}
++
++/* Label operand of a jump (the text after the last comma), or -1. */
++static int mir_s7f_jump_target(const struct MirS7fStream *s, const char *rest)
++{
++    const char *comma = strrchr(rest, ',');
++    const char *target = comma != NULL ? comma + 1 : rest;
++
++    while (*target == ' ')
++        ++target;
++    return mir_s7f_find_label(s, target, strlen(target));
++}
++
++static int mir_s7f_is_jump(const char *mnemonic)
++{
++    return !strcmp(mnemonic, "jp") || !strcmp(mnemonic, "jr") ||
++           !strcmp(mnemonic, "djnz");
++}
++
++static void mir_s7f_free_stream(struct MirS7fStream *s)
++{
++    int i;
++
++    for (i = 0; i < s->count; ++i)
++        free(s->line[i]);
++    free(s->line);
++    for (i = 0; i < s->label_count; ++i)
++        free(s->label[i]);
++    free(s->label);
++    free(s->label_line);
++    free(s->label_anchor);
++    free(s->label_ordinal);
++    free(s->segment);
++    memset(s, 0, sizeof(*s));
++}
++
++/* Normalized text of one line: anchors by canonical name, other labels by
++ * their ordinal inside the segment. */
++static void mir_s7f_normalize(const struct MirS7fStream *s, const char *text,
++                              int segment_first, char *out, size_t size)
++{
++    size_t n = 0;
++    const char *p = text;
++
++    while (*p != 0 && n + 24 < size) {
++        if (isalpha((unsigned char)*p) || *p == '_' || *p == '?' ||
++            *p == '@' || *p == '$') {
++            const char *word = p;
++            int k;
++
++            while (isalnum((unsigned char)*p) || *p == '_' || *p == '?' ||
++                   *p == '@' || *p == '$')
++                ++p;
++            k = mir_s7f_find_label(s, word, (size_t)(p - word));
++            if (k >= 0 && s->label_anchor[k] && s->label_ordinal[k] < 0)
++                n += (size_t)snprintf(out + n, size - n, "%s", s->label[k]);
++            else if (k >= 0 && s->label_anchor[k])
++                n += (size_t)snprintf(out + n, size - n, "S%d",
++                                      s->label_ordinal[k]);
++            else if (k >= 0)
++                n += (size_t)snprintf(out + n, size - n, "l%d",
++                                      s->label_line[k] - segment_first);
++            else {
++                size_t length = (size_t)(p - word);
++                if (n + length + 1 >= size)
++                    break;
++                memcpy(out + n, word, length);
++                n += length;
++            }
++        } else {
++            out[n++] = *p++;
++        }
++    }
++    out[n] = 0;
++}
++
++static void mir_s7f_add_exit(struct MirS7fSegment *g, const char *name,
++                             double min, double max)
++{
++    int i;
++
++    for (i = 0; i < g->exit_count; ++i)
++        if (!strcmp(g->exits[i].name, name)) {
++            if (min < g->exits[i].min) g->exits[i].min = min;
++            if (max > g->exits[i].max) g->exits[i].max = max;
++            return;
++        }
++    if (g->exit_count == MIR_S7F_MAX_EXITS) {
++        g->rigid = 1;
++        return;
++    }
++    snprintf(g->exits[g->exit_count].name, sizeof(g->exits[0].name), "%s",
++             name);
++    g->exits[g->exit_count].min = min;
++    g->exits[g->exit_count].max = max;
++    ++g->exit_count;
++}
++
++static void mir_s7f_anchor_name(const struct MirS7fStream *s, int k,
++                                char *out, size_t size)
++{
++    if (s->label_ordinal[k] < 0)
++        snprintf(out, size, "%s", s->label[k]);
++    else
++        snprintf(out, size, "S%d", s->label_ordinal[k]);
++}
++
++static void mir_s7f_analyse_segment(struct MirS7fStream *s,
++                                    struct MirS7fSegment *g,
++                                    const char *next_name)
++{
++    int span = g->last - g->first;
++    double *mn = (double *)malloc((size_t)(span + 1) * sizeof(double));
++    double *mx = (double *)malloc((size_t)(span + 1) * sizeof(double));
++    char *reach = (char *)calloc((size_t)span + 1, 1);
++    int pos, calls = 0, branches = 0;
++
++    if (mn == NULL || mx == NULL || reach == NULL)
++        fatal("out of memory comparing MIR candidates");
++    reach[0] = 1;
++    mn[0] = mx[0] = 0.0;
++    for (pos = 0; pos < span; ++pos) {
++        const char *text = s->line[g->first + pos];
++        size_t length = strlen(text);
++        char mnemonic[16];
++        const char *rest;
++        double taken = 0.0, fall = 0.0;
++        int fallthrough = 1, target = -1, conditional;
++        const char *exit_name = NULL;
++        char name[24];
++
++        if (!reach[pos])
++            continue;
++        mir_s7f_split_mnemonic(text, mnemonic, sizeof(mnemonic), &rest);
++        conditional = strchr(rest, ',') != NULL;
++        if (length > 0 && text[length - 1] == ':') {
++            fall = 0.0;
++        } else if (mir_s7f_is_jump(mnemonic)) {
++            if (rest[0] == '(') {
++                g->rigid = 1;
++                break;
++            }
++            ++branches;
++            if (!strcmp(mnemonic, "jp")) { taken = 10.0; fall = 10.0; }
++            else if (!strcmp(mnemonic, "jr")) { taken = 12.0; fall = 7.0; }
++            else { taken = 13.0; fall = 8.0; conditional = 1; }
++            if (!conditional)
++                fallthrough = 0;
++            target = mir_s7f_jump_target(s, rest);
++            if (target < 0 || s->label_anchor[target]) {
++                if (target >= 0)
++                    mir_s7f_anchor_name(s, target, name, sizeof(name));
++                else
++                    snprintf(name, sizeof(name), "X:%.20s", rest);
++                exit_name = name;
++            } else if (s->label_line[target] <= g->first + pos) {
++                g->rigid = 1;
++                break;
++            }
++        } else if (!strcmp(mnemonic, "ret") || !strcmp(mnemonic, "reti") ||
++                   !strcmp(mnemonic, "retn")) {
++            ++branches;
++            taken = rest[0] != 0 ? 11.0 : (mnemonic[3] != 0 ? 14.0 : 10.0);
++            fall = 5.0;
++            fallthrough = rest[0] != 0;
++            exit_name = "RET";
++        } else if (!strcmp(mnemonic, "halt") || !strcmp(mnemonic, "rst") ||
++                   !strcmp(mnemonic, "ldir") || !strcmp(mnemonic, "lddr") ||
++                   !strcmp(mnemonic, "cpir") || !strcmp(mnemonic, "cpdr") ||
++                   !strcmp(mnemonic, "inir") || !strcmp(mnemonic, "indr") ||
++                   !strcmp(mnemonic, "otir") || !strcmp(mnemonic, "otdr") ||
++                   !strcmp(mnemonic, "db") || !strcmp(mnemonic, "dw") ||
++                   !strcmp(mnemonic, "ds") || (!strcmp(mnemonic, "call") &&
++                                                conditional)) {
++            g->rigid = 1;
++            break;
++        } else {
++            const char *branch_target;
++            const char *call_target;
++            int bytes;
++
++            mir_cost_v1_instruction_cost(mnemonic, rest, 0.0, &fall, &bytes,
++                                         &branch_target, &call_target);
++            if (!strcmp(mnemonic, "call"))
++                ++calls;
++        }
++        if (exit_name != NULL)
++            mir_s7f_add_exit(g, exit_name, mn[pos] + taken, mx[pos] + taken);
++        else if (target >= 0) {
++            int q = s->label_line[target] - g->first;
++
++            if (!reach[q]) {
++                reach[q] = 1;
++                mn[q] = mn[pos] + taken;
++                mx[q] = mx[pos] + taken;
++            } else {
++                if (mn[pos] + taken < mn[q]) mn[q] = mn[pos] + taken;
++                if (mx[pos] + taken > mx[q]) mx[q] = mx[pos] + taken;
++            }
++        }
++        if (fallthrough) {
++            if (!reach[pos + 1]) {
++                reach[pos + 1] = 1;
++                mn[pos + 1] = mn[pos] + fall;
++                mx[pos + 1] = mx[pos] + fall;
++            } else {
++                if (mn[pos] + fall < mn[pos + 1]) mn[pos + 1] = mn[pos] + fall;
++                if (mx[pos] + fall > mx[pos + 1]) mx[pos + 1] = mx[pos] + fall;
++            }
++        }
++    }
++    if (!g->rigid && reach[span])
++        mir_s7f_add_exit(g, next_name, mn[span], mx[span]);
++    if (calls > 0 && branches > 1)
++        g->rigid = 1;
++    free(mn);
++    free(mx);
++    free(reach);
++}
++
++static void mir_s7f_build_stream(MirStream *stream, int label_base,
++                                 struct MirS7fStream *s)
++{
++    char buffer[512];
++    long position;
++    int capacity = 0, i, changed, ordinal, segment;
++
++    memset(s, 0, sizeof(*s));
++    position = mir_stream_tell(stream);
++    if (position < 0 || mir_stream_seek(stream, 0, SEEK_SET) != 0)
++        return;
++    while (mir_stream_gets(buffer, sizeof(buffer), stream) != NULL) {
++        char *text = buffer;
++        char *end;
++
++        while (*text == ' ' || *text == '\t')
++            ++text;
++        end = text + strlen(text);
++        while (end > text && (end[-1] == '\n' || end[-1] == '\r' ||
++                              end[-1] == ' ' || end[-1] == '\t'))
++            --end;
++        *end = 0;
++        if (text[0] == 0 || text[0] == ';' || !strncmp(text, "extrn ", 6) ||
++            !strncmp(text, "public ", 7) || !strncmp(text, "cseg", 4) ||
++            !strncmp(text, "dseg", 4))
++            continue;
++        if (s->count == capacity) {
++            capacity = capacity == 0 ? 256 : capacity * 2;
++            s->line = (char **)realloc(s->line, (size_t)capacity * sizeof(char *));
++            if (s->line == NULL)
++                fatal("out of memory comparing MIR candidates");
++        }
++        s->line[s->count] = (char *)malloc(strlen(text) + 1);
++        if (s->line[s->count] == NULL)
++            fatal("out of memory comparing MIR candidates");
++        strcpy(s->line[s->count], text);
++        if (end[-1] == ':') {
++            s->label = (char **)realloc(s->label,
++                (size_t)(s->label_count + 1) * sizeof(char *));
++            s->label_line = (int *)realloc(s->label_line,
++                (size_t)(s->label_count + 1) * sizeof(int));
++            s->label_anchor = (int *)realloc(s->label_anchor,
++                (size_t)(s->label_count + 1) * sizeof(int));
++            s->label_ordinal = (int *)realloc(s->label_ordinal,
++                (size_t)(s->label_count + 1) * sizeof(int));
++            if (s->label == NULL || s->label_line == NULL ||
++                s->label_anchor == NULL || s->label_ordinal == NULL)
++                fatal("out of memory comparing MIR candidates");
++            s->label[s->label_count] = (char *)malloc(strlen(text));
++            if (s->label[s->label_count] == NULL)
++                fatal("out of memory comparing MIR candidates");
++            memcpy(s->label[s->label_count], text, strlen(text) - 1);
++            s->label[s->label_count][strlen(text) - 1] = 0;
++            s->label_line[s->label_count] = s->count;
++            {
++                const char *digits = text + 1;
++                int number = atoi(digits);
++                s->label_anchor[s->label_count] =
++                    text[0] == 'L' && isdigit((unsigned char)digits[0]) &&
++                    number >= label_base && number < label_base + mir.next_label;
++            }
++            s->label_ordinal[s->label_count] = -1;
++            ++s->label_count;
++        } else {
++            char mnemonic[16];
++            const char *rest;
++            const char *branch_target;
++            const char *call_target;
++            double tstates;
++            int bytes = 0;
++
++            mir_s7f_split_mnemonic(text, mnemonic, sizeof(mnemonic), &rest);
++            mir_cost_v1_instruction_cost(mnemonic, rest, 0.0, &tstates, &bytes,
++                                         &branch_target, &call_target);
++            s->bytes += bytes;
++        }
++        ++s->count;
++    }
++    mir_stream_seek(stream, position, SEEK_SET);
++    /* Emitter labels reached from another segment, or referenced other than
++     * by a jump, become anchors too. */
++    do {
++        int *segline = (int *)malloc((size_t)(s->count + 1) * sizeof(int));
++        int label = 0, current = 0;
++
++        if (segline == NULL)
++            fatal("out of memory comparing MIR candidates");
++        for (i = 0; i < s->count; ++i) {
++            while (label < s->label_count && s->label_line[label] <= i) {
++                if (s->label_anchor[label])
++                    ++current;
++                ++label;
++            }
++            segline[i] = current;
++        }
++        changed = 0;
++        for (i = 0; i < s->count; ++i) {
++            const char *text = s->line[i];
++            size_t length = strlen(text);
++            char mnemonic[16];
++            const char *rest;
++            const char *p;
++
++            if (length > 0 && text[length - 1] == ':')
++                continue;
++            mir_s7f_split_mnemonic(text, mnemonic, sizeof(mnemonic), &rest);
++            for (p = rest; *p != 0;) {
++                if (isalpha((unsigned char)*p) || *p == '_') {
++                    const char *word = p;
++                    int k;
++
++                    while (isalnum((unsigned char)*p) || *p == '_' ||
++                           *p == '?' || *p == '@' || *p == '$')
++                        ++p;
++                    k = mir_s7f_find_label(s, word, (size_t)(p - word));
++                    if (k >= 0 && !s->label_anchor[k] &&
++                        (!mir_s7f_is_jump(mnemonic) ||
++                         segline[i] != segline[s->label_line[k]])) {
++                        s->label_anchor[k] = 1;
++                        s->label_ordinal[k] = 0;
++                        changed = 1;
++                    }
++                } else {
++                    ++p;
++                }
++            }
++        }
++        free(segline);
++    } while (changed);
++    ordinal = 0;
++    for (i = 0; i < s->label_count; ++i)
++        if (s->label_anchor[i] && s->label_ordinal[i] >= 0)
++            s->label_ordinal[i] = ordinal++;
++    s->segment = (struct MirS7fSegment *)calloc((size_t)s->label_count + 1,
++                                                 sizeof(*s->segment));
++    if (s->segment == NULL)
++        fatal("out of memory comparing MIR candidates");
++    snprintf(s->segment[0].name, sizeof(s->segment[0].name), "ENTRY");
++    s->segment[0].first = 0;
++    segment = 0;
++    for (i = 0; i < s->label_count; ++i)
++        if (s->label_anchor[i]) {
++            s->segment[segment].last = s->label_line[i];
++            ++segment;
++            mir_s7f_anchor_name(s, i, s->segment[segment].name,
++                                sizeof(s->segment[segment].name));
++            s->segment[segment].first = s->label_line[i] + 1;
++        }
++    s->segment[segment].last = s->count;
++    s->segment_count = segment + 1;
++    for (i = 0; i < s->segment_count; ++i)
++        mir_s7f_analyse_segment(s, &s->segment[i],
++                                i + 1 < s->segment_count
++                                    ? s->segment[i + 1].name : "END");
++    s->ok = 1;
++}
++
++static int mir_s7f_segments_dominate(MirStream *candidate, MirStream *incumbent,
++                                     int label_base, const char **reason)
++{
++    struct MirS7fStream c, n;
++    int i, j, result = 1, strict = 0;
++
++    *reason = "dominates";
++    mir_s7f_build_stream(candidate, label_base, &c);
++    mir_s7f_build_stream(incumbent, label_base, &n);
++    if (!c.ok || !n.ok || c.segment_count != n.segment_count) {
++        *reason = "segment-count";
++        result = 0;
++    }
++    for (i = 0; result && i < c.segment_count; ++i) {
++        struct MirS7fSegment *cg = &c.segment[i];
++        struct MirS7fSegment *ng = &n.segment[i];
++        int ci, ni;
++
++        if (strcmp(cg->name, ng->name) != 0) {
++            *reason = "segment-name";
++            result = 0;
++            break;
++        }
++        /* Calls must match one to one; a rigid segment must be identical. */
++        for (ci = cg->first, ni = ng->first;; ++ci, ++ni) {
++            char a[600], b[600];
++
++            if (!cg->rigid && !ng->rigid) {
++                while (ci < cg->last && strncmp(c.line[ci], "call ", 5) != 0)
++                    ++ci;
++                while (ni < ng->last && strncmp(n.line[ni], "call ", 5) != 0)
++                    ++ni;
++            }
++            if (ci >= cg->last || ni >= ng->last) {
++                if (ci < cg->last || ni < ng->last) {
++                    *reason = cg->rigid || ng->rigid ? "rigid-text" : "calls";
++                    result = 0;
++                }
++                break;
++            }
++            mir_s7f_normalize(&c, c.line[ci], cg->first, a, sizeof(a));
++            mir_s7f_normalize(&n, n.line[ni], ng->first, b, sizeof(b));
++            if (strcmp(a, b) != 0) {
++                *reason = cg->rigid || ng->rigid ? "rigid-text" : "calls";
++                result = 0;
++                break;
++            }
++        }
++        if (!result || cg->rigid || ng->rigid)
++            continue;
++        for (j = 0; j < cg->exit_count; ++j) {
++            int k;
++
++            for (k = 0; k < ng->exit_count; ++k)
++                if (!strcmp(cg->exits[j].name, ng->exits[k].name))
++                    break;
++            if (k == ng->exit_count) {
++                *reason = "exit";
++                result = 0;
++                break;
++            }
++            if (cg->exits[j].max > ng->exits[k].min + 0.001) {
++                *reason = "segment-slower";
++                if (getenv("DCC_S7F_REPORT") != NULL &&
++                    atoi(getenv("DCC_S7F_REPORT")) > 1)
++                    fprintf(stderr, "; S7F segment-slower function=%s "
++                            "segment=%s exit=%s candidate=%.1f..%.1f "
++                            "incumbent=%.1f..%.1f\n", mir.name, cg->name,
++                            cg->exits[j].name, cg->exits[j].min,
++                            cg->exits[j].max, ng->exits[k].min,
++                            ng->exits[k].max);
++                result = 0;
++                break;
++            }
++            if (cg->exits[j].max < ng->exits[k].min - 0.001)
++                strict = 1;
++        }
++    }
++    if (result && c.bytes > n.bytes) {
++        *reason = "bytes";
++        result = 0;
++    }
++    if (result && !strict && c.bytes == n.bytes) {
++        *reason = "equal";
++        result = 0;
++    }
++    mir_s7f_free_stream(&c);
++    mir_s7f_free_stream(&n);
++    return result;
++}
++
++static int mir_s7f_accept(MirStream *candidate, MirStream *incumbent,
++                          int label_base)
++{
++    const char *mode = getenv("DCC_S7F_ACCEPT");
++    const char *reason = "static";
++    int accepted;
++
++    if (mir_stream_contains_text(candidate, MIR_EXACT_KERNEL_MARKER) ||
++        mir_stream_contains_text(incumbent, MIR_EXACT_KERNEL_MARKER)) {
++        accepted = 0;
++        reason = "exact-kernel";
++    } else if (mode != NULL && !strcmp(mode, "static"))
++        accepted = mir_normalized_alternative_dominates(candidate, incumbent) &&
++                   mir_generated_stream_is_better(candidate, incumbent);
++    else if (mode != NULL && !strcmp(mode, "block"))
++        accepted = mir_s7f_blockwise_dominates(candidate, incumbent, &reason);
++    else
++        accepted = mir_s7f_segments_dominate(candidate, incumbent, label_base,
++                                             &reason);
++    if (getenv("DCC_S7F_REPORT") != NULL)
++        fprintf(stderr, "; S7F accept function=%s result=%d reason=%s\n",
++                mir.name, accepted, reason);
++    return accepted;
++}
++
+ void mir_end_function(void)
+ {
+     FILE *destination;
+@@ -4649,7 +5445,7 @@ void mir_end_function(void)
+     }
+     for (normalization_pass = 0;
+          failure_reason == NULL && generated != NULL && !opt_debug &&
+-             normalization_pass < 11;
++             normalization_pass < 12;
+          ++normalization_pass) {
+         struct MirInsn *original_insns = NULL;
+         MirStream *alternative = NULL;
+@@ -4684,6 +5480,7 @@ void mir_end_function(void)
+         int integer_changed = 0;
+         int stores_changed = 0;
+         int divmod_changed = 0;
++        int fold_changed = 0;
+         int use_alternative = 0;
+ 
+         /* Insertion shifts source/debug coordinates as well as instructions.
+@@ -4759,6 +5556,8 @@ void mir_end_function(void)
+             }
+         } else if (normalization_pass == 9) {
+             integer_changed = mir_reuse_wide_equality_predicates();
++        } else if (normalization_pass == 11) {
++            fold_changed = mir_s7f_fold_implicit_conversions();
+         } else {
+             int range_pass;
+             integer_changed = mir_optimize_byte_checks();
+@@ -4774,7 +5573,17 @@ void mir_end_function(void)
+                 }
+             }
+         }
+-        if ((boolean_phi_changed || integer_changed || stores_changed ||
++        if (fold_changed) {
++            if (mir_verify_and_dump() &&
++                mir_try_generated_candidate(
++                    &alternative, &alternative_selector,
++                    &alternative_candidate, &alternative_label_id,
++                    candidate_label_base, strict_candidate) &&
++                strcmp(alternative_selector, "scheduled-machine-cfg") != 0 &&
++                strcmp(selector_name, "scheduled-machine-cfg") != 0 &&
++                mir_s7f_accept(alternative, generated, candidate_label_base))
++                use_alternative = 1;
++        } else if ((boolean_phi_changed || integer_changed || stores_changed ||
+              divmod_changed) &&
+             mir_verify_and_dump() &&
+             mir_try_generated_candidate(
+@@ -4809,7 +5618,7 @@ void mir_end_function(void)
+             if (alternative != NULL)
+                 mir_stream_close(alternative);
+             if (boolean_phi_changed || integer_changed || stores_changed ||
+-                divmod_changed) {
++                divmod_changed || fold_changed) {
+                 mir.count = original_count;
+                 if (original_count > 0)
+                     memcpy(mir.insns, original_insns,

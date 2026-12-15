@@ -1,0 +1,49 @@
+Bind a nested declaration that hides an enumeration constant at AST build (fenum)
+
+BUG-191/BUG-192: a local declared in a nested block or a for-init with the
+spelling of a file-scope (or outer) enumeration constant was read as the
+constant, because the declaration is not in the symbol table until its span is
+replayed and the later passes resolved the spelling by name. The identifier is
+now classified once, when it is built: when no symbol resolves it, it spells an
+enumeration constant and the innermost visible bind record of the spelling is a
+declaration of any kind (ast_bind_declares_ident()), AstNode::hides_enum is
+set, and every consumer asks ast_ident_enum_index() (constant fold, MIR
+lowering, unresolved-base and value-class checks, body-independence,
+ast_ident_is_const, ast_value_is_plain_int) instead of find_enum_const().
+A block enumerator is also taken over an outer function-scope variable or
+parameter of its spelling now (the find_sym guard in the identifier primary
+only ever hid the nearer enumerator); each block enumerator remembers the bind
+scope mark at its declaration, so a later for-init or nested declaration of the
+spelling hides it (ast_bind_declares_ident(name, mark)).
+
+The constant-expression folder read a file-scope enumerator before any local of
+the spelling, so `const int a = n + 1;` with a parameter or local n computed
+with the enumerator (the parent got it right only when the value coincided).
+It now yields to a visible local when the enumerator is file-scope. The test
+is only live while a function body is compiled (enum_file_count is set at its
+start and cleared at its end): the locals table keeps the finished function's
+parameters, which must not hide a file-scope enumerator in a later array bound,
+initializer, enumerator chain or struct member.
+
+Dead code removed: none orphaned (every former find_enum_const caller on an
+identifier node still calls it through the helper).
+
+Tests: tenumshd (new: int/uchar/long/pointer/array/struct/float/typedef/static
+locals, for-init forms over a nested-block enumerator with a local, parameter,
+global or static outer, function-scope and nested enumerators in both orders,
+parameter, sizeof, switch cases, use before the declaration, const initializers
+naming a parameter), tenumshf (new: file-scope uses after functions whose
+parameter, K&R parameter, local, for-init or static is spelled like a
+file-scope enumerator, and prototypes with parameter names), tenumsh1 and
+tenumsh2 promoted from tests/known-bugs (bug191/bug192); perf rows appended;
+BUG-191/192 moved to the Found table of compiler-bugs.md. No existing perf row
+changed.
+
+Two review findings are logged as open: BUG-200 (a VLA bound naming a
+parameter or local that hides a file-scope enumerator is rejected with
+DCC-E0401; the parent miscompiled it) and BUG-201 (a block enumerator does not
+hide a same-named parameter in a nested block's declaration initializer; wrong
+on the parent too), each with a known-bugs reproducer and host baseline.
+
+Co-authored-by: Copilot <223556219+Copilot@users.noreply.github.com>
+
