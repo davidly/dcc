@@ -1,0 +1,5 @@
+CENSUS (measured weights): local shard 0/3 (w=12.6, 38%) mint shard 1/3 (w=9.4, 29%) bee shard 2/3 (w=10.7, 33%)
+    local 1677 compiles 120s rc=0 | mint 1243 compiles 105s rc=0 | bee 1428 compiles 106s rc=0
+CENSUS merged: never hit (7): A4.lvalue_reversible_pending D.compound_address M10.compound_opaque M2.retype_unary M4.member_opaque M5.index_indirect_stride M6.conditional_phi |   FAIL tests/default/tanonmax.c: dcc: fatal: too many structs |   FAIL tests/default/tfnptrb.c: dcc: 14 error(s) |   FAIL tests/default/tgnuexpr.c: dcc: 3 error(s) |   FAIL tests/default/tmdarr1.c: dcc: 21 error(s) |   FAIL tests/default/trowarg.c: dcc: 24 error(s) |   FAIL tests/default/ts3p1.c: dcc: 10 error(s) |   FAIL tests/stackcheck/tanonmax.c: dcc: fatal: too many structs (full table: /home/dave/dcc-wt/cen-b0/build/fuzzsplit/cov-B0-CENSUS-merged.txt)
+speed CENSUS: local 0.831 seeds/s/job (x1.00 of local), 13.3 seeds/s, 37% share | mint 0.442 seeds/s/job (x0.53 of local), 10.6 seeds/s, 29% share | bee 0.504 seeds/s/job (x0.61 of local), 12.1 seeds/s, 34% share
+fuzzsplit cov-B0: PASS in 130s (logs: /home/dave/dcc-wt/cen-b0/build/fuzzsplit)
