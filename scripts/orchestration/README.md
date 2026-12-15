@@ -1,4 +1,6 @@
-Orchestration tools. Every splitter reuses fuzzsplit.py's host machinery: it probes and claims the idle
+Orchestration tools. They are for local use on Linux (bash, ssh, rsync, GNU find); CI neither runs nor needs them, and
+pushes that change only `scripts/orchestration/` or the orchestration skill do not trigger the workflows. Every splitter
+reuses fuzzsplit.py's host machinery: it probes and claims the idle
 hosts of hosts.conf (local, mint, bee), splits the files by host speed, rsyncs and builds the trees under
 ~/dcc-sync-orch-<kind>-<task>/, runs the share under /tmp/dcc-heavy.lock, collects, and removes the scratch directory when
 all hosts finished rc=0. `local` is always a candidate; --hosts is only for small smoke runs. Details: each module docstring
@@ -12,7 +14,9 @@ entry), DCC_ORCH_WT (parent of the integration worktree used by integrate.py; de
 The durable part of that state (progress log, briefs, reports, gap repros, calibration, hosts.conf, small probe sources) is
 kept in `state/` so it survives a machine rebuild: `state-sync.sh save` copies the state directory into `state/` (commit
 it at the end of every session), `state-sync.sh restore` copies it back to `$DCC_ORCH_HOME` on a new machine (it refuses
-a non-empty directory unless `--force`); then edit hosts.conf, whose ssh targets are placeholders.
+a non-empty directory unless `--force`); then edit hosts.conf, whose ssh targets are placeholders. `state/` is also checked
+out on Windows, so `save` stores a file or directory named like a Windows device (`com1.sh`, `nul.txt`) with a trailing
+underscore on the name (`com1_.sh`), `restore` undoes that, and `save` fails on any other path Windows cannot create.
 Usage: `.github/skills/dcc-orchestration/SKILL.md`; the AST-binding process itself: docs/.
 
 gate-auto.py   python3 gate-auto.py <repo> <task> <fast|full> [focus-apps] [--host NAME]

@@ -6,7 +6,8 @@ description: Run the multi-host orchestration tools in scripts/orchestration for
 # dcc orchestration tools
 
 Tools and prompts live in `scripts/orchestration/` (call it `<tools>`); read its `README.md` for every tool's
-options. Never run heavy work (gates, fuzz, corpus sweeps) as a local-only loop: use a splitter.
+options. They are Linux-only and local: CI does not run them, and a push touching only `scripts/orchestration/` or this
+skill does not trigger the workflows. Never run heavy work (gates, fuzz, corpus sweeps) as a local-only loop: use a splitter.
 
 ## Setup
 
@@ -17,7 +18,8 @@ options. Never run heavy work (gates, fuzz, corpus sweeps) as a local-only loop:
   `fuzzsplit.py <built repo> cal BLK1 FLT --hosts <name> --calibrate`.
 - Durable state is mirrored in `<tools>/state/`: `state-sync.sh save` at the end of every session (then commit `state/` from
   a worktree), `state-sync.sh restore` on a new machine (refuses a non-empty state directory unless `--force`), then edit
-  `hosts.conf` (its ssh targets are placeholders).
+  `hosts.conf` (its ssh targets are placeholders). Names Windows cannot check out are stored with a trailing underscore
+  (`com1.sh` -> `com1_.sh`) and restored; `save` fails on any other invalid path.
 - Optional: `DCC_MAIN_TREE` (main working tree; default the first `git worktree list` entry), `DCC_ORCH_WT` (parent of
   the integration worktree; default `~/dcc-wt`).
 - Check `python3 <tools>/hosts-status.py` before heavy work; `--clean` removes stale scratch dirs (orchestrator only).
