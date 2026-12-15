@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import concurrent.futures
+import hashlib
 import locale
 import os
 from pathlib import Path
@@ -262,6 +263,11 @@ def build_debug_host(root, output, args, env, system, vcvars):
                          'compiler, or use --skip-debug-host to build only the six C tools.')
     print('\n=== Building dcc-debug-host and example I/O adapter ===', flush=True)
     build = output / 'dcc_debug_host'
+    if vcvars:
+        # CMake caches the Visual Studio generator and installation path.
+        # Keep a separate cache for each installation and target architecture.
+        toolchain_id = hashlib.sha256(str(vcvars.resolve()).casefold().encode('utf-8')).hexdigest()[:16]
+        build = output / ('dcc_debug_host-' + toolchain_id)
     configure = [cmake, '-S', root / 'src' / 'dcc_debug_host', '-B', build,
                  '-DBUILD_TESTING=OFF', '-DDCC_DEBUG_HOST_BUILD_EXAMPLES=ON',
                  '-DCMAKE_RUNTIME_OUTPUT_DIRECTORY_RELEASE=' + str(root),
