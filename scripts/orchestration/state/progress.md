@@ -560,3 +560,12 @@ crx02 re-review of f5136b68 (cr-crx02): VERDICT BLOCKING on ONE item D1 (debug n
 
 ## 2026-12-15 state moved into the repo
 - ~/dcc-plan/bin symlink removed (tools run from the repo: scripts/orchestration/). Durable state mirrored to scripts/orchestration/state/ by state-sync.sh save; unpushed branches/stash captured as patches in state/branches/.
+
+## CURRENT STATE / WHERE TO RESUME (2026-12-15; the session resumes from this entry)
+- Nothing in flight: no workers, no reviewers, no open bind/* branches. Earlier agents are gone; do not try to resume them. main == origin/main (tools, skill, prompts and state snapshot landed after e43ab266).
+- Landed: S1, S2, S3p1-S3p7 (identity producers, identifier flip, KV1/KV2) and crx02 (e43ab266). AST-builder coverage is about half the plan's target; the deletion phase (S3p6c, S3p8, S4a-g, S5a-d) has NOT started.
+- NEXT ACTION: follow scripts/orchestration/docs/next-stage-prompt.md. Phase 0 = one census worker (bind_stat counters, fuzzsplit CENSUS over all hosts), then report the DEAD / BUILD-FIXABLE / STRUCTURAL table and the proposed deletion order to the user.
+- Before dispatching: fast-forward main, then update the integration worktree (it is detached at e43ab266 and needs a rebuild: python3 scripts/build-dcc.py --skip-debug-host --jobs 4 there). Run hosts-status.py --clean for the stale scratch dirs on mint and bee (orchestrator only).
+- Hosts: local (16 cores), mint (24), bee (24), all reachable by ssh key auth on 2026-12-15; gate full takes about 78 s local, 97 s bee, 110 s mint. Splitters use every idle host by default.
+- Accepted exceptions (documented, do not re-litigate): BLK2 seed 19039, cap_* message drift, 26 re-recorded cells, tviewhb cells 243227/245987. Open non-blocking: KV2 N4, N6, N8, N11, N12; crx02 N1, N2. Open parent bugs: KV2crx03, KV2crx04, block-scope enum after a use, for-init pointer / static-function shapes (m/fi1, m/fi2). Repros are in gaps/ and reports/crx02-repros/. None is in scope unless a deletion needs one fixed.
+- Standing user decisions: workers claude-sonnet-5.5 at high (xhigh if stuck), never mai-code-2; no baseline regressions; never test against older compilers; never build or test in the main tree; never stage .vscode/settings.json or .github/copilot/.

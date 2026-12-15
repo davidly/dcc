@@ -18,7 +18,7 @@ Read `.github/skills/dcc-orchestration/SKILL.md` first: it lists the tools (`<to
 5. Check `hosts-status.py` and record gate timings (`gate-auto.py <wt> <task> full` takes 70-80 s on `local`). Cap concurrent workers at 3-4.
 
 ## Next work
-The batch order and dependencies are plan §5.1 and the "next stage" section of `progress.md`. The prompt for the current stage is `docs/next-stage-prompt.md`. Hard batches (S1, S2, S3, S4, S6): run a `rubber-duck` design review of the plan section against the live code first (the plan's line numbers drift) and put its corrections in `{{CORRECTIONS}}`. After the worker reports, run a hunt review before integrating.
+The batch order and dependencies are plan §5.1 and the latest "CURRENT STATE / WHERE TO RESUME" entry of `progress.md` (keep one such entry current at the end of every session). The prompt for the current stage is `docs/next-stage-prompt.md`. Hard batches (S1, S2, S3, S4, S6): run a `rubber-duck` design review of the plan section against the live code first (the plan's line numbers drift) and put its corrections in `{{CORRECTIONS}}`. After the worker reports, run a hunt review before integrating.
 
 ## Dispatch a worker
 ```

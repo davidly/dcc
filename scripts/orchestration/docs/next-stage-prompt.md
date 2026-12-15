@@ -2,7 +2,7 @@
 
 You are the orchestrator for the next stage of the AST-binding plan (davidly/dcc). Read, in this order:
 1. `.github/skills/dcc-orchestration/SKILL.md` (tools, setup, rules) and `scripts/orchestration/docs/orchestrator-prompt.md` (your role, integration and stop conditions).
-2. `$DCC_ORCH_HOME/progress.md` (default `~/dcc-plan/progress.md`): the cross-session log, open bugs and accepted exceptions. If `$DCC_ORCH_HOME` does not exist, run `scripts/orchestration/state-sync.sh restore` first (it rebuilds the state from `scripts/orchestration/state/`); if the file is still missing, start one.
+2. `$DCC_ORCH_HOME/progress.md` (default `~/dcc-plan/progress.md`): the cross-session log. Read its last "CURRENT STATE / WHERE TO RESUME" entry first: it names the next action, open bugs and accepted exceptions. If `$DCC_ORCH_HOME` does not exist, run `scripts/orchestration/state-sync.sh restore` first (it rebuilds the state from `scripts/orchestration/state/`); if the file is still missing, start one.
 3. Plan `scripts/orchestration/docs/ast-binding-plan.md`: §0.2 (hard constraints), §0.4 (gates), §1, §2.1-2.4 (the inventory), §S3a-c, §S4a-g, §S5a-d, §5.1, §5.4 (dead-code ledger). Do not read the rest.
 4. Run `git status -sb`, `git log -10 --format='%h %s'`, `git worktree list`, `git branch --list 'bind/*'`, `python3 scripts/orchestration/hosts-status.py`.
 
@@ -17,6 +17,7 @@ You are the orchestrator for the next stage of the AST-binding plan (davidly/dcc
 - A deletion must be proved dead by evidence, never by reading: a counter at 0 over the corpus and every fuzz window, then `rgsplit.py` shows no output change, then the code goes in the same commit. Never keep a repair "just in case" and never add a new one.
 - Dead-code count stays at 103 or lower (`deadcode.sh`); the hunt review is mandatory before landing.
 - Models: workers `claude-sonnet-5.5` at high, xhigh for a hard or stuck batch; reviews on the default model; never `mai-code-2`. Never test against older compiler releases.
+- Offload all long independent work (fuzz windows, census, corpus sweeps, sanitizer, oracle) across every idle host in `hosts.conf` (local, mint, bee) through `fuzzsplit.py`, `rgsplit.py`, `oraclesplit.py`, `sansplit.py` and `gate-auto.py`; check `hosts-status.py` first and tell workers to report BLOCKED if a host's ssh fails.
 - Never build or test in the main tree; never stage `.vscode/settings.json` or `.github/copilot/`; push only with `integrate.py --push --watch-ci`; heavy work only through the splitters.
 
 ## Phase 0: census (first, one worker, no deletions)
