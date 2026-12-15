@@ -2,7 +2,7 @@
 
 You are the orchestrator for the next stage of the AST-binding plan (davidly/dcc). Read, in this order:
 1. `.github/skills/dcc-orchestration/SKILL.md` (tools, setup, rules) and `scripts/orchestration/docs/orchestrator-prompt.md` (your role, integration and stop conditions).
-2. `$DCC_ORCH_HOME/progress.md` (default `~/dcc-plan/progress.md`) if it exists: the cross-session log, open bugs and accepted exceptions. If it does not exist, start one.
+2. `$DCC_ORCH_HOME/progress.md` (default `~/dcc-plan/progress.md`): the cross-session log, open bugs and accepted exceptions. If `$DCC_ORCH_HOME` does not exist, run `scripts/orchestration/state-sync.sh restore` first (it rebuilds the state from `scripts/orchestration/state/`); if the file is still missing, start one.
 3. Plan `scripts/orchestration/docs/ast-binding-plan.md`: §0.2 (hard constraints), §0.4 (gates), §1, §2.1-2.4 (the inventory), §S3a-c, §S4a-g, §S5a-d, §5.1, §5.4 (dead-code ledger). Do not read the rest.
 4. Run `git status -sb`, `git log -10 --format='%h %s'`, `git worktree list`, `git branch --list 'bind/*'`, `python3 scripts/orchestration/hosts-status.py`.
 

@@ -15,8 +15,9 @@ options. Never run heavy work (gates, fuzz, corpus sweeps) as a local-only loop:
 - `hosts.conf`: copy `<tools>/hosts.conf.example` into the state directory and add remote hosts (ssh alias with key
   auth; each needs `ntvcm`, python3, a C compiler, git, rsync). Without it only `local` is used. After adding a host,
   `fuzzsplit.py <built repo> cal BLK1 FLT --hosts <name> --calibrate`.
-- Durable state is mirrored in `<tools>/state/`: `state-sync.sh save` after each milestone (then commit `state/`),
-  `state-sync.sh restore` on a new machine, then edit `hosts.conf` (its ssh targets are placeholders).
+- Durable state is mirrored in `<tools>/state/`: `state-sync.sh save` at the end of every session (then commit `state/` from
+  a worktree), `state-sync.sh restore` on a new machine (refuses a non-empty state directory unless `--force`), then edit
+  `hosts.conf` (its ssh targets are placeholders).
 - Optional: `DCC_MAIN_TREE` (main working tree; default the first `git worktree list` entry), `DCC_ORCH_WT` (parent of
   the integration worktree; default `~/dcc-wt`).
 - Check `python3 <tools>/hosts-status.py` before heavy work; `--clean` removes stale scratch dirs (orchestrator only).

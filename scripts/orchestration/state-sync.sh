@@ -1,8 +1,8 @@
 #!/bin/bash
 # state-sync.sh save|restore  - copy the durable orchestration state between the state directory and the repository.
 #   save     $DCC_ORCH_HOME (default ~/dcc-plan) -> scripts/orchestration/state/ (or $DCC_STATE_DIR); commit the result.
-#   restore  scripts/orchestration/state/ -> $DCC_ORCH_HOME, for a new machine. Edit hosts.conf afterwards (the ssh
-#            targets are placeholders).
+#   restore  scripts/orchestration/state/ -> $DCC_ORCH_HOME, for a new machine. Refuses a non-empty state directory
+#            unless --force. Edit hosts.conf afterwards (the ssh targets are placeholders).
 # Kept: progress log, briefs/, reports/, gaps/ (without compiled host binaries), scratch/ analysis scripts, top-level
 # logs and tables, calibration json, hosts.conf, and the small hand-written probe sources found at most two levels
 # under probe/. Not kept: generated probe trees, builds, anything over 64 KB under probe/, and the prompt/plan copies
@@ -32,12 +32,16 @@ save)
     ;;
 restore)
     [ -d "$STATE" ] || { echo "no saved state $STATE" >&2; exit 1; }
+    if [ -n "$(ls -A "$HOME_DIR" 2>/dev/null)" ] && [ "${2:-}" != "--force" ]; then
+        echo "$HOME_DIR already has state; it is newer than the snapshot unless the machine is new. Use 'restore --force' to overwrite." >&2
+        exit 1
+    fi
     mkdir -p "$HOME_DIR"
     rsync -a "$STATE/" "$HOME_DIR/"
     echo "restored $STATE -> $HOME_DIR"
     ;;
 *)
-    echo "usage: $0 save|restore" >&2
+    echo "usage: $0 save|restore [--force]" >&2
     exit 2
     ;;
 esac

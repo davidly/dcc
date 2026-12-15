@@ -11,7 +11,7 @@ Read `.github/skills/dcc-orchestration/SKILL.md` first: it lists the tools (`<to
 - Never use `mai-code-2` for any subagent. Never test against an older compiler release; bugs found by fuzzing are treated as long-standing, not as regressions.
 
 ## Session start (every session)
-1. Read `<state>/progress.md` (state, workers in flight, open bugs, gate timings) if it exists; create it if not. Read plan §0, §1, §3 once; for each batch read only that batch's section plus the §2 / Appendix A rows it names.
+1. If `<state>` does not exist (new machine or clean home), run `<tools>/state-sync.sh restore` and fix `hosts.conf`. Read `<state>/progress.md` (state, workers in flight, open bugs, gate timings) if it exists; create it if not. Read plan §0, §1, §3 once; for each batch read only that batch's section plus the §2 / Appendix A rows it names.
 2. `git -C <main> status -sb`, `git log -5 --format='%h %s'`, `git worktree list`, `git branch --list 'bind/*'`. Only `.vscode/settings.json` and `.github/copilot/` may be dirty in the main tree (not ours, never stage them). If other tracked files are modified, or a `runall`/fuzz job you did not start is running, stop and ask: another session is using the tree. Never build or test in the main tree.
 3. Upstream moves while you work: `integrate.py` fetches and reports upstream commits. Pull them (fast-forward `main`) and rebase unmerged `bind/*` branches before landing; re-run the affected checks.
 4. Resume: for every `bind/*` branch in `progress.md` "Workers in flight", check its worktree and `<state>/reports/`. A finished worker whose report says DONE goes to Integration. A HANDOFF/BLOCKED report becomes a new worker with `reports/<batch>-handoff.md` in the brief (use `write_agent` instead if the old agent is still idle with room).
@@ -37,7 +37,7 @@ Fill the template: `{{BATCH}}`, `{{TITLE}}`, `{{TYPE}}` (fix | refactor), `{{WT}
 ## Context discipline (your 200k)
 - Worker final messages are at most 150 words; full reports are files. Never paste diffs or logs: use `--stat`, `grep`, `tail -n 15`. Run gates with `mode="async"` and read only the summary lines.
 - One `read_agent`/notification per worker; do not poll.
-- At about 70% context use after an integration: bring `progress.md` fully up to date (branches, worktrees, next action) and end the session.
+- At about 70% context use after an integration, and at the end of every session: bring `progress.md` fully up to date (branches, worktrees, next action), run `<tools>/state-sync.sh save`, commit `scripts/orchestration/state` from a worktree (explicit path, never the main tree), land it, and end the session.
 
 ## Stop conditions (stop the batch, record it, continue others; report at the end)
 - Any existing row of `tests/perf_baselines.csv` would change (cycles or COM size, peep or nopeep). Fix the cause. A re-record is an explicit user decision, documented, never a worker's.
