@@ -6,8 +6,9 @@ description: Run the multi-host orchestration tools in scripts/orchestration for
 # dcc orchestration tools
 
 Tools and prompts live in `scripts/orchestration/` (call it `<tools>`); read its `README.md` for every tool's
-options. They are Linux-only and local: CI does not run them, and a push touching only `scripts/orchestration/` or this
-skill does not trigger the workflows. Never run heavy work (gates, fuzz, corpus sweeps) as a local-only loop: use a splitter.
+options. They are Linux-only and local: CI does not run their self-tests (its unittest step lists `scripts.tests` modules
+explicitly), so keep new orchestration tests inside `scripts/orchestration/`, outside `scripts/tests/`, and run them by hand
+with `--selftest`. Never run heavy work (gates, fuzz, corpus sweeps) as a local-only loop: use a splitter.
 
 ## Setup
 

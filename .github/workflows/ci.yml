@@ -4,13 +4,7 @@ on:
   push:
     branches:
       - "**"
-    paths-ignore:
-      - "scripts/orchestration/**"
-      - ".github/skills/dcc-orchestration/**"
   pull_request:
-    paths-ignore:
-      - "scripts/orchestration/**"
-      - ".github/skills/dcc-orchestration/**"
   workflow_dispatch:
 
 permissions:

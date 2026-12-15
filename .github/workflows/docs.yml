@@ -3,9 +3,6 @@ on:
   push:
     branches:
       - "main"
-    paths-ignore:
-      - "scripts/orchestration/**"
-      - ".github/skills/dcc-orchestration/**"
   workflow_dispatch:
 permissions:
   contents: write

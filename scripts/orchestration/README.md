@@ -1,5 +1,6 @@
-Orchestration tools. They are for local use on Linux (bash, ssh, rsync, GNU find); CI neither runs nor needs them, and
-pushes that change only `scripts/orchestration/` or the orchestration skill do not trigger the workflows. Every splitter
+Orchestration tools. They are for local use on Linux (bash, ssh, rsync, GNU find). CI does not run their self-tests: the
+workflow's unittest step names `scripts.tests` modules explicitly and `runall.py` covers `tests/`, so nothing discovers
+this folder; run `python3 <tool> --selftest` by hand. Every splitter
 reuses fuzzsplit.py's host machinery: it probes and claims the idle
 hosts of hosts.conf (local, mint, bee), splits the files by host speed, rsyncs and builds the trees under
 ~/dcc-sync-orch-<kind>-<task>/, runs the share under /tmp/dcc-heavy.lock, collects, and removes the scratch directory when
