@@ -754,6 +754,17 @@ def select_build_base(build_dir, no_ram_disk):
         return disk_base
     return Path("/dev/shm/dcc-runall")
 
+def remove_runroot(runroot: Path):
+    def retry_readonly(func, path, exc_info):
+        # The tfilero fixture deliberately leaves READONLY.TXT read-only.
+        if os.name != "nt" or func is not os.unlink or not isinstance(exc_info[1], PermissionError):
+            raise exc_info[1]
+        os.chmod(path, stat.S_IWRITE)
+        func(path)
+
+    shutil.rmtree(runroot, onerror=retry_readonly)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("-mode", "--mode", choices=("fast", "nopeep", "full"), default="fast")
@@ -828,7 +839,8 @@ def main():
     apps = [x for x in apps if not overrides.get(x, {}).get("ignore")]
     modes = ["peep", "nopeep"] if args.mode == "full" else ["peep" if args.mode == "fast" else "nopeep"]
     build_base = select_build_base(args.build_dir, args.no_ram_disk)
-    runroot = build_base / f"run-{os.getpid()}"
+    build_base.mkdir(parents=True, exist_ok=True)
+    runroot = Path(tempfile.mkdtemp(prefix="run-", dir=build_base))
     began = time.monotonic()
     out("--- stack-check: building every app with -fstack-check (default; use --no-stack-check to disable) ---" if not args.no_stack_check else "--- stack-check disabled (--no-stack-check) ---", "cyan" if not args.no_stack_check else "gray")
     out(f"Found {total_apps} test applications", "cyan")
@@ -962,7 +974,11 @@ def main():
         out(f"  {corpus_label:22} {main_elapsed:7.2f}s ({main_elapsed / total * 100:5.1f}%)")
         out("  Detailed per-stage accounting is available from the detailed build diagnostics.", "gray")
     out("\n>>> SUCCESS: All tests passed <<<" if not failed_total else "\n>>> FAILURE: tests failed <<<", "green" if not failed_total else "red")
-    if not args.keep_build: shutil.rmtree(runroot, ignore_errors=True)
+    if not failed_total and not args.keep_build:
+        try:
+            remove_runroot(runroot)
+        except OSError as exc:
+            out(f"Warning: could not remove {runroot}: {exc}", "yellow")
     return failed_total != 0
 
 if __name__ == "__main__":
