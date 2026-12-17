@@ -2430,8 +2430,17 @@ int main(int argc, char **argv)
     emit_deferred_extrns();
     emit("\n\tend\n");
 
-    if (g_emit_sink.stream != stdout)
-        fclose(g_emit_sink.stream);
+    {
+        int output_failed = ferror(g_emit_sink.stream);
+
+        if (g_emit_sink.stream == stdout) {
+            if (fflush(stdout)) output_failed = 1;
+            if (output_failed) fatal("cannot write output to stdout");
+        } else {
+            if (fclose(g_emit_sink.stream)) output_failed = 1;
+            if (output_failed) fatal("cannot write output");
+        }
+    }
 
     if (warnings) {
         fprintf(stderr, "dcc: %d warning(s)\n", warnings);
