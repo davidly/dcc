@@ -1,0 +1,7 @@
+<source>:6: error DCC-E0904: too many initializer elements near '3'
+    int a[2][2] = { { 1, 2, 3 }, { 4, 5 } };
+                            ^
+<source>:7: error DCC-E0904: too many initializer elements near '{'
+    int b[2][2] = { { 1, 2 }, { 3, 4 }, { 5, 6 } };
+                                        ^
+dcc: 2 error(s)

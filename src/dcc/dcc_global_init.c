@@ -1656,6 +1656,37 @@ static void parse_global_init_type_at(struct Sym *s, int type, int size, int bas
         next_token();
 }
 
+/* Consumes one excess initializer element without storing it, so the parser
+ * can report each surplus element separately (as the automatic-array path
+ * does) instead of writing it past the object.  Brackets balance: a group
+ * element (`{...}`, `[i] = ...`, `(cast) ...`) is consumed whole.  A depth-0
+ * ',' or ';' ends the element (the separator is left for the caller), and a
+ * depth-0 '}' is left unconsumed for the enclosing group's expect('}'). */
+static void skip_excess_initializer_element(void)
+{
+    int depth;
+
+    depth = 0;
+
+    while (g_lex.tok.kind != TOK_EOF) {
+        if (g_lex.tok.kind == '(' || g_lex.tok.kind == '[' || g_lex.tok.kind == '{') {
+            depth++;
+            next_token();
+            continue;
+        }
+        if (g_lex.tok.kind == ')' || g_lex.tok.kind == ']' || g_lex.tok.kind == '}') {
+            if (depth == 0)
+                return;
+            depth--;
+            next_token();
+            continue;
+        }
+        if (depth == 0 && (g_lex.tok.kind == ',' || g_lex.tok.kind == ';'))
+            return;
+        next_token();
+    }
+}
+
 void parse_global_scalar_array_init_scalar(struct Sym *s, int *np)
 {
     long v;
@@ -1808,6 +1839,20 @@ void parse_global_scalar_array_init_level(struct Sym *s, int *np, int level)
             init_array_from_sym(&arr, s);
             child_level = init_array_brace_level(&arr, level, *np);
         }
+        /* A sized subarray is full: one more element inside these braces is
+         * excess (C99 6.7.8p19/20 bounds every brace group by its extent).
+         * Report each surplus element as the automatic-array initializer
+         * does instead of writing past the object.  Omitted/zero extents
+         * (limit == start) have no bound to enforce here. */
+        if (limit > start && *np >= limit) {
+            error_here("too many initializer elements");
+            skip_excess_initializer_element();
+            if (!accept(','))
+                break;
+            if (g_lex.tok.kind == '}')
+                break;
+            continue;
+        }
         if ((g_lex.tok.kind == '{' ||
              (g_lex.tok.kind == TOK_STR && (s->type & 15) == TYPE_CHAR &&
               type_ptr_depth(s->type) == 0)) &&
@@ -1835,6 +1880,7 @@ void parse_global_init_list(struct Sym *s)
 {
     int n;
     int maxn;
+    int elems;
     long v;
     int k;
     char *lit;
@@ -1969,6 +2015,11 @@ void parse_global_init_list(struct Sym *s)
 
     n = 0;
     maxn = 0;
+    /* Element bound for a sized array: once every element is initialized, a
+     * further one is excess and must be reported, not stored past the object
+     * (C99 6.7.8p19/20).  Omitted-extent arrays (array_len == 0) infer their
+     * size from the initializer below, so they stay unbounded here. */
+    elems = (s->is_array && s->array_len > 0) ? sym_array_total_elems(s) : 0;
     while (g_lex.tok.kind != TOK_EOF && g_lex.tok.kind != '}') {
         int child_level = 1;
         if (g_lex.tok.kind == '[') {
@@ -1987,6 +2038,15 @@ void parse_global_init_list(struct Sym *s)
 
             init_array_from_sym(&arr, s);
             child_level = init_array_brace_level(&arr, 0, n);
+        }
+        if (elems > 0 && n >= elems) {
+            error_here("too many initializer elements");
+            skip_excess_initializer_element();
+            if (!accept(','))
+                break;
+            if (g_lex.tok.kind == '}')
+                break;
+            continue;
         }
         if ((g_lex.tok.kind == '{' ||
              (g_lex.tok.kind == TOK_STR && (s->type & 15) == TYPE_CHAR &&

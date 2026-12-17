@@ -1,0 +1,4 @@
+<source>:7: error DCC-E0904: too many initializer elements near '33'
+        static int a[2] = { 11, 22, 33 };
+                                    ^
+dcc: 1 error(s)
