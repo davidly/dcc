@@ -155,6 +155,7 @@ void f(void)
 | Found binding at AST build (BUG-107) | A designator chain on a multi-dimensional array initializer (`int16_t a[2][2] = { [1][0] = 3 };`, also three-dimensional, `{ [1][0] = 3, 4 }`, a row string `[2] = "ab"`, an unsized outer dimension) was `DCC-E1107` for a local array, and the extent of an unsized one ignored the chain. One chain parser serves the local and file-scope walkers, and the extent scan follows it | [tmdarr1.c](tests/tmdarr1.c) |
 | Found binding at AST build (BUG-108) | A designator that subscripts a multi-dimensional array member (`.m[1][0] = 3`, `.m[1] = {...}`, `[i].m[j][k] = v`, `.m = { [1][1] = 9 }`, `.name[1] = "ab"`) was `DCC-E1002`, locally and at file scope. A member array walked with forward designators also left the skipped elements as garbage; they are zeroed now | [tmdarr2.c](tests/tmdarr2.c) |
 | Found binding at AST build (BUG-109) | A multi-dimensional array of structs with nested braces (`struct P w[2][2] = { {{1, 2}, {3, 4}}, {{5, 6}, {7, 8}} };`, partial rows, `[i][j]` and `[i][j].m` designators, an unsized outer dimension, three dimensions, structs holding arrays) was `DCC-E1003` locally and `DCC-E1103` at file scope. The local and file-scope walkers follow the array's dimensions, and a `[k]` designator names row k. The older flattened form that gives one brace group per struct still works | [tmdarr3.c](tests/tmdarr3.c) |
+| Found probing initializers (BUG-161) | The last row of a file-scope or static array with an omitted outer dimension was not zero-padded when a designator named only part of it: the inferred `sizeof` was right but only the designated elements were emitted, so the row's tail read the next object. The image is now zero-filled to the inferred extent, as the sized-array path already does, before the object size is derived | [tinitpad.c](tests/tinitpad.c) |
 | Found auditing the bound declarations (BUG-180) | A function-pointer array declarator (`int (*fa[2])(int);`) never set its own array geometry, so a block-local one took the dimensions of the declarator before it (`int a[7]; int (*fa[2])(int);` emitted `-g` metadata with length 7 for `fa`). It now records its own single dimension, local and static | [test_bind_audit.py](scripts/tests/test_bind_audit.py) |
 | Found auditing the bound declarations (BUG-181) | A tag a block defined after naming it elsewhere in the same scope (`struct Ta *(*f)(struct Tc *); struct Ta {int a;} x; struct Ta y;`), or a tag a for-init declaration named first and its body then defined (`for (struct Tc *v = 0;;) { struct Tc {int a;} o; struct Tc *p = &o; p->a; }`), resolved later `struct Tc` mentions to the incomplete forward entry instead of the definition, so `p->a` was rejected with "unsupported for statement". Looking a tag up now prefers the definition over a for-init entry, and rebinding a definition by position retires the earlier mentions of its scope | [test_bind_audit.py](scripts/tests/test_bind_audit.py) |
 | Found reviewing the for-init identity (BUG-190) | The legacy M1 range rewrite of a function- or block-scope `static` (internal name `#__sl`) ran to the end of its function, so a later for-init variable of the same name (`static int i = 1; ... for (unsigned short i = 0; ...) ...; return r + i;`), and the loops nested in it, were rewritten to the static's storage: the loop counted in the static (`11 3` instead of `13 13`) and the static's value changed between calls. For-init integer scalars now carry a declaration id, so the identity pass resolves them to their own slot before M1 runs | [tfisttc.c](tests/tfisttc.c) |
@@ -189,16 +190,6 @@ local forms are correct. Reproducer: [bug160.c](tests/known-bugs/bug160.c).
 
 ```c
 struct P w[2][2] = { [0][1] = { 1, 2 }, [0] = { { 3 } } };   /* w[0][1] stays {1, 2} */
-```
-
-## BUG-161
-
-At file scope the last row of an array with an omitted outer dimension is not
-zero-padded when a designator names only part of it, so the row reads the next
-object. Reproducer: [bug161.c](tests/known-bugs/bug161.c).
-
-```c
-int16_t a[][2] = { [1][0] = 3 };   /* sizeof is 8, 6 bytes are emitted */
 ```
 
 ## BUG-162
@@ -535,7 +526,6 @@ the bug ID to its section and use `—` for an issue number that has yet to be a
 | Bug | Issue | Kind | Defect |
 | --- | --- | --- | --- |
 | [BUG-160](#bug-160) | — | wrong result | A later row or sub-array brace does not clear an earlier designated element at file scope or in a static |
-| [BUG-161](#bug-161) | — | wrong result | The last row of an omitted-extent file-scope array is not zero-padded after a partial designator |
 | [BUG-162](#bug-162) | — | missing diagnostic | An omitted-extent file-scope array larger than the address space is not diagnosed |
 | [BUG-163](#bug-163) | — | compile error | An initializer that follows a designated array-member element (`.m[1] = 3, 4`) is rejected |
 | [BUG-164](#bug-164) | — | wrong result | A sized local array of structs reads each brace group as one struct instead of one row |

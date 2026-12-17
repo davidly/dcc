@@ -1933,6 +1933,20 @@ void parse_global_init_list(struct Sym *s)
 
         if (s->array_len == 0)
             s->array_len = n;
+
+        /* The inferred first dimension rounds the initializer count up to a
+         * whole number of rows, so the final row can be only partially
+         * designated (C11 6.7.9p22).  Zero-fill the remaining innermost
+         * elements, as the sized-array path above does, before deriving the
+         * object size; otherwise the last row reads the next object. */
+        if (s->dim_count > 1 && s->array_len > 0) {
+            int total = sym_array_total_elems(s);
+            if (total > n) {
+                parse_global_scalar_array_zero_to(s, &n, total);
+                s->init_count = n;
+            }
+        }
+
         if (s->size == 0)
             s->size = n * elem_bytes;
         if (s->elem_size <= 0)
