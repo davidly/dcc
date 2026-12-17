@@ -141,6 +141,7 @@ static int parse_global_compound_literal_address(char *label, int labelsz,
     lit->needs_extrn = 0;
     lit->has_init = 1;
     lit->init_count = 0;
+    lit->init_used = 0;
     lit->size = size;
     if (dim_count > 0) {
         struct FieldDef array = {0};
@@ -802,6 +803,7 @@ void append_global_init(struct Sym *s, const char *label, long v, int bytes, int
     }
     s->init_sizes[s->init_count] = bytes;
     s->init_count++;
+    s->init_used += bytes;
 }
 
 static int global_init_used_bytes(struct Sym *s)
@@ -898,11 +900,16 @@ static void global_init_insert_entry_at(struct Sym *s, int idx, const char *labe
     }
     s->init_sizes[idx] = bytes;
     s->init_count++;
+    s->init_used += bytes;
 }
 
 static void global_init_remove_entries(struct Sym *s, int idx, int count)
 {
+    int i;
+
     if (count <= 0) return;
+    for (i = idx; i < idx + count && i < s->init_count; ++i)
+        s->init_used -= s->init_sizes[i] ? s->init_sizes[i] : 2;
     if (idx + count < s->init_count) {
         memmove(&s->init_labels[idx], &s->init_labels[idx + count],
                 (size_t)(s->init_count - idx - count) * sizeof(s->init_labels[0]));
@@ -972,6 +979,61 @@ static void global_init_write_value_at(struct Sym *s, int off, const char *label
     uv = (unsigned long)v;
     for (i = 0; i < bytes; ++i)
         global_init_write_byte_at(s, off + i, (unsigned int)((uv >> (8 * i)) & 255UL));
+}
+
+/*
+ * BUG-160 (C99 6.7.8p19/21): when a brace group initializes a whole sub-object
+ * that was already partly covered by earlier designators, every entry-list
+ * entry overlapping [off, off+size) must become a zero entry: omitted
+ * elements of the initialized object reset even when earlier designators
+ * set them. Entries outside the span (sibling rows/fields) are untouched, and
+ * callers only invoke this when the brace group names the entire sub-object,
+ * so single-element designators never widen the span. The run of entries
+ * fully inside the span is replaced in place; if the run covers fewer bytes
+ * than the span, zero entries are inserted (later entries shift right).
+ * Straddling or over-running entry layouts leave the image untouched.
+ */
+static void global_init_zero_range_at(struct Sym *s, int off, int size)
+{
+    int i, cur, sz, end, first, last, run_end, zeros, run_entries, shift;
+
+    if (size <= 0 || off < 0) return;
+    if (s->init_used <= off) return;   /* fresh span: emitter zero-fills image tail */
+    end = off + size;
+    first = -1; last = -1; cur = 0;
+    for (i = 0; i < s->init_count; ++i) {
+        sz = s->init_sizes[i] ? s->init_sizes[i] : 2;
+        if (cur >= end) break;
+        if (cur + sz > off) {
+            if (cur < off) return;   /* straddling entry: unexpected, leave image alone */
+            if (first < 0) first = i;
+            last = i;
+        }
+        cur += sz;
+    }
+    if (first < 0) return;
+    run_end = 0;
+    for (i = 0; i <= last; ++i)
+        run_end += s->init_sizes[i] ? s->init_sizes[i] : 2;
+    if (run_end > end) return;   /* run swallows bytes past span end: unexpected */
+    zeros = end - off;
+    run_entries = last - first + 1;
+    shift = zeros - run_entries;   /* >= 0 always (each entry >= 1 byte) */
+    if (shift > 0) {
+        grow_init_cap(s, s->init_count + shift);
+        if (last + 1 < s->init_count) {
+            memmove(&s->init_labels[last + 1 + shift], &s->init_labels[last + 1],
+                    (size_t)(s->init_count - last - 1) * sizeof(s->init_labels[0]));
+            memmove(&s->init_sizes[last + 1 + shift], &s->init_sizes[last + 1],
+                    (size_t)(s->init_count - last - 1) * sizeof(s->init_sizes[0]));
+        }
+        s->init_count += shift;
+    }
+    for (i = first; i < first + zeros; ++i) {
+        sprintf(s->init_labels[i], "0");
+        s->init_sizes[i] = 1;
+    }
+    s->init_used += end - run_end;
 }
 
 static void global_init_write_char_array_string_at(struct Sym *s, int baseoff, int count, const char *str, int n)
@@ -1107,6 +1169,13 @@ static void parse_global_init_grid_level(struct Sym *s, const struct InitArray *
     int limit = open ? 0x7fffffff : start + init_array_elems_from_level(a, level);
     int maxn = np[0];
     int had_brace = accept('{');
+    /* BUG-160 (C99 6.7.8p19/21): a brace group that names this whole
+     * sub-array resets elements earlier designators may have set inside it;
+     * sibling sub-arrays at other offsets are not touched.  An open (unsized)
+     * outer dimension has no finite span to reset; inner levels still do. */
+    if (had_brace && !open)
+        global_init_zero_range_at(s, baseoff + start * a->leaf_size,
+                                  (limit - start) * a->leaf_size);
 
     while (g_lex.tok.kind != TOK_EOF && g_lex.tok.kind != '}') {
         int child_level = level + 1;
@@ -1235,6 +1304,12 @@ static void parse_global_init_field_array_from(struct Sym *s, struct FieldDef *f
     }
 
     had_brace = start == 0 && accept('{');
+    /* BUG-160: a braced row/sub-array field initializer resets elements
+     * earlier designators may have set inside the row.  start != 0 means a
+     * designator continues a braceless walk, which names only part of a row
+     * and must not reset it. */
+    if (had_brace)
+        global_init_zero_range_at(s, baseoff, count * field_array_stride(fd, level));
     n = start;
     while (g_lex.tok.kind != TOK_EOF &&
            (!had_brace || g_lex.tok.kind != '}')) {
@@ -1403,6 +1478,13 @@ static void parse_global_init_struct_at(struct Sym *s, int type, int baseoff)
         had_brace = 1;
     }
     array_member_designator = !had_brace && g_lex.tok.kind == '.';
+
+    /* BUG-160: a braced struct initializer resets every field of that struct
+     * that earlier designators may have set; the struct's own storage is the
+     * span.  Unions share storage across members and keep their own path. */
+    if (had_brace && !is_union && sid > 0 && sid <= nstruct_defs &&
+        struct_defs[sid - 1].size > 0)
+        global_init_zero_range_at(s, baseoff, struct_defs[sid - 1].size);
 
     if (is_union) {
         struct FieldDef *first;
@@ -1817,6 +1899,7 @@ void parse_global_init_list(struct Sym *s)
 
         s->has_init = 1;
         s->init_count = n;
+        s->init_used = n;   /* every string entry is one byte */
         return;
     }
 
@@ -1832,6 +1915,7 @@ void parse_global_init_list(struct Sym *s)
      */
     if ((s->type & TYPE_STRUCT) && type_ptr_depth(s->type) == 0 && g_lex.tok.kind == '{') {
         s->init_count = 0;
+        s->init_used = 0;
         if (s->is_array && s->dim_count > 1)
             parse_global_init_grid(s);
         else if (s->is_array)
@@ -1857,6 +1941,7 @@ void parse_global_init_list(struct Sym *s)
                     sprintf(s->init_labels[0], "%lu", bits);
                     s->init_sizes[0] = 4;
                     s->init_count = 1;
+                    s->init_used = 4;
                 }
             } else {
                 k = parse_global_init_atom(&v, s->init_labels[0],
@@ -1866,10 +1951,12 @@ void parse_global_init_list(struct Sym *s)
                         v = v ? 1 : 0;
                     s->init_value = v;
                     s->init_count = 0;
+                    s->init_used = 0;
                 } else if (k == 2) {
                     s->init_sizes[0] = type_size(s->type);
                     if (s->init_sizes[0] <= 0) s->init_sizes[0] = 2;
                     s->init_count = 1;
+                    s->init_used = s->init_sizes[0];
                 }
             }
         } else {
@@ -1924,6 +2011,7 @@ void parse_global_init_list(struct Sym *s)
     }
     s->has_init = 1;
     s->init_count = n;
+    s->init_used = global_init_used_bytes(s);
     if (s->is_array && (s->array_len == 0 || s->size == 0)) {
         int elem_bytes;
         elem_bytes = type_size(s->type);
@@ -1944,6 +2032,7 @@ void parse_global_init_list(struct Sym *s)
             if (total > n) {
                 parse_global_scalar_array_zero_to(s, &n, total);
                 s->init_count = n;
+                s->init_used = global_init_used_bytes(s);
             }
         }
 

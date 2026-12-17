@@ -309,6 +309,7 @@ struct Sym {
     int has_init;
     long init_value;
     int init_count;
+    int init_used;   /* bytes covered by init_sizes[0..init_count); every entry-list writer keeps this in sync */
     int init_cap;
     char (*init_labels)[64];
     int *init_sizes;
