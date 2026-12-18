@@ -289,8 +289,8 @@ ntvcm is a C++ project that compiles on Windows, Linux, and macOS.
 **macOS:**
 ```bash
 cd ntvcm
-chmod +x mmac.sh
-./mmac.sh
+chmod +x m.sh
+./m.sh
 ```
 This produces the `ntvcm` executable in the ntvcm directory.
 Requires the clang/g++ compiler from the Xcode Command Line Tools (install with `xcode-select --install`).

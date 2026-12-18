@@ -134,7 +134,7 @@ tools.
 
     ```bash
     cd dcc && python3 scripts/build-dcc.py &&
-    cd ../ntvcm && bash mmac.sh
+    cd ../ntvcm && bash m.sh
     ```
 
 === "Ubuntu (x64 and ARM64)"

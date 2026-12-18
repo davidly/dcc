@@ -41,19 +41,10 @@ jobs:
           repository: davidly/ntvcm
           path: ntvcm
 
-      - name: Build ntvcm emulator on Linux
-        if: runner.os == 'Linux'
-        run: |
-          chmod +x ./m.sh
-          ./m.sh
+      - name: Build ntvcm emulator on Linux and macOS
+        if: runner.os == 'Linux' || runner.os == 'macOS'
         working-directory: ntvcm
-
-      - name: Build ntvcm emulator on macOS
-        if: runner.os == 'macOS'
-        run: |
-          chmod +x ./mmac.sh
-          ./mmac.sh
-        working-directory: ntvcm
+        run: bash ./m.sh
 
       - name: Set up Python
         uses: actions/setup-python@v7
