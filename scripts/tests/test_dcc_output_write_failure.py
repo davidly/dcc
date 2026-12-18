@@ -80,7 +80,9 @@ class DccOutputWriteFailureTests(unittest.TestCase):
             encoding="ascii",
         )
         compiler = work / "dcc-unbuffered"
-        objects = sorted((REPO_ROOT / "build" / "dcc").glob("*.o"))
+        # Match build-dcc.py so objects from removed or renamed sources stay out.
+        sources = sorted((REPO_ROOT / "src" / "dcc").glob("*.c"))
+        objects = [REPO_ROOT / "build" / "dcc" / (src.stem + ".o") for src in sources]
         subprocess.run(
             ["cc", str(wrapper)] + [str(obj) for obj in objects]
             + ["-Wl,--wrap=main", "-Wl,--wrap=fopen", "-o", str(compiler)],
