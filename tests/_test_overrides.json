@@ -100,6 +100,7 @@
     {"name": "tfuzzscp", "requires-non-msvc-host-compiler": true, "host-skip-reason": "MSVC does not implement the variable-length arrays exercised by this test."},
     {"name": "tmdarr1", "requires-non-msvc-host-compiler": true, "host-skip-reason": "MSVC ARM64 drops an element from the overlapping multidimensional designated initializers."},
     {"name": "torascop", "requires-non-msvc-host-compiler": true, "host-skip-reason": "MSVC does not implement the variable-length arrays exercised by this test."},
+    {"name": "tuseb4dl", "requires-non-msvc-host-compiler": true, "host-skip-reason": "MSVC does not implement the variable-length arrays exercised by this test."},
     {"name": "tvacur1", "requires-non-msvc-host-compiler": true, "host-skip-reason": "This variadic cursor test exits with an access violation when built with MSVC ARM64."},
     {"name": "tvacur2", "requires-non-msvc-host-compiler": true, "host-skip-reason": "This variadic cursor test exits with an access violation when built with MSVC ARM64."},
     {"name": "tvacur3", "requires-non-msvc-host-compiler": true, "host-skip-reason": "This variadic cursor test exits with an access violation when built with MSVC ARM64."},
