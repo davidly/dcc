@@ -8703,6 +8703,99 @@ static void verify_common_expression_elimination(void)
     clear_liveness();
 }
 
+static void verify_repeated_index_addresses(void)
+{
+    struct Sym *rows = add_global("index_cse_rows", TYPE_INT, SC_GLOBAL);
+    struct Sym *indices = add_global("index_cse_indices", TYPE_INT, SC_GLOBAL);
+    int pointer = type_add_ptr(TYPE_INT);
+    int test;
+
+    rows->is_static = indices->is_static = 1;
+    rows->is_array = indices->is_array = 1;
+    for (test = 0; test < 7; ++test) {
+        int chain;
+        setup(20, 18, 1);
+        mir.object_count = 1;
+        memset(&mir.objects[0], 0, sizeof(mir.objects[0]));
+        strcpy(mir.objects[0].name, "index_cse_param");
+        mir.objects[0].storage = SC_PARAM;
+        mir.objects[0].type = TYPE_INT;
+        for (chain = 0; chain < 2; ++chain) {
+            int i = 2 + chain * 8;
+            int v = 1 + chain * 7;
+            memory_proof_instruction(i, MIR_ADDRESS, v, -1, -1, pointer, 0);
+            strcpy(mir.insns[i].name, rows->name);
+            memory_proof_instruction(i + 1, MIR_LOAD, v + 1, -1, -1, TYPE_INT, 0);
+            mir.insns[i + 1].object = 0;
+            strcpy(mir.insns[i + 1].name, "index_cse_param");
+            memory_proof_instruction(i + 2, MIR_INDEX_ADDRESS, v + 2, v,
+                                     v + 1, pointer, 144);
+            memory_proof_instruction(i + 3, MIR_ADDRESS, v + 3, -1, -1, pointer, 0);
+            strcpy(mir.insns[i + 3].name, indices->name);
+            memory_proof_instruction(i + 4, MIR_INDEX_ADDRESS, v + 4, v + 3,
+                                     v + 1, pointer, 2);
+            memory_proof_instruction(i + 5, MIR_LOAD_INDIRECT, v + 5,
+                                     v + 4, -1, TYPE_INT, 0);
+            mir.insns[i + 5].memory_size = 2;
+            memory_proof_instruction(i + 6, MIR_INDEX_ADDRESS, v + 6,
+                                     v + 2, v + 5, pointer, 3);
+            memory_proof_instruction(i + 7, MIR_STORE_INDIRECT, -1,
+                                     v + 6, 0, TYPE_VOID, 0);
+            mir.insns[i + 7].memory_size = 2;
+        }
+        if (test == 1)
+            mir.insns[9].src1 = 5; /* store to the index array */
+        if (test == 2)
+            mir.insns[9].src1 = 0; /* unknown store destination */
+        if (test == 3)
+            mir.insns[7].memory_flags = MIR_MEMORY_FLAG_VOLATILE;
+        if (test == 4)
+            mir.insns[9].opcode = MIR_OPAQUE;
+        if (test == 5)
+            memory_proof_instruction(9, MIR_CALL, -1, -1, -1, TYPE_VOID, 0);
+        if (test == 6) {
+            memory_proof_instruction(9, MIR_STORE, -1, 0, -1, TYPE_INT, 0);
+            mir.insns[9].object = 0;
+            strcpy(mir.insns[9].name, "index_cse_param");
+        }
+        mir_invalidate_use_cache();
+        mir_eliminate_repeated_index_addresses();
+        if ((test == 0 && (mir.insns[16].opcode != MIR_NOP ||
+                           mir.insns[17].src1 != 7)) ||
+            (test != 0 && (mir.insns[16].opcode != MIR_INDEX_ADDRESS ||
+                           mir.insns[17].src1 != 14))) {
+            fprintf(stderr, "FAIL repeated index address case %d\n", test);
+            ++failures;
+        }
+        clear_liveness();
+    }
+}
+
+static void verify_factored_word_multiply(void)
+{
+    MirStream *stream;
+    char output[256] = {0};
+
+    setup(3, 1, 1);
+    stream = mir_stream_open();
+    if (stream == NULL)
+        fatal("cannot open MIR multiplication test stream");
+    mir_emit_mul_hl_const(stream, 1152UL);
+    mir_emit_mul_hl_const(stream, 2304UL);
+    mir_stream_rewind(stream);
+    (void)mir_stream_read(output, 1, sizeof(output) - 1, stream);
+    if (!mir_mul_const_fast_path_eligible(1152UL, 0) ||
+        !mir_mul_const_fast_path_eligible(2304UL, 0) ||
+        strstr(output, "__mulu") != NULL ||
+        strstr(output, "\tsrl h\n\trr l\n\tld h,l\n\tld l,0\n\trr l\n") == NULL ||
+        strstr(output, "\tld h,l\n\tld l,0\n") == NULL) {
+        fprintf(stderr, "FAIL factored word multiplication:\n%s", output);
+        ++failures;
+    }
+    mir_stream_close(stream);
+    clear_liveness();
+}
+
 static void verify_scalar_dag_emission(void)
 {
     MirStream *stream;
@@ -9949,6 +10042,8 @@ int main(int argc, char **argv)
     verify_spilled_frame_offset_exact_rejection();
     verify_immediate_phi_return_forwarding();
     verify_common_expression_elimination();
+    verify_repeated_index_addresses();
+    verify_factored_word_multiply();
     verify_scalar_dag_emission();
     verify_scalar_dag_preflight_transaction();
     for (mutation = 0; mutation < 5; ++mutation) {

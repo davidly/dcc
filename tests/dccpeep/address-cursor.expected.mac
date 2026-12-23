@@ -1,0 +1,57 @@
+_cursor_private:
+	ld e,(ix+4)
+	ld (hl),e
+	inc hl
+	ld e,(ix+6)
+	ld (hl),e
+	inc hl
+	ld (hl),0
+	inc hl
+	ld (hl),0
+	ex de,hl
+	ld hl,0
+	ret
+_cursor_unmarked:
+	ld (ix-4),l
+	ld (ix-3),h
+	inc hl
+	ld (hl),1
+	ld l,(ix-4)
+	ld h,(ix-3)
+	inc hl
+	inc hl
+	ld (hl),2
+	ret
+_cursor_call:
+	ld (ix-4),l ;@dcc.mir address-slot
+	ld (ix-3),h
+	inc hl
+	ld (hl),1
+	call _opaque
+	ld l,(ix-4)
+	ld h,(ix-3)
+	inc hl
+	inc hl
+	ld (hl),2
+	ret
+_cursor_backward:
+	ld (ix-4),l ;@dcc.mir address-slot
+	ld (ix-3),h
+	inc hl
+	inc hl
+	ld (hl),1
+	ld l,(ix-4)
+	ld h,(ix-3)
+	inc hl
+	ld (hl),2
+	ret
+_cursor_live_spill:
+	ld (ix-4),l ;@dcc.mir address-slot
+	ld (ix-3),h
+	inc hl
+	ld (hl),1
+	inc hl
+	ld (hl),2
+	ld l,(ix-4)
+	ld h,(ix-3)
+	ret

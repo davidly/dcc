@@ -5523,7 +5523,7 @@ void mir_end_function(void)
     }
     for (normalization_pass = 0;
          failure_reason == NULL && generated != NULL && !opt_debug &&
-             normalization_pass < 13;
+             normalization_pass < 14;
          ++normalization_pass) {
         struct MirInsn *original_insns = NULL;
         MirStream *alternative = NULL;
@@ -5645,6 +5645,8 @@ void mir_end_function(void)
                 label_id = selected_label_id;
                 fold_changed = mir_fold_implicit_conversions();
             }
+        } else if (normalization_pass == 13) {
+            integer_changed = mir_eliminate_repeated_index_addresses();
         } else if (normalization_pass == 12) {
             /* Adopted only under the gates below; see the function. */
             integer_changed = mir_fold_wide_add_extensions();

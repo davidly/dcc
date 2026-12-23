@@ -3294,7 +3294,7 @@ static int mir_mul_const_naive_op_count(unsigned long uv)
  * bottom-aligned run of ones, so a caller never has to duplicate the
  * "which form is cheaper" comparison mir_emit_mul_hl_const_general also
  * makes. */
-static int mir_mul_const_op_count(unsigned long uv)
+static int mir_mul_const_core_op_count(unsigned long uv)
 {
     int naive = mir_mul_const_naive_op_count(uv);
     int shift_count;
@@ -3303,6 +3303,44 @@ static int mir_mul_const_op_count(unsigned long uv)
         shift_count + 1 < naive)
         return shift_count + 1;
     return naive;
+}
+
+/* A large power-of-two factor can be applied using byte moves and rotates
+ * after multiplying by the small odd factor. The cost is in instruction
+ * count, excluding the same original-input copies as the core plan. */
+static int mir_mul_const_shift_cost(int shift)
+{
+    if (shift == 7)
+        return 5;
+    if (shift == 8)
+        return 2;
+    return shift - 5;
+}
+
+static int mir_mul_const_factor_shift(unsigned long uv)
+{
+    unsigned long factor = uv;
+    int shift = 0;
+
+    if (uv == 0)
+        return 0;
+    while ((factor & 1UL) == 0) {
+        factor >>= 1;
+        ++shift;
+    }
+    if (shift < 7 || shift > 15 || factor == 1)
+        return 0;
+    return mir_mul_const_core_op_count(factor) + mir_mul_const_shift_cost(shift) <
+           mir_mul_const_core_op_count(uv) ? shift : 0;
+}
+
+static int mir_mul_const_op_count(unsigned long uv)
+{
+    int shift = mir_mul_const_factor_shift(uv);
+    if (shift != 0)
+        return mir_mul_const_core_op_count(uv >> shift) +
+               mir_mul_const_shift_cost(shift);
+    return mir_mul_const_core_op_count(uv);
 }
 
 /* True if value 'v' is the size operand feeding a VLA allocation.
@@ -3398,7 +3436,20 @@ static void mir_emit_mul_hl_const_general(MirStream *out, unsigned long uv)
     int bit;
     int highest = -1;
     int shift_count;
+    int factor_shift = mir_mul_const_factor_shift(uv);
 
+    if (factor_shift != 0) {
+        mir_emit_mul_hl_const_general(out, uv >> factor_shift);
+        if (factor_shift == 7) {
+            /* HL << 7: high byte is original bits 8..1; low byte is
+             * original bit 0 in bit 7. The LDs preserve that carry. */
+            mir_stream_puts("\tsrl h\n\trr l\n\tld h,l\n"
+                            "\tld l,0\n\trr l\n", out);
+        } else {
+            mir_emit_scalar_shift_by_constant(out, TOK_SHL, 1, factor_shift);
+        }
+        return;
+    }
     if (uv == 257UL) {
         /* (x << 8) + x changes only the high byte of the low word. */
         mir_stream_puts("\tld a,h\n\tadd a,l\n\tld h,a\n", out);
@@ -17726,9 +17777,19 @@ static void mir_emit_virtual_store(MirStream *out, int value)
         return;
     }
     if (offset >= -128 && offset + 1 <= 127) {
+        /* Mark private shared-address slots for late HL cursor forwarding.
+         * Promoted source-local slots may still be accessed through aliases. */
+        int address_slot = !opt_debug && !opt_debug_lines &&
+            !mir_virtual_iy_base && definition != NULL &&
+            definition->opcode == MIR_INDEX_ADDRESS &&
+            mir.backend_slots != NULL &&
+            mir.backend_slots[value] >= mir_backend_local_slot_count &&
+            mir_value_use_count(value) > 1;
         mir_stream_printf(out, compact_byte_slot
                     ? "\tld (ix%+d),l ;@dcc.mir byte-slot\n"
-                    : "\tld (ix%+d),l\n",
+                    : address_slot
+                        ? "\tld (ix%+d),l ;@dcc.mir address-slot\n"
+                        : "\tld (ix%+d),l\n",
                 offset);
         if (!compact_byte_slot)
             mir_stream_printf(out, "\tld (ix%+d),h\n", offset + 1);

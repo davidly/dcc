@@ -26,6 +26,34 @@ def workloads():
                       (statement + '\n') * count + 'return s; }\n')
                      for count in (base, 2 * base, 4 * base)]
 
+    # Each group recomputes a nested indexed address for several field stores.
+    # Updating the index array between groups prevents reuse across groups.
+    yield 'indexcse', [(count, 'struct Cell { char a,b,c,d; };\n'
+                       'static struct Cell cells[8][72];\n'
+                       'static int indices[8];\n'
+                       'void probe(int n, int v) {\n' +
+                       ('cells[n][indices[n]].a = v;\n'
+                        'cells[n][indices[n]].b = v;\n'
+                        'cells[n][indices[n]].c = v;\n'
+                        'cells[n][indices[n]].d = v;\n'
+                        '++indices[n];\n') * count + '}\n')
+                      for count in (6, 12, 24)]
+
+    # Repeated independent field-store runs exercise HL cursor forwarding
+    # and the batched optimizer edits across an increasing assembly file.
+    cursor_header = ('struct Record { char a,b,c,d,pad[12]; };\n'
+                     'static struct Record records[8][72];\n'
+                     'static int counts[8];\n')
+    cursor_body = ('if (counts[n] == 72) return;\n'
+                   'records[n][counts[n]].a = v;\n'
+                   'records[n][counts[n]].b = w;\n'
+                   'records[n][counts[n]].c = 0;\n'
+                   'records[n][counts[n]].d = 0;\n'
+                   '++counts[n];\n}\n')
+    yield 'cursor', [(count, cursor_header + ''.join(
+        f'void probe{i}(int n, int v, int w) {{\n' + cursor_body
+        for i in range(count))) for count in (6, 12, 24)]
+
     # Vary only the repeated body. Keep declarations, setup and final
     # consumers constant so all sizes exercise the same lowering paths.
     for name, pattern in (

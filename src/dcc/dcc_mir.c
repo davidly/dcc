@@ -8414,6 +8414,26 @@ static int mir_load_indirect_is_call_safe(const struct MirInsn *insn)
            mir_isolated_global_field_call_safe(&resolved);
 }
 
+static int mir_common_expression_metadata_equal(const struct MirInsn *left,
+                                                const struct MirInsn *right)
+{
+    return left->immediate == right->immediate &&
+           left->object == right->object &&
+           left->type == right->type &&
+           left->secondary_offset == right->secondary_offset &&
+           left->memory_size == right->memory_size &&
+           left->memory_flags == right->memory_flags &&
+           left->bit_width == right->bit_width &&
+           left->bit_shift == right->bit_shift &&
+           left->bit_mask == right->bit_mask &&
+           left->narrowed_for_counter_update ==
+               right->narrowed_for_counter_update &&
+           (strcmp(left->name, right->name) == 0 ||
+            (left->opcode == MIR_LOAD && left->object >= 0 &&
+             left->object == right->object)) &&
+           strcmp(left->base_name, right->base_name) == 0;
+}
+
 static int mir_common_expressions_equal(const struct MirInsn *left,
                                         const struct MirInsn *right)
 {
@@ -8445,23 +8465,8 @@ static int mir_common_expressions_equal(const struct MirInsn *left,
     default:
         return 0;
     }
-    return left->src1 == right->src1 &&
-           left->src2 == right->src2 &&
-           left->immediate == right->immediate &&
-           left->object == right->object &&
-           left->type == right->type &&
-           left->secondary_offset == right->secondary_offset &&
-           left->memory_size == right->memory_size &&
-           left->memory_flags == right->memory_flags &&
-           left->bit_width == right->bit_width &&
-           left->bit_shift == right->bit_shift &&
-           left->bit_mask == right->bit_mask &&
-           left->narrowed_for_counter_update ==
-               right->narrowed_for_counter_update &&
-           (strcmp(left->name, right->name) == 0 ||
-            (left->opcode == MIR_LOAD && left->object >= 0 &&
-             left->object == right->object)) &&
-           strcmp(left->base_name, right->base_name) == 0;
+    return left->src1 == right->src1 && left->src2 == right->src2 &&
+           mir_common_expression_metadata_equal(left, right);
 }
 
 /* Reuse equivalent pure SSA values within one block. Addresses may safely
@@ -8716,6 +8721,211 @@ static int mir_dominated_load_memory_barrier(const struct MirInsn *insn)
     default:
         return 0;
     }
+}
+
+/* A small, call-free address CSE window. Limit both the search distance and
+ * expression depth so large straight-line functions do not incur a scan of
+ * the entire function per index or an unbounded recursive DAG comparison. */
+#define MIR_ADDRESS_CSE_WINDOW 64
+#define MIR_ADDRESS_CSE_DEPTH 8
+
+static struct Sym *mir_address_cse_array_root(int value)
+{
+    int depth;
+
+    for (depth = 0; depth < MIR_ADDRESS_CSE_DEPTH; ++depth) {
+        const struct MirInsn *def = mir_definition(value);
+        struct Sym *symbol;
+
+        if (def == NULL || (def->memory_flags & MIR_MEMORY_FLAG_VOLATILE))
+            return NULL;
+        if (def->opcode == MIR_ADDRESS) {
+            int storage;
+            if (def->object >= 0 ||
+                (mir_declared_location(def->name, NULL, &storage, NULL) &&
+                 storage != SC_GLOBAL))
+                return NULL;
+            symbol = find_global(def->name);
+            if (symbol != NULL && symbol->storage == SC_GLOBAL &&
+                symbol->is_static && symbol->is_array &&
+                !symbol->is_volatile)
+                return symbol;
+            return NULL;
+        }
+        if ((def->opcode != MIR_INDEX_ADDRESS &&
+             def->opcode != MIR_MEMBER_ADDRESS) ||
+            (def->memory_flags & ~4) != 0 || def->base_name[0] != 0)
+            return NULL;
+        value = def->src1;
+    }
+    return NULL;
+}
+
+static int mir_address_cse_load_unchanged(const struct MirInsn *left,
+                                          const struct MirInsn *right)
+{
+    struct Sym *root = NULL;
+    const struct MirInsn *insn;
+
+    if (left >= right || right - left > MIR_ADDRESS_CSE_WINDOW)
+        return 0;
+    if (left->opcode == MIR_LOAD_INDIRECT) {
+        root = mir_address_cse_array_root(left->src1);
+        if (root == NULL || root != mir_address_cse_array_root(right->src1))
+            return 0;
+    } else if (left->object < 0 || left->object >= mir.object_count ||
+               left->object != right->object ||
+               mir.objects[left->object].storage != SC_PARAM) {
+        return 0;
+    }
+    for (insn = left + 1; insn < right; ++insn) {
+        if (mir_region_expression_boundary(insn))
+            return 0;
+        if (mir_dominated_load_memory_barrier(insn)) {
+            struct Sym *written = insn->opcode == MIR_STORE_INDIRECT
+                ? mir_address_cse_array_root(insn->src1) : NULL;
+            if (written == NULL || written == root)
+                return 0;
+        }
+    }
+    return 1;
+}
+
+static int mir_address_cse_equal(int left_value, int right_value,
+                                 int region_start, int depth)
+{
+    const struct MirInsn *left, *right;
+
+    if (left_value == right_value)
+        return 1;
+    if (left_value < 0 || right_value < 0 || depth == 0)
+        return 0;
+    left = mir_definition(left_value);
+    right = mir_definition(right_value);
+    if (left == NULL || right == NULL || left->opcode != right->opcode ||
+        left < mir.insns + region_start || right < mir.insns + region_start ||
+        (left->memory_flags & ~4) != 0 ||
+        left->pointee_volatile_mask != right->pointee_volatile_mask ||
+        left->has_pointer_qualifiers != right->has_pointer_qualifiers ||
+        left->inline_temp_id != right->inline_temp_id ||
+        left->pointer_offset_scale != right->pointer_offset_scale)
+        return 0;
+    switch (left->opcode) {
+    case MIR_ADDRESS:
+    case MIR_CONST:
+    case MIR_INDEX_ADDRESS:
+    case MIR_MEMBER_ADDRESS:
+        break;
+    case MIR_LOAD:
+    case MIR_LOAD_INDIRECT:
+        if (left->memory_flags != 0 || left->bit_width != 0 ||
+            !mir_address_cse_load_unchanged(left, right))
+            return 0;
+        break;
+    default:
+        return 0;
+    }
+    return mir_common_expression_metadata_equal(left, right) &&
+           mir_address_cse_equal(left->src1, right->src1, region_start, depth - 1) &&
+           mir_address_cse_equal(left->src2, right->src2, region_start, depth - 1);
+}
+
+/* Reuse indexed addresses within a call-free region. Plan replacements
+ * against the unchanged graph so definition queries share one cache. Then
+ * rewrite uses and retire redundant input trees in two linear sweeps.
+ * With N instructions and V values, the pass uses O(V) extra memory and
+ * O(N + V) work: the search window, expression depth and intervening-store
+ * scan are fixed bounds. The selector costs the resulting live ranges. */
+int mir_eliminate_repeated_index_addresses(void)
+{
+    int *replacement, *uses;
+    unsigned char *retire;
+    int i, region_start = 0, eliminated = 0;
+    unsigned long comparisons = 0;
+
+    replacement = (int *)malloc((size_t)mir.next_value * sizeof(int));
+    uses = (int *)calloc((size_t)mir.next_value, sizeof(int));
+    retire = (unsigned char *)calloc((size_t)mir.next_value, 1);
+    if (mir.next_value && (!replacement || !uses || !retire))
+        fatal("out of memory eliminating repeated index addresses");
+    for (i = 0; i < mir.next_value; ++i)
+        replacement[i] = i;
+
+    for (i = 0; i < mir.count; ++i) {
+        const struct MirInsn *insn = &mir.insns[i];
+        const struct MirInsn *index;
+        int previous, start;
+
+        if (mir_region_expression_boundary(insn) || insn->opcode == MIR_OPAQUE) {
+            region_start = i + 1;
+            continue;
+        }
+        if (insn->opcode != MIR_INDEX_ADDRESS || insn->dst < 0 ||
+            mir_address_cse_array_root(insn->dst) == NULL)
+            continue;
+        index = mir_definition(insn->src2);
+        if (index == NULL || index->opcode == MIR_CONST)
+            continue;
+        start = i - MIR_ADDRESS_CSE_WINDOW;
+        if (start < region_start)
+            start = region_start;
+        for (previous = i - 1; previous >= start; --previous) {
+            const struct MirInsn *candidate = &mir.insns[previous];
+            if (candidate->opcode != MIR_INDEX_ADDRESS || candidate->dst < 0 ||
+                replacement[candidate->dst] != candidate->dst)
+                continue;
+            ++comparisons;
+            if (!mir_address_cse_equal(candidate->dst, insn->dst, start,
+                                       MIR_ADDRESS_CSE_DEPTH))
+                continue;
+            replacement[insn->dst] = candidate->dst;
+            retire[insn->dst] = 1;
+            ++eliminated;
+            break;
+        }
+    }
+    if (eliminated) {
+        for (i = 0; i < mir.count; ++i) {
+            struct MirInsn *insn = &mir.insns[i];
+            if (insn->src1 >= 0) {
+                insn->src1 = replacement[insn->src1];
+                ++uses[insn->src1];
+            }
+            if (insn->src2 >= 0) {
+                insn->src2 = replacement[insn->src2];
+                ++uses[insn->src2];
+            }
+        }
+        for (i = mir.count - 1; i >= 0; --i) {
+            struct MirInsn *insn = &mir.insns[i];
+            if (insn->dst < 0 || !retire[insn->dst] || uses[insn->dst] != 0 ||
+                (insn->opcode != MIR_ADDRESS && insn->opcode != MIR_CONST &&
+                 insn->opcode != MIR_INDEX_ADDRESS &&
+                 insn->opcode != MIR_MEMBER_ADDRESS &&
+                 insn->opcode != MIR_LOAD &&
+                 insn->opcode != MIR_LOAD_INDIRECT) ||
+                (insn->memory_flags & ~4) != 0)
+                continue;
+            if (insn->src1 >= 0) {
+                --uses[insn->src1];
+                retire[insn->src1] = 1;
+            }
+            if (insn->src2 >= 0) {
+                --uses[insn->src2];
+                retire[insn->src2] = 1;
+            }
+            insn->opcode = MIR_NOP;
+            insn->dst = insn->src1 = insn->src2 = -1;
+        }
+        mir_invalidate_use_cache();
+    }
+    if (comparisons && getenv("DCC_MIR_CSE_REPORT") != NULL)
+        fprintf(stderr, "; MIR index-cse function=%s insns=%d comparisons=%lu eliminated=%d\n",
+                mir.name, mir.count, comparisons, eliminated);
+    free(retire);
+    free(uses);
+    free(replacement);
+    return eliminated;
 }
 
 static int mir_private_scalar_object(const struct MirInsn *insn)

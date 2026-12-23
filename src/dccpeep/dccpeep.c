@@ -11192,6 +11192,128 @@ static int pass_ix_const_store_when_hl_dead(void)
     return count != 0;
 }
 
+/* A compiler-private address spill cannot be changed by a C indirect
+ * store. Keep HL as a byte-store cursor over that address, forwarding
+ * reloads followed by constant increments when the cursor already covers
+ * part of that displacement. INC HL preserves all flags. The search is
+ * bounded, and all independent edits are collected before compacting lines
+ * or invalidating the register liveness used for the high-byte loads. */
+#define PEEP_ADDRESS_CURSOR_WINDOW 64
+
+static int address_cursor_spill_dead_at_return(int start, int offset,
+                                               const unsigned char *remove)
+{
+    int i;
+    for (i = start; i < nlines && i < start + PEEP_ADDRESS_CURSOR_WINDOW; ++i) {
+        const PeepLineInfo *info;
+        if (remove[i])
+            continue;
+        if (user_asm_original[i])
+            return 0;
+        if (eq(i, "ret") ||
+            (i + 2 < nlines && eq(i, "ld sp,ix") &&
+             !user_asm_original[i + 1] && !user_asm_original[i + 2] &&
+             eq(i + 1, "pop ix") && eq(i + 2, "ret")) ||
+            (i + 1 < nlines && !user_asm_original[i + 1] &&
+             eq(i, "pop ix") && eq(i + 1, "ret")))
+            return 1;
+        /* EX DE,HL has no memory effect even though the generic decoder
+         * conservatively marks it unknown. */
+        if (eq(i, "ex de,hl"))
+            continue;
+        info = peep_line_info(i);
+        if (info->kind != PEEP_LINE_INSTRUCTION ||
+            info->effects.unknown || info->effects.control_flow ||
+            (info->effects.writes & PEEP_REG_IX) != 0 ||
+            ((info->left.registers | info->right.registers) & PEEP_REG_IY) != 0 ||
+            (info->left.kind == PEEP_OPERAND_FRAME && !info->left.frame_offset_valid) ||
+            (info->right.kind == PEEP_OPERAND_FRAME && !info->right.frame_offset_valid) ||
+            (info->left.frame_offset_valid &&
+             (info->left.frame_offset == offset || info->left.frame_offset == offset + 1)) ||
+            (info->right.frame_offset_valid &&
+             (info->right.frame_offset == offset || info->right.frame_offset == offset + 1)))
+            return 0;
+    }
+    return 0;
+}
+
+static int pass_reuse_spilled_hl_address(void)
+{
+    unsigned char *remove = peep_new_edit_mask();
+    int i, changed = 0;
+
+    for (i = 0; i + 2 < nlines; ++i) {
+        int offset, j, displacement = 0, stores = 0;
+        int limit = i + PEEP_ADDRESS_CURSOR_WINDOW;
+
+        if (strstr(lines[i], ";@dcc.mir address-slot") == NULL ||
+            user_asm_original[i] || user_asm_original[i + 1] ||
+            !peep_parse_st_ix_pair(lines[i], lines[i + 1], &offset))
+            continue;
+        if (limit > nlines)
+            limit = nlines;
+        for (j = i + 2; j < limit;) {
+            const PeepLineInfo *info = peep_line_info(j);
+            int reload_offset;
+
+            if (user_asm_original[j] || info->kind != PEEP_LINE_INSTRUCTION ||
+                info->effects.unknown || info->effects.control_flow)
+                break;
+            if (j + 1 < limit && !user_asm_original[j + 1] &&
+                parse_load_ix_pair(lines[j], lines[j + 1], &reload_offset) &&
+                reload_offset == offset) {
+                int end = j + 2;
+                int target, k;
+                while (end < limit && !user_asm_original[end] && eq(end, "inc hl"))
+                    ++end;
+                target = end - (j + 2);
+                if (stores && displacement <= target) {
+                    /* The original HL value is restored by the remaining
+                     * INCs, so every subsequent use sees the same address. */
+                    remove[j] = remove[j + 1] = 1;
+                    for (k = 0; k < displacement; ++k)
+                        remove[j + 2 + k] = 1;
+                    changed = 1;
+                }
+                displacement = target;
+                j = end;
+                continue;
+            }
+            if (eq(j, "inc hl")) {
+                ++displacement;
+            } else if (info->opcode == PEEP_OPCODE_LD &&
+                       info->left.kind == PEEP_OPERAND_INDIRECT &&
+                       info->left.registers == PEEP_REG_HL) {
+                ++stores;
+            } else if (info->opcode == PEEP_OPCODE_LD &&
+                       info->left.kind == PEEP_OPERAND_REGISTER &&
+                       (info->left.registers & ~(PEEP_REG_DE | PEEP_REG_BC | PEEP_REG_A)) == 0 &&
+                       info->right.frame_offset_valid &&
+                       (info->right.registers & PEEP_REG_IX) != 0) {
+                /* Byte stores need only E. Keep D when live at the store. */
+                if (info->left.registers == PEEP_REG_D && j + 1 < limit &&
+                    eq(j + 1, "ld (hl),e") &&
+                    peep_registers_dead_after(j + 1, PEEP_REG_D)) {
+                    remove[j] = 1;
+                    changed = 1;
+                }
+            } else {
+                break;
+            }
+            ++j;
+        }
+        if (stores >= 2 &&
+            address_cursor_spill_dead_at_return(i + 2, offset, remove)) {
+            remove[i] = remove[i + 1] = 1;
+            changed = 1;
+        }
+    }
+    if (changed)
+        peep_delete_marked(remove);
+    free(remove);
+    return changed;
+}
+
 static int pass_narrow_indirect_byte_store(void)
 {
     const unsigned flags =
@@ -14218,6 +14340,7 @@ int main(int argc, char **argv)
     RUN_PASS(pass_elim_dead_epilogue_cleanup_pops);
     RUN_PASS(pass_elim_redundant_carry_clear);
     RUN_PASS(pass_elim_dead_reg16_reload);
+    RUN_PASS(pass_reuse_spilled_hl_address);
     RUN_PASS(pass_elim_redundant_iy_hl_copyback);
     RUN_PASS(pass_ix_const_store_when_hl_dead);
     if (RUN_PASS(pass_sieve_count_in_iy)) {
