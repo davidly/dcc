@@ -24,10 +24,9 @@ _pointer_store:
 
 _byte_store:
 	ld hl,(_q)
-	push hl
+	ex de,hl ; peep: de_copy_before_pop_hl_to_ex
 	ld a,(ix+4)
 	ld (_q+1),a
-	pop de
 	ld hl,(_q)
 	add hl,de
 	ex de,hl

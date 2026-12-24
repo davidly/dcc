@@ -753,6 +753,8 @@ __putc:
         jp      __fpc
 
         public  __fgetc
+        public  __getc
+__getc:
 __fgetc:
         ; int fgetc(FILE *fp) / int getc(FILE *fp)
         pop     hl              ; return address
@@ -876,10 +878,6 @@ ugp_fail:
         scf
         ret
 
-        public  __getc
-__getc:
-        jp      __fgetc
-
         public  _ungetc
 ; int ungetc(int c, FILE *stream)
 ; Pushes c back onto stream so the next fgetc/getc/fgets/fscanf returns it.
@@ -936,11 +934,6 @@ ugc_file:
 ugc_fail:
         ld      hl,0ffffh       ; EOF
         ret
-
-        public  _remove
-_remove:
-        ; int remove(const char *path)
-        jp      _unlink
 
         public  __gchr
 __gchr:
@@ -1210,9 +1203,8 @@ __bhf:
         ; significant characters, and __bioshlf truncates to __BIOS,
         ; colliding with __biosf's own truncated name. Same issue as
         ; __msf/__bhlf above.
-bioshl_core:
-        jp      __bios_dispatch         ; tail call: __bios_dispatch's own
-                                         ; ret returns straight to our caller
+bioshl_core:                            ; falls into __bios_dispatch, whose
+                                        ; ret returns straight to our caller
 
 ; __bios_dispatch: shared by bios_core/bioshl_core. Computes the jump-table
 ; entry address for fn (in C), loads dearg (in DE) into BC/DE/C, and jumps
@@ -3166,6 +3158,7 @@ _bsearch:
         push    bc              ; restore return address
 bs_loop:
         ld      hl,(__bs_num)
+bs_loop_hl:
         ld      a,h
         or      l
         jr      z,bs_nf                 ; num == 0 -> not found
@@ -3213,7 +3206,7 @@ bs_lt:
         pop     bc                      ; discard here
         pop     hl                      ; recover half
         ld      (__bs_num),hl
-        jp      bs_loop
+        jp      bs_loop_hl
 bs_found:
         pop     bc                      ; discard key
         pop     hl                      ; recover here
@@ -3297,6 +3290,7 @@ qs_gaploop:
 qs_iloop:
         ; while pi < end
         ld      hl,(__qs_pi)
+qs_iloop_hl:
         ld      de,(__qs_end)
         or      a
         sbc     hl,de
@@ -3382,7 +3376,7 @@ qs_idone:
         ld      de,(__qs_size)
         add     hl,de
         ld      (__qs_pi),hl
-        jp      qs_iloop
+        jp      qs_iloop_hl
 
 qs_gapnext:
         ; gap >>= 1
@@ -6798,6 +6792,7 @@ atf_chk_inf:
         ; main digit loop: accumulates integer and fractional digits
 atf_dlp:
         ld      hl,(__atf_p)
+atf_dlp_hl:
         ld      a,(hl)
         cp      '.'
         jr      nz,atf_nodp
@@ -6808,7 +6803,7 @@ atf_dlp:
         ld      (__atf_dp),a
         inc     hl
         ld      (__atf_p),hl
-        jp      atf_dlp
+        jp      atf_dlp_hl
 atf_nodp:
         cp      '0'
         jp      c,atf_mant_done
@@ -6922,6 +6917,7 @@ atf_epv:
         ld      (__atf_p),hl
 atf_elp:
         ld      hl,(__atf_p)
+atf_elp_hl:
         ld      a,(hl)
         cp      '0'
         jr      c,atf_net
@@ -6959,7 +6955,7 @@ atf_estore:
         ld      hl,(__atf_p)
         inc     hl
         ld      (__atf_p),hl
-        jr      atf_elp
+        jr      atf_elp_hl
 atf_net:
         ld      a,(__atf_edig)
         or      a
@@ -7255,7 +7251,9 @@ _errno:
         public  _read
         public  _write
         public  _close
+        public  _fclose
         public  _unlink
+        public  _remove
         public  _lseek
         public  _fsync
         public  _fdatasync
@@ -7531,6 +7529,7 @@ opfail_inval_pre:
         pop     ix
         ret
 
+_fclose:                                ; fclose: same stack ABI and return value
 _close:
         push    ix
         ld      ix,0
@@ -7587,6 +7586,7 @@ clio:
 ; ---- _unlink(path) -> 0 on success, -1 on failure ----
 ; Erases a CP/M file using BDOS fn 19.
 ; path @ IX+4/5.
+_remove:                                ; remove(path) is unlink(path)
 _unlink:
         ; int unlink(const char *path) - single pointer argument, used
         ; once (immediately, via __mkfcb) and never needed again; IX-free
@@ -7654,6 +7654,7 @@ rdcon_count:
         ld      (__rwcnt),hl
 rdcon_loop:
         ld      hl,(__rwrem)
+rdcon_loop_hl:
         ld      a,h
         or      l
         jp      z,rddone
@@ -7672,7 +7673,7 @@ rdcon_loop:
         ld      hl,(__rwrem)
         dec     hl
         ld      (__rwrem),hl
-        jr      rdcon_loop
+        jr      rdcon_loop_hl
 
 rdfile:
         call    __chkfdl
@@ -7931,6 +7932,7 @@ wccountok:
         ld      (__rwcnt),hl
 wcloop:
         ld      hl,(__rwrem)
+wcloop_hl:
         ld      a,h
         or      l
         jr      z,wrdone
@@ -7947,7 +7949,7 @@ wcloop:
         ld      hl,(__rwrem)
         dec     hl
         ld      (__rwrem),hl
-        jr      wcloop
+        jr      wcloop_hl
 
 wrbadfd:
         call    __ebadf
@@ -12138,13 +12140,6 @@ fo_fail:
         ret
 
 __fo_mode:      db      0
-
-; ============================================================
-; _fclose(fp)
-; ============================================================
-        public  _fclose
-_fclose:
-        jp      _close                  ; same stack ABI and return value
 
 ; ============================================================
 ; tmpnam / tmpfile  (C89 7.9.4.3 / 7.9.4.4)
@@ -21636,6 +21631,7 @@ __stox_core:
         push bc                 ; restore return address
 SCL38:
         ld hl,(__stox_p)
+SCL38_hl:
         ld l,(hl)
         ld h,0
         push hl
@@ -21647,7 +21643,7 @@ SCL38:
         ld hl,(__stox_p)
         inc hl ; peep: ld_de1_to_inc
         ld (__stox_p),hl
-        jr      SCL38 ; peep: jp_to_jr
+        jr      SCL38_hl ; peep: jp_to_jr
 SCL39:
         ld hl,0
         ld (__stox_neg),hl
@@ -21862,6 +21858,7 @@ SCL71:
         ld (__stox_any),hl
 SCL72:
         ld hl,(__stox_p)
+SCL72_hl:
         ld l,(hl)
         ld h,0
         push hl
@@ -21980,7 +21977,7 @@ SCL78:
         ld hl,(__stox_p)
         inc hl ; peep: ld_de1_to_inc
         ld (__stox_p),hl
-        jp SCL72
+        jp SCL72_hl
 SCL74:
         ; __stox_any is only ever 0 (no digits), 1 (digits, no overflow), or
         ; 65535/-1 (overflow) - so this is exactly a sign test on the high
@@ -23417,6 +23414,8 @@ dif_signed:
 ; The legacy CDZ names are kept collision-free from the other embedded
 ; C-derived runtime blocks.
         public _gmtime
+        public __ltim
+__ltim:
 _gmtime:
         ld hl,2
         add hl,sp
@@ -23444,10 +23443,6 @@ CDL169:
         pop bc
         pop bc
         ret
-
-        public __ltim
-__ltim:
-        jp _gmtime
 
         public _asctime
 _asctime:
@@ -23766,6 +23761,7 @@ mkt_mon_done:
         ld      (__mkt_loop),hl
 mkt_year_future:
         ld      hl,(__mkt_loop)
+mkt_year_future_hl:
         ld      de,(__mkt_year)
         or      a
         sbc     hl,de
@@ -23784,13 +23780,14 @@ mkt_year_add:
         ld      hl,(__mkt_loop)
         inc     hl
         ld      (__mkt_loop),hl
-        jr      mkt_year_future
+        jr      mkt_year_future_hl
 
 mkt_year_past:
         ld      hl,1969
         ld      (__mkt_loop),hl
 mkt_year_back:
         ld      hl,(__mkt_loop)
+mkt_year_back_hl:
         ld      de,(__mkt_year)
         or      a
         sbc     hl,de
@@ -23809,13 +23806,14 @@ mkt_year_sub:
         ld      hl,(__mkt_loop)
         dec     hl
         ld      (__mkt_loop),hl
-        jr      mkt_year_back
+        jr      mkt_year_back_hl
 
 mkt_year_done:
         ld      hl,0
         ld      (__mkt_loop),hl
 mkt_month_loop:
         ld      hl,(__mkt_loop)
+mkt_month_loop_hl:
         ld      de,(__mkt_mon)
         or      a
         sbc     hl,de
@@ -23831,7 +23829,7 @@ mkt_month_loop:
         ld      hl,(__mkt_loop)
         inc     hl
         ld      (__mkt_loop),hl
-        jr      mkt_month_loop
+        jr      mkt_month_loop_hl
 
 mkt_month_done:
         ld      hl,(__mkt_ptr)

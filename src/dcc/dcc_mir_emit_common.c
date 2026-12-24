@@ -74,20 +74,52 @@ struct MirMachineForm {
     char name[64];
 };
 
+/* HL op= mask, one byte at a time. Bytes the mask leaves unchanged emit
+ * nothing and bytes it forces to a constant become a plain load. Callers
+ * use only HL afterwards: A and the flags are not part of the result. */
+static void mir_emit_hl_byte_op_const(MirStream *out, const char *op,
+                                      unsigned int mask)
+{
+    static const char regs[2] = { 'l', 'h' };
+    int byte;
+
+    for (byte = 0; byte < 2; ++byte) {
+        unsigned int part = (mask >> (8 * byte)) & 0xffU;
+        char r = regs[byte];
+
+        if (op[0] == 'a' ? part == 0xffU : part == 0)
+            continue;
+        if (op[0] == 'a' && part == 0)
+            mir_stream_printf(out, "\tld %c,0\n", r);
+        else if (op[0] == 'o' && part == 0xffU)
+            mir_stream_printf(out, "\tld %c,255\n", r);
+        else
+            mir_stream_printf(out, "\tld a,%c\n\t%s %u\n\tld %c,a\n",
+                              r, op, part, r);
+    }
+}
+
 void mir_emit_hl_and_const(MirStream *out, unsigned int mask)
 {
-    mir_stream_printf(out,
-            "\tld a,l\n\tand %u\n\tld l,a\n"
-            "\tld a,h\n\tand %u\n\tld h,a\n",
-            mask & 0xffU, (mask >> 8) & 0xffU);
+    mir_emit_hl_byte_op_const(out, "and", mask);
 }
 
 void mir_emit_hl_or_const(MirStream *out, unsigned int mask)
 {
-    mir_stream_printf(out,
-            "\tld a,l\n\tor %u\n\tld l,a\n"
-            "\tld a,h\n\tor %u\n\tld h,a\n",
-            mask & 0xffU, (mask >> 8) & 0xffU);
+    mir_emit_hl_byte_op_const(out, "or", mask);
+}
+
+/* The value a bit-field store writes into its word when the stored value is
+ * the constant `value`: truncated to the field width, shifted into place and
+ * confined to the field mask. */
+unsigned int mir_bitfield_insert_constant(const struct MirInsn *insn,
+                                          long value)
+{
+    unsigned int width_mask = insn->bit_width >= 16
+        ? 0xffffU : (1U << insn->bit_width) - 1U;
+    unsigned int bits = (unsigned int)value & width_mask;
+
+    return (bits << insn->bit_shift) & insn->bit_mask & 0xffffU;
 }
 
 void mir_emit_bitfield_extract(MirStream *out, const struct MirInsn *insn)

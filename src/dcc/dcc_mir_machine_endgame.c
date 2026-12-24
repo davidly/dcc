@@ -3910,7 +3910,7 @@ static void mir_endgame_emit_float_operand(
 static void mir_endgame_emit_float_compare(
     MirStream *out, const struct MirEndgameFloatRunner *plan,
     const struct MirEndgameFloatCheck *check,
-    const int helper_labels[7])
+    const char *const helpers[7])
 {
     int helper_index =
         mir_endgame_float_helper_index(check->operation);
@@ -3920,18 +3920,18 @@ static void mir_endgame_emit_float_compare(
     mir_endgame_emit_float_operand(out, plan, &check->left);
     mir_stream_puts("\tpush de\n\tpush hl\n", out);
     mir_endgame_emit_float_operand(out, plan, &check->right);
-    mir_stream_printf(out, "\tcall L%d\n", helper_labels[helper_index]);
+    mir_stream_printf(out, "\tcall %s\n", helpers[helper_index]);
     mir_stream_puts("\tpop bc\n\tpop bc\n", out);
 }
 
 static void mir_endgame_emit_float_check(
     MirStream *out, const struct MirEndgameFloatRunner *plan,
     const struct MirEndgameFloatCheck *check,
-    const int helper_labels[7])
+    const char *const helpers[7])
 {
     mir_stream_printf(out, "\tld hl,%d\n\tpush hl\n", check->want);
     mir_endgame_emit_float_compare(
-        out, plan, check, helper_labels);
+        out, plan, check, helpers);
     mir_stream_puts("\tpush hl\n", out);
     mir_stream_printf(out, "\tld hl,S%d\n\tpush hl\n", check->string_id);
     mir_machine_emit_symbol_call(out, plan->check_function);
@@ -3949,24 +3949,27 @@ static void mir_emit_endgame_float_runner(
     int pass = new_label();
     int string_done = new_label();
     int return_done = new_label();
-    int body = new_label();
-    int helper_labels[7];
     int check;
+    unsigned used = (1U << 2) | (1U << 3) | (1U << 6);
     static const char *const helpers[7] = {
         "__feqf", "__fnef", "__fgtf", "__fltf",
         "__fgef", "__flef", "__faf"
     };
 
-    for (check = 0; check < 7; ++check)
-        helper_labels[check] = new_label();
-    mir_stream_printf(out, "\tjp L%d\n", body);
-    for (check = 0; check < 7; ++check) {
-        if (mir_extrn_should_emit_name(helpers[check]))
-            mir_stream_printf(out, "\textrn %s\n", helpers[check]);
-        mir_stream_printf(out, "L%d:\n\tjp %s\n",
-                helper_labels[check], helpers[check]);
+    /* Call each helper directly; declare only the ones called. */
+    for (check = 0; check <= MIR_ENDGAME_FLOAT_CHECKS; ++check) {
+        int index = mir_endgame_float_helper_index(
+            check < MIR_ENDGAME_FLOAT_CHECKS ?
+            plan->checks_plan[check].operation :
+            plan->final_check.operation);
+        if (index < 0)
+            fatal("invalid endgame float comparison");
+        used |= 1U << index;
     }
-    mir_stream_printf(out, "L%d:\n", body);
+    for (check = 0; check < 7; ++check)
+        if ((used & (1U << check)) &&
+            mir_extrn_should_emit_name(helpers[check]))
+            mir_stream_printf(out, "\textrn %s\n", helpers[check]);
     if ((plan->nan_symbol->storage == SC_EXTERN ||
          plan->nan_symbol->needs_extrn) &&
         mir_extrn_should_emit(plan->nan_symbol))
@@ -3977,26 +3980,26 @@ static void mir_emit_endgame_float_runner(
     for (check = 0; check < MIR_ENDGAME_FLOAT_CHECKS; ++check)
         mir_endgame_emit_float_check(
             out, plan, &plan->checks_plan[check],
-            helper_labels);
+            helpers);
 
     mir_stream_printf(out, "L%d:\n", loop);
     mir_machine_emit_ix_wide_load(out, -4);
     mir_stream_puts("\tpush de\n\tpush hl\n", out);
     mir_machine_emit_float_bits(out, plan->bound_bits);
-    mir_stream_printf(out, "\tcall L%d\n", helper_labels[2]);
+    mir_stream_printf(out, "\tcall %s\n", helpers[2]);
     mir_stream_puts("\tpop bc\n\tpop bc\n\tld a,h\n\tor l\n", out);
     mir_stream_printf(out, "\tjp z,L%d\n", done);
 
     mir_machine_emit_ix_wide_load(out, -4);
     mir_stream_puts("\tpush de\n\tpush hl\n", out);
     mir_machine_emit_float_bits(out, plan->step_bits);
-    mir_stream_printf(out, "\tcall L%d\n", helper_labels[6]);
+    mir_stream_printf(out, "\tcall %s\n", helpers[6]);
     mir_stream_puts("\tpop bc\n\tpop bc\n", out);
     mir_machine_emit_ix_wide_store(out, -4);
 
     mir_stream_puts("\tpush de\n\tpush hl\n", out);
     mir_machine_emit_float_bits(out, plan->break_bits);
-    mir_stream_printf(out, "\tcall L%d\n", helper_labels[3]);
+    mir_stream_printf(out, "\tcall %s\n", helpers[3]);
     mir_stream_puts("\tpop bc\n\tpop bc\n\tld a,h\n\tor l\n", out);
     mir_stream_printf(out, "\tjp z,L%d\n\tjp L%d\nL%d:\n",
             no_break, done, no_break);
@@ -4008,8 +4011,8 @@ static void mir_emit_endgame_float_runner(
     mir_stream_puts("\tpush de\n\tpush hl\n", out);
     mir_endgame_emit_float_operand(
         out, plan, &plan->final_check.right);
-    mir_stream_printf(out, "\tcall L%d\n",
-            helper_labels[
+    mir_stream_printf(out, "\tcall %s\n",
+            helpers[
                 mir_endgame_float_helper_index(
                     plan->final_check.operation)]);
     mir_stream_puts("\tpop bc\n\tpop bc\n\tpush hl\n", out);

@@ -10774,6 +10774,245 @@ static int pass_de_copy_before_pop_hl_to_ex(void)
     return changed;
 }
 
+/*
+ * pass_push_hl_pop_pair_to_copy:
+ *
+ *     push hl                 ld c,l
+ *     <straight-line code>    ld b,h
+ *     pop bc          ==>     <straight-line code>
+ *
+ * (and the same with DE). The push/pop pair only moves the value HL held at
+ * the push into BC; when nothing in between touches the stack, the stack
+ * pointer, control flow, or the destination pair, copying the two halves at
+ * the push gives the identical BC in 8 cycles instead of 21, at the same
+ * size. Only a short window is scanned, so the pass stays linear.
+ *
+ * Post-convergence only, for the same reason as pass_push_hl_pop_de_to_ex:
+ * many structural passes key off the literal push/pop text and must get to
+ * claim it first.
+ */
+static int pass_push_hl_pop_pair_to_copy(void)
+{
+    enum { MAX_MIDDLE_LINES = 8 };
+    int i;
+    int changed = 0;
+
+    for (i = 0; i + 1 < nlines; i++) {
+        unsigned touched = 0;
+        int k;
+
+        if (!eq(i, "push hl") || strstr(lines[i], "@dcc") != NULL)
+            continue;
+        for (k = i + 1; k < nlines && k <= i + MAX_MIDDLE_LINES; ++k) {
+            const PeepLineInfo *info;
+            unsigned pair;
+            const char *lo, *hi;
+
+            if (eq(k, "pop bc") || eq(k, "pop de")) {
+                if (strstr(lines[k], "@dcc") != NULL)
+                    break;
+                if (eq(k, "pop bc")) {
+                    pair = PEEP_REG_BC; lo = "ld c,l"; hi = "ld b,h";
+                } else {
+                    pair = PEEP_REG_DE; lo = "ld e,l"; hi = "ld d,h";
+                }
+                if (touched & pair)
+                    break;
+                delete_n(k, 1);
+                replace1_tagged(i, lo, "push_hl_pop_pair_to_copy");
+                insert_line(i + 1, hi);
+                changed = 1;
+                break;
+            }
+            info = peep_line_info(k);
+            if (info->kind == PEEP_LINE_BLANK || info->kind == PEEP_LINE_COMMENT) {
+                if (strstr(lines[k], "@dcc") != NULL)
+                    break;
+                continue;
+            }
+            if (info->kind != PEEP_LINE_INSTRUCTION ||
+                info->effects.unknown || info->effects.control_flow ||
+                info->opcode == PEEP_OPCODE_PUSH ||
+                info->opcode == PEEP_OPCODE_POP ||
+                info->opcode == PEEP_OPCODE_CALL ||
+                info->opcode == PEEP_OPCODE_BLOCK ||
+                strncmp(info->mnemonic, "ex", 2) == 0 ||
+                ((info->effects.reads | info->effects.writes) & PEEP_REG_SP) ||
+                ((info->effects.memory_read | info->effects.memory_written) &
+                 (PEEP_MEM_STACK | PEEP_MEM_OPAQUE)) ||
+                strstr(lines[k], "@dcc") != NULL)
+                break;
+            touched |= info->effects.reads | info->effects.writes;
+        }
+    }
+    return changed;
+}
+
+#define PEEP_VOLATILE_GLOBAL_MARKER ";@dcc.volatile-global "
+
+static int compare_cstr_ptrs(const void *a, const void *b)
+{
+    return strcmp(*(const char *const *)a, *(const char *const *)b);
+}
+
+/* Is the base symbol of SYM (before any +/- offset) one of the sorted
+ * names the compiler marked `;@dcc.volatile-global NAME`? */
+static int peep_symbol_is_volatile_global(const char *sym,
+                                          const char **names, int count)
+{
+    char base[MAX_LINE];
+    const char *key = base;
+    size_t n = 0;
+
+    while (sym[n] && sym[n] != '+' && sym[n] != '-' && sym[n] != ' ' &&
+           n + 1 < sizeof(base)) {
+        base[n] = sym[n];
+        ++n;
+    }
+    base[n] = 0;
+    return count > 0 &&
+           bsearch(&key, names, (size_t)count, sizeof(*names),
+                   compare_cstr_ptrs) != NULL;
+}
+
+static int peep_parse_jump_uncond_label(const char *s, char *lab)
+{
+    char tmp[MAX_LINE];
+
+    strip_peep_comment_copy(tmp, s);
+    if (strncmp(tmp, "jr ", 3) == 0) {
+        memcpy(tmp, "jp", 2);
+        if (strchr(tmp, ',') != NULL)
+            return 0;
+    }
+    if (!peep_parse_jp_uncond_label(tmp, lab))
+        return 0;
+    return lab[0] != '(';
+}
+
+/*
+ * pass_loop_edge_skip_reload:
+ *
+ *     ld (SYM),hl            ld (SYM),hl
+ *     jp L                   jp LE
+ *     ...             ==>    ...
+ *   L:                     L:
+ *     ld hl,(SYM)            ld hl,(SYM)
+ *                          LE:
+ *
+ * A loop that keeps its counter in a global stores it at the bottom of the
+ * body and jumps back to a test that first reloads it. Along that edge HL
+ * already holds the value, so the jump can land just past the reload (16
+ * cycles per iteration). The fall-through entry still reloads. Not done for
+ * a global the compiler marked volatile, nor for a numeric address.
+ *
+ * Every jump is retargeted in one scan against the label index taken at the
+ * start; the new labels are inserted afterwards, from the bottom up, so the
+ * line numbers in the index stay valid throughout.
+ */
+typedef struct { int line; char label[16]; } PeepEdgeLabel;
+
+static int compare_edge_labels_desc(const void *a, const void *b)
+{
+    int la = ((const PeepEdgeLabel *)a)->line;
+    int lb = ((const PeepEdgeLabel *)b)->line;
+    return (la < lb) - (la > lb);
+}
+
+static int pass_loop_edge_skip_reload(void)
+{
+    static int label_counter;
+    const size_t marker_len = sizeof(PEEP_VOLATILE_GLOBAL_MARKER) - 1;
+    int label_count;
+    LabelIndexEntry *labels;
+    PeepEdgeLabel *added = NULL;
+    const char **volatile_names;
+    int *planned;   /* reload line -> 1 + index into added[], or 0 */
+    int nvolatile = 0;
+    int nadded = 0, cap = 0;
+    int i;
+    char sym[MAX_LINE], sym2[MAX_LINE], lab[160], target[176];
+    char tmp[MAX_LINE];
+
+    volatile_names = (const char **)malloc(((size_t)nlines + 1) * sizeof(*volatile_names));
+    planned = (int *)calloc((size_t)nlines + 1, sizeof(*planned));
+    if (volatile_names == NULL || planned == NULL) {
+        fprintf(stderr, "out of memory\n");
+        exit(1);
+    }
+    for (i = 0; i < nlines; ++i)
+        if (strncmp(lines[i], PEEP_VOLATILE_GLOBAL_MARKER, marker_len) == 0)
+            volatile_names[nvolatile++] = lines[i] + marker_len;
+    qsort(volatile_names, (size_t)nvolatile, sizeof(*volatile_names),
+          compare_cstr_ptrs);
+
+    labels = peep_index_labels(&label_count);
+    for (i = 0; i + 1 < nlines; i++) {
+        int jump, t, r, a;
+        const char *use = NULL;
+
+        if (!peep_parse_ld_paren_sym_hl(lines[i], sym))
+            continue;
+        if (isdigit((unsigned char)sym[0]) || strchr(sym, '(') != NULL)
+            continue;
+        jump = i + 1;
+        while (jump < nlines && is_blank_or_comment(lines[jump]))
+            ++jump;
+        if (jump >= nlines || !peep_parse_jump_uncond_label(lines[jump], lab))
+            continue;
+        sprintf(target, "%s:", lab);
+        t = peep_find_label_line(labels, label_count, target);
+        if (t < 0)
+            continue;
+        r = t + 1;
+        while (r < nlines && (is_blank_or_comment(lines[r]) || starts_label(lines[r])))
+            ++r;
+        if (r >= nlines || !peep_parse_ld_hl_paren_sym(lines[r], sym2) ||
+            strcmp(sym, sym2) != 0 || strstr(lines[r], "@dcc") != NULL)
+            continue;
+        if (peep_symbol_is_volatile_global(sym, volatile_names, nvolatile))
+            continue;
+
+        /* Reuse a label already planned for this reload. */
+        a = planned[r];
+        if (a > 0)
+            use = added[a - 1].label;
+        else {
+            if (nadded == cap) {
+                cap = cap ? cap * 2 : 16;
+                added = (PeepEdgeLabel *)realloc(added, (size_t)cap * sizeof(*added));
+                if (added == NULL) {
+                    fprintf(stderr, "out of memory\n");
+                    exit(1);
+                }
+            }
+            /* 6 significant characters at most, as for the LI labels. */
+            do {
+                sprintf(added[nadded].label, "LE%d", label_counter++);
+                sprintf(tmp, "%s:", added[nadded].label);
+            } while (peep_find_label_line(labels, label_count, tmp) >= 0);
+            added[nadded].line = r;
+            use = added[nadded].label;
+            planned[r] = ++nadded;
+        }
+        sprintf(tmp, "jp %s", use);
+        replace1_tagged(jump, tmp, "loop_edge_skip_reload");
+    }
+    free(labels);
+    free(volatile_names);
+    free(planned);
+
+    /* Insert from the bottom up so earlier line numbers stay valid. */
+    if (nadded > 1)
+        qsort(added, (size_t)nadded, sizeof(*added), compare_edge_labels_desc);
+    for (i = 0; i < nadded; ++i) {
+        sprintf(tmp, "%s:", added[i].label);
+        insert_line(added[i].line + 1, tmp);
+    }
+    free(added);
+    return nadded > 0;
+}
+
 static int pass_push_hl_pop_de_to_ex(void)
 {
     int i;
@@ -14347,12 +14586,20 @@ int main(int argc, char **argv)
         RUN_PASS(pass_remove_unreferenced_labels);
         RUN_PASS(pass_labels);
     }
+    /* Before jp_to_jr, which decides each retargeted jump's final form. */
+    if (RUN_PASS(pass_loop_edge_skip_reload))
+        RUN_PASS(pass_labels);
     RUN_PASS(pass_jp_to_jr);
     /* Deliberately after jp_to_jr: this pass emits a mostly-taken backward
      * conditional loop edge, for which JP cc is 10T versus JR cc's 12T. */
     RUN_PASS(pass_affine_byte_store_loop);
     RUN_PASS(pass_affine_byte_compare_loop);
     RUN_PASS(pass_wide_result_store_through_ix_pointer);
+    /* Last of all, so every structural pass has had its chance at a push/pop
+     * pair first. The copy is the same size as the pair, so the jr choices
+     * made above stay valid; the ex rewrite only shrinks code. */
+    if (RUN_PASS(pass_push_hl_pop_pair_to_copy))
+        RUN_PASS(pass_de_copy_before_pop_hl_to_ex);
 
     /* Machine-level register-allocation census on the exact final line stream
      * that is about to be written, so reported line numbers correlate with

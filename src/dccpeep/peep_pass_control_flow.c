@@ -219,6 +219,42 @@ int pass_jump_thread(void)
 
         strip_peep_comment_copy(tmp, lines[i]);
 
+        /* A call to a one-jump stub calls the stub's target directly. */
+        if (strncmp(tmp, "call ", 5) == 0) {
+            const char *rest = tmp + 5;
+            const char *comma = strchr(rest, ',');
+
+            cond[0] = 0;
+            if (comma != NULL) {
+                size_t n = (size_t)(comma - rest);
+                if (n == 0 || n >= sizeof(cond))
+                    continue;
+                memcpy(cond, rest, n);
+                cond[n] = 0;
+                rest = comma + 1;
+            }
+            while (*rest == ' ' || *rest == '\t')
+                rest++;
+            if (*rest == 0 || strlen(rest) >= sizeof(lx))
+                continue;
+            strcpy(lx, rest);
+            sprintf(target, "%s:", lx);
+            k = peep_find_label_line(labels, label_count, target);
+            if (k < 0 || k + 1 >= nlines)
+                continue;
+            strip_peep_comment_copy(tmp, lines[k + 1]);
+            if (!peep_parse_jp_uncond_label(tmp, ly) || ly[0] == '(' ||
+                strcmp(ly, lx) == 0)
+                continue;
+            if (cond[0])
+                sprintf(newjump, "call %s,%s", cond, ly);
+            else
+                sprintf(newjump, "call %s", ly);
+            replace1_tagged(i, newjump, "call_thread");
+            changed = 1;
+            continue;
+        }
+
         is_cond = peep_parse_any_cond_jump(tmp, cond, lx);
         if (!is_cond && !peep_parse_jp_uncond_label(tmp, lx))
             continue;

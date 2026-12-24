@@ -213,6 +213,16 @@ void emit_data(void)
         }
     }
 
+    /* Name every volatile global, defined here or extern, for dccpeep: its
+     * loads and stores look like any other global's, but a rewrite must not
+     * drop or reuse one of them. */
+    for (i = 0; i < nglobals; ++i) {
+        s = &globals[i];
+        if (s->storage == SC_FUNC || !s->is_volatile) continue;
+        fprintf(g_emit_sink.stream, ";@dcc.volatile-global %s\n",
+                asm_name_for(sym_asm_name(s)));
+    }
+
     emit("\n\t; initialized globals\n");
 
     for (i = 0; i < nglobals; ++i) {

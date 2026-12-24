@@ -37518,13 +37518,21 @@ static int mir_emit_spilled_scalar_cfg_candidate(MirStream *out)
             }
             if (insn->bit_width > 0) {
                 int shift;
-                mir_emit_virtual_load(out, insn->src2);
-                mir_emit_hl_and_const(
-                    out, insn->bit_width >= 16
-                        ? 0xffffU : (1U << insn->bit_width) - 1U);
-                for (shift = 0; shift < insn->bit_shift; ++shift)
-                    mir_stream_puts("\tadd hl,hl\n", out);
-                mir_emit_hl_and_const(out, insn->bit_mask);
+                const struct MirInsn *stored = mir_definition(insn->src2);
+
+                if (stored != NULL && stored->opcode == MIR_CONST) {
+                    /* Constant field value: insert it at compile time. */
+                    mir_stream_printf(out, "\tld hl,%u\n",
+                            mir_bitfield_insert_constant(insn, stored->immediate));
+                } else {
+                    mir_emit_virtual_load(out, insn->src2);
+                    mir_emit_hl_and_const(
+                        out, insn->bit_width >= 16
+                            ? 0xffffU : (1U << insn->bit_width) - 1U);
+                    for (shift = 0; shift < insn->bit_shift; ++shift)
+                        mir_stream_puts("\tadd hl,hl\n", out);
+                    mir_emit_hl_and_const(out, insn->bit_mask);
+                }
                 mir_stream_puts("\tpush hl\n", out);
                 mir_emit_virtual_load(out, insn->src1);
                 mir_stream_puts("\tpush hl\n\tld a,(hl)\n\tinc hl\n"

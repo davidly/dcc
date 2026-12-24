@@ -37,10 +37,10 @@ _combine_adds_preserve_de:
 	push iy
 	pop hl
 	add hl,de
-	push hl
+	ld e,l ; peep: push_hl_pop_pair_to_copy
+	ld d,h
 	ld l,(hl)
 	ld h,(ix-3)
-	pop de
 	add hl,de
 _de_source_near_miss:
 	push hl

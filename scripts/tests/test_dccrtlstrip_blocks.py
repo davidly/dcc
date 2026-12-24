@@ -157,7 +157,10 @@ class DccRtlStripBlockTests(unittest.TestCase):
         rtl = self.strip_root("_tmpfile")
         self.assertIn("NTMP     equ    4", rtl)
         self.assertIn("TN_NSZ   equ    16", rtl)
-        self.assertNotIn("_fclose:", rtl)
+        # _fclose is a second label on _close's body (which tmpfile keeps
+        # anyway); what must not come along is any stdio fclose code.
+        self.assertNotIn("jp      _close", rtl)
+        self.assertNotIn("_fclose(fp)", rtl)
 
     def test_sinh_and_cosh_do_not_keep_tanh(self):
         for symbol in ("_sinhf", "_coshf"):

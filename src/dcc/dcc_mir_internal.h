@@ -722,6 +722,8 @@ void mir_emit_byte_arithmetic_result(MirStream *out,
                                      int high_byte_preserved);
 void mir_emit_hl_and_const(MirStream *out, unsigned int mask);
 void mir_emit_hl_or_const(MirStream *out, unsigned int mask);
+unsigned int mir_bitfield_insert_constant(const struct MirInsn *insn,
+                                          long value);
 void mir_emit_bitfield_extract(MirStream *out, const struct MirInsn *insn);
 void mir_emit_scalar_shift(MirStream *out, const struct MirInsn *insn);
 int mir_emit_scalar_bit_window(MirStream *out, const struct MirInsn *insn,

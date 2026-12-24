@@ -3343,17 +3343,31 @@ int mir_try_emit_homed_scalar_cfg(MirStream *out)
                             goto done;
                         mir_stream_puts("\tex de,hl\n", out);
                     }
-                    if (!(src1_needs_stash &&
-                          mir.allocation_colors[insn->src2] ==
-                              MIR_COLOR_DE) &&
-                        !mir_emit_home_to_hl(out, insn->src2))
-                        goto done;
-                    mir_emit_hl_and_const(
-                        out, insn->bit_width >= 16
-                            ? 0xffffU : (1U << insn->bit_width) - 1U);
-                    for (shift = 0; shift < insn->bit_shift; ++shift)
-                        mir_stream_puts("\tadd hl,hl\n", out);
-                    mir_emit_hl_and_const(out, insn->bit_mask);
+                    {
+                        const struct MirInsn *stored =
+                            mir_definition(insn->src2);
+
+                        if (stored != NULL && stored->opcode == MIR_CONST) {
+                            /* Constant field value: insert it at compile
+                             * time. Loading HL leaves a stashed src1 in DE
+                             * untouched. */
+                            mir_stream_printf(out, "\tld hl,%u\n",
+                                    mir_bitfield_insert_constant(
+                                        insn, stored->immediate));
+                        } else {
+                            if (!(src1_needs_stash &&
+                                  mir.allocation_colors[insn->src2] ==
+                                      MIR_COLOR_DE) &&
+                                !mir_emit_home_to_hl(out, insn->src2))
+                                goto done;
+                            mir_emit_hl_and_const(
+                                out, insn->bit_width >= 16
+                                    ? 0xffffU : (1U << insn->bit_width) - 1U);
+                            for (shift = 0; shift < insn->bit_shift; ++shift)
+                                mir_stream_puts("\tadd hl,hl\n", out);
+                            mir_emit_hl_and_const(out, insn->bit_mask);
+                        }
+                    }
                     mir_stream_puts("\tpush hl\n", out);
                     if (src1_needs_stash)
                         mir_stream_puts("\tex de,hl\n", out);
