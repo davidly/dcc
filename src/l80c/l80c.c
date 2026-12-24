@@ -230,11 +230,23 @@ typedef struct {
     long start_value;
 } Module;
 
+/* External plus offset (ext+k): special item 9 carries k just before the
+ * 2-byte EXTRN chain slot it applies to.  The chain walk stores the symbol's
+ * address in the slot; k is added afterwards. */
+typedef struct ExtOffset {
+    int module;
+    int seg;
+    long off;       /* module-relative offset of the chain slot */
+    long value;
+    struct ExtOffset *next;
+} ExtOffset;
+
 static Module g_modules[MAXMOD];
 static int g_nmodules = 0;
 static Fixup *g_fixups = NULL;
 static PublicSym *g_publics = NULL;
 static ChainRef *g_chains = NULL;
+static ExtOffset *g_extoffs = NULL;
 
 /* Fixups are tagged with the module currently being loaded, so relocation
  * later knows which module's segment base to add. */
@@ -358,6 +370,7 @@ static void load_rel_file(const char *path) {
                     case 2:  die("module %s: unexpected second module-name item", m->name); break;
                     case 6:  hasval = 1; has_name = 1; break; /* extern chain head */
                     case 7:  hasval = 1; has_name = 1; break; /* define public */
+                    case 9:  hasval = 1; has_name = 0; break; /* external plus offset */
                     case 10: hasval = 1; has_name = 0; break; /* dseg size */
                     case 11: hasval = 1; has_name = 0; break; /* set LC */
                     case 13: hasval = 1; has_name = 0; break; /* cseg size */
@@ -422,6 +435,23 @@ static void load_rel_file(const char *path) {
                         p->module = g_loading_module;
                         p->next = g_publics;
                         g_publics = p;
+                        break;
+                    }
+                    case 9: {
+                        ExtOffset *x;
+                        long off = (cur_seg == SEG_CODE) ? cur_code_lc : cur_data_lc;
+                        if (valtype != T_ABS)
+                            die("module %s: external offset with unsupported segment type %d", m->name, valtype);
+                        ensure_room(cur_seg == SEG_CODE ? m->cseg_size : m->dseg_size,
+                                    off, 2, "external offset", m->name);
+                        x = (ExtOffset *)calloc(1, sizeof(ExtOffset));
+                        if (!x) die("out of memory");
+                        x->module = g_loading_module;
+                        x->seg = cur_seg;
+                        x->off = off;
+                        x->value = val;
+                        x->next = g_extoffs;
+                        g_extoffs = x;
                         break;
                     }
                     case 6: {
@@ -868,24 +898,44 @@ int main(int argc, char **argv) {
        0 means "first reference in this chain" (never fixed up, so it's
        still the literal 0 written at load time), and terminates the walk -
        0 is never a valid CP/M code/data target. */
-    for (c = g_chains; c; c = c->next) {
-        SymEntry *sym = sym_lookup(c->name);
-        Module *m = &g_modules[c->module];
-        long addr;
-        if (!sym)
-            die("undefined symbol: %s (referenced from module %s)", c->name, m->name);
-        addr = (c->chain_type == T_CODE ? m->cseg_base : m->dseg_base) + c->chain_head;
-        for (;;) {
-            long slot = addr - origin;
-            U16 old;
-            if (slot < 0 || slot + 1 >= total_len)
-                die("module %s: extern chain for %s runs outside the image", m->name, c->name);
-            old = (U16)(image[slot] | (image[slot + 1] << 8));
-            image[slot] = (U8)(sym->value & 0xff);
-            image[slot + 1] = (U8)((sym->value >> 8) & 0xff);
-            if (old == 0) break;
-            addr = old;
+    {
+        /* Slots patched by a chain, so each external offset can be checked
+         * to land on one (anything else would be a malformed REL). */
+        U8 *chained = g_extoffs ? (U8 *)calloc((size_t)(total_len > 0 ? total_len : 1), 1) : NULL;
+        ExtOffset *x;
+        if (g_extoffs && !chained) die("out of memory");
+        for (c = g_chains; c; c = c->next) {
+            SymEntry *sym = sym_lookup(c->name);
+            Module *m = &g_modules[c->module];
+            long addr;
+            if (!sym)
+                die("undefined symbol: %s (referenced from module %s)", c->name, m->name);
+            addr = (c->chain_type == T_CODE ? m->cseg_base : m->dseg_base) + c->chain_head;
+            for (;;) {
+                long slot = addr - origin;
+                U16 old;
+                if (slot < 0 || slot + 1 >= total_len)
+                    die("module %s: extern chain for %s runs outside the image", m->name, c->name);
+                old = (U16)(image[slot] | (image[slot + 1] << 8));
+                image[slot] = (U8)(sym->value & 0xff);
+                image[slot + 1] = (U8)((sym->value >> 8) & 0xff);
+                if (chained) chained[slot] = 1;
+                if (old == 0) break;
+                addr = old;
+            }
         }
+        for (x = g_extoffs; x; x = x->next) {
+            Module *m = &g_modules[x->module];
+            long slot = ((x->seg == SEG_CODE) ? m->cseg_base : m->dseg_base) - origin + x->off;
+            U16 v;
+            if (slot < 0 || slot + 1 >= total_len || !chained[slot])
+                die("module %s: external offset at %04lX is not an EXTRN reference", m->name, x->off & 0xffff);
+            v = (U16)(image[slot] | (image[slot + 1] << 8));
+            v = (U16)(v + x->value);
+            image[slot] = (U8)(v & 0xff);
+            image[slot + 1] = (U8)((v >> 8) & 0xff);
+        }
+        free(chained);
     }
 
     if (library_mode) {

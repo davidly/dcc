@@ -2239,6 +2239,10 @@ void emit_debug_variable_end(struct Sym *s)
             current_debug_function, variable_name, s->offset);
 }
 
+/* Set while beginning a main() that takes no parameters: start: enters it
+ * directly through a second public label, __mrun. */
+static int g_mrun_is_main;
+
 void begin_function_mir(const char *name, int local_bytes)
 {
     struct Sym *s;
@@ -2274,6 +2278,8 @@ void begin_function_mir(const char *name, int local_bytes)
         fprintf(g_emit_sink.stream, "\n; static function %s\n", name);
     }
 
+    if (g_mrun_is_main)
+        fprintf(g_emit_sink.stream, "\tpublic __mrun\n__mrun:\n");
     fprintf(g_emit_sink.stream, "%s:\n", aname);
     mir_begin_function(
         name, aname, g_emit_sink.purpose, current_function_has_vla, local_bytes,
@@ -3917,7 +3923,14 @@ void parse_function_or_global(int base_type)
                     g_inline_body_buffering--;
                     g_emit_sink = saved_sink;
                 } else {
+                    /* main() with no parameters is entered directly as
+                     * __mrun (see begin_function_mir). */
+                    g_mrun_is_main =
+                        strcmp(name, "main") == 0 &&
+                        ((s->has_proto && s->proto_nargs == 0) ||
+                         (!s->has_proto && pre_params_nlocals == 0));
                     begin_function_mir(name, current_local_bytes);
+                    g_mrun_is_main = 0;
                     process_compound();
                     check_undefined_user_labels();
                     finish_function_mir(strcmp(name, "main") == 0 &&
@@ -3929,16 +3942,18 @@ void parse_function_or_global(int base_type)
                 nenum_consts = saved_nenum_consts;
                 enum_file_count = 0;
 
-                /* Emit the __mrun shim that start: dispatches to.  When main has
-                 * no args the shim omits any reference to __build_argv/__argc/argv
-                 * so dccrtlstrip drops those runtime blocks (~350 bytes). */
+                /* Emit the __mrun shim that start: dispatches to when main
+                 * takes argc/argv.  When main has no args, __mrun is a second
+                 * label on main itself, so nothing references
+                 * __build_argv/__argc/argv and dccrtlstrip drops those runtime
+                 * blocks (~350 bytes). */
                 if (strcmp(name, "main") == 0) {
                     int has_args = !((s->has_proto  && s->proto_nargs == 0) ||
                                      (!s->has_proto && pre_params_nlocals == 0));
                     g_main_has_args = has_args;
-                    fprintf(g_emit_sink.stream,
-                            "\n;@dcc.lto begin __mrun\n\tpublic __mrun\n");
                     if (has_args) {
+                        fprintf(g_emit_sink.stream,
+                                "\n;@dcc.lto begin __mrun\n\tpublic __mrun\n");
                         fprintf(g_emit_sink.stream, "\textrn __build_argv\n");
                         fprintf(g_emit_sink.stream, "\textrn __argc\n");
                         fprintf(g_emit_sink.stream, "__mrun:\n");
@@ -3950,13 +3965,10 @@ void parse_function_or_global(int base_type)
                         fprintf(g_emit_sink.stream, "\tcall _main\n");
                         fprintf(g_emit_sink.stream, "\tpop de\n");
                         fprintf(g_emit_sink.stream, "\tpop de\n");
-                    } else {
-                        fprintf(g_emit_sink.stream, "__mrun:\n");
-                        fprintf(g_emit_sink.stream, "\tcall _main\n");
+                        fprintf(g_emit_sink.stream, "\tret\n");
+                        fprintf(g_emit_sink.stream,
+                                ";@dcc.lto end __mrun\n");
                     }
-                    fprintf(g_emit_sink.stream, "\tret\n");
-                    fprintf(g_emit_sink.stream,
-                            ";@dcc.lto end __mrun\n");
                 }
 
                 lex_restore(&_le);

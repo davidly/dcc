@@ -92,6 +92,8 @@ struct Fixup {
     long off;
     int type;
     long val;
+    int has_xoff;   /* EXTRN reference with a constant offset (ext+k) */
+    long xoff;      /* written as special item 9 before the link value */
     Fixup *next;
 }
 ;
@@ -543,11 +545,11 @@ static void emitb(Asm *a,int b) {
     }
     (*lc)++;
 }
-static void add_fixup(Asm *a,int seg,long off,int type,long val) {
+static Fixup *add_fixup(Asm *a,int seg,long off,int type,long val) {
     Fixup *f;
     Fixup ***idx;
     long *cap;
-    if(a->pass!=2) return;
+    if(a->pass!=2) return NULL;
     f=(Fixup*)calloc(1,sizeof(Fixup));
     if(!f) {
         fprintf(stderr,"oom\n");
@@ -573,6 +575,7 @@ static void add_fixup(Asm *a,int seg,long off,int type,long val) {
         *cap = newcap;
     }
     (*idx)[off]=f;
+    return f;
 }
 static int cur_seg_id(Asm *a) {
     return a->seg==SEG_DATA ? SEG_DATA : SEG_CODE;
@@ -584,15 +587,24 @@ static void emitw(Asm *a,Expr e) {
     off=*cur_lc_ptr(a);
     seg=cur_seg_id(a);
     if(a->pass==2 && e.undef && e.ext[0]) {
+        Fixup *f=NULL;
         s=sym_find(a,e.ext,1);
         emitb(a,(int)(s->chain_valid ? (s->chain_head&255) : 0));
         emitb(a,(int)(s->chain_valid ? ((s->chain_head>>8)&255) : 0));
-        if(s->chain_valid) add_fixup(a,seg,off,s->chain_type,s->chain_head);
+        if(s->chain_valid) f=add_fixup(a,seg,off,s->chain_type,s->chain_head);
+        /* External plus offset: like M80, the offset travels as special
+         * item 9 just before this slot's chain link, and the linker adds it
+         * after resolving the chain.  The first reference has no link
+         * fixup, so give it an absolute one to carry the offset. */
+        if(e.v) {
+            if(!f) f=add_fixup(a,seg,off,T_ABS,0);
+            f->has_xoff=1;
+            f->xoff=e.v;
+        }
         s->chain_valid=1;
         s->chain_type=seg==SEG_DATA ? T_DATA : T_CODE;
         s->chain_head=off;
-        if(e.v) add_fixup(a,seg,off,T_ABS,e.v);
-        /* external plus offset */ return;
+        return;
     }
     type=e.type;
     emitb(a,(int)(e.v&255));
@@ -1884,7 +1896,12 @@ static void rel_segment_bytes(Asm *a,Rel *r,int seg,ByteVec *v) {
         }
         f=find_fixup(a,seg,i);
         if(f) {
-            rel_link_value(r,f->type,f->val);
+            if(f->has_xoff) rel_special(r,9,1,T_ABS,f->xoff,NULL);
+            if(f->type==T_ABS) {
+                /* first reference of an offset EXTRN chain: literal 0000 */
+                rel_byte(r,v->p[i]);
+                rel_byte(r,v->p[i+1]);
+            } else rel_link_value(r,f->type,f->val);
             i++;
         } else rel_byte(r,v->p[i]);
     }

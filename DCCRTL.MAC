@@ -228,10 +228,7 @@ __build_argv:
 ba_len_ok:
 
         ld      b,a
-        ld      de,__bsse
-        ld      hl,132
-        add     hl,de
-        ex      de,hl           ; DE = command-tail copy
+        ld      de,__bsse+132   ; DE = command-tail copy
         ld      hl,81h          ; HL = CP/M command tail
 
 ba_copy:
@@ -249,12 +246,8 @@ ba_done_copy:
         xor     a
         ld      (de),a
 
-        ld      hl,__bsse
-        ld      de,132
-        add     hl,de           ; HL = command-tail copy
-        ld      de,__bsse
-        inc     de
-        inc     de              ; DE = &argv[1]
+        ld      hl,__bsse+132   ; HL = command-tail copy
+        ld      de,__bsse+2     ; DE = &argv[1]
         ld      c,1
 
 ba_skip_spaces:
