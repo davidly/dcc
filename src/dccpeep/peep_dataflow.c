@@ -185,9 +185,51 @@ static void build_blocks(unsigned char *leaders, int start, int end)
     }
 }
 
+int peep_function_has_local_calls(int start, int end)
+{
+    int i;
+
+    for (i = start; i < end; ++i) {
+        const PeepLineInfo *info = peep_line_info(i);
+
+        if (info->opcode == PEEP_OPCODE_CALL &&
+            (!strncmp(lines[i], "call L", 6) || strstr(lines[i], ",L")))
+            return 1;
+    }
+    return 0;
+}
+
+/* Registers live at a plain return. dcc's own code returns in HL or DE:HL,
+ * leaving A as scratch. Subroutines local to a function, hand-scheduled
+ * bodies and the MinMax that pass_minmax_return_score_in_a builds return
+ * bytes in A, so functions containing them keep every register live. */
+static unsigned return_registers(int start, int end)
+{
+    int marked = 0;
+    int i;
+
+    if (peep_function_has_local_calls(start, end))
+        return PEEP_ALL_REGISTERS;
+    for (i = start; i < end; ++i) {
+        if (!strcmp(lines[i], ";@dcc.frame-cacheable"))
+            marked = 1;
+        else if (!strcmp(lines[i], "_MinMax:") ||
+                 !strncmp(lines[i], "; MIR ", 6) ||
+                 !strncmp(lines[i], ";@dcc.mir exact-kernel", 22))
+            return PEEP_ALL_REGISTERS;
+    }
+    return marked ? PEEP_ALL_REGISTERS & ~(unsigned)PEEP_REG_A
+                  : PEEP_ALL_REGISTERS;
+}
+
 static void solve_liveness(int start, int end)
 {
     PeepIndexes *indexes = &peep_context.indexes;
+    /* C functions and the runtime entries compiled code calls exchange no
+     * flags; a subroutine local to one function has no such convention. */
+    unsigned boundary_flags =
+        peep_function_has_local_calls(start, end) ? PEEP_ALL_FLAGS : 0;
+    unsigned returned = return_registers(start, end);
     int changed;
 
     do {
@@ -196,8 +238,11 @@ static void solve_liveness(int start, int end)
         for (i = end - 1; i >= start; --i) {
             PeepFlowLine *flow = &indexes->flow_lines[i];
             const PeepLineInfo *info = peep_line_info(i);
-            unsigned live_out = flow->successor_count ? 0 : PEEP_ALL_REGISTERS;
-            unsigned flags_out = flow->successor_count ? 0 : PEEP_ALL_FLAGS;
+            int plain_return = info->opcode == PEEP_OPCODE_RET && eq(i, "ret");
+            unsigned live_out = flow->successor_count ? 0
+                : plain_return ? returned : PEEP_ALL_REGISTERS;
+            unsigned flags_out = flow->successor_count ? 0
+                : plain_return ? boundary_flags : PEEP_ALL_FLAGS;
             unsigned reads, writes, flags_read, flags_written;
             unsigned live_in, flags_in;
             int successor;
@@ -243,8 +288,13 @@ static void solve_liveness(int start, int end)
                 } else {
                     reads |= PEEP_ALL_REGISTERS;
                     writes |= PEEP_ALL_REGISTERS;
-                    flags_read |= PEEP_ALL_FLAGS;
-                    flags_written |= PEEP_ALL_FLAGS;
+                    if (strcmp(clean, "exx") != 0 &&
+                        strcmp(clean, "ex (sp),hl") != 0) {
+                        flags_read |= strcmp(info->mnemonic, "call") == 0 &&
+                                      strchr(clean, ',') == NULL
+                            ? boundary_flags : PEEP_ALL_FLAGS;
+                        flags_written |= PEEP_ALL_FLAGS;
+                    }
                 }
             }
             live_in = reads | (live_out & ~writes);

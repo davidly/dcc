@@ -21,6 +21,7 @@
  * - peep_pass_loops.c: loop-scoped register promotion.
  * - peep_pass_minmax.c: exact board-game and minimax rewrites.
  * - peep_pass_stubs.c: size-mode shared-helper factoring.
+ * - peep_pass_frame.c: function-wide frame-slot values and liveness.
  * - peep_pass_final.c: terminal relaxation and dead-state cleanup.
  *
  * @par Boundary
@@ -348,12 +349,18 @@ const PeepFlowLine *peep_flow_line(int line);
 const PeepBasicBlock *peep_basic_block(int block);
 int peep_basic_block_count(void);
 int peep_registers_dead_after(int line, unsigned registers);
+/* True when lines [start,end) call a subroutine local to the function. */
+int peep_function_has_local_calls(int start, int end);
 int peep_flags_dead_after(int line, unsigned flags);
 int peep_local_jump_table_dispatch(int line, int func_start, int func_end);
 
 /* Analysis-only frame-slot register-allocation census. Runs after structural
  * convergence under -fstats; changes no program text. */
 void peep_frame_alloc_analyze(void);
+
+/* Function-wide frame-slot value reuse, narrowing and dead-state removal. */
+int pass_frame_values(void);
+int pass_forward_byte_through_a(void);
 
 /* Size-mode shared-helper passes. */
 int pass_shared_frame_stubs(void);

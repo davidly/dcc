@@ -46,7 +46,6 @@ _xor_d_live:
 
 _xor_e_live:
 	ld e,h ; peep: fold_xor_byte_shift
-	ld d,0
 	srl e
 	ld a,l
 	xor e

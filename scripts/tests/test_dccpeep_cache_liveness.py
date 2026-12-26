@@ -33,6 +33,8 @@ ld de,12
 add hl,de
 ld a,(hl)
 ld (_first),a
+ld hl,0
+ld (_between),hl
 ''' + between + '''
 ld hl,(_root)
 ld de,12

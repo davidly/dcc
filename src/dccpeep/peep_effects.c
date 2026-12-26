@@ -161,6 +161,85 @@ static int split_instruction(const char *line, char *mnemonic,
     return 1;
 }
 
+/* Rotates, shifts, bit operations and the implicit-A instructions. The
+ * opcode stays UNKNOWN: these are not the two-operand ALU forms that
+ * opcode-directed passes match. Returns 0 for any other mnemonic. */
+static int classify_bit_instruction(PeepLineInfo *info, const char *mnemonic,
+                                    const char *left, const char *right)
+{
+    const unsigned zsp = PEEP_FLAG_Z | PEEP_FLAG_S | PEEP_FLAG_PV;
+    PeepEffects *effects = &info->effects;
+    int accumulator_rotate = !strcmp(mnemonic, "rlca") ||
+        !strcmp(mnemonic, "rrca") || !strcmp(mnemonic, "rla") ||
+        !strcmp(mnemonic, "rra");
+
+    if (!left[0]) {
+        if (accumulator_rotate) {
+            effects->reads = effects->writes = PEEP_REG_A;
+            effects->flags_written = PEEP_FLAG_C;
+            if (strlen(mnemonic) == 3)
+                effects->flags_read = PEEP_FLAG_C;
+        } else if (!strcmp(mnemonic, "cpl")) {
+            effects->reads = effects->writes = PEEP_REG_A;
+        } else if (!strcmp(mnemonic, "neg")) {
+            effects->reads = effects->writes = PEEP_REG_A;
+            effects->flags_written = PEEP_FLAG_C | zsp;
+        } else if (!strcmp(mnemonic, "scf")) {
+            effects->flags_written = PEEP_FLAG_C;
+        } else if (!strcmp(mnemonic, "ccf")) {
+            effects->flags_read = effects->flags_written = PEEP_FLAG_C;
+        } else {
+            return 0;
+        }
+    } else {
+        int tests = !strcmp(mnemonic, "bit");
+        int indexed = tests || !strcmp(mnemonic, "set") ||
+                      !strcmp(mnemonic, "res");
+        int through_carry = !strcmp(mnemonic, "rl") || !strcmp(mnemonic, "rr");
+        const PeepOperand *operand = indexed ? &info->right : &info->left;
+
+        if (!indexed && !through_carry && strcmp(mnemonic, "sla") &&
+            strcmp(mnemonic, "sra") && strcmp(mnemonic, "srl") &&
+            strcmp(mnemonic, "rlc") && strcmp(mnemonic, "rrc"))
+            return 0;
+        if (indexed != (right[0] != 0))
+            return 0;
+        effects->reads = operand->registers;
+        if (operand->kind == PEEP_OPERAND_REGISTER) {
+            if (!tests)
+                effects->writes = operand->registers;
+        } else {
+            effects->memory_read = operand_memory_class(operand);
+            if (!effects->memory_read)
+                return 0;
+            if (!tests)
+                effects->memory_written = effects->memory_read;
+        }
+        if (through_carry)
+            effects->flags_read = PEEP_FLAG_C;
+        if (tests)
+            effects->flags_written = zsp;
+        else if (!indexed)
+            effects->flags_written = PEEP_FLAG_C | zsp;
+    }
+    effects->unknown = 0;
+    return 1;
+}
+
+/* The flag a condition code tests. */
+static unsigned condition_flags(const char *condition)
+{
+    if (!strcmp(condition, "z") || !strcmp(condition, "nz"))
+        return PEEP_FLAG_Z;
+    if (!strcmp(condition, "c") || !strcmp(condition, "nc"))
+        return PEEP_FLAG_C;
+    if (!strcmp(condition, "p") || !strcmp(condition, "m"))
+        return PEEP_FLAG_S;
+    if (!strcmp(condition, "pe") || !strcmp(condition, "po"))
+        return PEEP_FLAG_PV;
+    return PEEP_FLAG_C | PEEP_FLAG_Z | PEEP_FLAG_S | PEEP_FLAG_PV;
+}
+
 static void classify_instruction(PeepLineInfo *info, const char *line)
 {
     char mnemonic[32];
@@ -197,7 +276,7 @@ static void classify_instruction(PeepLineInfo *info, const char *line)
     } else if (!strcmp(mnemonic, "jp") || !strcmp(mnemonic, "jr")) {
         info->opcode = !strcmp(mnemonic, "jp") ? PEEP_OPCODE_JP : PEEP_OPCODE_JR;
         info->effects.control_flow = 1;
-        info->effects.flags_read = PEEP_FLAG_C | PEEP_FLAG_Z | PEEP_FLAG_S | PEEP_FLAG_PV;
+        info->effects.flags_read = right[0] ? condition_flags(left) : 0;
         info->effects.unknown = 0;
     } else if (!strcmp(mnemonic, "call") || !strcmp(mnemonic, "rst")) {
         info->opcode = PEEP_OPCODE_CALL;
@@ -231,13 +310,16 @@ static void classify_instruction(PeepLineInfo *info, const char *line)
     } else if (!strcmp(mnemonic, "inc") || !strcmp(mnemonic, "dec")) {
         info->opcode = PEEP_OPCODE_ALU;
         info->effects.reads = left_regs;
-        info->effects.writes = left_regs;
-        if (left[0] == '(') {
+        if (left[0] != '(') {
+            info->effects.writes = left_regs;
+        } else {
             info->effects.memory_read = operand_memory_class(&info->left);
             info->effects.memory_written = operand_memory_class(&info->left);
         }
-        info->effects.flags_written = PEEP_FLAG_C | PEEP_FLAG_Z |
-                                      PEEP_FLAG_S | PEEP_FLAG_PV;
+        /* INC/DEC preserve carry; the 16-bit forms preserve every flag. */
+        if (info->left.kind != PEEP_OPERAND_REGISTER || strlen(left) == 1)
+            info->effects.flags_written = PEEP_FLAG_Z | PEEP_FLAG_S |
+                                          PEEP_FLAG_PV;
         info->effects.unknown = 0;
     } else if (!strcmp(mnemonic, "add") || !strcmp(mnemonic, "adc") ||
                !strcmp(mnemonic, "sbc")) {
@@ -255,6 +337,10 @@ static void classify_instruction(PeepLineInfo *info, const char *line)
             info->effects.memory_read = operand_memory_class(&info->left);
         info->effects.flags_written = PEEP_FLAG_C | PEEP_FLAG_Z |
                                       PEEP_FLAG_S | PEEP_FLAG_PV;
+        /* add hl,rr, add ix,rr and add iy,rr change carry alone. */
+        if (!strcmp(mnemonic, "add") &&
+            info->left.kind == PEEP_OPERAND_REGISTER && strlen(left) == 2)
+            info->effects.flags_written = PEEP_FLAG_C;
         /* adc and sbc consume the carry an earlier add or sub left. */
         if (strcmp(mnemonic, "add") != 0)
             info->effects.flags_read |= PEEP_FLAG_C;
@@ -287,6 +373,8 @@ static void classify_instruction(PeepLineInfo *info, const char *line)
         if (strncmp(mnemonic, "cp", 2))
             info->effects.memory_written = PEEP_MEM_INDIRECT;
         info->effects.unknown = 0;
+    } else {
+        classify_bit_instruction(info, mnemonic, left, right);
     }
 }
 

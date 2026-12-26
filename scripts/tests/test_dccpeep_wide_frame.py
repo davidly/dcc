@@ -168,9 +168,9 @@ class WideFrameTests(unittest.TestCase):
         body = ("ld hl,(_calls)\ninc hl\nld (_calls),hl\n"
                 "ld l,(ix+4)\nld h,(ix+5)\nld h,0\npop ix\nret")
         output = self.optimize(body)
-        self.assertIn("leaf_return_argument", output)
         self.assertNotIn("push ix", output)
-        self.assertLess(output.index("ld (_calls),hl"), output.index("leaf_return_argument"))
+        self.assertNotIn("ld h,(", output)
+        self.assertLess(output.index("ld (_calls),hl"), output.index("ld hl,2"))
         self.assertIn("ld h,0", output)
         self.assertNotIn("leaf_return_argument", self.optimize(body.replace("inc hl", "call _change")))
         self.assertNotIn("leaf_return_argument", self.optimize(body, ""))

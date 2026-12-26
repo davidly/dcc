@@ -613,7 +613,8 @@ The high-volume local dispatcher, board/game idioms, loop registerization, and
 compiler-tagged temporary handling live in `peep_pass_once.c`,
 `peep_pass_minmax.c`, `peep_pass_loops.c`, and
 `peep_pass_inline_temp.c`. Label and branch rewrites live in
-`peep_pass_control_flow.c`. Post-convergence shared-helper rewrites and
+`peep_pass_control_flow.c`. Function-wide reuse of `(ix+d)` slot values lives
+in `peep_pass_frame.c`. Post-convergence shared-helper rewrites and
 terminal cleanup live in `peep_pass_stubs.c` and `peep_pass_final.c`
 respectively, behind `dccpeep_internal.h`.
 
@@ -642,6 +643,16 @@ Key design points:
   and the shared-stub passes all depend on the instruction stream having
   settled, because earlier structural passes recognise loops by their
   canonical (un-folded) shape.
+- **Frame slots are tracked across a whole function.** Just before frame
+  elimination, `pass_frame_values` numbers the bytes held by registers and
+  `(ix+d)` slots across forward control flow. It copies a register instead of
+  reloading a slot, tests one byte where the other is its sign or zero
+  extension, and removes stores no path reads. It needs dcc's
+  `;@dcc.frame-cacheable` line, and `;@dcc.frame-objects off:size ...`, which
+  lists the slots a pointer can reach. Without that list, or when the code forms
+  a frame address outside it, every slot counts as reachable. Functions with
+  volatile slots, `setjmp`, inline assembly, local subroutines or a
+  hand-scheduled body are left alone.
 - **Two optimization goals.** `-Ot` (default, "time") inlines helper sequences
   for speed; `-Os` ("size") factors recurring sequences into shared `call`
   stubs to shrink the binary. Each helper family counts complete matches first

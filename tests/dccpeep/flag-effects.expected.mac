@@ -1,0 +1,56 @@
+	cseg
+; INC RR leaves carry alone, so the carry clear before SBC stays.
+	public _carry_kept
+_carry_kept:
+;@dcc.frame-cacheable
+;@dcc.frame-objects
+	ld hl,(_a)
+	ld de,(_b)
+	or a
+	inc bc
+	sbc hl,de
+	ld (_a),hl
+	ret
+; A conditional return reads its flag.
+	public _ret_c
+_ret_c:
+;@dcc.frame-cacheable
+;@dcc.frame-objects
+	push ix
+	ld ix,0
+	add ix,sp
+	ld hl,-6
+	add hl,sp
+	ld sp,hl
+	ld a,(_a)
+	ld hl,(_b)
+	sub 5
+	ret c
+	ld hl,1
+	ld sp,ix
+	pop ix
+	ret
+; Shift results nothing reads are dropped; RL still reads the carry SRL left.
+	public _shift
+_shift:
+;@dcc.frame-cacheable
+;@dcc.frame-objects
+	push ix
+	ld ix,0
+	add ix,sp
+	ld hl,-6
+	add hl,sp
+	ld sp,hl
+	ld a,(_a)
+	ld d,a
+	srl d
+	ld e,d
+	rl e
+	ld a,e
+	ld (_b),a
+	ld b,7
+	rrca
+	ld sp,ix
+	pop ix
+	ret
+	end

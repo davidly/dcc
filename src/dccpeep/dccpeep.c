@@ -11150,8 +11150,6 @@ static int pass_add_hl_immediate_direct_de(void)
 
 static int pass_combine_hl_constant_adds(void)
 {
-    const unsigned flags =
-        PEEP_FLAG_C | PEEP_FLAG_Z | PEEP_FLAG_S | PEEP_FLAG_PV;
     int i;
     int changed = 0;
     unsigned char *remove = peep_new_edit_mask();
@@ -11163,8 +11161,8 @@ static int pass_combine_hl_constant_adds(void)
             !eq(i + 1, "add hl,de") ||
             !peep_parse_ld_de_signed(lines[i + 2], &second) ||
             !eq(i + 3, "add hl,de") ||
-            !peep_flags_dead_after(i + 3, flags))
-            continue;
+            !peep_flags_dead_after(i + 3, PEEP_FLAG_C))
+            continue; /* add hl,de changes carry alone */
         /* Disjoint pairs have the same live inputs (HL, no flags).
          * Decide whether DE must survive before invalidating flow. */
         if (peep_registers_dead_after(i + 3, PEEP_REG_D | PEEP_REG_E))
@@ -13616,12 +13614,13 @@ static int pass_narrow_dead_h_constant(void)
     int changed = 0;
     int checked_end = 0;
     int has_slots = 0;
+    /* Each edit only shrinks what its own line writes, and that part is dead,
+     * so every decision holds together on the unedited program. */
+    unsigned char *narrow = peep_new_edit_mask();
+    unsigned char *low_byte = peep_new_edit_mask();
 
     for (i = 0; i < nlines; ++i) {
         const PeepLineInfo *info = peep_line_info(i);
-        char replacement[32];
-        const char *low_register;
-        const char *tag;
         unsigned high_register;
 
         if (info == NULL || info->opcode != PEEP_OPCODE_LD ||
@@ -13630,17 +13629,11 @@ static int pass_narrow_dead_h_constant(void)
             !info->right.immediate_valid)
             continue;
         if (info->left.registers == PEEP_REG_HL) {
-            low_register = "l";
             high_register = PEEP_REG_H;
-            tag = "narrow_dead_h_const";
         } else if (info->left.registers == PEEP_REG_DE) {
-            low_register = "e";
             high_register = PEEP_REG_D;
-            tag = "narrow_dead_d_const";
         } else if (info->left.registers == PEEP_REG_BC) {
-            low_register = "c";
             high_register = PEEP_REG_B;
-            tag = "narrow_dead_b_const";
         } else
             continue;
         /* Replacing an immediate load never moves function boundaries
@@ -13654,11 +13647,34 @@ static int pass_narrow_dead_h_constant(void)
             continue;
         if (!peep_registers_dead_after(i, high_register))
             continue;
-        snprintf(replacement, sizeof(replacement), "ld %s,%ld",
-                 low_register, info->right.immediate & 255L);
+        narrow[i] = info->left.registers == PEEP_REG_HL ? 'h' :
+                    info->left.registers == PEEP_REG_DE ? 'd' : 'b';
+        low_byte[i] = (unsigned char)(info->right.immediate & 255L);
+    }
+    for (i = 0; i < nlines; ++i) {
+        const char *low_register;
+        const char *tag;
+        char replacement[32];
+
+        if (!narrow[i])
+            continue;
+        if (narrow[i] == 'h') {
+            low_register = "l";
+            tag = "narrow_dead_h_const";
+        } else if (narrow[i] == 'd') {
+            low_register = "e";
+            tag = "narrow_dead_d_const";
+        } else {
+            low_register = "c";
+            tag = "narrow_dead_b_const";
+        }
+        snprintf(replacement, sizeof(replacement), "ld %s,%d", low_register,
+                 low_byte[i]);
         replace1_tagged(i, replacement, tag);
         changed = 1;
     }
+    free(narrow);
+    free(low_byte);
     for (i = 0; i + 1 < nlines; ++i)
         if ((eq(i, "ld l,a") && eq(i + 1, "ld a,l")) ||
             (eq(i, "ld h,a") && eq(i + 1, "ld a,h"))) {
@@ -14472,6 +14488,13 @@ int main(int argc, char **argv)
      * adjacency that pass turns into a tail call. pass_cond_jp_to_cond_ret()
      * is the same story once more: a conditional jump to that same
      * newly-collapsed label only now looks like a plain "ret" to it. */
+    /* First give frame elimination the fewest (ix+d) uses to deal with.
+     * Immediate constant stores go first: value reuse would otherwise keep
+     * one constant register pair alive across several of them. */
+    if (RUN_PASS(pass_frame_values)) {
+        RUN_PASS(pass_remove_unreferenced_labels);
+        RUN_PASS(pass_labels);
+    }
     {
         int frames_removed = RUN_PASS(pass_elim_dead_leaf_allocation);
         frames_removed |= RUN_PASS(pass_elim_ix_frame);
@@ -14490,6 +14513,7 @@ int main(int argc, char **argv)
             RUN_PASS(pass_labels);
         }
     }
+    RUN_PASS(pass_forward_byte_through_a);
 
     /* Runs after every effects-model consumer: `ex` is opaque to that
      * model, so pass_push_hl_pop_de_to_ex emitted a register copy

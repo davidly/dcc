@@ -61,42 +61,36 @@ _modone:
 ; really means -32768 -- so the divisor parser rejects it outright and it stays
 ; on the general __divs helper rather than being narrowed at all.
 _div32768:
-	push ix
-	ld ix,0
-	add ix,sp
-	ld l,(ix+4)
-	ld h,(ix+5)
+	ld hl,2 ; peep: param_frame
+	add hl,sp
+	ld e,(hl)
+	inc hl
+	ld d,(hl)
+	ex de,hl
 	ld de,32768
-	call __divs
-	ld sp,ix
-	pop ix
-	ret
+	jp __divs ; peep: call_to_tail_jp
 
 ; negative: a non-power-of-two divisor still needs the general divider.
 _divthree:
-	push ix
-	ld ix,0
-	add ix,sp
-	ld l,(ix+4)
-	ld h,(ix+5)
+	ld hl,2 ; peep: param_frame
+	add hl,sp
+	ld e,(hl)
+	inc hl
+	ld d,(hl)
+	ex de,hl
 	ld de,3
-	call __q2s ; peep: const_divmod_helper
-	ld sp,ix
-	pop ix
-	ret
+	jp __q2s ; peep: call_to_tail_jp
 
 ; negative: __q1p restores a sign that an unsigned dividend does not have, so
 ; the unsigned power-of-two case must stay on __q2u.
 _udivpow2:
-	push ix
-	ld ix,0
-	add ix,sp
-	ld l,(ix+4)
-	ld h,(ix+5)
+	ld hl,2 ; peep: param_frame
+	add hl,sp
+	ld e,(hl)
+	inc hl
+	ld d,(hl)
+	ex de,hl
 	ld de,8
-	call __q2u ; peep: const_divmod_helper
-	ld sp,ix
-	pop ix
-	ret
+	jp __q2u ; peep: call_to_tail_jp
 
 	end

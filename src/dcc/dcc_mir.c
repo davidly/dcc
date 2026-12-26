@@ -21542,8 +21542,7 @@ static int mir_canonicalize_boolean_multiplication(void)
         if (constant == NULL || constant->opcode != MIR_CONST ||
             boolean == NULL || boolean->opcode == MIR_CONST ||
             !((boolean->opcode == MIR_BINARY && is_cmp_op((int)boolean->immediate)) ||
-              (((unsigned long)constant->immediate & 65535UL) >= 256UL &&
-               mir_ulong_log2_pow2((unsigned long)constant->immediate & 65535UL) >= 0)) ||
+              mir_ulong_log2_pow2((unsigned long)constant->immediate & 65535UL) >= 0) ||
             !mir_mul_const_fast_path_eligible((unsigned long)constant->immediate & 65535UL, d->dst)) continue;
         tmp = d->src1; d->src1 = d->src2; d->src2 = tmp; ++changed;
     }

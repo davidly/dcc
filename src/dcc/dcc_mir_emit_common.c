@@ -4016,6 +4016,29 @@ int mir_value_has_unsigned_byte_range(int value,int depth)
     return 0;
 }
 
+static int mir_value_has_signed_byte_range(int value,int depth)
+{
+    const struct MirInsn *d=mir_definition(value);
+    if(d==NULL || depth>12) return 0;
+    if(d->type==TYPE_CHAR) return 1;
+    if(type_size(d->type)!=2 || type_is_float(d->type) || type_ptr_depth(d->type)!=0) return 0;
+    if(d->opcode==MIR_CONST) return d->immediate>=-128 && d->immediate<=127;
+    return d->opcode==MIR_UNARY && d->immediate==0 &&
+           mir_value_has_signed_byte_range(d->src1,depth+1);
+}
+
+/* Two sign-extended bytes are equal exactly when their low bytes are. The
+ * ordered comparisons still need the sign, so only ==/!= qualify. */
+int mir_compare_is_signed_byte_equality(const struct MirInsn *compare)
+{
+    return (compare->immediate==TOK_EQ || compare->immediate==TOK_NE) &&
+           type_size(compare->secondary_offset)==2 &&
+           !type_is_float(compare->secondary_offset) &&
+           type_ptr_depth(compare->secondary_offset)==0 &&
+           mir_value_has_signed_byte_range(compare->src1,0) &&
+           mir_value_has_signed_byte_range(compare->src2,0);
+}
+
 static int mir_homed_readonly_parameter_offset(int value,int *offset)
 {
     const struct MirInsn *p=mir_definition(value);
@@ -4153,8 +4176,10 @@ static int mir_emit_homed_byte_compare(MirStream *out,const struct MirInsn *c,in
 {
     int values[2],i,offset,op=(int)c->immediate;
     char operands[2][32];
-    if(!mir_homed_direct_forms || !mir_value_has_unsigned_byte_range(c->src1,0) ||
-       !mir_value_has_unsigned_byte_range(c->src2,0) || type_size(c->secondary_offset)!=2)
+    if(!mir_homed_direct_forms || type_size(c->secondary_offset)!=2 ||
+       (!mir_compare_is_signed_byte_equality(c) &&
+        (!mir_value_has_unsigned_byte_range(c->src1,0) ||
+         !mir_value_has_unsigned_byte_range(c->src2,0))))
         return 0;
     values[0]=c->src1;values[1]=c->src2;
     for(i=0;i<2;++i) {

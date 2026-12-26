@@ -685,6 +685,7 @@ int mir_homed_immediate_compare_component(int value);
 void mir_homed_parameter_partition_scope(int active);
 int mir_emit_homed_parameter_byte_partition(MirStream *out,int value);
 int mir_value_has_unsigned_byte_range(int value,int depth);
+int mir_compare_is_signed_byte_equality(const struct MirInsn *compare);
 int mir_value_is_byte_induction(int value);
 int mir_has_only_word_parameters(int minimum);
 int mir_emit_homed_compare_false(MirStream *out,

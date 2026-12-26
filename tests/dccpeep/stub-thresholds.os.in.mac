@@ -25,35 +25,43 @@ rlca
 sbc a,a
 ld d,a
 ld e,a
+ld (_wide),de
 ld a,h
 rlca
 sbc a,a
 ld d,a
 ld e,a
+ld (_wide),de
 ld a,h
 rlca
 sbc a,a
 ld d,a
 ld e,a
+ld (_wide),de
 ; five __sxhl candidates stay inline: helper inclusion makes five size-neutral
 ld a,l
 rlca
 sbc a,a
 ld h,a
+ld (_word),hl
 ld a,l
 rlca
 sbc a,a
 ld h,a
+ld (_word),hl
 ld a,l
 rlca
 sbc a,a
 ld h,a
+ld (_word),hl
 ld a,l
 rlca
 sbc a,a
 ld h,a
+ld (_word),hl
 ld a,l
 rlca
 sbc a,a
 ld h,a
+ld (_word),hl
 end

@@ -1,5 +1,24 @@
 # Changelog
 
+## Frame-slot value reuse and exact flag effects (2026-12-26)
+
+- dccpeep tracks the values in registers and `(ix+d)` slots across each
+  function (`peep_pass_frame.c`). dcc's new `;@dcc.frame-objects` line tells it
+  which slots a pointer can reach.
+- dccpeep models shifts, rotates and bit operations, the one flag each
+  conditional jump reads, and the flags `inc`, `dec` and 16-bit `add` leave
+  alone.
+- Two signed bytes are compared for equality with one `cp`, and a constant on
+  the left of a multiply by 2 to 128 is strength-reduced like one on the right.
+
+Two cells were re-recorded: the smaller code turns a `jp` into a `jr`, which
+costs two more cycles when taken.
+
+| App | Column | Old | New | Change |
+| --- | --- | ---: | ---: | ---: |
+| `tconstdz` | `peep_cycles` | 27,653 | 27,655 | +0.01% |
+| `tfzeroc` | `peep_cycles` | 51,033 | 51,035 | +0.00% |
+
 ## AST identifier binding and kernel records (2026-12-13)
 
 Block-local identifier nodes now bind their live `Sym` while the AST is built.

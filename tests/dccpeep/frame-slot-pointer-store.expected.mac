@@ -73,7 +73,6 @@ _shift_low_byte:
 L12:
 	ld l,(ix-2)
 	ld h,(ix-1)
-	ld de,3 ; peep: push_lde_pop
 	sra h
 	rr l
 	sra h

@@ -19,7 +19,6 @@ _inc_h:
 	ret
 
 _srl_h:
-	ld l,a
 	ld h,0
 	set 1,h
 	srl h

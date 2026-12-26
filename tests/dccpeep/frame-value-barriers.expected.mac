@@ -1,0 +1,118 @@
+	cseg
+; A callee may change or read a listed slot, so its stores and reload stay.
+	public _listed
+_listed:
+;@dcc.frame-cacheable
+;@dcc.frame-objects -4:2
+	push ix
+	ld ix,0
+	add ix,sp
+	ld hl,-6
+	add hl,sp
+	ld sp,hl
+	ld a,5
+	ld (ix-4),a
+	call _peek
+	ld b,(ix-4)
+	ld a,b
+	ld (_g),a
+	ld a,7
+	ld (ix-4),a
+	push ix
+	pop hl
+	ld de,-4
+	add hl,de
+	push hl
+	call _peek
+	ld sp,ix
+	pop ix
+	ret
+; An address outside the listed ranges makes every slot reachable.
+	public _outside
+_outside:
+;@dcc.frame-cacheable
+;@dcc.frame-objects -2:2
+	push ix
+	ld ix,0
+	add ix,sp
+	ld hl,-6
+	add hl,sp
+	ld sp,hl
+	ld a,5
+	ld (ix-4),a
+	call _peek
+	ld b,(ix-4)
+	ld a,b
+	ld (_g),a
+	ld a,7
+	ld (ix-4),a
+	push ix
+	pop hl
+	ld de,-4
+	add hl,de
+	push hl
+	call _peek
+	ld sp,ix
+	pop ix
+	ret
+; So does a missing list.
+	public _unmarked
+_unmarked:
+;@dcc.frame-cacheable
+	push ix
+	ld ix,0
+	add ix,sp
+	ld hl,-6
+	add hl,sp
+	ld sp,hl
+	ld a,5
+	ld (ix-4),a
+	call _peek
+	ld b,(ix-4)
+	ld a,b
+	ld (_g),a
+	ld a,7
+	ld (ix-4),a
+	push ix
+	pop hl
+	ld de,-4
+	add hl,de
+	push hl
+	call _peek
+	ld sp,ix
+	pop ix
+	ret
+; An exact kernel has its own frame layout and is left alone.
+	public _kernel
+_kernel:
+;@dcc.frame-cacheable
+;@dcc.frame-objects
+;@dcc.mir exact-kernel
+	push ix
+	ld ix,0
+	add ix,sp
+	ld hl,-6
+	add hl,sp
+	ld sp,hl
+	ld a,7
+	ld sp,ix
+	pop ix
+	ret
+; A read of other memory may be volatile and stays.
+	public _volatile_cell
+_volatile_cell:
+;@dcc.frame-cacheable
+;@dcc.frame-objects
+	push ix
+	ld ix,0
+	add ix,sp
+	ld hl,-6
+	add hl,sp
+	ld sp,hl
+	ld a,(_port)
+	ld a,(_port)
+	ld (_g),a
+	ld sp,ix
+	pop ix
+	ret
+	end

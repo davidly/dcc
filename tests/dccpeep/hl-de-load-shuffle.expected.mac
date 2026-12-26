@@ -11,10 +11,9 @@ _combine_adds_preserve_de:
 	add hl,de
 	ld de,_table+6 ; peep: add_hl_immediate_direct_de
 	add hl,de
-	ld de,-53 ; peep: combine_hl_constant_adds
+	ld de,-46 ; peep: combine_hl_constant_adds
 	add hl,de
 	ld de,7
-	add hl,de
 	ld a,d
 	ld (ix-4),253 ; peep: ix_const_store_hl_dead
 	ld (ix-3),255

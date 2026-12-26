@@ -27294,8 +27294,9 @@ static int mir_emit_fused_comparison_branch(MirStream *out, const int *labels,
        !mir_fused_compare_is_const_zero_rhs(compare_index) &&
        !mir_fused_compare_is_const_zero_lhs(compare_index) &&
        !mir_fused_compare_is_signed_zero_sign_test(compare_index) &&
-       mir_value_has_unsigned_byte_range(compare->src1,0) &&
-       mir_value_has_unsigned_byte_range(compare->src2,0)) {
+       (mir_compare_is_signed_byte_equality(compare) ||
+        (mir_value_has_unsigned_byte_range(compare->src1,0) &&
+         mir_value_has_unsigned_byte_range(compare->src2,0)))) {
         if(operation=='>' || operation==TOK_LE) {
             mir_stream_puts("\tld a,e\n\tcp l\n",out);
             operation=operation=='>'?'<':TOK_GE;

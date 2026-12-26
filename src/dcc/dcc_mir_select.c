@@ -5430,6 +5430,73 @@ static int mir_candidate_dominates_incumbent(MirStream *candidate_stream,
     return accepted;
 }
 
+/* True when some instruction forms the address of declaration `index`. */
+static int mir_declared_address_is_formed(int index)
+{
+    int i;
+
+    for (i = 0; i < mir.count; ++i) {
+        const struct MirInsn *insn = &mir.insns[i];
+
+        if (insn->opcode != MIR_ADDRESS)
+            continue;
+        if (strcmp(insn->name, mir.declared_names[index]) == 0)
+            return 1;
+        if (insn->object >= 0 && insn->object < mir.object_count &&
+            mir.objects[insn->object].storage == mir.declared_storage[index] &&
+            mir.objects[insn->object].offset == mir.declared_offsets[index])
+            return 1;
+    }
+    return 0;
+}
+
+/* Tell dccpeep which frame bytes a pointer may legitimately reach: every
+ * local or parameter that is an array or aggregate, or has its address
+ * formed, as "offset:size". Other slots are reached only through (ix+d).
+ * dccpeep treats the whole frame as escaped when the line is missing, or
+ * when it sees a frame address outside the listed ranges, so an omission
+ * costs optimization, never correctness. */
+static void mir_emit_frame_objects(FILE *destination)
+{
+    char text[400];
+    size_t used = 0;
+    int i;
+
+    if (mir.has_vla)
+        return;
+    text[0] = 0;
+    for (i = 0; i < mir.declared_count; ++i) {
+        int storage = mir.declared_storage[i];
+        int size = mir.declared_sizes[i];
+
+        if (storage != SC_LOCAL && storage != SC_PARAM)
+            continue;
+        /* This table keeps one shape per name; a reused name may have had
+         * another extent. */
+        if (mir.declared_type_unstable[i] &&
+            (mir.declared_is_array[i] || size > 4 ||
+             (mir.declared_types[i] & TYPE_STRUCT) != 0 ||
+             mir_declared_address_is_formed(i)))
+            return;
+        if (size < type_size(mir.declared_types[i]))
+            size = type_size(mir.declared_types[i]);
+        if (storage == SC_LOCAL && !mir.declared_is_array[i] && size <= 4 &&
+            (mir.declared_types[i] & TYPE_STRUCT) == 0 &&
+            !mir_declared_address_is_formed(i))
+            continue;
+        if (storage == SC_PARAM && !mir_declared_address_is_formed(i))
+            continue;
+        /* Saving IY below IX moves every parameter up one word. */
+        if (storage == SC_PARAM)
+            size = (size < 2 ? 2 : size) + 2;
+        if (used + 32 > sizeof(text))
+            return;
+        used += (size_t)snprintf(text + used, sizeof(text) - used, " %d:%d",
+                                 mir.declared_offsets[i], size);
+    }
+    fprintf(destination, ";@dcc.frame-objects%s\n", text);
+}
+
 void mir_end_function(void)
 {
     FILE *destination;
@@ -5820,7 +5887,10 @@ void mir_end_function(void)
             }
         for(declaration=0;declaration<mir.count;++declaration)
             if(mir.insns[declaration].opcode==MIR_OPAQUE)cacheable=0;
-        if(cacheable)fputs(";@dcc.frame-cacheable\n",destination);
+        if(cacheable) {
+            fputs(";@dcc.frame-cacheable\n",destination);
+            mir_emit_frame_objects(destination);
+        }
     }
     if(type_ptr_depth(mir.return_type)==0 && (mir.return_type&15)==TYPE_VOID)
         fputs(";@dcc.return-void\n",destination);

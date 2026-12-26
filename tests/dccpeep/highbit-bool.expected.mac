@@ -9,7 +9,6 @@ _highbit_bool:
 	ret
 
 _highbit_bool_compact:
-	ld l,a
 	ld h,0
 	ld (_value),a
 	ld a,(_value)
