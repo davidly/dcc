@@ -661,50 +661,43 @@ static void op_bit( uint8_t val )
 
 void op_bcd_math( uint8_t math, uint8_t rhs )
 {
-    uint8_t alo, ahi, rlo, rhi, ad, rd, result;
+    int lo, sum, diff;
+    int a = cpu.a;
+    int carry = cpu.fCarry ? 1 : 0;
 
-    alo = cpu.a & 0xf;
-    ahi = cpu.a >> 4;
-    rlo = rhs & 0xf;
-    rhi = rhs >> 4;
-
-    cpu.fZero = false;
-
-    if ( alo > 9 || ahi > 9 || rlo > 9 || rhi > 9 )
-        return;
-
-    ad = ahi * 10 + alo;
-    rd = rhi * 10 + rlo;
-
-    if ( 0xe0 == math )
+    if ( 0xe0 == math ) /* SBC */
     {
-        if ( !cpu.fCarry )
-            rd += 1;
+        /* NMOS SBC takes all flags from the binary difference. */
+        diff = a - rhs - ( 1 - carry );
+        lo = ( a & 0xf ) - ( rhs & 0xf ) - ( 1 - carry );
+        if ( lo < 0 )
+            lo = ( ( lo - 6 ) & 0xf ) - 0x10;
 
-        if ( ad >= rd )
-        {
-            result = ad - rd;
-            cpu.fCarry = true;
-        }
-        else
-        {
-            result = 100 + ad - rd;
-            cpu.fCarry = false;
-        }
+        sum = ( a & 0xf0 ) - ( rhs & 0xf0 ) + lo;
+        cpu.fCarry = ( diff >= 0 );
+        cpu.fOverflow = ( a ^ rhs ) & ( a ^ diff ) & 0x80;
+        set_nz( (uint8_t) diff );
+        if ( sum < 0 )
+            sum -= 0x60;
     }
-    else
+    else /* ADC */
     {
-        result = ad + rd + cpu.fCarry;
-        if ( result > 99 )
-        {
-            result -= 100;
-            cpu.fCarry = true;
-        }
-        else
-            cpu.fCarry = false;
+        /* Z uses the binary sum. N and V include the low digit carry
+           before decimal adjustment of the high digit. */
+        cpu.fZero = ( 0 == (uint8_t) ( a + rhs + carry ) );
+        lo = ( a & 0xf ) + ( rhs & 0xf ) + carry;
+        if ( lo > 9 )
+            lo = ( ( lo + 6 ) & 0xf ) + 0x10;
+
+        sum = ( a & 0xf0 ) + ( rhs & 0xf0 ) + lo;
+        cpu.fNegative = sum & 0x80;
+        cpu.fOverflow = ~( a ^ rhs ) & ( a ^ sum ) & 0x80;
+        if ( sum >= 0xa0 )
+            sum += 0x60;
+        cpu.fCarry = ( sum > 0xff );
     }
 
-    cpu.a = ( ( result / 10 ) << 4 ) + ( result % 10 );
+    cpu.a = (uint8_t) sum;
 }
 
 /* __fastcall (dcc-specific: see the DCC #asm body further down): op and rhs
