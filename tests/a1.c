@@ -543,8 +543,9 @@ static inline void push( uint8_t x )
 
 static inline void push_word( uint16_t x )
 {
-    * ( (uint16_t *) ( m_0000 + 0x0100 + --cpu.sp ) ) = x;
-    cpu.sp--;
+    /* The stack wraps from $0100 to $01ff. */
+    push( (uint8_t) ( x >> 8 ) );
+    push( (uint8_t) x );
 }
 
 static inline uint8_t pop( void )
@@ -1277,8 +1278,11 @@ _branch_complete:
             case 0x18: { cpu.fCarry = false; goto _advance_1; }                        /* clc */
             case 0x20:                                                                 /* jsr a16 */
             {
-                push_word( cpu.pc + 2 );
-                cpu.pc = get_word( cpu.pc + 1 );
+                /* JSR can overlap its own stack writes. Fetch the low byte first. */
+                val = a1argfetch();
+                address = cpu.pc + 2;
+                push_word( address );
+                cpu.pc = val | ( (uint16_t) get_byte( address ) << 8 );
                 continue;
             }
             case 0x24: { op_bit( get_zp_byte( a1argfetch() ) ); goto _advance_2; } /* bit a8 NVZ */

@@ -54,6 +54,7 @@
       ] },
     { "name": "a1", "args": "-l:HELLO.BAS", "dcc_floatio": false, "dcc_longio": false, "fixtures": ["HELLO.BAS"],
       "extra_scenarios": [
+        { "suffix": "jsr", "args": "-h -x -a:200 JSR.HEX", "fixtures": ["JSR.HEX"] },
         { "suffix": "6502fun", "args": "-x -a:400 6502FUN.HEX", "fixtures": ["6502FUN.HEX"] }
       ] },
     { "name": "texfile", "fixtures": ["DATA.TXT"] },
