@@ -698,8 +698,9 @@ crx02 re-review of f5136b68 (cr-crx02): VERDICT BLOCKING on ONE item D1 (debug n
 2026-12-29 S5c: review round 1 BLOCKING (2 regressions), both fixed; BUG-291 (dccpeep small_const_eq) fixed, BUG-292/293 recorded; head fc79f95f; round 2 running
 2026-12-29 S5c: review round 2 blocked on dccpeep host time (fixed: local walk); BUG-294 fixed; head 4176dca0; review round 3 and final checks next
 ## CURRENT STATE / WHERE TO RESUME (2026-12-29, S5c done; supersedes the BUG-285 entry; the session resumes from THIS entry)
-- S5c: MIR finds block objects by declaration. Final code commit 4176dca0, report `reports/s5c.md`, census `reports/ast-coverage-s5c/`.
+- S5c: MIR finds block objects by declaration. Final code commit 9c0d2c3c, report `reports/s5c.md`, census `reports/ast-coverage-s5c/`.
   Deleted: M1 rewrite, the A1 fallbacks of MIR. Repair-free 1712 of 4261 (40.2%); 2112 (49.6%) without the two M1 bookkeeping counters.
 - Fixed: BUG-201, 207, 288, 289, 290, 291 (dccpeep), 294. Recorded: BUG-292, 293. Open and twice blocked before: BUG-281 (`s5a-block-extern`).
 - NEXT: S6 (initializers and `sizeof` settled when the tree is built), with S5d.
 - CI of 68d9087b (run 52363385056): Ubuntu, Windows green; macOS NOT TESTED (no runner in three attempts).
+2026-12-29 S5c: landed locally as 8f12b4ad, prepush failed in mir-host (tests of the deleted M1 rename); fixed on s5c-hosttest, proof rerunning; not pushed yet

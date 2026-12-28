@@ -1,6 +1,6 @@
 # S5c: MIR finds block objects by declaration
 
-Parent: 68d9087b (BUG-285 and BUG-287, merged with c5940d60). Final code commit: 4176dca0.
+Parent: 68d9087b (BUG-285 and BUG-287, merged with c5940d60). Final code commit: 9c0d2c3c.
 
 An identifier in the MIR builder now has either a declaration id (an object of a nested block or a for-init) or the symbol
 the parser found. No instruction carries the source name of a block object, so nothing has to be renamed or guessed later.
@@ -87,7 +87,10 @@ dccpeep (BUG-291) changes one program of the tests, tbug291.c, and eight generat
 | BUG-293 (new): a variable-length array whose bound names an outer object of its own name gets the wrong size | recorded |
 | BUG-281: a block `extern` function that hides an object can only be called | **not fixed**. MIR gives a function-level object and a global function the same name. It needs a name of its own for the function, which breaks what matches callees by name; two attempts were blocked in review |
 
-## Checks, all on 4176dca0
+## Checks, all on 9c0d2c3c
+The census, the compile-scaling run and the comparison of the lost kernels ran on 4176dca0. 9c0d2c3c only removes two unused variables from the
+compiler (the generated machine code is the same) and brings the MIR host tests up to date.
+
 | Check | Result |
 |---|---|
 | Full gate | PASS |
@@ -96,7 +99,8 @@ dccpeep (BUG-291) changes one program of the tests, tbug291.c, and eight generat
 | Sanitizers | 4816 compiles, no finding |
 | Compile scaling | same as the parent for every shape |
 | Kernels | none lost in the eight option sets; `test_kernel_prints.py` passes |
-| Review | three rounds: BLOCKING (two regressions), BLOCKING (dccpeep host time), NON-BLOCKING ONLY |
+| MIR host tests | 7 of 7. The first prepush failed here: two tests still checked the deleted rename. The full gate does not run them |
+| Review | four rounds: BLOCKING (two regressions), BLOCKING (dccpeep host time), NON-BLOCKING ONLY twice |
 
 What the review found and what became of it: an anonymous struct in a speculatively parsed function reached the new internal error
 (fixed); enumerators of a block typedef kept an old scope mark (fixed where an enumerator is registered); the first fix of BUG-291
