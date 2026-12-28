@@ -324,16 +324,12 @@ int ast_ident_enum_index(const struct AstNode *n);
 int ast_call_result_type(const struct AstNode *n);
 struct Sym *ast_indirect_call_proto_sym(const struct AstNode *n);
 
-/* Compute the constant byte size of a `sizeof expr` operand, and (separately)
- * detect when that operand is a whole variable-length array.  Both resolve
- * symbols by name, so they must be called at EMIT time - when a nested-block
- * declaration's span has already run and its symbol is in scope - not at
- * AST-build time, where such a symbol is not yet in the local table. */
+/* The constant byte size of a `sizeof expr` operand, and (separately) whether
+ * that operand is a whole variable-length array. Both read the declaration an
+ * identifier is bound to, so they answer before the declaration is replayed. */
 int ast_sizeof_expr_value(const struct AstNode *n);
-/* As above, for an operand lowered before its nested-block locals were
- * replayed: first re-derives the stale parse-time types of its subtree. */
-int ast_sizeof_expr_value_replayed(const struct AstNode *n);
-int ast_parse_constant_sizeof(void);
+const struct AstNode *ast_undeclared_ident(const struct AstNode *n);
+void ast_report_undeclared(const struct AstNode *ident);
 int ast_bound_pointer_type(const struct AstNode *n);
 struct Sym *ast_called_symbol(const struct AstNode *callee);
 struct FieldDef *ast_unique_field_by_name(const char *name);

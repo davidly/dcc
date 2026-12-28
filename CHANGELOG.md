@@ -45,6 +45,7 @@
   (BUG-339).
 - The bound of a block array may measure the array of the same name that it hides
   (BUG-334).
+- `sizeof` of a name that its block declares only later is an error (DCC-E0201).
 - A block object is found by its declaration in every stage of the compiler, no
   longer by its spelling.
 

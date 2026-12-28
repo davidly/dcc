@@ -1,0 +1,4 @@
+<source>:5: error DCC-E0201: use of undeclared identifier 'late'
+            return sizeof late;
+                          ^
+dcc: 1 error(s)

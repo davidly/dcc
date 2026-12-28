@@ -663,43 +663,29 @@ int ast_sizeof_expr_value(const struct AstNode *n)
     return type_size(t);
 }
 
-/* Re-derive the parse-time types of an operand whose identifiers were
- * unreplayed nested-block locals when it was built: derived nodes (member,
- * index, dereference, arithmetic) then carry a type computed from an unknown
- * base and ast_promoted_operand_type() would trust it. The operand of a
- * sizeof is never evaluated, so rewriting its subtree is harmless. */
-static void ast_sizeof_retype_operand(struct AstNode *n)
+/* The first name in a sizeof operand that has no declaration, whose size would
+ * be taken for that of an int; NULL when there is none. */
+const struct AstNode *ast_undeclared_ident(const struct AstNode *n)
 {
+    const struct AstNode *found = NULL;
     int i;
 
     if (n == NULL || n->kind == AST_SIZEOF_EXPR || n->kind == AST_SIZEOF_TYPE)
-        return;
-    ast_sizeof_retype_operand(n->a);
-    ast_sizeof_retype_operand(n->b);
-    ast_sizeof_retype_operand(n->c);
-    ast_sizeof_retype_operand(n->d);
-    for (i = 0; i < n->list_len; ++i)
-        ast_sizeof_retype_operand(n->list[i]);
-    switch (n->kind) {
-    case AST_INDEX:
-    case AST_MEMBER:
-    case AST_UNARY:
-    case AST_POSTFIX:
-    case AST_BINARY:
-    case AST_ASSIGN:
-    case AST_COND:
-    case AST_COMMA:
-        n->type = ast_expr_type_for_sizeof(n);
-        break;
-    default:
-        break;
-    }
-}
-
-int ast_sizeof_expr_value_replayed(const struct AstNode *n)
-{
-    ast_sizeof_retype_operand((struct AstNode *)n);
-    return ast_sizeof_expr_value(n);
+        return NULL;
+    if (n->kind == AST_IDENT)
+        return n->type == 0 && ast_ident_symbol(n) == NULL && ast_ident_enum_index(n) < 0
+                   ? n : NULL;
+    if (n->kind != AST_CALL)
+        found = ast_undeclared_ident(n->a);
+    if (found == NULL)
+        found = ast_undeclared_ident(n->b);
+    if (found == NULL)
+        found = ast_undeclared_ident(n->c);
+    if (found == NULL)
+        found = ast_undeclared_ident(n->d);
+    for (i = 0; found == NULL && i < n->list_len; ++i)
+        found = ast_undeclared_ident(n->list[i]);
+    return found;
 }
 
 struct Sym *ast_sizeof_whole_vla_sym(const struct AstNode *n)

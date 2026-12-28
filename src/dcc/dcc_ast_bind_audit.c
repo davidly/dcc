@@ -1009,7 +1009,8 @@ static void bind_publish(struct AstBoundDecl *rec, const struct LocalDeclResult 
     rec->published = 1;
     bind_stat("S2c2.published");
     mir_publish_decl(rec->decl_id, rec->r.source_name, rec->internal_name,
-                     rec->for_init, bind_id_eligible(rec) ? bind_id_kind(rec) : 0);
+                     rec->for_init, bind_id_eligible(rec) ? bind_id_kind(rec) : 0,
+                     s != NULL ? s->vla_size_offset : 0);
 }
 
 static void audit_fail(const char *source, const char *field, long bound, long live)

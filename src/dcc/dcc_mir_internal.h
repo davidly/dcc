@@ -282,13 +282,6 @@ struct MirFunction {
     unsigned char *declaration_consumed;
     int declaration_count;
     int declaration_capacity;
-    /* sizeof operands over not-yet-replayed nested-block locals: the node
-     * is valid only until the owning statement's metadata walk, which
-     * resolves the value; MIR_VLA_SIZE.bit_shift holds index + 1. */
-    const struct AstNode **deferred_sizeof_nodes;
-    int *deferred_sizeof_values;
-    int deferred_sizeof_count;
-    int deferred_sizeof_capacity;
     int declaration_cursor;
     int declaration_capture_start;
     int declaration_placeholder;

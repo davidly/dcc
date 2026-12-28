@@ -111,8 +111,6 @@ void ast_process_expr_metadata(const struct AstNode *node)
     if (node->kind == AST_SIZEOF_EXPR) {
         /* The operand is never evaluated: a literal in it keeps its frame
          * slot (allocated at build) but its initializer is not replayed. */
-        if (!scan_mode)
-            mir_resolve_deferred_sizeof(node);
         ++metadata_unevaluated_depth;
         ast_process_expr_metadata(node->a);
         --metadata_unevaluated_depth;
@@ -192,6 +190,18 @@ static int ast_expr_is_incomplete_object(const struct AstNode *n)
     return 0;
 }
 
+void ast_report_undeclared(const struct AstNode *ident)
+{
+    char message[MAX_TOK_TEXT + 64];
+    const char *source_file = ident->file != NULL && ident->file[0] != 0
+                                  ? ident->file
+                                  : (input_name ? input_name : "<input>");
+
+    sprintf(message, "use of undeclared identifier '%s'", ident->sval);
+    dcc_error_at(source_file, ident->line > 0 ? ident->line : g_lex.tok_line,
+                 ident->line > 0 ? ident->pos : -1, message, NULL);
+}
+
 static void ast_validate_symbols_in(const struct AstNode *node,
                                     const struct AstNode *scope,
                                     int members)
@@ -248,17 +258,7 @@ static void ast_validate_symbols_in(const struct AstNode *node,
              * exemption that keeps validation from reporting it. */
             bind_stat("A9.decl_touch_exemption");
         } else {
-            char message[MAX_TOK_TEXT + 64];
-            const char *source_file =
-                node->file != NULL && node->file[0] != 0
-                    ? node->file
-                    : (input_name ? input_name : "<input>");
-
-            sprintf(message, "use of undeclared identifier '%s'",
-                    node->sval);
-            dcc_error_at(source_file,
-                         node->line > 0 ? node->line : g_lex.tok_line,
-                         node->line > 0 ? node->pos : -1, message, NULL);
+            ast_report_undeclared(node);
             return;
         }
     }

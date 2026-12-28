@@ -4212,21 +4212,24 @@ static void verify_deferred_subscript_probe_cleanup(void)
 }
 
 /* A name `#d<id>` becomes the internal name of that declaration, with its
- * object; a source name is not a block object and stays. */
+ * object; a source name is not a block object and stays. The size of a VLA
+ * takes the size slot of its own declaration, not of its spelling. */
 static void verify_declaration_ids(void)
 {
     int saved_active = mir.active;
     int ok = 1;
 
-    setup(7, 3, 1);
+    setup(8, 4, 1);
     mir.active = 1;
     mir.object_count = 2;
     strcpy(mir.objects[0].name, "outer#b1#0");
     mir.objects[0].type = TYPE_INT;
     strcpy(mir.objects[1].name, "counter#1#0");
     mir.objects[1].type = TYPE_INT;
-    mir_publish_decl(1, "outer", "outer#b1#0", 0, 0);
-    mir_publish_decl(2, "counter", "counter#1#0", 1, 0);
+    mir_publish_decl(1, "outer", "outer#b1#0", 0, 0, 0);
+    mir_publish_decl(2, "counter", "counter#1#0", 1, 0, 0);
+    mir_publish_decl(3, "vla", "vla#b1#0", 0, 0, -6);
+    mir_publish_decl(4, "vla", "vla#b2#0", 0, 0, -12);
     mir.insns[1].opcode = MIR_LOAD;
     mir.insns[1].dst = 0;
     strcpy(mir.insns[1].name, "outer");
@@ -4239,6 +4242,9 @@ static void verify_declaration_ids(void)
     mir.insns[4].opcode = MIR_LOAD;
     mir.insns[4].dst = 2;
     strcpy(mir.insns[4].name, "#d2");
+    mir.insns[5].opcode = MIR_VLA_SIZE;
+    mir.insns[5].dst = 3;
+    strcpy(mir.insns[5].name, "#d4");
     mir_resolve_deferred_metadata();
     mir.active = saved_active;
     ok = ok && !strcmp(mir.insns[1].name, "outer");
@@ -4248,6 +4254,8 @@ static void verify_declaration_ids(void)
     ok = ok && !strcmp(mir.insns[3].base_name, "outer#b1#0");
     ok = ok && !strcmp(mir.insns[4].name, "counter#1#0");
     ok = ok && mir.insns[4].object == 1;
+    ok = ok && mir.insns[5].opcode == MIR_VLA_SIZE;
+    ok = ok && mir.insns[5].immediate == -12;
     if (!ok) {
         fprintf(stderr, "FAIL declaration ids\n");
         ++failures;
@@ -4341,7 +4349,7 @@ static void verify_deferred_scoped_type_repair(void)
     mir.insns[6].immediate = '!';
     mir.insns[7].src1 = 4;
     mir.active = 1;
-    mir_publish_decl(3, "shadow", "shadow#b1#0", 0, 0);
+    mir_publish_decl(3, "shadow", "shadow#b1#0", 0, 0, 0);
     mir.insns[2].opcode = MIR_DECL_PLACEHOLDER;
     mir_reserve_declaration(0);
     mir.declaration_count = 1;

@@ -413,11 +413,6 @@ void mir_free_function_tables(void)
     mir.declaration_bound = NULL;
     mir.declaration_consumed = NULL;
     mir.declaration_capacity = 0;
-    free((void *)mir.deferred_sizeof_nodes);
-    free(mir.deferred_sizeof_values);
-    mir.deferred_sizeof_nodes = NULL;
-    mir.deferred_sizeof_values = NULL;
-    mir.deferred_sizeof_capacity = 0;
     free(mir.declared_names);
     free((void *)mir.debug_decl_names);
     free(mir.declared_types);
@@ -1523,6 +1518,7 @@ struct MirDeclId {
     int declaration; /* index of the replayed declaration, -1 outside one */
     int for_init;   /* declared by a for-init (census) */
     int kind;       /* AST_BIND_CENSUS_{POINTER,ARRAY,VLA,VOLATILE,CONST,FLOAT,STRUCT,VSTRUCT}, 0 for an integer scalar */
+    int vla_size_offset; /* the frame slot of a VLA's byte size, else 0 */
 };
 
 static struct MirDeclId *mir_decl_ids;
@@ -1807,79 +1803,6 @@ static struct Sym *mir_ident_metadata_symbol(const struct AstNode *node)
 static struct Sym *mir_ident_symbol(const struct AstNode *node)
 {
     return node != NULL && node->decl_id == 0 ? node->sym : NULL;
-}
-
-/* True when the operand names a local whose nested-block declaration span
- * has not been replayed yet (no symbol at parse time and none in scope now),
- * so its type cannot be derived until the statement's metadata walk. */
-static int mir_sizeof_operand_unreplayed(const struct AstNode *node)
-{
-    int i;
-    if (node == NULL)
-        return 0;
-    if (node->kind == AST_IDENT)
-        return node->sval != NULL && mir_ident_metadata_symbol(node) == NULL &&
-               ast_ident_enum_index(node) < 0;
-    if (node->kind == AST_SIZEOF_TYPE || node->kind == AST_CAST)
-        return 0;
-    if (node->kind == AST_CALL ||
-        (node->kind >= AST_VA_START && node->kind <= AST_VA_COPY))
-        return 0;
-    if (mir_sizeof_operand_unreplayed(node->a) ||
-        mir_sizeof_operand_unreplayed(node->b) ||
-        mir_sizeof_operand_unreplayed(node->c) ||
-        mir_sizeof_operand_unreplayed(node->d))
-        return 1;
-    for (i = 0; i < node->list_len; ++i)
-        if (mir_sizeof_operand_unreplayed(node->list[i]))
-            return 1;
-    return 0;
-}
-
-static void mir_register_deferred_sizeof(struct MirInsn *insn,
-                                         const struct AstNode *node)
-{
-    int i = mir.deferred_sizeof_count;
-    if (i >= mir.deferred_sizeof_capacity) {
-        int nodes_capacity = mir.deferred_sizeof_capacity;
-        int values_capacity = mir.deferred_sizeof_capacity;
-
-        mir.deferred_sizeof_nodes = (const struct AstNode **)mir_grow_table(
-            (void *)mir.deferred_sizeof_nodes, &nodes_capacity, i,
-            sizeof(*mir.deferred_sizeof_nodes), "pending sizeof");
-        mir.deferred_sizeof_values = (int *)mir_grow_table(
-            mir.deferred_sizeof_values, &values_capacity, i, sizeof(int),
-            "pending sizeof");
-        mir.deferred_sizeof_capacity = nodes_capacity;
-    }
-    mir.deferred_sizeof_nodes[i] = node;
-    mir.deferred_sizeof_values[i] = 0;
-    mir.deferred_sizeof_count = i + 1;
-    insn->bit_shift = i + 1;
-    bind_stat("M3.register");
-}
-
-void mir_resolve_deferred_sizeof(const struct AstNode *node)
-{
-    int i;
-    if (!mir.active || node == NULL || node->kind != AST_SIZEOF_EXPR)
-        return;
-    for (i = 0; i < mir.deferred_sizeof_count; ++i)
-        if (mir.deferred_sizeof_nodes[i] == node) {
-            mir.deferred_sizeof_nodes[i] = NULL;
-            mir.deferred_sizeof_values[i] =
-                ast_sizeof_expr_value_replayed(node->a);
-            bind_stat("M3.resolve");
-            return;
-        }
-}
-
-static int mir_deferred_sizeof_value(const struct MirInsn *insn)
-{
-    int i = insn->bit_shift - 1;
-    if (i < 0 || i >= mir.deferred_sizeof_count)
-        return 0;
-    return mir.deferred_sizeof_values[i];
 }
 
 static int mir_inline_arg_reusable(const struct AstNode *node)
@@ -2318,12 +2241,6 @@ static int mir_try_lower_inline_call_common(const struct AstNode *call,
             if (type_ptr_depth(fn_sym->proto_types[argument]) != 0) {
                 const struct AstNode *arg = call->list[argument];
                 ast_pointer_expr_type(arg, &argument_type, &no_deref);
-                /* An unreplayed nested declaration has no AST symbol yet.
-                 * Its mandatory argument temp performs the same pointer
-                 * conversion as an ordinary prototyped call. */
-                if (arg->kind == AST_IDENT && mir_sizeof_operand_unreplayed(arg) &&
-                    mir_inline_arg_needs_temp(arg, fn_sym->inline_param_use_count[argument]))
-                    argument_type = fn_sym->proto_types[argument];
             } else if (fn_sym->proto_types[argument] == (TYPE_CHAR | TYPE_UNSIGNED) &&
                        call->list[argument]->kind == AST_INT_LIT &&
                        call->list[argument]->ival >= 0 && call->list[argument]->ival <= 255) {
@@ -4729,54 +4646,27 @@ static int mir_lower_expr_impl(const struct AstNode *node)
     case AST_SIZEOF_EXPR:
         {
             struct Sym *vla = ast_sizeof_whole_vla_sym(node->a);
-            int unreplayed = mir_sizeof_operand_unreplayed(node->a);
             value = mir_new_value();
-            if (vla != NULL && vla->vla_size_offset != 0) {
+            if (vla != NULL) {
+                /* The size slot of a nested block's VLA is known when its
+                 * declaration is replayed: mir_resolve_decl_ids() fills it. */
                 insn = mir_emit(MIR_VLA_SIZE);
                 insn->immediate = vla->vla_size_offset;
-                if (node->a->kind == AST_IDENT)
-                    mir_copy_ident_name(insn->name, node->a, vla->name);
-                else
-                    mir_copy_name(insn->name, vla->name);
-            } else if (node->a != NULL && node->a->kind == AST_IDENT) {
-                insn = mir_emit(MIR_VLA_SIZE);
-                insn->memory_flags |= 8;
-                /* A nested-block local's declaration span has not been
-                 * replayed yet, so its symbol is unknown here; flag 16 lets
-                 * the deferred fix-up take the declared object size. */
-                if (mir_ident_metadata_symbol(node->a) == NULL)
-                    insn->memory_flags |= 16;
-                insn->secondary_offset = ast_sizeof_expr_value(node->a);
-                mir_copy_ident_name(insn->name, node->a, mir_ident_name(node->a));
-            } else if (node->a != NULL && node->a->kind == AST_INDEX) {
-                int depth = 0;
-                struct Sym *root = mir_index_root(node->a, &depth);
-                const struct AstNode *base = node->a;
-                while (base != NULL && base->kind == AST_INDEX)
-                    base = base->a;
-                insn = mir_emit(MIR_VLA_SIZE);
-                insn->memory_flags |= 8;
-                insn->secondary_offset = ast_sizeof_expr_value(node->a);
-                insn->bit_width = depth;
-                if (base != NULL && base->kind == AST_IDENT)
-                    mir_copy_ident_name(insn->name, base,
-                                        root != NULL ? root->name : mir_ident_name(base));
-                else if (root != NULL)
-                    mir_copy_name(insn->name, root->name);
-            } else if (unreplayed) {
-                /* The operand derives from an unreplayed nested-block local
-                 * (member, dereference, ...): its type is unknown until the
-                 * metadata walk, so defer like the other shapes. */
-                insn = mir_emit(MIR_VLA_SIZE);
-                insn->memory_flags |= 8;
-                insn->secondary_offset = ast_sizeof_expr_value(node->a);
+                mir_copy_ident_name(insn->name, node->a, vla->name);
             } else {
+                const struct AstNode *base = node->a;
+                const struct AstNode *undeclared = ast_undeclared_ident(base);
+
+                if (undeclared != NULL && g_diag_error_count == 0)
+                    ast_report_undeclared(undeclared);
                 insn = mir_emit(MIR_CONST);
                 insn->immediate = ast_sizeof_expr_value(node->a);
+                /* The exact kernels hash the name of the measured object. */
+                while (base != NULL && base->kind == AST_INDEX)
+                    base = base->a;
+                if (base != NULL && base->kind == AST_IDENT)
+                    mir_copy_ident_name(insn->name, base, mir_ident_name(base));
             }
-            if (unreplayed && insn->opcode == MIR_VLA_SIZE &&
-                (insn->memory_flags & 8) != 0)
-                mir_register_deferred_sizeof(insn, node);
             insn->dst = value;
             insn->type = node->type;
             return value;
@@ -5154,6 +5044,10 @@ static int mir_lower_expr_impl(const struct AstNode *node)
             if (left_definition != NULL && right_definition != NULL &&
                 left_definition->opcode == MIR_CONST &&
                 right_definition->opcode == MIR_CONST &&
+                /* The size of a named object folds in the integer
+                 * normalization, which the selection costs. */
+                left_definition->name[0] == 0 &&
+                right_definition->name[0] == 0 &&
                 (is_compare_op
                      ? mir_fold_constant_compare(
                            node->op, left_definition->immediate,
@@ -6584,7 +6478,6 @@ void mir_begin_function(const char *name, const char *assembly_name,
         memset(mir_name_slots, 0, mir_name_capacity * sizeof(*mir_name_slots));
         mir_names_indexed = 0;
     }
-    mir.deferred_sizeof_count = 0;
     mir.alias_count = 0;
     mir_reset_decl_ids();
     mir.initializer_target = NULL;
@@ -6665,10 +6558,7 @@ void mir_begin_function(const char *name, const char *assembly_name,
 
 void mir_capture_stmt(const struct AstNode *stmt)
 {
-    int i;
     if (mir.active) {
-        for (i = 0; i < mir.deferred_sizeof_count; ++i)
-            mir.deferred_sizeof_nodes[i] = NULL;
         ast_sizeof_reset_stmt();
         mir_lower_stmt(stmt);
     }
@@ -9940,32 +9830,6 @@ static int mir_declared_elem_size(const char *name)
     return i < 0 ? 0 : mir.declared_elem_sizes[i];
 }
 
-static int mir_declared_object_size(const char *name)
-{
-    int i = mir_declared_index(name);
-    return i < 0 ? 0 : mir.declared_sizes[i];
-}
-
-static int mir_declared_subobject_size(const char *name, int depth)
-{
-    int i;
-    int dimension;
-    i = mir_declared_index(name);
-    if (i >= 0) {
-        int size = mir.declared_sizes[i];
-        for (dimension = 0;
-             dimension < depth &&
-             dimension < mir.declared_dim_counts[i];
-             ++dimension) {
-            if (mir.declared_dims[i][dimension] <= 0)
-                return 0;
-            size /= mir.declared_dims[i][dimension];
-        }
-        return size;
-    }
-    return 0;
-}
-
 static int mir_declared_has_dynamic_stride(const char *name)
 {
     int i = mir_declared_index(name);
@@ -10155,15 +10019,6 @@ static int mir_named_pointer_has_unique_array_address(const char *name)
         }
     }
     return stores == 1 && array_source;
-}
-
-static int mir_declared_vla_size_offset(const char *name)
-{
-    int i;
-    for (i = 0; i < mir.declared_count; ++i)
-        if (strcmp(mir.declared_names[i], name) == 0)
-            return mir.declared_vla_size_offsets[i];
-    return 0;
 }
 
 static int mir_declared_constant(const char *name, int *type,
@@ -12669,11 +12524,7 @@ static void mir_bind_census_deferrals(void)
             bind_stat("D.incdec_type");
         if (insn->deferred_conversion_type != 0)
             bind_stat("D.conversion_type");
-        if ((insn->memory_flags & 8) == 0)
-            continue;
-        if (insn->opcode == MIR_VLA_SIZE)
-            bind_stat("D.sizeof");
-        else if (insn->opcode == MIR_MEMBER_ADDRESS)
+        if (insn->opcode == MIR_MEMBER_ADDRESS && (insn->memory_flags & 8) != 0)
             bind_stat("D.member_address");
     }
 }
@@ -12687,7 +12538,7 @@ static void mir_bind_census_deferrals(void)
     } while (0)
 
 void mir_publish_decl(int id, const char *source_name, const char *internal_name,
-                      int for_init, int kind)
+                      int for_init, int kind, int vla_size_offset)
 {
     struct MirDeclId *slot;
 
@@ -12719,6 +12570,7 @@ void mir_publish_decl(int id, const char *source_name, const char *internal_name
     slot->renamed = strcmp(slot->source, slot->internal) != 0;
     slot->for_init = for_init;
     slot->kind = kind;
+    slot->vla_size_offset = vla_size_offset;
     if (mir_id_kind_key(kind, 0) != NULL)
         bind_stat(mir_id_kind_key(kind, 0));
     slot->declaration = mir.declaration_active ? mir.declaration_active_index : -1;
@@ -12778,6 +12630,8 @@ static void mir_resolve_decl_ids(void)
             named = 1;
             if (slot->renamed)
                 insn->object = mir_find_replayed_object(slot->internal);
+            if (insn->opcode == MIR_VLA_SIZE)
+                insn->immediate = slot->vla_size_offset;
             if (insn->opcode == MIR_OBJECT_MERGE && bind_stats_enabled()) {
                 char key[40];
 
@@ -12799,7 +12653,8 @@ static void mir_resolve_decl_ids(void)
             bind_stat("S2c2.id_insns");
             if (for_init)
                 bind_stat("S2e1.id_insns_for_init");
-            if (slot != NULL && insn->opcode == MIR_VLA_SIZE)
+            if (slot != NULL && (insn->opcode == MIR_VLA_SIZE ||
+                                 insn->opcode == MIR_CONST))
                 bind_stat("S2e2.id_sizeof");
             if (base_slot != NULL && insn->opcode == MIR_MEMBER_ADDRESS)
                 bind_stat("S2e2.id_member_base");
@@ -13309,63 +13164,6 @@ void mir_resolve_deferred_metadata(void)
         }
     }
     BIND_PHASE_END("M1.object_rebind");
-
-    BIND_PHASE_BEGIN();
-    for (i = 0; i < mir.count; ++i)
-        if (mir.insns[i].opcode == MIR_VLA_SIZE &&
-            (mir.insns[i].memory_flags & 8) != 0) {
-            int offset = 0;
-            int prior;
-            int resolved = mir_deferred_sizeof_value(&mir.insns[i]);
-            if (mir.insns[i].bit_width > 0) {
-                int subobject_size =
-                    mir_declared_is_array_object(mir.insns[i].name)
-                    ? mir_declared_subobject_size(
-                          mir.insns[i].name, mir.insns[i].bit_width)
-                    : 0;
-                mir.insns[i].opcode = MIR_CONST;
-                mir.insns[i].immediate = subobject_size > 0
-                    ? subobject_size
-                    : resolved > 0 ? resolved
-                    : mir.insns[i].secondary_offset;
-                mir.insns[i].secondary_offset = 0;
-                mir.insns[i].bit_width = 0;
-                mir.insns[i].bit_shift = 0;
-                mir.insns[i].memory_flags &= ~8;
-                continue;
-            }
-            for (prior = i - 1; prior >= 0; --prior)
-                if (mir.insns[prior].opcode == MIR_VLA_ALLOC &&
-                    strcmp(mir.insns[prior].name, mir.insns[i].name) == 0) {
-                    offset = mir.insns[prior].secondary_offset;
-                    break;
-                }
-            if (offset == 0)
-                offset = mir_declared_vla_size_offset(mir.insns[i].name);
-            if (offset != 0) {
-                mir.insns[i].immediate = offset;
-                mir.insns[i].bit_shift = 0;
-                mir.insns[i].memory_flags &= ~(8 | 16);
-            } else {
-                mir.insns[i].opcode = MIR_CONST;
-                mir.insns[i].immediate =
-                    (mir_declared_is_array_object(mir.insns[i].name) ||
-                     ((mir.insns[i].memory_flags & 16) != 0 &&
-                      !mir_declared_is_vla_object(mir.insns[i].name))) &&
-                    mir_declared_object_size(mir.insns[i].name) > 0
-                    ? (mir.insns[i].bit_width > 0
-                       ? mir_declared_subobject_size(
-                             mir.insns[i].name, mir.insns[i].bit_width)
-                       : mir_declared_object_size(mir.insns[i].name))
-                    : resolved > 0 ? resolved
-                    : mir.insns[i].secondary_offset;
-                mir.insns[i].secondary_offset = 0;
-                mir.insns[i].bit_width = 0;
-                mir.insns[i].bit_shift = 0;
-                mir.insns[i].memory_flags &= ~(8 | 16);
-            }
-        }
-    BIND_PHASE_END("M3.deferred_sizeof");
 
     BIND_PHASE_BEGIN();
     for (i = 0; i < mir.count; ++i) {
