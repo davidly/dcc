@@ -606,3 +606,12 @@ crx02 re-review of f5136b68 (cr-crx02): VERDICT BLOCKING on ONE item D1 (debug n
 - NEXT (a), multidimensional rows, is unchanged from the S4e entry.
 - NEXT (c), as in the S4e entry, plus S4fx02 to S4fx06. S4fx05 is wrong code: in a nested block `a[2] = {1, w}, w = 5` reads the later `w`; `DeclBinding.pos` now records where each name is declared.
 - User decisions in the S4e entry still hold. bug205, 209, 210, 213 and 196 are promoted.
+
+## CURRENT STATE / WHERE TO RESUME (2026-12-28, S4g landed; supersedes the S4f entry; the session resumes from THIS entry)
+- S4g is on main (bf1cf721). Report `reports/s4g.md`: what was typed and fixed, and what still fires. NEXT (0) of the S4f entry is done with kernel views (`scripts/kview-gen.py`), not by rewriting matchers; S4fx02 to S4fx06 are fixed.
+- Coverage (`reports/ast-coverage-s4g/`, 4261 compiles): repair events 1329891 -> 801911 (-40%; -77% against B0), M2.retype_untyped 312083 -> 1453, M2.retype_address 189438 -> 33, repair-free 1011 (23.7%).
+- NEXT (0): bind the nested declarations that are still untyped: function pointers without a typedef (BUG-275 is wrong code), row pointers, block `extern`, volatile arrays. They are all that still reaches M2.retype_untyped and M2.retype_address.
+- NEXT (a), multidimensional rows, is unchanged (A2.base_unresolved 83653, M5.array_subscript; BUG-273).
+- User decision pending: dccpeep drops a volatile read right after a store of the same value; the fix changes the rows tcharbit and tstarand.
+- When a row is re-recorded, set `GATE_BASE=R` for gate-auto.py and for prove.py, whose gate step reads it too.
+
