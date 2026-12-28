@@ -414,6 +414,26 @@ is rejected (`static struct N n = { ("abc"), 5 };`). gcc and clang accept it.
 Found reviewing BUG-295.
 Reproducer: [bug302.c](tests/known-bugs/bug302.c).
 
+## BUG-306
+
+A wide string does not initialize an array: every element gets the address of a
+string (`wchar_t r[2][3] = { L"de", L"f" };`, also `wchar_t w[] = L"abc"`), and a
+`static` array without braces is rejected. Found counting omitted array lengths.
+Reproducer: [bug306.c](tests/known-bugs/bug306.c).
+
+## BUG-307
+
+A cast of a row passed as an argument (`printf("%s", (char *)names[1])`) is
+rejected with DCC-E1002. Assigning the cast to a pointer first works. Found
+counting omitted array lengths.
+Reproducer: [bug307.c](tests/known-bugs/bug307.c).
+
+## BUG-308
+
+`sizeof ++c` of an `int8_t` gives 2, the size after promotion; the result of `++`
+and `--` has the type of the operand. Found reviewing constant `sizeof`.
+Reproducer: [bug308.c](tests/known-bugs/bug308.c).
+
 ## Tracking new bugs
 
 Use the [known-bug workflow](tests/known-bugs/README.md) to park a reproducer
@@ -441,3 +461,6 @@ the bug ID to its section and use `—` for an issue number that has yet to be a
 | [BUG-298](#bug-298) | — | wrong result | `sizeof` of an inlined parameter gives the size of the argument |
 | [BUG-299](#bug-299) | — | wrong result | An inlined function reads the wrong element through a row-pointer parameter given a local array |
 | [BUG-302](#bug-302) | — | compile error | A parenthesized string in a `static` initializer is rejected |
+| [BUG-306](#bug-306) | — | wrong result | A wide string that initializes an array stores addresses instead of its characters |
+| [BUG-307](#bug-307) | — | compile error | A cast of an array row as an argument is rejected |
+| [BUG-308](#bug-308) | — | wrong result | `sizeof` of a prefix increment or decrement gives the promoted size |
