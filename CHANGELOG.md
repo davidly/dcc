@@ -1,5 +1,21 @@
 # Changelog
 
+## Nested declarations and array rows typed when parsed (2026-12-28)
+
+- A function pointer declared in a nested block without a typedef calls with its
+  own result type. A `float` result was taken for an `int`, and a struct result
+  was rejected (BUG-275).
+- A row pointer (`int16_t (*q)[3]`) works in a nested block (BUG-177), and the
+  rows of multi-dimensional arrays work with `*`, `+`, `-`, `++`, `&` and the
+  comma operator (BUG-170, BUG-176, BUG-199, BUG-273).
+- A local array read through a pointer of a nested block keeps its element size
+  (BUG-197).
+- A `static inline` function may call its function-pointer parameter (BUG-276).
+  With a function's name as the argument the call is direct.
+- Every declaration of a nested block has its type before the statements that
+  use it are read, and element and member accesses are typed when they are
+  lowered, not by a later repair.
+
 ## Stores and addresses typed when lowered (2026-12-28)
 
 - A block local or a label may have the name of a struct member (BUG-194), an

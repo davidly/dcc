@@ -179,6 +179,10 @@ remaining case needs suppression to survive argument substitution.
 | Hunt review of the typed stores | dccpeep removed a frame store that a pointer still read when the address was formed later in a loop or the read was a block copy, and all but the last of several stores to a `volatile` local, and merged two reads of one | [tframeal.c](tests/tframeal.c), [test_dccpeep_dead_stores.py](scripts/tests/test_dccpeep_dead_stores.py) |
 | Aliasing fuzzing of the typed stores | dccpeep replaced `ld de,1..3` and `add hl,de` by `inc hl` although D or E was read later | [test_dccpeep_word_return.py](scripts/tests/test_dccpeep_word_return.py) |
 | Sanitizers on the typed stores | The type lookups of an argument read past the prototype table for a function with more than 16 parameters | the sanitizer sweep |
+| Known-bug reproducers (BUG-275, BUG-177) | A function pointer or a row pointer (`int16_t (*q)[3]`) declared in a nested block without a typedef had no type: a `float` result was taken for an `int`, a struct result was rejected, and `q[1][2]` read the wrong storage | [tbug275.c](tests/tbug275.c), [tbug177.c](tests/tbug177.c), [tnestfp.c](tests/tnestfp.c) |
+| Known-bug reproducer (BUG-197) | A local array read through a pointer declared in a nested block was stored as bytes while the pointer read words | [tbug197.c](tests/tbug197.c) |
+| Known-bug reproducers (BUG-170, BUG-199, BUG-273, BUG-176) | Rows of multi-dimensional arrays: `*s.m`, `**rp`, `(*rp)[k]` after `rp++` and `&m[2] - &m[0]` gave a wrong value; `(k, m[1])[2]`, `(rp + 1)[0][1]` and differences of rows were rejected in some places | [tbug170.c](tests/tbug170.c), [tbug199.c](tests/tbug199.c), [tbug273.c](tests/tbug273.c), [tbug176.c](tests/tbug176.c), [trowstp.c](tests/trowstp.c) |
+| Known-bug reproducer (BUG-276) | A `static inline` function that calls its function-pointer parameter stopped with "MIR emission is required" | [tbug276.c](tests/tbug276.c), [tinlfpp.c](tests/tinlfpp.c) |
 | Hunt review of the declared types | dccpeep folded the sign extension of a constant word although the A register it set was still read, so the high half of a later `long` sum was wrong | [tpeepsxt.c](tests/tpeepsxt.c) |
 
 For BUG-096 through BUG-099, all reported seeds passed seven compiler
@@ -262,50 +266,6 @@ correct. Reproducer: [bug165.c](tests/known-bugs/bug165.c).
 struct P u[2][2] = { [0][1].a = 1, 2, 3, 4 };   /* u[0][1] is {1, 0}, u[1][0] is {2, 3} */
 ```
 
-## BUG-170
-
-The dereference of a multi-dimensional array member (`*s.m`, `*p->m`) is not
-the row it designates: a `%s` of it prints garbage, and the difference of two
-rows (`*(p->m + 1) - *p->m`) is wrong. The plain-array forms (`*m`) are
-rejected rather than miscompiled. Reproducer:
-[bug170.c](tests/known-bugs/bug170.c).
-
-```c
-printf("%s\n", *s.m);                        /* garbage, expected "ab" */
-printf("%d\n", (int)(*(p->m + 1) - *p->m));  /* expected 3 */
-```
-
-## BUG-176
-
-In a nested block, a use of a pointer-to-array local through a parenthesised
-pointer sum (`(pp + 1)[0][1][1]`) is rejected with DCC-E1002 "unsupported AST
-statement"; the same code at function scope compiles. Reproducer:
-[bug176.c](tests/known-bugs/bug176.c).
-
-```c
-{
-    int16_t pa[2][2][3];
-    int16_t (*pp)[2][3] = pa;
-    printf("%d\n", (pp + 1)[0][1][1]);   /* DCC-E1002 */
-}
-```
-
-## BUG-177
-
-Pointer-to-array locals (`int16_t (*pp)[2][3]`, `int32_t (*pv)[4]`) declared in
-a nested block index the wrong storage: `pp[1][1][2]` and `(*pv)[3]` read
-garbage. The same declarations at function scope are correct. Reproducer:
-[bug177.c](tests/known-bugs/bug177.c).
-
-```c
-{
-    int32_t v4[4];
-    int32_t (*pv)[4] = &v4;
-    (*pv)[3] = 9;
-    printf("%d\n", (*pv)[3] + v4[2]);   /* wrong value */
-}
-```
-
 ## BUG-195
 
 A `static` with an initializer declared in a block after a nested block that
@@ -321,21 +281,6 @@ if (n) {
 }
 ```
 
-## BUG-197
-
-A local array that is only stored element by element and read through a
-pointer local of a nested block (`int *p = arr; p[1]`) is stored as bytes
-(stride 1) while the pointer reads with stride 2, so the read returns the wrong
-element. The same code at function scope is correct, and the result depends on
-the order of the locals. Reproducer: [bug197.c](tests/known-bugs/bug197.c).
-
-```c
-int r = 0;
-int arr[3];
-arr[0] = 1; arr[1] = 2; arr[2] = 3;
-{ int *p = arr; r += p[1]; }   /* wrong value */
-```
-
 ## BUG-198
 
 A local declared through a typedef of a pointer-to-array type
@@ -343,23 +288,13 @@ A local declared through a typedef of a pointer-to-array type
 DCC-E1002 "unsupported AST statement" in a nested block, and with DCC-E1002
 "unsupported expression statement" at the first use (`r += tr[0][1];`) at
 function scope. The direct declarator `int16_t (*tr)[3]` in a block compiles.
+The row size is known only to the declarator. A typedef would have to record it
+and give it to locals, parameters, globals, members and casts.
 Reproducer: [bug198.c](tests/known-bugs/bug198.c).
 
 ```c
 typedef int16_t (*row3)[3];
 { row3 tr = m; r += tr[0][1]; }   /* DCC-E1002 */
-```
-
-## BUG-199
-
-A row pointer advanced with `rp++` reads the wrong element through
-`(*rp)[2]`, even at function scope ([BUG-177](#bug-177) is the nested-block
-form). Reproducer: [bug199.c](tests/known-bugs/bug199.c).
-
-```c
-int16_t (*rp)[3] = m;
-rp++;
-r += (*rp)[2];   /* wrong value */
 ```
 
 ## BUG-200
@@ -447,34 +382,12 @@ does not hide a local object of the same name, so the call is rejected with
 DCC-E0808: block scopes hold no entry for function declarations. Found
 reviewing the typed stores. Reproducer: [bug272.c](tests/known-bugs/bug272.c).
 
-## BUG-273
-
-A row of a two-dimensional array as the right operand of a comma expression
-(`(i = 1, m[i])[2]`) is rejected with DCC-E1002; the type of a comma expression
-has no row geometry. A one-dimensional array works. Found reviewing the typed
-stores. Reproducer: [bug273.c](tests/known-bugs/bug273.c).
-
 ## BUG-274
 
 A call to a prototyped function with more than 16 parameters stops with "MIR
 emission is required", because a prototype keeps the types of 16. C99 asks for
 127. Found by the sanitizer sweep of the typed stores. Reproducer:
 [bug274.c](tests/known-bugs/bug274.c).
-
-## BUG-275
-
-A function pointer declared in a nested block without a typedef has no type
-until its declaration is replayed. With `float (*q)(int) = e;`, `q(k) * 4` is
-computed as `int` and is wrong, and so is `sizeof(*q(1))` for a `char *` result. Assigning a struct it returns
-(`struct P (*q)(int) = mp; struct P x; x = q(k);`) stops with "MIR emission is
-required". Both work with a typedef or at function level. Found reviewing the
-typed stores. Reproducer: [bug275.c](tests/known-bugs/bug275.c).
-
-## BUG-276
-
-A `static inline` function that calls its function-pointer parameter
-(`return k(n) + 1;`) stops with "MIR emission is required". Found reviewing the
-typed stores. Reproducer: [bug276.c](tests/known-bugs/bug276.c).
 
 ## Tracking new bugs
 
@@ -489,20 +402,12 @@ the bug ID to its section and use `—` for an issue number that has yet to be a
 | [BUG-163](#bug-163) | — | compile error | An initializer that follows a designated array-member element (`.m[1] = 3, 4`) is rejected |
 | [BUG-164](#bug-164) | — | wrong result | A sized local array of structs reads each brace group as one struct instead of one row |
 | [BUG-165](#bug-165) | — | wrong result | In a local array of structs an initializer after a designated member (`[0][1].a = 1, 2`) starts the next struct |
-| [BUG-170](#bug-170) | — | wrong result | The dereference of a multi-dimensional array member is not its first row |
-| [BUG-176](#bug-176) | — | compile error | A parenthesised pointer sum over a pointer-to-array local in a nested block is rejected |
-| [BUG-177](#bug-177) | — | wrong result | A pointer-to-array local declared in a nested block indexes the wrong storage |
 | [BUG-195](#bug-195) | — | compile error | A `static` with an initializer after a nested block that declares a `static` struct is rejected with DCC-E0905 |
-| [BUG-197](#bug-197) | — | wrong result | A local array read through a pointer local of a nested block is stored as bytes while the pointer reads words |
 | [BUG-198](#bug-198) | — | compile error | A local declared through a typedef of a pointer-to-array type is rejected (nested block or function scope) |
-| [BUG-199](#bug-199) | — | wrong result | A row pointer advanced with `rp++` reads the wrong element through `(*rp)[2]` |
 | [BUG-200](#bug-200) | — | compile error | A VLA bound naming a parameter or local that hides a file-scope enumeration constant is rejected with DCC-E0401 |
 | [BUG-201](#bug-201) | — | wrong result | A block enumerator does not hide a same-named parameter in the declaration initializer of a nested block |
 | [BUG-206](#bug-206) | — | compile error | In a `switch`, a case block's initialised `static` followed by a later case block's `static` array is rejected with DCC-E0906 |
 | [BUG-207](#bug-207) | — | compile error | A nested-block declaration whose name has 32 or more characters is rejected with DCC-E0201 at its first use |
 | [BUG-208](#bug-208) | — | wrong result | A for-init object declared together with an enum definition does not hide a file-scope enumerator of the same name in the loop |
 | [BUG-272](#bug-272) | — | compile error | A function declared in a nested block does not hide a local object of the same name; the call is rejected with DCC-E0808 |
-| [BUG-273](#bug-273) | — | compile error | A row of a two-dimensional array as the right operand of a comma expression cannot be indexed (DCC-E1002) |
 | [BUG-274](#bug-274) | — | compile error | A call to a prototyped function with more than 16 parameters stops with "MIR emission is required" |
-| [BUG-275](#bug-275) | — | wrong result | A `float` result of a function pointer declared in a nested block without a typedef is taken for an `int`; a struct result cannot be assigned |
-| [BUG-276](#bug-276) | — | compile error | A `static inline` function that calls its function-pointer parameter stops with "MIR emission is required" |
