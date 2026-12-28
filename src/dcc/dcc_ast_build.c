@@ -883,11 +883,10 @@ static long s_paren_pos = -1;
 static int s_paren_run;
 
 /* MIR names a block function and the object it hides alike. Only a call, `f(x)`
- * or `(f)(x)`, tells them apart. In an outer block even a call is wrong when
- * the object is a pointer, when the result is wider than a word (MIR types it
- * by the object) or for the printf family, whose conversions go by name. */
+ * or `(f)(x)`, tells them apart, and not one that hides an outer block's
+ * pointer or that is of the printf family, whose conversions go by name. */
 static int ast_hidden_name_is_ambiguous(const char *name, const struct Sym *hidden,
-                                        const struct Sym *outer_block_function)
+                                        int outer_block)
 {
     LexState at = lex_save();
     int parens = g_lex.tok_start_pos == s_paren_pos ? s_paren_run : 0;
@@ -898,10 +897,8 @@ static int ast_hidden_name_is_ambiguous(const char *name, const struct Sym *hidd
     while (g_lex.tok.kind == ')' && parens-- > 0);
     is_call = g_lex.tok.kind == '(';
     lex_restore(&at);
-    return !is_call ||
-           (outer_block_function != NULL &&
-            (type_ptr_depth(hidden->type) > 0 || type_size(outer_block_function->type) > 2 ||
-             asm_printf_family_fmt_arg_index(name) >= 0));
+    return !is_call || (outer_block && (type_ptr_depth(hidden->type) > 0 ||
+                                        asm_printf_family_fmt_arg_index(name) >= 0));
 }
 
 static struct AstNode *p_primary(struct AstArena *ar)
@@ -1031,8 +1028,7 @@ static struct AstNode *p_primary(struct AstArena *ar)
             const struct Sym *hidden =
                 ast_bind_hidden_object(n->sval, is_local ? n->sym : NULL);
 
-            if (hidden != NULL && ast_hidden_name_is_ambiguous(n->sval, hidden,
-                                                               is_local ? NULL : n->sym))
+            if (hidden != NULL && ast_hidden_name_is_ambiguous(n->sval, hidden, !is_local))
                 error_here("unsupported use of a block function that hides an object");
             if (hidden != NULL && is_local) {
                 n->sym = find_global(n->sval);  /* `extern int f(int);` hides a local f */
