@@ -1,0 +1,89 @@
+; IY is saved and loaded but never used
+	public _unused
+_unused:
+	push iy
+	push ix
+	ld ix,0
+	add ix,sp
+	ld hl,-2
+	add hl,sp
+	ld sp,hl
+	call _f
+	ld (ix-2),l
+	ld (ix-1),h
+	call _g
+	ld l,(ix-2)
+	ld h,(ix-1)
+	ld sp,ix
+	pop ix
+	pop iy
+	ret
+; an argument's offset counts the saved IY
+	public _argument
+_argument:
+	push iy
+	push ix
+	ld ix,0
+	add ix,sp
+	ld l,(ix+6)
+	ld h,(ix+7)
+	push hl
+	call _f
+	pop bc
+	pop ix
+	pop iy
+	ret
+; IY is used
+	public _used
+_used:
+	push iy
+	ld iy,_table
+	call _f
+	ld a,(iy+3)
+	ld l,a
+	ld h,0
+	pop iy
+	ret
+; an argument read through SP
+	public _stack
+_stack:
+	push iy
+	ld hl,4
+	add hl,sp
+	ld e,(hl)
+	push de
+	call _f
+	pop bc
+	pop iy
+	ret
+; one return without a restore
+	public _partial
+_partial:
+	push iy
+	call _f
+	ld a,h
+	or l
+	jp z, L1
+	pop iy
+	ret
+L1:
+	pop bc
+	ret
+; no callee could take the constant IY is loaded with
+	public _constant
+_constant:
+	push iy
+	ld iy,65535
+	ld hl,(_a)
+	inc hl
+	ld (_a),hl
+	pop iy
+	ret
+; a callee might
+	public _passed
+_passed:
+	push iy
+	ld iy,65535
+	call _f
+	pop iy
+	ret

@@ -871,7 +871,8 @@ static void forward_byte_through_a(FrameFunction *function)
 
 typedef void FrameStage(FrameFunction *);
 
-static int run_stage(FrameStage *stage)
+/* `slots`: the stage tracks frame slots, so skip a function it cannot model. */
+static int run_stage(FrameStage *stage, int slots)
 {
     int block_index = 0;
 
@@ -882,11 +883,80 @@ static int run_stage(FrameStage *stage)
 
         function.start = block->function_start;
         function.end = block->function_end;
-        if (prepare_function(&function))
+        if (!slots || prepare_function(&function))
             stage(&function);
         block_index = peep_flow_line(function.end - 1)->block + 1;
     }
     return apply_plan();
+}
+
+/* The offset of an "(ix+N)" or "(ix-N)" operand, 0 when the line has none. */
+static long ix_operand_offset(int line)
+{
+    const char *at = strstr(lines[line], "(ix");
+
+    return at != NULL ? strtol(at + 3, NULL, 10) : 0;
+}
+
+/*
+ * A function that saves IY but no longer uses it: the only mentions left are
+ * the save on entry, a restore before each return and loads of a constant
+ * that no callee could take. Every other function preserves IY, so none of
+ * them is needed. The save sits between the caller's arguments and the saved
+ * IX, so a function that reads an argument, or addresses through SP other
+ * than to allocate, is left alone.
+ */
+static void remove_unused_iy_save(FrameFunction *function)
+{
+    int line, save = -1, loads = 0, calls = 0;
+
+    if (peep_function_has_local_calls(function->start, function->end))
+        return;
+    for (line = function->start; line < function->end; ++line) {
+        const PeepLineInfo *info = peep_line_info(line);
+        char code[MAX_LINE];
+
+        if (info->kind == PEEP_LINE_OPAQUE)
+            return;
+        if (info->kind != PEEP_LINE_INSTRUCTION)
+            continue;
+        strip_peep_comment_copy(code, lines[line]);
+        if (save < 0) {
+            if (strcmp(code, "push iy"))
+                return;
+            save = line;
+        } else if (!strcmp(code, "pop iy")) {
+            if (line + 1 >= function->end || !eq(line + 1, "ret"))
+                return;
+        } else if (!strncmp(code, "ret", 3)) {
+            if (strcmp(code, "ret") || !eq(line - 1, "pop iy"))
+                return;
+        } else if (!strncmp(code, "ld iy,", 6) &&
+                   info->right.kind == PEEP_OPERAND_IMMEDIATE) {
+            ++loads;
+        } else if (info->opcode == PEEP_OPCODE_CALL) {
+            calls += strcmp(code, "call __stchk") != 0;
+        } else if (strstr(code, "iy") || ix_operand_offset(line) > 0 ||
+                   peep_flow_line(line)->successor_count == 0 ||
+                   (strstr(code, "sp") && strcmp(code, "add ix,sp") &&
+                    strcmp(code, "ld sp,ix") && strcmp(code, "ld sp,hl") &&
+                    strcmp(code, "dec sp") &&
+                    !(eq(line, "add hl,sp") && eq(line + 1, "ld sp,hl")))) {
+            return;
+        }
+    }
+    if (loads > 0 && calls > 0)
+        return;
+    for (line = function->start; save >= 0 && line < function->end; ++line)
+        if (peep_line_info(line)->kind == PEEP_LINE_INSTRUCTION &&
+            (eq(line, "push iy") || eq(line, "pop iy") ||
+             !strncmp(lines[line], "ld iy,", 6)))
+            plan_removal(line);
+}
+
+int pass_unused_iy_save(void)
+{
+    return run_stage(remove_unused_iy_save, 0);
 }
 
 int pass_frame_values(void)
@@ -894,8 +964,8 @@ int pass_frame_values(void)
     int round, round_changed, changed = 0;
 
     for (round = 0; round < MAX_ROUNDS; ++round) {
-        round_changed = run_stage(reuse_frame_values);
-        round_changed |= run_stage(remove_dead_state);
+        round_changed = run_stage(reuse_frame_values, 1);
+        round_changed |= run_stage(remove_dead_state, 1);
         if (!round_changed)
             break;
         changed = 1;
@@ -905,5 +975,5 @@ int pass_frame_values(void)
 
 int pass_forward_byte_through_a(void)
 {
-    return run_stage(forward_byte_through_a);
+    return run_stage(forward_byte_through_a, 1);
 }
