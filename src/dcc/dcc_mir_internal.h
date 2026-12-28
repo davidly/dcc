@@ -214,6 +214,9 @@ struct MirCallSignature {
     int variadic;
     int return_type;
     int parameter_types[MAX_PROTO_PARAMS];
+    /* The float or long printf entry the format itself needs, else NULL;
+     * -ffloatio and -flongio also force it on calls that can do without. */
+    const char *print_variant;
 };
 
 #define MIR_OBJECT_UNDEFINED (-1)
@@ -653,7 +656,8 @@ void mir_extrn_begin_attempt(void);
 int mir_extrn_should_emit(struct Sym *sym);
 int mir_extrn_should_emit_name(const char *name);
 void mir_emit_runtime_call(MirStream *out, const char *name);
-void mir_install_kernel_conversions(MirStream *out);
+void mir_complete_kernel_prints(MirStream *out);
+const char *mir_call_print_variant(const struct MirInsn *call);
 int mir_try_selector(MirStream *out, int (*selector)(MirStream *));
 int mir_try_emit_affine_return(MirStream *out);
 int mir_try_emit_repeated_invariant_add_loop(MirStream *out);

@@ -4,6 +4,9 @@
 
 - `%x`, `%X` and `%o` print a number in every function. In a function that dcc
   recognized as a whole they could come out as a literal `x` or `o` (BUG-285).
+- The same for `%ld`, `%lu`, `%lx` and `%f`, which could print `ld` or `f`
+  (BUG-287). tests/tmalloch.c is 512 bytes larger in a default build, because
+  one of its messages needs the long conversions; with `-flongio` it is not.
 
 ## Declarations read once, and byte compares (2026-12-29)
 

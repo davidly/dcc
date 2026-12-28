@@ -36537,7 +36537,7 @@ static int mir_try_emit_spilled_semantic_kernels(MirStream *out)
     mir_kview_dump(MIR_KVIEW_SPILLED);
     accepted = mir_emit_spilled_semantic_chain(out);
     if (accepted)
-        mir_install_kernel_conversions(out);
+        mir_complete_kernel_prints(out);
     if (accepted || mir_stream_size(out) != 0 ||
         !mir_kview_apply(&view, MIR_KVIEW_SPILLED))
         return accepted;
@@ -36554,7 +36554,7 @@ static int mir_try_emit_spilled_semantic_kernels(MirStream *out)
     mir_boolean_phi_eliminated = eliminated;
     mir_kview_restore(&view);
     if (accepted)
-        mir_install_kernel_conversions(out);
+        mir_complete_kernel_prints(out);
     return accepted;
 }
 

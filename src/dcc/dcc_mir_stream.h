@@ -53,6 +53,9 @@ size_t mir_stream_read(void *ptr, size_t size, size_t nmemb,
  * position/content are left unchanged. */
 void mir_stream_copy(MirStream *source, MirStream *destination);
 
+/* Drop everything after the current position. */
+void mir_stream_truncate(MirStream *stream);
+
 /* Crosses into real-FILE* territory: writes source's full content to a
  * genuine FILE* and returns the running FNV-1a hash computed over those
  * exact bytes in the exact order written - the one boundary where

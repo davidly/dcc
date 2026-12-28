@@ -1,9 +1,11 @@
-"""Every exact kernel supports the printf conversions its calls need (BUG-285).
+"""Every exact kernel supports the printf conversions its calls need (BUG-285,
+BUG-287).
 
 The programs hold one function per kernel that calls the printf family without
-installing %x or %o itself. Their formats are rewritten to need them, and the
-functions that install a conversion are compared with a -g build, which uses no
-exact kernel. Nothing is run: tests/tbug285.c checks the output."""
+installing %x or %o itself, or without the long or float entry. Their formats
+are rewritten to need them, and the functions that support a conversion are
+compared with a -g build, which uses no exact kernel. Nothing is run:
+tests/tbug285.c and tests/tbug287.c check the output."""
 
 from __future__ import annotations
 
@@ -30,7 +32,11 @@ tprintf tpromo32 tptrcnd tptrdiff trenamex trenwild trw trwold ts32 tshlmac
 tsnprtf tsparse tsretret tstar tstretst tstring tstruct tstructp tsvbuf2
 tswitch tunaryp tunion2 tvariad twild wumpus
 """.split()
-INSTALLERS = {"x": "__pfehx", "X": "__pfehx", "o": "__pfeoc"}
+FAMILY = "(_(?:pf|sp|fp|vp|vs|vf|sn|vn))"
+SUPPORT = {"x": "(__pfehx)", "X": "(__pfehx)", "o": "(__pfeoc)",
+           "ld": FAMILY + "(?:lng|lio)", "f": FAMILY + "(?:fio|lio)"}
+# This kernel leaves out the call itself (BUG-286).
+NO_CALL = {"pint:_Z0083 %ld", "pint:_Z0083 %f"}
 
 
 def rewrite(source: str, conversion: str) -> str:
@@ -61,17 +67,18 @@ class KernelPrints(unittest.TestCase):
         path = WORK / f"{program}-{conversion}.c"
         source = (ROOT / "tests" / f"{program}.c").read_text(encoding="latin-1")
         path.write_text(rewrite(source, conversion), encoding="latin-1")
-        call = f"\tcall {INSTALLERS[conversion]}\n"
+        call = re.compile(rf"\tcall {SUPPORT[conversion]}\n")
         plain = functions(path, [])
         return [f"{program}:{name} %{conversion}"
                 for name, body in functions(path, ["-g"]).items()
-                if call in body and name in plain and call not in plain[name]]
+                if name in plain and
+                set(call.findall(body)) - set(call.findall(plain[name]))]
 
-    def test_hex_and_octal_are_installed(self) -> None:
-        jobs = [(p, c) for p in PROGRAMS for c in INSTALLERS]
+    def test_conversions_are_supported(self) -> None:
+        jobs = [(p, c) for p in PROGRAMS for c in SUPPORT]
         with concurrent.futures.ThreadPoolExecutor(4) as pool:
             found = pool.map(lambda job: self.lacking(*job), jobs)
-        self.assertEqual([name for names in found for name in names], [])
+        self.assertEqual({name for names in found for name in names}, NO_CALL)
 
 
 if __name__ == "__main__":

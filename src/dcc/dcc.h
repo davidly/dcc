@@ -826,6 +826,9 @@ const char *sym_asm_name(struct Sym *s);
 int asm_printf_family_fmt_arg_index(const char *cname);
 void asm_scan_format_specifiers(const char *s, int *needs_float, int *needs_long,
                                  int *needs_hex, int *needs_octal);
+#define ASM_PF_VARIANT_COUNT 24 /* 8 functions, each long, float or both */
+const char *asm_pf_call_join(const char *name, const char *needed);
+int asm_pf_call_supports(const char *name, const char *needed);
 const char *asm_name_for_pf_call(const char *cname, int needs_float, int needs_long);
 
 /* ---- diag_emit ---- */

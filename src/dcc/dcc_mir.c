@@ -539,6 +539,14 @@ void mir_record_call_signature(int call_id, const struct Sym *prototype)
            sizeof(signature->parameter_types));
 }
 
+const char *mir_call_print_variant(const struct MirInsn *call)
+{
+    int id = call->secondary_offset;
+
+    return id >= 0 && id < mir.next_call_id && id < mir.call_signature_capacity
+        ? mir.call_signatures[id].print_variant : NULL;
+}
+
 static int mir_new_label(void)
 {
     return mir.next_label++;
@@ -5964,10 +5972,14 @@ static int mir_lower_expr_impl(const struct AstNode *node)
                                                &needs_octal);
                 else
                     needs_float = needs_long = needs_hex = needs_octal = 1;
+                needs_float = needs_float && opt_floatio >= 0;
+                needs_long = needs_long && opt_longio >= 0;
+                if ((needs_float || needs_long) &&
+                    call_id < mir.call_signature_capacity)
+                    mir.call_signatures[call_id].print_variant =
+                        asm_name_for_pf_call(call_name, needs_float, needs_long);
                 if (opt_floatio > 0) needs_float = 1;
-                else if (opt_floatio < 0) needs_float = 0;
                 if (opt_longio > 0) needs_long = 1;
-                else if (opt_longio < 0) needs_long = 0;
                 if (opt_hexio > 0) needs_hex = 1;
                 else if (opt_hexio < 0) needs_hex = 0;
                 if (opt_octio > 0) needs_octal = 1;

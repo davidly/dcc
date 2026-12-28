@@ -228,6 +228,42 @@ static const char *pf_family_lookup(const char *cname, int floatio, int longio)
     return NULL;
 }
 
+static int pf_variant_find(const char *name, int *family)
+{
+    int i;
+
+    for (i = 0; i < (int)(sizeof(pf_family) / sizeof(pf_family[0])); ++i) {
+        *family = i;
+        if (!strcmp(name, pf_family[i].plain)) return 0;
+        if (!strcmp(name, pf_family[i].lng))   return 1;
+        if (!strcmp(name, pf_family[i].fio))   return 2;
+        if (!strcmp(name, pf_family[i].flio))  return 3;
+    }
+    return -1;
+}
+
+/* The entry of `name`'s function that also supports what `needed` does;
+ * `name` itself when it does, or when they are different functions. */
+const char *asm_pf_call_join(const char *name, const char *needed)
+{
+    int family;
+    int needed_family;
+    int has = pf_variant_find(name, &family);
+    int wants = pf_variant_find(needed, &needed_family);
+
+    if (has < 0 || wants < 0 || family != needed_family ||
+        (has | wants) == has)
+        return name;
+    has |= wants;
+    return pf_family_lookup(pf_family[family].cname, has & 2, has & 1);
+}
+
+/* Whether a call of `name` supports the conversions that `needed` does. */
+int asm_pf_call_supports(const char *name, const char *needed)
+{
+    return !strcmp(asm_pf_call_join(needed, name), name);
+}
+
 /* Index of the format-string argument for a printf-family call (0-based,
  * matching source order), or -1 if cname isn't one of these functions. */
 int asm_printf_family_fmt_arg_index(const char *cname)

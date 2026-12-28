@@ -291,6 +291,12 @@ void mir_stream_copy(MirStream *source, MirStream *destination)
     destination->position += source->length;
 }
 
+void mir_stream_truncate(MirStream *stream)
+{
+    stream->length = stream->position;
+    stream->data[stream->length] = 0;
+}
+
 unsigned long mir_stream_content_hash(const MirStream *stream)
 {
     unsigned long hash = 2166136261UL;

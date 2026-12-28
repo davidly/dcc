@@ -5184,50 +5184,99 @@ void mir_emit_local_wide_argument(MirStream *out, int offset)
             offset + 2, offset + 3, offset, offset + 1);
 }
 
-/* Give an accepted exact kernel the %x and %o support its calls need: many
- * kernels call printf without the installer. An installed conversion stays
- * installed, and an installer changes only HL, which holds nothing at entry
- * (arguments are on the stack). So when the text has fewer installs than the
- * MIR has calls that need one, the function starts with an install. */
-void mir_install_kernel_conversions(MirStream *out)
+/* The symbol of a "call NAME" line, or of "extrn NAME" when `extrn` is set. */
+static int mir_kernel_line_symbol(const char *line, int extrn, char *name)
 {
-    static const struct {
-        int flag;
-        const char *installer;
-        const char *call;
-    } conversions[2] = {
-        { MIR_CALL_FLAG_FORMAT_HEX, "__pfehx", "\tcall __pfehx\n" },
-        { MIR_CALL_FLAG_FORMAT_OCTAL, "__pfeoc", "\tcall __pfeoc\n" }
+    char operation[8];
+
+    return sscanf(line, " %7s %63s", operation, name) == 2 &&
+           (!strcmp(operation, "call") ||
+            (extrn && !strcmp(operation, "extrn")));
+}
+
+/* Give an accepted exact kernel the printf conversions its MIR calls need.
+ * Many kernels call plain printf whatever the format needs. Every way to add
+ * a conversion only installs a hook that stays installed, so when the text
+ * has fewer supporting calls than the MIR has calls that need them:
+ *   - %x and %o: call the installer at entry. It changes only HL, which holds
+ *     nothing there, as arguments are on the stack.
+ *   - float and long: call the variant that supports all the calls. */
+void mir_complete_kernel_prints(MirStream *out)
+{
+    static const int flags[2] = {
+        MIR_CALL_FLAG_FORMAT_HEX, MIR_CALL_FLAG_FORMAT_OCTAL
     };
-    int missing[2] = { 0, 0 };
+    static const char *const installers[2] = { "__pfehx", "__pfeoc" };
+    const char *needed[ASM_PF_VARIANT_COUNT];
+    int missing[ASM_PF_VARIANT_COUNT];
+    int install[2] = { 0, 0 };
+    int needed_count = 0;
+    int incomplete = 0;
     char line[512];
+    char name[64];
     MirStream *kernel;
     int i;
     int k;
 
-    for (i = 0; i < mir.count; ++i)
-        if (mir.insns[i].opcode == MIR_CALL)
-            for (k = 0; k < 2; ++k)
-                missing[k] += (mir.insns[i].memory_flags &
-                               conversions[k].flag) != 0;
-    if (missing[0] + missing[1] == 0)
+    for (i = 0; i < mir.count; ++i) {
+        const struct MirInsn *call = &mir.insns[i];
+        const char *variant;
+
+        if (call->opcode != MIR_CALL)
+            continue;
+        for (k = 0; k < 2; ++k)
+            install[k] += (call->memory_flags & flags[k]) != 0;
+        variant = mir_call_print_variant(call);
+        if (variant == NULL)
+            continue;
+        for (k = 0; k < needed_count; ++k)
+            if (!strcmp(needed[k], variant))
+                break;
+        if (k == needed_count) {
+            needed[needed_count] = variant;
+            missing[needed_count++] = 0;
+        }
+        ++missing[k];
+    }
+    if (install[0] + install[1] + needed_count == 0)
         return;
     mir_stream_rewind(out);
-    while (mir_stream_gets(line, sizeof(line), out) != NULL)
+    while (mir_stream_gets(line, sizeof(line), out) != NULL) {
+        if (!mir_kernel_line_symbol(line, 0, name))
+            continue;
         for (k = 0; k < 2; ++k)
-            missing[k] -= !strcmp(line, conversions[k].call);
-    if (missing[0] <= 0 && missing[1] <= 0)
+            install[k] -= !strcmp(name, installers[k]);
+        for (k = 0; k < needed_count; ++k)
+            missing[k] -= asm_pf_call_supports(name, needed[k]);
+    }
+    for (k = 0; k < needed_count; ++k)
+        incomplete |= missing[k] > 0;
+    if (install[0] <= 0 && install[1] <= 0 && !incomplete)
         return;
 
     kernel = mir_stream_open();
     if (kernel == NULL)
         fatal("cannot create MIR kernel stream");
-    mir_stream_copy(out, kernel);
-    mir_stream_rewind(out);
     for (k = 0; k < 2; ++k)
-        if (missing[k] > 0)
-            mir_stream_printf(out, "\textrn %s\n%s",
-                              conversions[k].installer, conversions[k].call);
+        if (install[k] > 0)
+            mir_stream_printf(kernel, "\textrn %s\n\tcall %s\n",
+                              installers[k], installers[k]);
+    mir_stream_rewind(out);
+    while (mir_stream_gets(line, sizeof(line), out) != NULL) {
+        const char *variant = name;
+
+        if (incomplete && mir_kernel_line_symbol(line, 1, name))
+            for (k = 0; k < needed_count; ++k)
+                variant = asm_pf_call_join(variant, needed[k]);
+        if (variant != name)
+            mir_stream_printf(kernel, "\t%s %s\n",
+                              strstr(line, "extrn") ? "extrn" : "call",
+                              variant);
+        else
+            mir_stream_puts(line, kernel);
+    }
+    mir_stream_rewind(out);
     mir_stream_copy(kernel, out);
+    mir_stream_truncate(out);
     mir_stream_close(kernel);
 }
