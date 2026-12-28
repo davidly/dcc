@@ -2664,6 +2664,7 @@ int ast_decl_span_may_write(const struct AstNode *n, const char *name, int is_ar
     int named = 0;
     int writes = 0;
     int bare = 0;
+    int assigned = 0;
 
     if (!ast_decl_span_seek_any(n, &save))
         return n != NULL && n->kind == AST_DECL;
@@ -2676,8 +2677,10 @@ int ast_decl_span_may_write(const struct AstNode *n, const char *name, int is_ar
         else if (k == ')' || k == ']' || k == '}')
             --depth;
         else if (k == '&' || k == TOK_INC || k == TOK_DEC || k == TOK_SIZEOF ||
-                 (k == '=' && depth > 0) || (k >= TOK_ADDEQ && k <= TOK_SHREQ))
+                 (k == '=' && (depth > 0 || assigned)) || (k >= TOK_ADDEQ && k <= TOK_SHREQ))
             writes = 1;
+        if (depth == 0 && (k == '=' || k == ','))
+            assigned = k == '=';
         next_token();
         if (is_name) {
             named = 1;
