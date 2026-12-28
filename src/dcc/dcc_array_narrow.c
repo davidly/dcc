@@ -869,12 +869,16 @@ static int narrow_tree_references_name(const struct AstNode *n, const char *name
 
 /* Does `name` ever escape as a writable alias this analysis cannot see -
  * `&name` anywhere (scalars and arrays alike), or (arrays only) a bare
- * occurrence not immediately indexed, which decays to a pointer? */
+ * occurrence not immediately indexed, which decays to a pointer? A nested
+ * declaration's initializer is not in the tree: its text answers. */
 static int narrow_name_escapes(const struct AstNode *n, const char *name, int is_array)
 {
     int i;
     if (n == NULL)
         return 0;
+
+    if (n->kind == AST_DECL)
+        return ast_decl_span_may_write(n, name, is_array);
 
     if (n->kind == AST_UNARY && n->op == '&' && narrow_tree_references_name(n->a, name))
         return 1;

@@ -2625,6 +2625,40 @@ void ast_decl_span_restore(const struct DeclSpanSave *save)
     g_lex.tok = save->tok;
 }
 
+/* Can the declaration n, whose initializers are not built yet, write to name
+ * or let its address out? An element read is what an array may be named for;
+ * with any operator that writes or takes an address, assume the worst. */
+int ast_decl_span_may_write(const struct AstNode *n, const char *name, int is_array)
+{
+    struct DeclSpanSave save;
+    int depth = 0;
+    int named = 0;
+    int writes = 0;
+    int bare = 0;
+
+    if (!ast_decl_span_seek_any(n, &save))
+        return n != NULL && n->kind == AST_DECL;
+    while (g_lex.tok.kind != TOK_EOF && (depth > 0 || g_lex.tok.kind != ';')) {
+        int k = g_lex.tok.kind;
+        int is_name = k == TOK_ID && !strcmp(g_lex.tok.text, name);
+
+        if (k == '(' || k == '[' || k == '{')
+            ++depth;
+        else if (k == ')' || k == ']' || k == '}')
+            --depth;
+        else if (k == '&' || k == TOK_INC || k == TOK_DEC || k == TOK_SIZEOF ||
+                 (k == '=' && depth > 0) || (k >= TOK_ADDEQ && k <= TOK_SHREQ))
+            writes = 1;
+        next_token();
+        if (is_name) {
+            named = 1;
+            bare |= is_array && g_lex.tok.kind != '[';
+        }
+    }
+    ast_decl_span_restore(&save);
+    return named && (writes || bare);
+}
+
 /* Re-emit a captured local-declaration span (see ast_build_decl_span).  The
  * lexer is transiently re-seeked to the declaration, declaration codegen runs
  * (mirroring gen_compound's declaration branch exactly, so locals[] / frame
