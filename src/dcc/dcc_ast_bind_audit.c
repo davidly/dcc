@@ -544,7 +544,6 @@ int ast_bind_lookup_ident(const char *name)
     return bind_id_eligible(rec) ? rec->decl_id : 0;
 }
 
-/* Whether the innermost open declaration of the name declares a function. */
 const struct Sym *ast_bind_hidden_object(const char *name, const struct Sym *outer)
 {
     const struct AstBoundDecl *rec = bind_innermost(name, 0, 0);

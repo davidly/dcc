@@ -877,22 +877,31 @@ static int ast_pending_ident_type(const struct AstNode *n, int binding)
     return bound->view.type;
 }
 
+/* The first token after a run of '(' that open primary expressions, and the
+ * length of that run. */
+static long s_paren_pos = -1;
+static int s_paren_run;
+
 /* MIR names a block function and the object it hides alike. Only a call, `f(x)`
- * or `(f)(x)`, tells them apart, and not one that hides an outer block's
- * pointer or that is of the printf family, whose conversions go by name. */
+ * or `(f)(x)`, tells them apart. In an outer block even a call is wrong when
+ * the object is a pointer, when the result is wider than a word (MIR types it
+ * by the object) or for the printf family, whose conversions go by name. */
 static int ast_hidden_name_is_ambiguous(const char *name, const struct Sym *hidden,
-                                        int outer_block)
+                                        const struct Sym *outer_block_function)
 {
     LexState at = lex_save();
+    int parens = g_lex.tok_start_pos == s_paren_pos ? s_paren_run : 0;
     int is_call;
 
     do
         next_token();
-    while (g_lex.tok.kind == ')');
+    while (g_lex.tok.kind == ')' && parens-- > 0);
     is_call = g_lex.tok.kind == '(';
     lex_restore(&at);
-    return !is_call || (outer_block && (type_ptr_depth(hidden->type) > 0 ||
-                                        asm_printf_family_fmt_arg_index(name) >= 0));
+    return !is_call ||
+           (outer_block_function != NULL &&
+            (type_ptr_depth(hidden->type) > 0 || type_size(outer_block_function->type) > 2 ||
+             asm_printf_family_fmt_arg_index(name) >= 0));
 }
 
 static struct AstNode *p_primary(struct AstArena *ar)
@@ -1022,7 +1031,8 @@ static struct AstNode *p_primary(struct AstArena *ar)
             const struct Sym *hidden =
                 ast_bind_hidden_object(n->sval, is_local ? n->sym : NULL);
 
-            if (hidden != NULL && ast_hidden_name_is_ambiguous(n->sval, hidden, !is_local))
+            if (hidden != NULL && ast_hidden_name_is_ambiguous(n->sval, hidden,
+                                                               is_local ? NULL : n->sym))
                 error_here("unsupported use of a block function that hides an object");
             if (hidden != NULL && is_local) {
                 n->sym = find_global(n->sval);  /* `extern int f(int);` hides a local f */
@@ -1063,7 +1073,9 @@ static struct AstNode *p_primary(struct AstArena *ar)
         next_token();
         return n;
     case '(':
+        s_paren_run = g_lex.tok_start_pos == s_paren_pos ? s_paren_run + 1 : 1;
         next_token();
+        s_paren_pos = g_lex.tok_start_pos;
         n = ast_build_expr(ar);          /* comma operator allowed in parens */
         if (n == NULL)
             return NULL;

@@ -4,4 +4,7 @@
 <source>:24: error DCC-E1002: unsupported use of a block function that hides an object near 'inc'
                 p = inc;
                     ^
-dcc: 2 error(s)
+<source>:25: error DCC-E1002: unsupported use of a block function that hides an object near 'inc'
+                r = inc(1) + (*inc)(2);
+                               ^
+dcc: 3 error(s)

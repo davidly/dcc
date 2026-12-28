@@ -22,7 +22,7 @@ int main(void)
             extern int inc(int);
             int (*p)(int);
             p = inc;
-            r = inc(1);
+            r = inc(1) + (*inc)(2);
         }
     }
     return r;

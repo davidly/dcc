@@ -369,11 +369,12 @@ typed rows. Reproducer: [bug280.c](tests/known-bugs/bug280.c).
 ## BUG-281
 
 A block's `extern int inc(int);` may hide an object only for a call. Using the
-function as a value (`p = inc;`), and any use when it hides a pointer of an
-outer block or is of the printf family, is rejected, because MIR names both
-alike. The initializer of a later declaration (`int (*q)(int) = inc;`) is not
-checked and silently reads the object. Found reviewing the block bindings.
-Reproducer: [bug281.c](tests/known-bugs/bug281.c).
+function as a value (`p = inc;`, `(*inc)(1)`) is rejected, because MIR names
+both alike. In an outer block, so is every use when the object is a pointer,
+when the function returns more than 16 bits, or for the printf family. The
+initializer of a later declaration (`int (*q)(int) = inc;`) is not checked and
+silently reads the object. Found reviewing the block bindings. Reproducer:
+[bug281.c](tests/known-bugs/bug281.c).
 
 ## BUG-282
 
