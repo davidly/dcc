@@ -2964,8 +2964,6 @@ static void ast_decl_span_bind_tags(struct AstArena *ar, const struct AstNode *n
     struct DeclSpanSave save;
     int depth = 0;
     int initializer = 0;
-    int first = nenum_consts;
-    int i;
 
     s_proof.owner = NULL;
     s_proof.n = 0;

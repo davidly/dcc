@@ -4211,172 +4211,45 @@ static void verify_deferred_subscript_probe_cleanup(void)
     }
 }
 
-static void verify_deferred_metadata_alias_bounds(void)
+/* A name `#d<id>` becomes the internal name of that declaration, with its
+ * object; a source name is not a block object and stays. */
+static void verify_declaration_ids(void)
 {
+    int saved_active = mir.active;
     int ok = 1;
 
-    setup(6, 2, 1);
-    mir.insns[1].opcode = MIR_LOAD;
-    mir.insns[1].dst = 0;
-    strcpy(mir.insns[1].name, "outer");
-    mir.insns[2].opcode = MIR_DECL_PLACEHOLDER;
-    mir.insns[3].opcode = MIR_LOAD;
-    mir.insns[3].dst = 1;
-    strcpy(mir.insns[3].name, "outer");
-    mir.insns[4].opcode = MIR_LOAD;
-    strcpy(mir.insns[4].name, "outer");
-    mir_reserve_declaration(0);
-    mir.declaration_count = 1;
-    mir.declaration_placeholders[0] = 2;
-    mir.declaration_scope_ends[0] = 4;
-    mir.declaration_scope_labels[0] = -1;
-    mir_reserve_alias(0);
-    mir.alias_count = 1;
-    strcpy(mir.alias_source_names[0], "outer");
-    strcpy(mir.alias_internal_names[0], "outer#b0");
-    mir.alias_declaration_indices[0] = 0;
-    mir_resolve_deferred_metadata();
-    ok = ok && !strcmp(mir.insns[1].name, "outer");
-    ok = ok && !strcmp(mir.insns[3].name, "outer#b0");
-    ok = ok && !strcmp(mir.insns[4].name, "outer");
-
-    setup(6, 2, 1);
-    mir.insns[1].opcode = MIR_LOAD;
-    mir.insns[1].dst = 0;
-    strcpy(mir.insns[1].name, "outer");
-    mir.insns[3].opcode = MIR_LOAD;
-    mir.insns[3].dst = 1;
-    strcpy(mir.insns[3].name, "outer");
-    mir_reserve_declaration(0);
-    mir.declaration_count = 1;
-    mir.declaration_placeholders[0] = -2;
-    mir.declaration_scope_ends[0] = 4;
-    mir.declaration_scope_labels[0] = -1;
-    mir_reserve_alias(0);
-    mir.alias_count = 1;
-    strcpy(mir.alias_source_names[0], "outer");
-    strcpy(mir.alias_internal_names[0], "outer#b0");
-    mir.alias_declaration_indices[0] = 0;
-    mir_resolve_deferred_metadata();
-    ok = ok && !strcmp(mir.insns[1].name, "outer");
-    ok = ok && !strcmp(mir.insns[3].name, "outer");
-
-    mir.alias_declaration_indices[0] = mir.declaration_count;
-    mir_resolve_deferred_metadata();
-    ok = ok && !strcmp(mir.insns[1].name, "outer");
-    ok = ok && !strcmp(mir.insns[3].name, "outer");
-
-    setup(8, 2, 2);
-    mir.object_count = 1;
+    setup(7, 3, 1);
+    mir.active = 1;
+    mir.object_count = 2;
     strcpy(mir.objects[0].name, "outer#b1#0");
     mir.objects[0].type = TYPE_INT;
+    strcpy(mir.objects[1].name, "counter#1#0");
+    mir.objects[1].type = TYPE_INT;
+    mir_publish_decl(1, "outer", "outer#b1#0", 0, 0);
+    mir_publish_decl(2, "counter", "counter#1#0", 1, 0);
     mir.insns[1].opcode = MIR_LOAD;
     mir.insns[1].dst = 0;
     strcpy(mir.insns[1].name, "outer");
-    mir.insns[2].opcode = MIR_DECL_PLACEHOLDER;
-    mir.insns[3].opcode = MIR_LOAD;
-    mir.insns[3].dst = 1;
-    strcpy(mir.insns[3].name, "outer");
-    mir.insns[4].opcode = MIR_MEMBER_ADDRESS;
-    strcpy(mir.insns[4].name, "field");
-    strcpy(mir.insns[4].base_name, "outer");
-    mir.insns[5].opcode = MIR_LABEL;
-    mir.insns[5].label = 1;
-    mir.insns[6].opcode = MIR_LOAD;
-    strcpy(mir.insns[6].name, "outer");
-    mir_reserve_declaration(0);
-    mir.declaration_count = 1;
-    mir.declaration_placeholders[0] = 2;
-    mir.declaration_scope_ends[0] = 7;
-    mir.declaration_scope_labels[0] = 1;
-    mir_reserve_alias(0);
-    mir.alias_count = 1;
-    strcpy(mir.alias_source_names[0], "outer");
-    strcpy(mir.alias_internal_names[0], "outer#b1#0");
-    mir.alias_declaration_indices[0] = 0;
+    mir.insns[2].opcode = MIR_LOAD;
+    mir.insns[2].dst = 1;
+    strcpy(mir.insns[2].name, "#d1");
+    mir.insns[3].opcode = MIR_MEMBER_ADDRESS;
+    strcpy(mir.insns[3].name, "field");
+    strcpy(mir.insns[3].base_name, "#d1");
+    mir.insns[4].opcode = MIR_LOAD;
+    mir.insns[4].dst = 2;
+    strcpy(mir.insns[4].name, "#d2");
     mir_resolve_deferred_metadata();
+    mir.active = saved_active;
     ok = ok && !strcmp(mir.insns[1].name, "outer");
-    ok = ok && !strcmp(mir.insns[3].name, "outer#b1#0");
-    ok = ok && mir.insns[3].object == 0;
-    ok = ok && !strcmp(mir.insns[4].name, "field");
-    ok = ok && !strcmp(mir.insns[4].base_name, "outer#b1#0");
-    ok = ok && !strcmp(mir.insns[6].name, "outer");
-
-    setup(7, 2, 2);
-    mir.object_count = 1;
-    strcpy(mir.objects[0].name, "outer#b1#0");
-    mir.objects[0].type = TYPE_INT;
-    mir.insns[2].opcode = MIR_DECL_PLACEHOLDER;
-    mir.insns[3].opcode = MIR_LOAD;
-    mir.insns[3].dst = 1;
-    strcpy(mir.insns[3].name, "outer");
-    mir.insns[4].opcode = MIR_LOAD;
-    strcpy(mir.insns[4].name, "outer");
-    mir_reserve_declaration(0);
-    mir.declaration_count = 1;
-    mir.declaration_placeholders[0] = 2;
-    mir.declaration_scope_ends[0] = 6;
-    mir.declaration_scope_labels[0] = 0;
-    mir_reserve_alias(0);
-    mir.alias_count = 1;
-    strcpy(mir.alias_source_names[0], "outer");
-    strcpy(mir.alias_internal_names[0], "outer#b1#0");
-    mir.alias_declaration_indices[0] = 0;
-    mir_resolve_deferred_metadata();
-    ok = ok && !strcmp(mir.insns[3].name, "outer");
-    ok = ok && !strcmp(mir.insns[4].name, "outer");
-    if (!ok) {
-        fprintf(stderr, "FAIL deferred metadata alias bounds\n");
-        ++failures;
-    }
-}
-
-static void verify_deferred_for_init_alias_window(void)
-{
-    int ok = 1;
-
-    setup(10, 4, 3);
-    mir.object_count = 1;
-    strcpy(mir.objects[0].name, "counter#1#0");
-    mir.objects[0].type = TYPE_INT;
-    mir.insns[1].opcode = MIR_LABEL;
-    mir.insns[1].label = 1;
-    mir.insns[2].opcode = MIR_DECL_PLACEHOLDER;
-    mir.insns[3].opcode = MIR_BRANCH_FALSE;
-    mir.insns[3].src1 = 0;
-    mir.insns[3].label = 1;
-    mir.insns[4].opcode = MIR_LOAD;
-    mir.insns[4].dst = 1;
-    strcpy(mir.insns[4].name, "counter");
-    mir.insns[5].opcode = MIR_BRANCH_FALSE;
-    mir.insns[5].src1 = 0;
-    mir.insns[5].label = 2;
-    mir.insns[6].opcode = MIR_LOAD;
-    mir.insns[6].dst = 2;
-    strcpy(mir.insns[6].name, "counter");
-    mir.insns[7].opcode = MIR_LABEL;
-    mir.insns[7].label = 2;
-    mir.insns[8].opcode = MIR_LOAD;
-    mir.insns[8].dst = 3;
-    strcpy(mir.insns[8].name, "counter");
-    mir_reserve_declaration(0);
-    mir.declaration_count = 1;
-    mir.declaration_placeholders[0] = 2;
-    mir.declaration_scope_ends[0] = 9;
-    mir.declaration_scope_labels[0] = -1;
-    mir_reserve_alias(0);
-    mir.alias_count = 1;
-    strcpy(mir.alias_source_names[0], "counter");
-    strcpy(mir.alias_internal_names[0], "counter#1#0");
-    mir.alias_declaration_indices[0] = 0;
-    mir_resolve_deferred_metadata();
+    ok = ok && !strcmp(mir.insns[2].name, "outer#b1#0");
+    ok = ok && mir.insns[2].object == 0;
+    ok = ok && !strcmp(mir.insns[3].name, "field");
+    ok = ok && !strcmp(mir.insns[3].base_name, "outer#b1#0");
     ok = ok && !strcmp(mir.insns[4].name, "counter#1#0");
-    ok = ok && mir.insns[4].object == 0;
-    ok = ok && !strcmp(mir.insns[6].name, "counter#1#0");
-    ok = ok && mir.insns[6].object == 0;
-    ok = ok && !strcmp(mir.insns[8].name, "counter");
+    ok = ok && mir.insns[4].object == 1;
     if (!ok) {
-        fprintf(stderr, "FAIL deferred for-init alias window\n");
+        fprintf(stderr, "FAIL declaration ids\n");
         ++failures;
     }
 }
@@ -4431,6 +4304,7 @@ static void verify_deferred_metadata_merge_demotion(void)
 static void verify_deferred_scoped_type_repair(void)
 {
     struct Sym local;
+    int saved_active = mir.active;
     int ok = 1;
 
     setup(8, 5, 1);
@@ -4446,11 +4320,10 @@ static void verify_deferred_scoped_type_repair(void)
     mir.objects[0].type = TYPE_LONG;
     mir.objects[0].storage = SC_LOCAL;
     mir.objects[0].offset = -4;
-    mir.insns[2].opcode = MIR_DECL_PLACEHOLDER;
     mir.insns[3].opcode = MIR_LOAD;
     mir.insns[3].dst = 1;
     mir.insns[3].type = TYPE_INT;
-    strcpy(mir.insns[3].name, "shadow");
+    strcpy(mir.insns[3].name, "#d3");
     mir.insns[4].opcode = MIR_UNARY;
     mir.insns[4].dst = 2;
     mir.insns[4].src1 = 1;
@@ -4467,6 +4340,9 @@ static void verify_deferred_scoped_type_repair(void)
     mir.insns[6].type = TYPE_INT;
     mir.insns[6].immediate = '!';
     mir.insns[7].src1 = 4;
+    mir.active = 1;
+    mir_publish_decl(3, "shadow", "shadow#b1#0", 0, 0);
+    mir.insns[2].opcode = MIR_DECL_PLACEHOLDER;
     mir_reserve_declaration(0);
     mir.declaration_count = 1;
     mir.declaration_placeholders[0] = 2;
@@ -4478,6 +4354,7 @@ static void verify_deferred_scoped_type_repair(void)
     strcpy(mir.alias_internal_names[0], "shadow#b1#0");
     mir.alias_declaration_indices[0] = 0;
     mir_resolve_deferred_metadata();
+    mir.active = saved_active;
     ok = ok && !strcmp(mir.insns[3].name, "shadow#b1#0");
     ok = ok && mir.insns[3].object == 0;
     ok = ok && mir.insns[3].type == TYPE_LONG;
@@ -9999,8 +9876,7 @@ int main(int argc, char **argv)
     verify_shift_count_never_widens_result();
     verify_deferred_metadata_coordinates();
     verify_deferred_subscript_probe_cleanup();
-    verify_deferred_metadata_alias_bounds();
-    verify_deferred_for_init_alias_window();
+    verify_declaration_ids();
     verify_deferred_metadata_merge_demotion();
     verify_deferred_scoped_type_repair();
     verify_deferred_load_return_conversions();
