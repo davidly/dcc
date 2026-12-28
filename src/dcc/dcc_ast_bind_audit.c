@@ -46,11 +46,8 @@
  * the old barrier to ast_bind_declares_ident() and hides_enum, so no consumer
  * but the identity pass sees a change. Anonymous tags, nested bodies, an
  * enumerator that names a type, tag-only spans and any doubt keep the barrier.
- * A static is stamped by the flags of its record only too (bind_static_common()),
- * plus one spelling rule: the alias the declaration files is `name#__sl<n>_<k>`
- * truncated to the 63 bytes of a symbol name, so a name whose alias could lose
- * its `#__sl` suffix (bind_static_name_fits(): strlen(name) + 1 + the longest
- * suffix must stay below 64) is never stamped. The static is published before
+ * A static is stamped by the flags of its record only too (bind_static_common()).
+ * The static is published before
  * decl_finish_static() files the alias, so mir_publish_decl() cannot know the
  * internal name yet: the slot waits (MirDeclId::await_alias) and the alias note
  * (mir_note_declared_alias -> mir_link_static_alias) completes it, after
@@ -422,22 +419,6 @@ static int bind_volatile_struct_eligible(const struct AstBoundDecl *rec)
            v->pointee_dim_count == 0 && v->runtime_stride_name[0] == 0;
 }
 
-/* Whether the alias name `name#__sl<function>_<seq>` the install gives the
- * static fits the 64-byte rename and MIR name buffers (RENAME_NAME_SIZE,
- * mir_copy_name): a longer one is cut, losing the `#__sl` suffix the census
- * and the alias range logic recognise and the digits that tell two statics of
- * one spelling apart, so such a static stays on M1. The spelling length and
- * the function index are all that is read; the sequence is bounded by six
- * digits. */
-static int bind_static_name_fits(const struct AstBoundDecl *rec)
-{
-    char backing[32];
-
-    snprintf(backing, sizeof(backing), "__sl%d_%d",
-             g_func_pass.static_local_func_index, 999999);
-    return strlen(rec->r.source_name) + 1 + strlen(backing) < 64;
-}
-
 /* What the function-scope static families share: a visible block static that
  * is no for-init and no function pointer, whose local alias is backed by a
  * global (SC_GLOBAL) and is not a row pointer. Flags of the record only. */
@@ -448,8 +429,7 @@ static int bind_static_common(const struct AstBoundDecl *rec)
     return rec->visible && rec->is_object && rec->is_static && !rec->for_init &&
            v->storage == SC_GLOBAL && !v->is_const_value && !v->is_funcptr &&
            (v->is_array || (v->dim_count == 0 && v->pointee_dim_count == 0 &&
-                            v->runtime_stride_name[0] == 0)) &&
-           bind_static_name_fits(rec);
+                            v->runtime_stride_name[0] == 0));
 }
 
 /* Static integer, enum, float and data pointer objects. */
@@ -478,12 +458,12 @@ static int bind_static_volatile_eligible(const struct AstBoundDecl *rec)
     return bind_static_common(rec) && rec->view.is_volatile;
 }
 
-/* Every object the block declares, but for a static whose alias name would be
- * cut, or that a for-init declares (which is rejected). */
+/* Every object the block declares, but for a static that a for-init declares
+ * (which is rejected). */
 static int bind_id_eligible(const struct AstBoundDecl *rec)
 {
     return rec->visible && rec->is_object &&
-           (!rec->is_static || (!rec->for_init && bind_static_name_fits(rec)));
+           (!rec->is_static || !rec->for_init);
 }
 
 /* Which family a stamped declaration belongs to, for the identity counters
@@ -1145,8 +1125,6 @@ static void bind_publish(struct AstBoundDecl *rec, const struct LocalDeclResult 
     }
     rec->published = 1;
     s_last_published = rec;
-    if (rec->is_static && rec->visible && !rec->for_init && !bind_static_name_fits(rec))
-        bind_stat("S2e7.static_name_long");
     bind_stat("S2c2.published");
     mir_publish_decl(rec->decl_id, rec->r.source_name, rec->internal_name,
                      rec->for_init, bind_id_eligible(rec) ? bind_id_kind(rec) : 0,

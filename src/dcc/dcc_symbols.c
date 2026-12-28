@@ -222,26 +222,19 @@ static int outer_use_before_decl(const char *name)
            global->outer_use_pos < g_lex.tok_start_pos;
 }
 
-/* Name of a block-scope local renamed to leave the outer symbol alone:
- * name#b<block>#<ordinal>. A name too long for the buffer loses stem
- * characters, not suffix characters, so renames never collapse to one name or
- * to the outer spelling. */
-static void make_block_rename_name(char *dst, int dstsz, const char *name,
-                                   int block_id, int ordinal)
+/* Internal name `name` + suffix of a renamed block-scope declaration. A name too
+ * long for the buffer loses stem characters, not suffix characters, so renames
+ * never collapse to one name or to the outer spelling. */
+static void make_block_rename_name(char *dst, const char *name, const char *suffix)
 {
-    char suffix[40];
-    int suffix_len;
-    int stem_len = (int)strlen(name);
+    int stem_max = RENAME_NAME_SIZE - 1 - (int)strlen(suffix);
 
-    suffix_len = sprintf(suffix, "#b%d#%d", block_id, ordinal);
-    if (stem_len > dstsz - suffix_len - 1)
-        stem_len = dstsz - suffix_len - 1;
-    memcpy(dst, name, stem_len);
-    strcpy(dst + stem_len, suffix);
+    snprintf(dst, RENAME_NAME_SIZE, "%.*s%s", stem_max, name, suffix);
 }
 
 const char *enter_block_decl_rename(const char *name)
 {
+    char suffix[40];
     char *renamed;
     int depth;
     int ordinal;
@@ -256,18 +249,8 @@ const char *enter_block_decl_rename(const char *name)
     depth = g_func_pass.scope_depth - 1;
     ordinal = block_scope_rename_counts[depth];
     renamed = rename_name_slot(&block_rename_names[depth], ordinal);
-    /* A nested name of at most 61 characters keeps its plain spelling even
-     * when the block id and ordinal are cut at the end of the buffer: the
-     * inliner's global-binding checks (tinlcap5, tinlcap6) are written
-     * against it. A longer name would lose "#b" and so turn into the spelling
-     * of its outer symbol; it, and every function-body rename, keeps its
-     * suffix instead. */
-    if (depth > 0 && (int)strlen(name) + 2 <= RENAME_NAME_SIZE - 1)
-        snprintf(renamed, RENAME_NAME_SIZE, "%s#b%d#%d", name,
-                 block_scope_ids[depth], ordinal);
-    else
-        make_block_rename_name(renamed, RENAME_NAME_SIZE, name,
-                               block_scope_ids[depth], ordinal);
+    sprintf(suffix, "#b%d#%d", block_scope_ids[depth], ordinal);
+    make_block_rename_name(renamed, name, suffix);
     push_for_rename(name, renamed);
     block_scope_rename_counts[depth] = ordinal + 1;
     return renamed;
@@ -276,6 +259,7 @@ const char *enter_block_decl_rename(const char *name)
 const char *enter_static_local_rename(const char *name,
                                       const char *backing_name)
 {
+    char suffix[40];
     char *renamed;
     int depth;
     int ordinal;
@@ -285,7 +269,8 @@ const char *enter_static_local_rename(const char *name,
     depth = g_func_pass.scope_depth - 1;
     ordinal = block_scope_rename_counts[depth];
     renamed = rename_name_slot(&static_rename_names[depth], ordinal);
-    snprintf(renamed, RENAME_NAME_SIZE, "%s#%s", name, backing_name);
+    snprintf(suffix, sizeof(suffix), "#%s", backing_name);
+    make_block_rename_name(renamed, name, suffix);
     push_for_rename(name, renamed);
     block_scope_rename_counts[depth] = ordinal + 1;
     return renamed;

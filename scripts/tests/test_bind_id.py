@@ -2149,19 +2149,14 @@ class StaticIdentity(unittest.TestCase):
             self.assertEqual(counter(done, "M1.rewrite.static"), 0, flags)
             self.assertGreater(counter(done, "S2c2.id_insns"), 0, flags)
 
-    def test_a_name_whose_alias_would_be_truncated_is_not_stamped(self):
-        # 63 bytes cap the alias `name#__sl<function>_<seq>`; it is never stamped when
-        # the suffix could be cut, and a cut alias is not even recognised as a static.
+    def test_a_long_static_name_keeps_its_suffix_and_is_stamped(self):
         for name in ("name58", "name62"):
             with self.subTest(name):
                 for flags in FLAGS:
                     done = self.audited(dict(STATIC_PROGRAMS)[name], flags)
-                    self.assertEqual(counter(done, "S2e7.id_insns_static"), 0, flags)
-                    self.assertEqual(counter(done, "S2e7.static_link_name_mismatch"), 0, flags)
-                    self.assertEqual(counter(done, "S2e7.static_linked") + counter(done, "S2e7.static_unlinked"),
+                    self.assertGreater(counter(done, "S2e7.id_insns_static"), 0, flags)
+                    self.assertEqual(counter(done, "S2e7.static_linked"),
                                      counter(done, "S2e7.static_published"), flags)
-        done = self.audited(dict(STATIC_PROGRAMS)["name58"])
-        self.assertGreater(counter(done, "S2e7.static_name_long"), 0)
 
     def test_130_statics_in_one_block_resolve_each_to_its_own_object(self):
         for flags in FLAGS:
@@ -2779,14 +2774,13 @@ class ObjectMergeIdentity(unittest.TestCase):
         self.assertEqual(objmerge_m1_sites(done), 0)
         self.assertGreater(counter(done, "OM.id_stamped"), 0)
 
-    def test_a_hider_whose_block_alias_loses_its_marker_stays_on_m1(self):
-        for length, stamped in ((61, True), (62, False)):
+    def test_a_hider_with_a_long_name_is_stamped(self):
+        for length in (61, 62):
             with self.subTest(length):
                 source = OBJMERGE_LONG_NAME % {"N": objmerge_name(length)}
                 for flags in OM_FLAGS:
                     done = self.audited(source, flags)
-                    self.assertEqual(counter(done, "OM.long_name_skipped") == 0, stamped, flags)
-                    self.assertEqual(counter(done, "OM.id_stamped") > 0, stamped, flags)
+                    self.assertGreater(counter(done, "OM.id_stamped"), 0, flags)
 
     def test_a_nested_hider_the_scanner_clips_is_never_passed_over(self):
         for length in OM_NAME_LENGTHS:

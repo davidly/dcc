@@ -2326,8 +2326,8 @@ struct DeclSpan {
     /* Name facts recorded while scanning, for range proofs that must know
      * whether a nested declaration can write or shadow a loop counter without
      * replaying it. Overflow flags make the predicates answer "yes". */
-    char touched[DECL_SPAN_MAX_NAMES][DECL_SPAN_NAME_LEN];
-    char declared[DECL_SPAN_MAX_NAMES][DECL_SPAN_NAME_LEN];
+    const char *touched[DECL_SPAN_MAX_NAMES];
+    const char *declared[DECL_SPAN_MAX_NAMES];
     int touched_count;
     int declared_count;
     int names_overflow;
@@ -2343,15 +2343,11 @@ struct DeclSpan {
     int bind_state;
 };
 
-static void decl_span_add_name(char names[][DECL_SPAN_NAME_LEN], int *count,
+static void decl_span_add_name(struct AstArena *ar, const char **names, int *count,
                                int *overflow, const char *text)
 {
     int i;
 
-    if (strlen(text) >= DECL_SPAN_NAME_LEN) {
-        *overflow = 1;
-        return;
-    }
     for (i = 0; i < *count; ++i)
         if (strcmp(names[i], text) == 0)
             return;
@@ -2359,10 +2355,10 @@ static void decl_span_add_name(char names[][DECL_SPAN_NAME_LEN], int *count,
         *overflow = 1;
         return;
     }
-    strcpy(names[(*count)++], text);
+    names[(*count)++] = ast_arena_strdup(ar, text);
 }
 
-static int decl_span_has_name(const char names[][DECL_SPAN_NAME_LEN], int count,
+static int decl_span_has_name(const char *const *names, int count,
                               const char *name)
 {
     int i;
@@ -2403,7 +2399,7 @@ static struct AstNode *ast_build_decl_span(struct AstArena *ar)
     int identifier_candidate = 0;
     char identifier[sizeof(g_lex.tok.text)];
     long identifier_pos = 0;
-    char prev_id[DECL_SPAN_NAME_LEN];
+    char prev_id[MAX_TOK_TEXT];
 
     sp = (struct DeclSpan *)ast_arena_alloc(ar, sizeof(struct DeclSpan));
     sp->posi = g_lex.posi;
@@ -2493,19 +2489,18 @@ static struct AstNode *ast_build_decl_span(struct AstArena *ar)
         if (prev_kind == TOK_ID) {
             if (kind == TOK_INC || kind == TOK_DEC || kind == '=' ||
                 tok_is_compound_assign(kind))
-                decl_span_add_name(sp->touched, &sp->touched_count,
+                decl_span_add_name(ar, sp->touched, &sp->touched_count,
                                    &sp->names_overflow, prev_id);
             if (depth <= 1 && !in_members && (kind == '=' || kind == ';' || kind == ',' ||
                                kind == '[' || kind == ')'))
-                decl_span_add_name(sp->declared, &sp->declared_count,
+                decl_span_add_name(ar, sp->declared, &sp->declared_count,
                                    &sp->names_overflow, prev_id);
         }
         if (kind == TOK_ID) {
             if (prev_kind == TOK_INC || prev_kind == TOK_DEC || prev_kind == '&')
-                decl_span_add_name(sp->touched, &sp->touched_count,
+                decl_span_add_name(ar, sp->touched, &sp->touched_count,
                                    &sp->names_overflow, g_lex.tok.text);
-            strncpy(prev_id, g_lex.tok.text, DECL_SPAN_NAME_LEN - 1);
-            prev_id[DECL_SPAN_NAME_LEN - 1] = 0;
+            strcpy(prev_id, g_lex.tok.text);
         } else if (prev_kind == '&' && kind == '(')
             sp->names_overflow = 1;
         /* Counter shape `[register] int NAME = <decimal literal> ;`. */
@@ -2611,7 +2606,6 @@ const struct AstBoundDecl *ast_decl_bound_records(const struct AstNode *n)
 int ast_decl_unbound_may_declare(const struct AstNode *n, const char *name)
 {
     const struct DeclSpan *sp;
-    char clipped[DECL_SPAN_NAME_LEN];
 
     if (n == NULL || n->kind != AST_DECL || (sp = n->aux) == NULL ||
         sp->bind_state != 2)
@@ -2620,12 +2614,7 @@ int ast_decl_unbound_may_declare(const struct AstNode *n, const char *name)
         bind_stat("A9.names_overflow_may_declare");
         return 1;
     }
-    /* The scanner records declared names clipped to DECL_SPAN_NAME_LEN - 1
-     * characters without raising the overflow flag, so a longer name is
-     * matched by its clipped prefix, which can only over-approximate. */
-    strncpy(clipped, name, sizeof(clipped) - 1);
-    clipped[sizeof(clipped) - 1] = 0;
-    return decl_span_has_name(sp->declared, sp->declared_count, clipped);
+    return decl_span_has_name(sp->declared, sp->declared_count, name);
 }
 
 const char *ast_decl_span_int_counter(const struct AstNode *n, long *init)

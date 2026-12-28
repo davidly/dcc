@@ -1715,13 +1715,6 @@ static void mir_emit_object_merges(void)
                     bind_stat_join("OM.hider_ineligible", om_kind_name(kind, for_init), NULL);
                 }
             }
-            /* A block alias `name#b<id>#<n>` is cut to 63 characters; with a
-             * name longer than 61 it loses `#b` and M1 treats it as a for-init
-             * alias with a cut range, which the identity does not model. */
-            if (hider > 0 && !for_init && strlen(mir.objects[object].name) > 61) {
-                bind_stat("OM.long_name_skipped");
-                hider = 0;
-            }
             if (hider > 0)
                 snprintf(merge->name, sizeof(merge->name), "#d%d", hider);
         }
