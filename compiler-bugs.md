@@ -439,6 +439,30 @@ Reproducer: [bug307.c](tests/known-bugs/bug307.c).
 and `--` has the type of the operand. Found reviewing constant `sizeof`.
 Reproducer: [bug308.c](tests/known-bugs/bug308.c).
 
+## BUG-315
+
+In a constant expression a postfix operator after a compound literal is
+rejected (`int8_t c[sizeof (struct A){ { 1 } }.a];`). Found reviewing `sizeof`.
+Reproducer: [bug315.c](tests/known-bugs/bug315.c).
+
+## BUG-316
+
+A store through `*` of an array of struct pointers (`*t = &y;`) writes the
+wrong value; `t[0] = &y;` is right. Found reviewing `sizeof`.
+Reproducer: [bug316.c](tests/known-bugs/bug316.c).
+
+## BUG-317
+
+A call through `*` of an array of function pointers (`(*f)(5)`) calls the
+wrong address, and `(**f)(5)` is rejected; `f[0](5)` is right. Found reviewing
+`sizeof`. Reproducer: [bug317.c](tests/known-bugs/bug317.c).
+
+## BUG-318
+
+`sizeof` of `*` of a pointer to an array that is a member or a function's
+result gives the size of an element. Found reviewing `sizeof`.
+Reproducer: [bug318.c](tests/known-bugs/bug318.c).
+
 ## Tracking new bugs
 
 Use the [known-bug workflow](tests/known-bugs/README.md) to park a reproducer
@@ -469,3 +493,7 @@ the bug ID to its section and use `—` for an issue number that has yet to be a
 | [BUG-306](#bug-306) | — | wrong result | A wide string that initializes an array stores addresses instead of its characters |
 | [BUG-307](#bug-307) | — | compile error | A cast of an array row as an argument is rejected |
 | [BUG-308](#bug-308) | — | wrong result | `sizeof` of a prefix increment or decrement gives the promoted size |
+| [BUG-315](#bug-315) | — | compile error | A member of a compound literal under `sizeof` in a constant expression is rejected |
+| [BUG-316](#bug-316) | — | wrong result | A store through `*` of an array of struct pointers writes the wrong value |
+| [BUG-317](#bug-317) | — | wrong result | A call through `*` of an array of function pointers calls the wrong address |
+| [BUG-318](#bug-318) | — | wrong result | `sizeof` of `*` of a member or result that points to an array gives the size of an element |
