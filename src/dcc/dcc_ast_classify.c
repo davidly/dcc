@@ -25,6 +25,15 @@
 
 static int ast_preincdec_pointer_type(const struct AstNode *n, int *out_type);
 
+/* The declaration that types an identifier. A name without a record keeps the
+ * symbol its spelling finds. */
+static struct Sym *ast_type_symbol(const struct AstNode *n)
+{
+    struct Sym *symbol = ast_ident_symbol(n);
+
+    return symbol != NULL ? symbol : find_sym(n->sval);
+}
+
 int ident_supported(const char *name)
 {
     int ei;
@@ -96,7 +105,7 @@ int ast_ident_is_const(const struct AstNode *n)
     struct Sym *s;
     if (ast_ident_enum_index(n) >= 0)
         return 1;
-    s = ast_ident_symbol(n);
+    s = ast_type_symbol(n);
     if (s != NULL && s->is_const_value)
         return 1;
     return 0;
@@ -175,7 +184,7 @@ static int ast_value_is_plain_int_uncached(const struct AstNode *n)
         if (!strcmp(n->sval, "stdin") || !strcmp(n->sval, "stdout") ||
             !strcmp(n->sval, "stderr"))
             return 1;                       /* emitted as TYPE_INT */
-        s = ast_ident_symbol(n);
+        s = ast_type_symbol(n);
         if (s == NULL) {
             if (ast_ident_enum_index(n) >= 0)
                 return 1;               /* enum constant -> int */
@@ -358,7 +367,7 @@ int ast_index_plain_int_read(const struct AstNode *n)
     if (n->a == NULL)
         return 0;
     if (n->a->kind == AST_IDENT) {
-        s = ast_ident_symbol(n->a);
+        s = ast_type_symbol(n->a);
         if (s == NULL || s->is_const_value || s->storage == SC_FUNC)
             return 0;
         if (type_is_struct_object(s->type))
@@ -414,7 +423,7 @@ static int ast_index_scalar_array_elem_type(const struct AstNode *n, int *out_el
     int decayed;
 
     if (n->a->kind == AST_IDENT) {
-        s = ast_ident_symbol(n->a);
+        s = ast_type_symbol(n->a);
         if (s == NULL || s->is_const_value || s->storage == SC_FUNC)
             return 0;
         if (s->is_array) {
@@ -554,7 +563,7 @@ int ast_index_struct_object_type(const struct AstNode *n, int *out_type)
         return 1;
     }
     if (n->a->kind == AST_IDENT) {
-        s = ast_ident_symbol(n->a);
+        s = ast_type_symbol(n->a);
         if (s == NULL || s->is_const_value || s->storage == SC_FUNC)
             return 0;
         if (s->is_array) {
@@ -659,7 +668,7 @@ int ast_index_2d_addressable_addr(const struct AstNode *n)
     if (outer == NULL || outer->kind != AST_INDEX || outer->a == NULL ||
         outer->a->kind != AST_IDENT)
         return 0;
-    s = ast_ident_symbol(outer->a);
+    s = ast_type_symbol(outer->a);
     if (s == NULL || s->is_const_value || s->storage == SC_FUNC || !s->is_array)
         return 0;
     if (s->dim_count != 2)
@@ -690,7 +699,7 @@ int ast_index_symbol_nd_collect(const struct AstNode *n, struct Sym **out_sym,
     }
     if (cur == NULL || cur->kind != AST_IDENT || count < 2)
         return 0;
-    s = ast_ident_symbol(cur);
+    s = ast_type_symbol(cur);
     if (s == NULL || s->is_const_value || s->storage == SC_FUNC)
         return 0;
     if (s->is_array) {
@@ -757,7 +766,7 @@ int ast_index_deref_pointer_array_collect(const struct AstNode *n,
         root->a == NULL || root->a->kind != AST_IDENT)
         return 0;
     base = root->a;
-    s = ast_ident_symbol(base);
+    s = ast_type_symbol(base);
     if (s == NULL || s->is_const_value || s->storage == SC_FUNC || s->is_array)
         return 0;
     if (type_ptr_depth(s->type) <= 0 || s->dim_count != count)
@@ -804,7 +813,7 @@ int ast_deref_pointer_array_decay(const struct AstNode *n, int *out_type,
         return 0;
     root = n->a;
     if (root->kind == AST_IDENT) {
-        s = ast_ident_symbol(root);
+        s = ast_type_symbol(root);
         if (s == NULL || s->is_const_value || s->storage == SC_FUNC ||
             s->is_array || type_ptr_depth(s->type) <= 0 || s->dim_count <= 0)
             return 0;
@@ -818,7 +827,7 @@ int ast_deref_pointer_array_decay(const struct AstNode *n, int *out_type,
         }
         if (root == NULL || root->kind != AST_IDENT)
             return 0;
-        s = ast_ident_symbol(root);
+        s = ast_type_symbol(root);
         if (s == NULL || !s->is_array || type_ptr_depth(s->type) <= 0 ||
             index_count != s->dim_count || s->pointee_dim_count <= 0)
             return 0;
@@ -851,7 +860,7 @@ static int ast_is_pointer_array_ident(const struct AstNode *n)
 
     if (n == NULL || n->kind != AST_IDENT)
         return 0;
-    s = ast_ident_symbol(n);
+    s = ast_type_symbol(n);
     if (s == NULL || s->is_const_value || s->storage == SC_FUNC || s->is_array)
         return 0;
     return type_ptr_depth(s->type) > 0 && s->dim_count > 0;
@@ -937,7 +946,7 @@ int ast_deref_pointer_array_chain_collect(const struct AstNode *n,
     if (count < 2 || base == NULL)
         return 0;
 
-    s = ast_ident_symbol(base);
+    s = ast_type_symbol(base);
     if (s == NULL || s->is_const_value || s->storage == SC_FUNC || s->is_array)
         return 0;
     if (type_ptr_depth(s->type) <= 0 || s->dim_count != count - 1)
@@ -1033,7 +1042,7 @@ int ast_index_2d_array_elem_type(const struct AstNode *n, int *out_type)
 
     outer = n->a;
     if (ast_index_2d_addressable_addr(n)) {
-        s = ast_ident_symbol(outer->a);
+        s = ast_type_symbol(outer->a);
         if (s == NULL)
             return 0;
         *out_type = s->type;
@@ -1077,7 +1086,7 @@ int ast_index_addressable_addr(const struct AstNode *n)
         return 1;
     if (n->a == NULL || n->a->kind != AST_IDENT)
         return 0;
-    s = ast_ident_symbol(n->a);
+    s = ast_type_symbol(n->a);
     if (s == NULL || s->is_const_value || s->storage == SC_FUNC)
         return 0;
     if (s->is_array) {
@@ -1153,7 +1162,7 @@ int ast_index_pointer_array_elem_type(const struct AstNode *n, int *out_type)
         return 0;
     if (n->a == NULL || n->a->kind != AST_IDENT)
         return 0;
-    s = ast_ident_symbol(n->a);
+    s = ast_type_symbol(n->a);
     if (s == NULL || s->storage == SC_FUNC || !s->is_array)
         return 0;
     if (s->dim_count > 1)
@@ -1606,7 +1615,7 @@ int ast_deref_lvalue_plain_int_type(const struct AstNode *n, int *out_type)
     if (n->a != NULL && n->a->kind == AST_POSTFIX &&
         (n->a->op == TOK_INC || n->a->op == TOK_DEC) &&
         n->a->a != NULL && n->a->a->kind == AST_IDENT) {
-        s = ast_ident_symbol(n->a->a);
+        s = ast_type_symbol(n->a->a);
         if (s == NULL || s->is_const_value || s->storage == SC_FUNC || s->is_array)
             return 0;
         if (type_ptr_depth(s->type) <= 0)
@@ -1652,7 +1661,7 @@ int ast_deref_lvalue_type(const struct AstNode *n, int *out_type)
     if (n->a != NULL && n->a->kind == AST_POSTFIX &&
         (n->a->op == TOK_INC || n->a->op == TOK_DEC) &&
         n->a->a != NULL && n->a->a->kind == AST_IDENT) {
-        s = ast_ident_symbol(n->a->a);
+        s = ast_type_symbol(n->a->a);
         if (s == NULL || s->is_const_value || s->storage == SC_FUNC || s->is_array)
             return 0;
         if (type_ptr_depth(s->type) <= 0)
@@ -1680,7 +1689,7 @@ int ast_member_base_type(const struct AstNode *n, int *out_type)
     if (n == NULL || n->kind != AST_MEMBER || n->a == NULL)
         return 0;
     if (n->a->kind == AST_IDENT) {
-        s = ast_ident_symbol(n->a);
+        s = ast_type_symbol(n->a);
         if (s == NULL || s->is_const_value || s->storage == SC_FUNC)
             return 0;
         if (s->is_array) {
@@ -2051,7 +2060,7 @@ int ast_deref_plain_int_read(const struct AstNode *n)
             return 0;
         return 1;
     }
-    s = ast_ident_symbol(n->a);
+    s = ast_type_symbol(n->a);
     if (s == NULL || s->is_const_value || s->storage == SC_FUNC)
         return 0;
     if (s->is_array) {
@@ -2081,7 +2090,7 @@ int ast_va_cursor_supported(const struct AstNode *c)
     if (c == NULL)
         return 0;
     if (c->kind == AST_IDENT) {
-        s = ast_ident_symbol(c);
+        s = ast_type_symbol(c);
         return s != NULL && !s->is_array && !s->is_const_value &&
                s->storage != SC_FUNC && type_ptr_depth(s->type) == 1;
     }
@@ -2202,7 +2211,7 @@ int ast_preincdec_plain_int(const struct AstNode *n)
     }
     if (n->a->kind != AST_IDENT)
         return 0;
-    s = ast_ident_symbol(n->a);
+    s = ast_type_symbol(n->a);
     if (s == NULL || s->is_const_value || s->storage == SC_FUNC || s->is_array)
         return 0;
     if (type_is_long(s->type))
@@ -2317,7 +2326,7 @@ int ast_postfix_plain_int(const struct AstNode *n)
     }
     if (n->a->kind != AST_IDENT)
         return 0;
-    s = ast_ident_symbol(n->a);
+    s = ast_type_symbol(n->a);
     if (s == NULL || s->is_const_value || s->storage == SC_FUNC || s->is_array)
         return 0;
     if (!ast_is_plain_int_type(s->type))
@@ -2350,7 +2359,7 @@ int ast_address_of_value_type(const struct AstNode *n, int *out_type)
     if (n == NULL)
         return 0;
     if (n->kind == AST_IDENT) {
-        s = ast_ident_symbol(n);
+        s = ast_type_symbol(n);
         if (s == NULL || s->is_const_value)
             return 0;
         if (s->storage == SC_FUNC) {
@@ -2724,7 +2733,7 @@ int ast_struct_member_copy_assign_supported(const struct AstNode *n)
         return 0;
     if (!ast_member_lvalue_type(n->a, &lhs_type) || !type_is_struct_object(lhs_type))
         return 0;
-    rhs = ast_ident_symbol(n->b);
+    rhs = ast_type_symbol(n->b);
     return rhs != NULL && !rhs->is_const_value && rhs->storage != SC_FUNC &&
            !rhs->is_array && type_is_struct_object(rhs->type) &&
            same_struct_type(lhs_type, rhs->type);
@@ -2739,7 +2748,7 @@ int ast_struct_addr_expr_supported(const struct AstNode *n, int *out_type)
         return 0;
     switch (n->kind) {
     case AST_IDENT:
-        s = ast_ident_symbol(n);
+        s = ast_type_symbol(n);
         if (s == NULL || s->is_const_value || s->storage == SC_FUNC || s->is_array ||
             !type_is_struct_object(s->type))
             return 0;
