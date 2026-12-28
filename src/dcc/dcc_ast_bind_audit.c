@@ -545,16 +545,17 @@ int ast_bind_lookup_ident(const char *name)
 }
 
 /* Whether the innermost open declaration of the name declares a function. */
-int ast_bind_function_hides_object(const char *name, int outer)
+const struct Sym *ast_bind_hidden_object(const char *name, const struct Sym *outer)
 {
     const struct AstBoundDecl *rec = bind_innermost(name, 0, 0);
     int i;
 
     if (rec == NULL || rec->is_object)
-        return 0;
-    for (i = 0; !outer && i < s_overlay_n; ++i)
-        outer = !s_overlay[i]->barrier && s_overlay[i]->is_object &&
-                !strcmp(s_overlay[i]->r.source_name, name);
+        return NULL;
+    for (i = 0; i < s_overlay_n; ++i)
+        if (!s_overlay[i]->barrier && s_overlay[i]->is_object &&
+            !strcmp(s_overlay[i]->r.source_name, name))
+            outer = &s_overlay[i]->view;
     return outer;
 }
 
