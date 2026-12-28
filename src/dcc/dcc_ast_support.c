@@ -62,6 +62,20 @@ struct AstValueCacheEntry {
     int value;
 };
 
+/* The file-scope symbol a called name refers to: NULL when a local function
+ * pointer hides it, so the call takes its type from the pointer. */
+struct Sym *ast_called_symbol(const struct AstNode *callee)
+{
+    struct Sym *global = find_global(callee->sval);
+    const struct Sym *visible = callee->sym != NULL ? callee->sym : find_sym(callee->sval);
+
+    if (callee->bound_global)
+        return global;
+    if (callee->decl_id != 0 || callee->hidden_sym != NULL)     /* a nested declaration */
+        return NULL;
+    return visible == NULL || visible == global || visible->storage == SC_FUNC ? global : NULL;
+}
+
 static struct AstValueCacheEntry ast_value_cache[AST_VALUE_CACHE_SIZE];
 static unsigned ast_value_cache_stamp;
 static int ast_value_cache_depth;
@@ -1008,7 +1022,7 @@ static int ast_other_supported_uncached(const struct AstNode *n)
             return 1;
         if (!ast_call_named_args_supported(n))
             return 0;
-        cs = find_global(n->a->sval);
+        cs = ast_called_symbol(n->a);
         rt = cs != NULL ? cs->type : TYPE_INT;
         if (type_is_struct_object(rt))
             return expr_result_dead;
@@ -1313,7 +1327,7 @@ static int ast_value_is_long_word_uncached(const struct AstNode *arg)
              type_is_long(s->type);
     }
     if (arg->kind == AST_CALL && arg->a != NULL && arg->a->kind == AST_IDENT) {
-        s = find_global(arg->a->sval);
+        s = ast_called_symbol(arg->a);
         if (s != NULL && s->storage == SC_FUNC)
             return type_is_long(s->type);
     }
@@ -1390,7 +1404,7 @@ int ast_long_word_type(const struct AstNode *arg, int *out_type)
     case AST_CALL:
         if (arg->a == NULL || arg->a->kind != AST_IDENT)
             return 0;
-        rhs_sym = find_global(arg->a->sval);
+        rhs_sym = ast_called_symbol(arg->a);
         if (rhs_sym == NULL || !type_is_long(rhs_sym->type))
             return 0;
         if (out_type)
@@ -1851,7 +1865,7 @@ static int ast_value_is_float_word_uncached(const struct AstNode *arg)
                type_is_float(s->type);
     }
     if (arg->kind == AST_CALL && arg->a != NULL && arg->a->kind == AST_IDENT) {
-        s = find_global(arg->a->sval);
+        s = ast_called_symbol(arg->a);
         if (s != NULL && s->storage == SC_FUNC)
             return type_is_float(s->type);
     }
@@ -1926,7 +1940,7 @@ int ast_value_is_pointer_word(const struct AstNode *n)
     case AST_CALL:
         if (n->a == NULL || n->a->kind != AST_IDENT)
             return 0;
-        s = find_global(n->a->sval);
+        s = ast_called_symbol(n->a);
         return s != NULL && type_ptr_depth(s->type) > 0;
     case AST_MEMBER:
         return ast_member_pointer_read(n);

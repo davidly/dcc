@@ -235,7 +235,7 @@ static int ast_value_is_plain_int_uncached(const struct AstNode *n)
         }
         if (n->a == NULL || n->a->kind != AST_IDENT)
             return 0;
-        s = find_global(n->a->sval);
+        s = ast_called_symbol(n->a);
         rt = s != NULL ? s->type : TYPE_INT; /* implicit-int undeclared call */
         if (type_ptr_depth(rt) > 0 || type_is_struct_object(rt) ||
             type_is_long(rt) || type_is_float(rt))
@@ -1694,7 +1694,7 @@ int ast_member_base_type(const struct AstNode *n, int *out_type)
     }
     if (n->op == '.' && n->a->kind == AST_CALL && n->a->a != NULL &&
         n->a->a->kind == AST_IDENT) {
-        s = find_global(n->a->a->sval);
+        s = ast_called_symbol(n->a->a);
         if (s != NULL && s->storage == SC_FUNC && type_is_struct_object(s->type) &&
             ast_call_named_args_supported(n->a)) {
             *out_type = s->type;
@@ -2430,7 +2430,7 @@ int ast_void_expr_supported(const struct AstNode *n)
     if (n->kind == AST_CAST && (n->type & 15) == TYPE_VOID)
         return n->a != NULL && ast_expr_supported(n->a);
     if (n->kind == AST_CALL && n->a != NULL && n->a->kind == AST_IDENT) {
-        s = find_global(n->a->sval);
+        s = ast_called_symbol(n->a);
         return s != NULL && (s->type & 15) == TYPE_VOID && ast_expr_supported(n);
     }
     return 0;
@@ -2624,7 +2624,7 @@ static int ast_struct_call_value_supported(int type, const struct AstNode *call)
     if (call == NULL || call->kind != AST_CALL || call->a == NULL)
         return 0;
     if (call->a->kind == AST_IDENT) {
-        fn = find_global(call->a->sval);
+        fn = ast_called_symbol(call->a);
         if (fn != NULL && fn->storage == SC_FUNC) {
             return same_struct_type(type, fn->type) &&
                    ast_call_named_args_supported(call);

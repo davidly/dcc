@@ -735,7 +735,7 @@ static struct Sym *ast_add_struct_return_member_temp(struct AstArena *ar,
     if (base == NULL || base->kind != AST_CALL || base->a == NULL ||
         base->a->kind != AST_IDENT)
         return NULL;
-    fn = find_global(base->a->sval);
+    fn = ast_called_symbol(base->a);
     if (fn == NULL || fn->storage != SC_FUNC || !type_is_struct_object(fn->type))
         return NULL;
 

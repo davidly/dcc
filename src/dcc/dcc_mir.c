@@ -2567,7 +2567,7 @@ static int mir_try_lower_inline_call_stmt(const struct AstNode *call)
         !mir_expr_ast_is_complete(call) ||
         call->a->kind != AST_IDENT)
         return 0;
-    fn_sym = find_global(call->a->sval);
+    fn_sym = ast_called_symbol(call->a);
     if (fn_sym == NULL ||
         (fn_sym->inline_stmt_expr == NULL && fn_sym->inline_stmt_body == NULL))
         return 0;
@@ -2754,7 +2754,7 @@ static int mir_lower_aggregate_call_address_impl(const struct AstNode *call,
         ? mir_ident_metadata_symbol(call->a) : NULL;
     function_symbol = call->a->kind == AST_IDENT
         ? (call->a->sym != NULL && call->a->sym->storage == SC_FUNC
-            ? call->a->sym : find_global(call->a->sval))
+            ? call->a->sym : ast_called_symbol(call->a))
         : NULL;
     /* A call through a function pointer passes the same hidden result pointer
      * as a direct call; the callee value is evaluated before the arguments. */
@@ -5715,7 +5715,7 @@ static int mir_lower_expr_impl(const struct AstNode *node)
         function_symbol = node->a->kind == AST_IDENT
             ? (callee_identifier != NULL &&
                callee_identifier->storage == SC_FUNC
-                ? callee_identifier : find_global(call_name))
+                ? callee_identifier : ast_called_symbol(node->a))
             : NULL;
         call_prototype = function_symbol;
         if ((function_symbol == NULL || function_symbol->storage != SC_FUNC) &&

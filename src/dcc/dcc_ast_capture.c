@@ -588,7 +588,7 @@ int ast_process_inline_call_metadata(
     if (n == NULL || n->kind != AST_CALL ||
         n->a == NULL || n->a->kind != AST_IDENT)
         return 0;
-    fn_sym = find_global(n->a->sval);
+    fn_sym = ast_called_symbol(n->a);
     if (opt_debug || fn_sym == NULL || !fn_sym->is_static ||
         !fn_sym->is_inline ||
         inline_substitution_body(fn_sym) == NULL)

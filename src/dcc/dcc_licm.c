@@ -205,7 +205,7 @@ void licm_scan_modified(const struct AstNode *n, struct LicmModifiedNames *mod)
         const struct AstNode *inline_body;
         int di, already_expanding;
 
-        fn_sym = (n->a != NULL && n->a->kind == AST_IDENT) ? find_global(n->a->sval) : NULL;
+        fn_sym = (n->a != NULL && n->a->kind == AST_IDENT) ? ast_called_symbol(n->a) : NULL;
         if (fn_sym != NULL && fn_sym->is_noreturn) {
             for (i = 0; i < n->list_len && !mod->overflowed; ++i)
                 licm_scan_modified(n->list[i], mod);

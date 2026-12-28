@@ -473,7 +473,7 @@ static int sz_call_param_type(const struct AstNode *call, int index)
 
     if (call->a != NULL && call->a->kind == AST_IDENT) {
         fn = call->a->sym != NULL && call->a->sym->storage == SC_FUNC
-            ? call->a->sym : find_global(call->a->sval);
+            ? call->a->sym : ast_called_symbol(call->a);
         if (fn != NULL && fn->storage != SC_FUNC)
             fn = NULL;
     }
