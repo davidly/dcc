@@ -704,3 +704,15 @@ crx02 re-review of f5136b68 (cr-crx02): VERDICT BLOCKING on ONE item D1 (debug n
 - NEXT: S6 (initializers and `sizeof` settled when the tree is built), with S5d.
 - CI of 68d9087b (run 52363385056): Ubuntu, Windows green; macOS NOT TESTED (no runner in three attempts).
 2026-12-29 S5c: landed locally as 8f12b4ad, prepush failed in mir-host (tests of the deleted M1 rename); fixed on s5c-hosttest, proof rerunning; not pushed yet
+2026-12-29 Dave approved: M1.alias_noted/alias_rewrite listed as bookkeeping, not repairs; MIR host tests in the full gate; then deferred sizeof (S6 first part); BUG-281 as its own task after S6
+2026-12-29 CI run 52385911420 (3064c1e2): Ubuntu, Windows and macOS all success
+2026-12-29 S6: commit f9b5d9f6 (gate runs MIR host tests, M1 pair as bookkeeping); probe: 1463 deferred sizeof in 923 tests all equal the value known at lowering, 12 real VLA sizes
+2026-12-29 S6: commit f5d1aec9 sizeof settled at lowering, D.sizeof and M3 deleted; output identical in 8 option sets (9144 compiles), -g: 2 files smaller. Folding named sizes at lowering tried and dropped: it needs 25 kernel records and slows tblkenum by 1%
+2026-12-29 S6: my first sizeof commit gave a nested unsized static one element; own test found it. Fixed at the root as BUG-295 (statics count their initializer) and BUG-296 (narrowing ignored sizeof in declarations, older). Commits rebuilt (unpushed): f9b5d9f6 d200800e 71453e1e 360d464f
+2026-12-29 S6: review of 360d464f BLOCKING once (string in the omitted-length count, BUG-295): fixed, commits rebuilt; output again identical in 8 option sets; four older bugs recorded (BUG-297..300); final commit 01ab4709, proof started
+2026-12-29 S6: second review of 01ab4709 BLOCKING (BUG-295: errors in a compound literal under sizeof lost; static rows of structs miscounted). Blocking twice: BUG-295 and the sizeof commit that needs it are parked on local branch s6-sizeof-parked (01ab4709). Landing the rest from s6-narrow d60dccc3: gate tooling, BUG-296, records of BUG-295, 297..302
+2026-12-29 S6: review of d60dccc3 CLEAN. Two more older bugs for the next task (parent identical, repros in ~/dcc-plan/repro-s6): sza.c constant sizeof in a block sees the outer object; szb.c member bound measuring a local gives size 1
+## CURRENT STATE / WHERE TO RESUME (2026-12-29, S6 first part; supersedes the S5c entry; the session resumes from THIS entry)
+- Landed: final code commit d60dccc3, report `reports/s6a.md`, census `reports/ast-coverage-s6a/`. MIR host tests in the full gate, M1 pair as bookkeeping, BUG-296 fixed, BUG-295 and 297 to 302 recorded. Repair-free 49.6% (unchanged).
+- PARKED: `sizeof` settled at lowering, local branch `s6-sizeof-parked` (01ab4709), blocked twice on BUG-295. The report says what is wrong and how to fix it.
+- NEXT: count omitted array lengths correctly (BUG-295 with BUG-301) as its own task, then the parked `sizeof` commit on top, then the rest of S6 with S5d. Record or fix `repro-s6/sza.c` and `szb.c`, then BUG-297 to 300 and 302. BUG-281 after S6.
