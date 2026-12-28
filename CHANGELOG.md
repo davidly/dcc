@@ -18,6 +18,9 @@
   of braces around each row.
 - A string fills the innermost row of a `char` array of three or more dimensions,
   also without braces around the row (BUG-303).
+- A local array of structs written without inner braces around its strings, a
+  `static` array of an array typedef and a local array of function pointers may
+  take their length from the initializer (BUG-295).
 - `sizeof` in a declaration or a type name keeps the declared width of the object it measures (BUG-296).
 - A block object is found by its declaration in every stage of the compiler, no
   longer by its spelling.

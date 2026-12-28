@@ -193,6 +193,50 @@ static void decl_compose_typedef_array(int type, int *arrlen, int *total_elems)
     }
 }
 
+/* The element count of an array whose first dimension its initializer gives:
+ *     char data[] = { 'a', 'b', 0 };
+ * completes g_last_array_dims[0] and returns the total, or `arrlen` when the
+ * declarator is anything else. The lexer stays on the `=`. */
+static int decl_omitted_extent(int type, int arrlen)
+{
+    int inner = 1;
+    int elem_count;
+    int extent_dims[MAX_ARRAY_DIMS];
+    int extent_dim_count;
+    int di;
+    int rows;
+
+    if (arrlen != 0 || g_last_array_dim_count <= 0 || g_lex.tok.kind != '=')
+        return arrlen;
+    for (di = 1; di < g_last_array_dim_count; ++di) {
+        if (g_last_array_dims[di] > 0)
+            inner *= g_last_array_dims[di];
+    }
+
+    /* An array-typedef element holds its own element count per row; the
+     * typedef composition afterwards multiplies the size by it. For the extent
+     * scan it is one more trailing dimension. */
+    elem_count = decl_typedef_elem_count(type);
+    extent_dim_count = g_last_array_dim_count;
+    memcpy(extent_dims, g_last_array_dims, sizeof(int) * (size_t)extent_dim_count);
+    if (elem_count > 1 && g_typedef_array_dim_count > 0 &&
+        extent_dim_count + g_typedef_array_dim_count <= MAX_ARRAY_DIMS) {
+        for (di = 0; di < g_typedef_array_dim_count; ++di)
+            extent_dims[extent_dim_count++] = g_typedef_array_dims[di];
+    } else if (elem_count > 1 && extent_dim_count < MAX_ARRAY_DIMS) {
+        extent_dims[extent_dim_count++] = elem_count;
+    }
+    ++asm_suppress_depth; /* the initializer is parsed again and reports its errors */
+    rows = initializer_array_extent(type, extent_dims, extent_dim_count);
+    --asm_suppress_depth;
+    if (rows > 0) {
+        if (!target_size_multiply(rows, inner, &arrlen))
+            error_here("object size exceeds 16-bit address space");
+        g_last_array_dims[0] = rows;
+    }
+    return arrlen;
+}
+
 static const char *decl_live_rename_local(const char *name)
 {
     return g_func_pass.for_decl_seq >= 0 ? enter_for_decl_rename(name)
@@ -272,7 +316,7 @@ static enum DeclResolveStatus decl_parse_declarator(const struct DeclEnv *env,
     first_stride_bytes = 0;
     if (parenthesized_array)
         first_stride_bytes = parenthesized_stride;
-    else if (arrlen == 0)
+    else if (arrlen == 0 && !(r->direct_funcptr && g_funcptr_decl_is_array))
         parse_array_declarator_dims(r->type, &total_elems, &first_stride_bytes, 1);
     else {
         total_elems = arrlen;
@@ -280,44 +324,8 @@ static enum DeclResolveStatus decl_parse_declarator(const struct DeclEnv *env,
     }
     arrlen = total_elems;
 
-    /* Local omitted-size arrays need the initializer count before allocation:
-     *     char data[] = { 'a', 'b', 0 };
-     */
-    if (arrlen == 0 && g_last_array_dim_count > 0 && g_lex.tok.kind == '=') {
-        int inner = 1;
-        int elem_count;
-        int extent_dims[MAX_ARRAY_DIMS];
-        int extent_dim_count;
-        int di;
-        int rows;
-
-        for (di = 1; di < g_last_array_dim_count; ++di) {
-            if (g_last_array_dims[di] > 0)
-                inner *= g_last_array_dims[di];
-        }
-        if (inner <= 0) inner = 1;
-
-        /* An array-typedef element holds its own element count per row; the
-         * typedef composition below multiplies the size by it. For the extent
-         * scan it is one more trailing dimension. */
-        elem_count = decl_typedef_elem_count(r->type);
-        extent_dim_count = g_last_array_dim_count;
-        memcpy(extent_dims, g_last_array_dims, sizeof(int) * (size_t)extent_dim_count);
-        if (elem_count > 1 && g_typedef_array_dim_count > 0 &&
-            extent_dim_count + g_typedef_array_dim_count <= MAX_ARRAY_DIMS) {
-            for (di = 0; di < g_typedef_array_dim_count; ++di)
-                extent_dims[extent_dim_count++] = g_typedef_array_dims[di];
-        } else if (elem_count > 1 && extent_dim_count < MAX_ARRAY_DIMS) {
-            extent_dims[extent_dim_count++] = elem_count;
-        }
-        rows = initializer_array_extent(r->type, extent_dims, extent_dim_count);
-        if (rows > 0) {
-            if (!target_size_multiply(rows, inner, &arrlen))
-                error_here("object size exceeds 16-bit address space");
-            total_elems = arrlen;
-            g_last_array_dims[0] = rows;
-        }
-    }
+    if (arrlen == 0)
+        total_elems = arrlen = decl_omitted_extent(r->type, arrlen);
 
     /* Only the code-generation body clamps a negative stride. */
     if (capturing && first_stride_bytes <= 0)
@@ -332,8 +340,8 @@ static enum DeclResolveStatus decl_parse_declarator(const struct DeclEnv *env,
 }
 
 /* Function-scope static: no parenthesised array, function declarator, rename
- * before the dimensions, omitted-size extent, narrowing or const folding. A
- * run-time bound is an error. */
+ * before the dimensions, narrowing or const folding. A run-time bound is an
+ * error. */
 static enum DeclResolveStatus decl_parse_static_declarator(const struct DeclBase *base,
                                                            struct LocalDeclResult *r)
 {
@@ -350,7 +358,7 @@ static enum DeclResolveStatus decl_parse_static_declarator(const struct DeclBase
     arrlen = g_funcptr_decl_array_len;
     g_funcptr_decl_array_len = 0;
     first_stride_bytes = 0;
-    if (arrlen == 0)
+    if (arrlen == 0 && !(r->direct_funcptr && g_funcptr_decl_is_array))
         parse_array_declarator_dims(r->type, &arrlen, &first_stride_bytes, 1);
     else
         decl_set_funcptr_array_dims(arrlen);
@@ -363,6 +371,7 @@ static enum DeclResolveStatus decl_parse_static_declarator(const struct DeclBase
         g_vla_pending = 0;
         arrlen = 0;
     }
+    arrlen = decl_omitted_extent(r->type, arrlen);
     total_elems = arrlen;
     decl_compose_typedef_array(r->type, &arrlen, &total_elems);
 

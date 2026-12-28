@@ -907,7 +907,7 @@ int type_struct_id(int type);
 int make_struct_type(int id);
 int type_size(int type);
 int type_scalar_atom_count(int type);
-int type_brace_atoms_at(int type, int offset);
+int type_brace_atoms_at(int type, int offset, int string_unit);
 int type_is_long(int type);
 int type_is_float(int type);
 int type_is_bool(int type);

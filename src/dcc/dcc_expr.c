@@ -841,6 +841,21 @@ static void skip_initializer_item(void)
     }
 }
 
+/* Skips the string literal or expression that initializes the scalar or the
+ * character array at atom `pos` and returns the atoms it fills. `stride` holds
+ * the atoms in one element of each of the `n` dimensions. */
+static long skip_unbraced_initializer_item(int elem_type, const long *stride, int n, long pos)
+{
+    int unit = g_lex.tok.kind == TOK_STR ? TYPE_CHAR : g_lex.tok.kind == TOK_WSTR ? TYPE_INT : 0;
+
+    skip_initializer_item();
+    if (unit == 0 || type_ptr_depth(elem_type) != 0)
+        return 1;
+    if (elem_type & TYPE_STRUCT)
+        return type_brace_atoms_at(elem_type, (int)(pos % stride[n - 1]), unit);
+    return (elem_type & 15) == unit && n > 1 && pos % stride[n - 2] == 0 ? stride[n - 2] : 1;
+}
+
 /**
  * @brief Counts the outer elements an omitted-dimension array takes from its brace initializer.
  *
@@ -850,8 +865,8 @@ static void skip_initializer_item(void)
  * the element it names), and the extent is the highest position touched,
  * rounded up to whole outer elements.  A braced item fills the next outer
  * element; unbraced items are brace-elided and fill one scalar atom each, so
- * `int a[][2] = {1,2,3}` has two rows.  A string literal fills a whole row of
- * a character array with an inner dimension, and an unbraced item that is a
+ * `int a[][2] = {1,2,3}` has two rows.  A string literal fills the innermost
+ * row or the member it starts, and an unbraced item that is a
  * struct value of `elem_type` (see ast_skip_struct_value_element) fills one
  * struct element.
  *
@@ -875,14 +890,11 @@ int initializer_array_extent(int elem_type, const int *dims, int dim_count)
     int i;
     int atoms;
     int is_struct;
-    int is_char;
 
     n = dim_count > 0 ? dim_count : 1;
     if (n > MAX_ARRAY_DIMS)
         n = MAX_ARRAY_DIMS;
     is_struct = (elem_type & TYPE_STRUCT) && type_ptr_depth(elem_type) == 0;
-    is_char = (elem_type & 15) == TYPE_CHAR && type_ptr_depth(elem_type) == 0 &&
-              !(elem_type & TYPE_STRUCT);
     atoms = is_struct ? type_scalar_atom_count(elem_type) : 1;
     if (atoms <= 0)
         atoms = 1;
@@ -925,18 +937,9 @@ int initializer_array_extent(int elem_type, const int *dims, int dim_count)
                 (void)accept('=');
             }
 
-            if (level > 0) {
-                if (chained || g_lex.tok.kind == '{' ||
-                    (is_char && n > 1 && level == n - 1 && g_lex.tok.kind == TOK_STR)) {
-                    skip_initializer_item();
-                    pos += stride[level - 1];
-                } else if (is_struct && level == n &&
-                           ast_skip_struct_value_element(elem_type)) {
-                    pos += atoms;
-                } else {
-                    skip_initializer_item();
-                    pos += 1;
-                }
+            if (level > 0 && (chained || g_lex.tok.kind == '{')) {
+                skip_initializer_item();
+                pos += stride[level - 1];
             } else if (g_lex.tok.kind == '{') {
                 long span = 0;
                 int c;
@@ -949,17 +952,13 @@ int initializer_array_extent(int elem_type, const int *dims, int dim_count)
                     if (pos % stride[c] == 0)
                         span = stride[c];
                 if (span == 0)
-                    span = is_struct ? type_brace_atoms_at(elem_type, (int)(pos % atoms)) : 1;
+                    span = is_struct ? type_brace_atoms_at(elem_type, (int)(pos % atoms), 0) : 1;
                 pos += span;
-            } else if (is_char && n > 1 && g_lex.tok.kind == TOK_STR) {
-                skip_initializer_item();
-                pos += pos % stride[0] == 0 ? stride[0] : 1;
             } else if (is_struct && pos % atoms == 0 &&
                        ast_skip_struct_value_element(elem_type)) {
                 pos += atoms;
             } else {
-                skip_initializer_item();
-                pos += 1;
+                pos += skip_unbraced_initializer_item(elem_type, stride, n, pos);
             }
             if (pos > maxpos)
                 maxpos = pos;

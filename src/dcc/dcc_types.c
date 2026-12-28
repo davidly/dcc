@@ -214,9 +214,12 @@ int type_scalar_atom_count(int type)
  * Atoms the brace-enclosed initializer that starts at atom OFFSET of a struct
  * of `type` covers when the brace appears after brace-elided items: the whole
  * member or array element that starts there (or the one scalar when OFFSET
- * falls inside a scalar).  Counts the way type_scalar_atom_count does.
+ * falls inside a scalar).  With `string_unit` nonzero the initializer is a
+ * string literal of that basic type: it covers the innermost character array
+ * that starts there, or one scalar (a pointer).  Counts the way
+ * type_scalar_atom_count does.
  */
-int type_brace_atoms_at(int type, int offset)
+int type_brace_atoms_at(int type, int offset, int string_unit)
 {
     int sid;
     int i;
@@ -266,6 +269,13 @@ int type_brace_atoms_at(int type, int offset)
             continue;
         }
         rel = offset - start;
+        if (string_unit != 0) {
+            if ((base & TYPE_STRUCT) && type_ptr_depth(base) == 0)
+                return type_brace_atoms_at(base, rel % fatoms, string_unit);
+            return ndims > 0 && type_ptr_depth(base) == 0 &&
+                   (base & 15) == string_unit &&
+                   rel % dims[ndims - 1] == 0 ? dims[ndims - 1] : 1;
+        }
         if (rel == 0)
             return span;
         for (d = 0; d < ndims; ++d) {
@@ -273,7 +283,7 @@ int type_brace_atoms_at(int type, int offset)
             if (rel % span == 0)
                 return span;
         }
-        return fatoms > 1 ? type_brace_atoms_at(base, rel % fatoms) : 1;
+        return fatoms > 1 ? type_brace_atoms_at(base, rel % fatoms, 0) : 1;
     }
     return 1;
 }
