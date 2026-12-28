@@ -1,0 +1,28 @@
+&lm[2] - &lm[0]
+(&lm[2] - &lm[0]) + 1
+b.arr + 1 - pb->arr
+(b.arr + 1) - b.arr
+&b.arr[1] - b.arr
+&b.arr[1] - pb->arr
+(lm[2] + j) - lm[k]
+&lm[2][j] - lm[k]
+rp - lm
+rp[0] - lm[0]
+lm[3] - *rp
+lm[3] - lm[1]
+*rp - lm[0]
+(*(lm + 1))[k]
+((lm + 1)[0])[k]
+*(*(lm + 1) + k)
+*(lm[1] + k)
+**(lm + 1)
+*lm[1]
+**rp
+(*rp)[k]
+*(rp[0] + k)
+q - la
+(q - la) + 1
+-(la - q)
+(k+0)[b.v]
+(k+1)[pb->v] + 1L
+*(b.v + k)

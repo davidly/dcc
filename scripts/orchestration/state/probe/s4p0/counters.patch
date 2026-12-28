@@ -1,0 +1,219 @@
+diff --git a/src/dcc/dcc_ast_build.c b/src/dcc/dcc_ast_build.c
+index 6d3d7acf..ee976678 100644
+--- a/src/dcc/dcc_ast_build.c
++++ b/src/dcc/dcc_ast_build.c
+@@ -499,8 +499,10 @@ static int ast_expr_is_pointer_assignment_rhs(const struct AstNode *n)
+      * default it to int.  Do not treat that as an integer-to-pointer
+      * assignment; a genuinely undeclared identifier is diagnosed later.
+      */
+-    if (ast_expr_base_ident_unresolved(n))
++    if (ast_expr_base_ident_unresolved(n)) {
++        bind_stat("A6.unresolved_rhs");
+         return 1;
++    }
+     /* AST validation runs before nested-block declarations have entered the
+      * active symbol table.  Preserve that uncertainty through pointer
+      * arithmetic as well: `p[i] = local_ptr + 1` is otherwise inferred as
+@@ -509,8 +511,10 @@ static int ast_expr_is_pointer_assignment_rhs(const struct AstNode *n)
+      * undeclared identifier. */
+     if (n->kind == AST_BINARY && (n->op == '+' || n->op == '-') &&
+         (ast_expr_base_ident_unresolved(n->a) ||
+-         (n->op == '+' && ast_expr_base_ident_unresolved(n->b))))
++         (n->op == '+' && ast_expr_base_ident_unresolved(n->b)))) {
++        bind_stat("A6.unresolved_arith");
+         return 1;
++    }
+     if (type_ptr_depth(ast_expr_type_for_sizeof(n)) > 0)
+         return 1;
+     if (ast_expr_is_array_decay(n) || ast_expr_is_array_row(n) ||
+@@ -2435,6 +2439,7 @@ int ast_decl_span_simple_type(const struct AstNode *n, const char *name)
+     if (n == NULL || n->kind != AST_DECL || (sp = n->aux) == NULL ||
+         sp->simple_type == 0 || strcmp(sp->simple_name, name) != 0)
+         return 0;
++    bind_stat("A8.simple_type_hit");
+     return sp->simple_type;
+ }
+ 
+@@ -2444,8 +2449,11 @@ int ast_decl_span_touches_name(const struct AstNode *n, const char *name)
+ 
+     if (n == NULL || n->kind != AST_DECL || (sp = n->aux) == NULL)
+         return 1;
+-    return sp->names_overflow ||
+-           decl_span_has_name(sp->touched, sp->touched_count, name) ||
++    if (sp->names_overflow) {
++        bind_stat("A9.names_overflow_touch");
++        return 1;
++    }
++    return decl_span_has_name(sp->touched, sp->touched_count, name) ||
+            decl_span_has_name(sp->declared, sp->declared_count, name);
+ }
+ 
+@@ -2455,8 +2463,11 @@ int ast_decl_span_declares_name(const struct AstNode *n, const char *name)
+ 
+     if (n == NULL || n->kind != AST_DECL || (sp = n->aux) == NULL)
+         return 1;
+-    return sp->names_overflow ||
+-           decl_span_has_name(sp->declared, sp->declared_count, name);
++    if (sp->names_overflow) {
++        bind_stat("A9.names_overflow_declare");
++        return 1;
++    }
++    return decl_span_has_name(sp->declared, sp->declared_count, name);
+ }
+ 
+ const struct AstBoundDecl *ast_decl_bound_records(const struct AstNode *n)
+@@ -2477,8 +2488,10 @@ int ast_decl_unbound_may_declare(const struct AstNode *n, const char *name)
+     if (n == NULL || n->kind != AST_DECL || (sp = n->aux) == NULL ||
+         sp->bind_state != 2)
+         return 0;
+-    if (sp->names_overflow)
++    if (sp->names_overflow) {
++        bind_stat("A9.names_overflow_may_declare");
+         return 1;
++    }
+     /* The scanner records declared names clipped to DECL_SPAN_NAME_LEN - 1
+      * characters without raising the overflow flag, so a longer name is
+      * matched by its clipped prefix, which can only over-approximate. */
+@@ -2494,6 +2507,7 @@ const char *ast_decl_span_int_counter(const struct AstNode *n, long *init)
+     if (n == NULL || n->kind != AST_DECL || (sp = n->aux) == NULL ||
+         sp->counter_name[0] == 0 || sp->counter_init > 0x7fff)
+         return NULL;
++    bind_stat("A8.counter_hit");
+     *init = sp->counter_init;
+     return sp->counter_name;
+ }
+@@ -3235,8 +3249,10 @@ static const struct DeclBinding *ast_block_decl_binding(const char *name)
+         const struct DeclBinding *binding;
+ 
+         for (binding = span->bindings; binding != NULL; binding = binding->next)
+-            if (strcmp(binding->name, name) == 0)
++            if (strcmp(binding->name, name) == 0) {
++                bind_stat("A3.binding_hit");
+                 return binding;
++            }
+     }
+     return NULL;
+ }
+@@ -3249,7 +3265,11 @@ static int ast_block_decl_hides(const char *name)
+ static int ast_block_decl_is_array(const char *name)
+ {
+     const struct DeclBinding *binding = ast_block_decl_binding(name);
+-    return binding != NULL && binding->is_array;
++    if (binding != NULL && binding->is_array) {
++        bind_stat("A3.is_array_hit");
++        return 1;
++    }
++    return 0;
+ }
+ 
+ /* Build a brace-delimited block `{ stmt* }`.  Local declarations (and
+diff --git a/src/dcc/dcc_ast_capture.c b/src/dcc/dcc_ast_capture.c
+index cd2081ff..65edd086 100644
+--- a/src/dcc/dcc_ast_capture.c
++++ b/src/dcc/dcc_ast_capture.c
+@@ -203,14 +203,18 @@ int ast_capture_struct_value_element(struct Sym *s, int offset, int type)
+     struct AstNode *n;
+     int errors_before = errors;
+ 
++    bind_stat("P5.trial_build");
+     n = struct_value_element_build(type);
+-    if (n == NULL)
++    if (n == NULL) {
++        bind_stat("P5.unrecognized");
+         return 0;
++    }
+     ast_validate_expr_symbols(n);
+     if (errors == errors_before) {
+         mir_capture_struct_element_copy(s, offset, type, n);
+         ast_process_expr_metadata(n);
+-    }
++    } else
++        bind_stat("P5.rewound");
+     ast_arena_reset(&g_ast_init_arena);
+     return 1;
+ }
+@@ -220,8 +224,11 @@ int ast_capture_struct_value_element(struct Sym *s, int offset, int type)
+  * left after the expression and nothing is captured. */
+ int ast_skip_struct_value_element(int type)
+ {
+-    if (struct_value_element_build(type) == NULL)
++    bind_stat("P5.skip_build");
++    if (struct_value_element_build(type) == NULL) {
++        bind_stat("P5.skip_unrecognized");
+         return 0;
++    }
+     ast_arena_reset(&g_ast_init_arena);
+     return 1;
+ }
+diff --git a/src/dcc/dcc_ast_metadata.c b/src/dcc/dcc_ast_metadata.c
+index c2de003e..c74ac52a 100644
+--- a/src/dcc/dcc_ast_metadata.c
++++ b/src/dcc/dcc_ast_metadata.c
+@@ -242,20 +242,25 @@ static void ast_validate_symbols_in(const struct AstNode *node,
+     }
+     if (node->kind == AST_IDENT &&
+         find_sym(node->sval) == NULL &&
+-        find_enum_const(node->sval) < 0 &&
+-        !ast_stmt_decl_touches_name(scope, node->sval)) {
+-        char message[MAX_TOK_TEXT + 64];
+-        const char *source_file =
+-            node->file != NULL && node->file[0] != 0
+-                ? node->file
+-                : (input_name ? input_name : "<input>");
+-
+-        sprintf(message, "use of undeclared identifier '%s'",
+-                node->sval);
+-        dcc_error_at(source_file,
+-                     node->line > 0 ? node->line : g_lex.tok_line,
+-                     node->line > 0 ? node->pos : -1, message, NULL);
+-        return;
++        find_enum_const(node->sval) < 0) {
++        if (ast_stmt_decl_touches_name(scope, node->sval)) {
++            /* The statement's own declaration touches the name: the
++             * exemption that keeps validation from reporting it. */
++            bind_stat("A9.decl_touch_exemption");
++        } else {
++            char message[MAX_TOK_TEXT + 64];
++            const char *source_file =
++                node->file != NULL && node->file[0] != 0
++                    ? node->file
++                    : (input_name ? input_name : "<input>");
++
++            sprintf(message, "use of undeclared identifier '%s'",
++                    node->sval);
++            dcc_error_at(source_file,
++                         node->line > 0 ? node->line : g_lex.tok_line,
++                         node->line > 0 ? node->pos : -1, message, NULL);
++            return;
++        }
+     }
+     ast_validate_symbols_in(node->a, scope, members);
+     ast_validate_symbols_in(node->b, scope, members);
+diff --git a/src/dcc/dcc_func.c b/src/dcc/dcc_func.c
+index 34f474e5..15d98868 100644
+--- a/src/dcc/dcc_func.c
++++ b/src/dcc/dcc_func.c
+@@ -416,6 +416,7 @@ static int try_scan_inline_local_decl(struct Sym *fn, struct AstNode *body)
+         return 0;
+     if (!ast_decl_span_seek(first, &save))
+         return 0;
++    bind_stat("P6.inline_scan");
+ 
+     ok = 0;
+     name[0] = 0;
+@@ -442,6 +443,7 @@ static int try_scan_inline_local_decl(struct Sym *fn, struct AstNode *body)
+ 
+     if (!ok)
+         return 0;
++    bind_stat("P6.inline_scan_adopted");
+ 
+     namelen = strlen(name);
+     if (namelen > sizeof(fn->inline_local_name) - 1)
+@@ -2385,6 +2387,7 @@ static int scan_compound_literal_if_present(void)
+         g_tok_unsigned_suffix = save_unsigned_suffix;
+         return 0;
+     }
++    bind_stat("P6.compound_literal_scan");
+ 
+     lex_restore(&_ls);
+     g_tok_long_suffix = save_long_suffix;
