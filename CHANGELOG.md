@@ -33,6 +33,8 @@
   two-dimensional variable-length array are right (BUG-310, BUG-313).
 - `sizeof` of an array typedef in a bound no longer adds its dimensions to the
   array (BUG-311).
+- A static initializer may end in a comma after a member array without its own
+  braces (BUG-312).
 - A block object is found by its declaration in every stage of the compiler, no
   longer by its spelling.
 

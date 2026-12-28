@@ -1372,7 +1372,8 @@ static void parse_global_init_field_array_from(struct Sym *s, struct FieldDef *f
         if (!had_brace) {
             LexState ls = lex_save();
 
-            if (accept(',') && (g_lex.tok.kind == '[' || g_lex.tok.kind == '.')) {
+            if (accept(',') && (g_lex.tok.kind == '[' || g_lex.tok.kind == '.' ||
+                                g_lex.tok.kind == '}')) {
                 lex_restore(&ls);
                 break;
             }
