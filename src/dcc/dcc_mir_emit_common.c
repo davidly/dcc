@@ -5183,3 +5183,51 @@ void mir_emit_local_wide_argument(MirStream *out, int offset)
             "\tld l,(ix%+d)\n\tld h,(ix%+d)\n\tpush hl\n",
             offset + 2, offset + 3, offset, offset + 1);
 }
+
+/* Give an accepted exact kernel the %x and %o support its calls need: many
+ * kernels call printf without the installer. An installed conversion stays
+ * installed, and an installer changes only HL, which holds nothing at entry
+ * (arguments are on the stack). So when the text has fewer installs than the
+ * MIR has calls that need one, the function starts with an install. */
+void mir_install_kernel_conversions(MirStream *out)
+{
+    static const struct {
+        int flag;
+        const char *installer;
+        const char *call;
+    } conversions[2] = {
+        { MIR_CALL_FLAG_FORMAT_HEX, "__pfehx", "\tcall __pfehx\n" },
+        { MIR_CALL_FLAG_FORMAT_OCTAL, "__pfeoc", "\tcall __pfeoc\n" }
+    };
+    int missing[2] = { 0, 0 };
+    char line[512];
+    MirStream *kernel;
+    int i;
+    int k;
+
+    for (i = 0; i < mir.count; ++i)
+        if (mir.insns[i].opcode == MIR_CALL)
+            for (k = 0; k < 2; ++k)
+                missing[k] += (mir.insns[i].memory_flags &
+                               conversions[k].flag) != 0;
+    if (missing[0] + missing[1] == 0)
+        return;
+    mir_stream_rewind(out);
+    while (mir_stream_gets(line, sizeof(line), out) != NULL)
+        for (k = 0; k < 2; ++k)
+            missing[k] -= !strcmp(line, conversions[k].call);
+    if (missing[0] <= 0 && missing[1] <= 0)
+        return;
+
+    kernel = mir_stream_open();
+    if (kernel == NULL)
+        fatal("cannot create MIR kernel stream");
+    mir_stream_copy(out, kernel);
+    mir_stream_rewind(out);
+    for (k = 0; k < 2; ++k)
+        if (missing[k] > 0)
+            mir_stream_printf(out, "\textrn %s\n%s",
+                              conversions[k].installer, conversions[k].call);
+    mir_stream_copy(kernel, out);
+    mir_stream_close(kernel);
+}

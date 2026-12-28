@@ -653,6 +653,7 @@ void mir_extrn_begin_attempt(void);
 int mir_extrn_should_emit(struct Sym *sym);
 int mir_extrn_should_emit_name(const char *name);
 void mir_emit_runtime_call(MirStream *out, const char *name);
+void mir_install_kernel_conversions(MirStream *out);
 int mir_try_selector(MirStream *out, int (*selector)(MirStream *));
 int mir_try_emit_affine_return(MirStream *out);
 int mir_try_emit_repeated_invariant_add_loop(MirStream *out);

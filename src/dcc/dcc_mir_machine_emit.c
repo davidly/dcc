@@ -740,5 +740,7 @@ int mir_try_emit_scheduled_machine_cfg(MirStream *out)
         mir.insns[instruction] = saved;
         mir_invalidate_use_cache();
     }
+    if (result > 0)
+        mir_install_kernel_conversions(out);
     return result;
 }

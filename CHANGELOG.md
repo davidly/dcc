@@ -1,5 +1,10 @@
 # Changelog
 
+## printf conversions in matched functions (2026-12-29)
+
+- `%x`, `%X` and `%o` print a number in every function. In a function that dcc
+  recognized as a whole they could come out as a literal `x` or `o` (BUG-285).
+
 ## Declarations read once, and byte compares (2026-12-29)
 
 - A byte compared with a constant from 0 to 255 is compared as a byte. Since

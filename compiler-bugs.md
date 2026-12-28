@@ -197,6 +197,7 @@ remaining case needs suppression to survive argument substitution.
 | Review of the typed rows | A pointer plus a known 32-bit offset (`int32_t o = 2; *(p + o)`) read another address | [tlongofs.c](tests/tlongofs.c) |
 | Review of the typed rows | A chained assignment in the initializer of a nested declaration did not count as a write to the outer array | [tchninit.c](tests/tchninit.c) |
 | Hunt review of the declared types | dccpeep folded the sign extension of a constant word although the A register it set was still read, so the high half of a later `long` sum was wrong | [tpeepsxt.c](tests/tpeepsxt.c) |
+| Known-bug reproducer (BUG-285) | A function that matched an exact kernel printed a literal `x` or `o` for `%x` or `%o`; a kernel without the installs now gets them at entry | [tbug285.c](tests/tbug285.c) |
 
 For BUG-096 through BUG-099, all reported seeds passed seven compiler
 configurations. The wider campaigns found zero mismatches across 602 seeds,
@@ -396,15 +397,14 @@ The difference of two row pointers is counted in elements when the left one is a
 cast (`(int16_t (*)[5])v - p`). Found reviewing the block bindings. Reproducer:
 [bug284.c](tests/known-bugs/bug284.c).
 
-## BUG-285
+## BUG-286
 
-Some exact kernels accept a function whose `printf` format has `%x` or `%o`
-but do not install that conversion, so the program prints a literal `x` or `o`.
-A program written like tests/tsparse.c with another format hits
-it, and so do small ones such as `printf("%s %o\n", msg, f(9))`. A guard would
-have to discard the text and the external names of a kernel after it was
-accepted. Found reviewing the kernel views. Reproducer:
-[bug285.c](tests/known-bugs/bug285.c).
+About 25 exact kernels assume that some string literals of the function are the
+same text, and print one of them for the others. A program shaped exactly like
+tests/tsnprtf.c, tfpcall.c, trwold.c, tdirpat.c, tfopenw.c, tbdos.c, tctrlz.c or
+parts of the interpreters (cint, cobint, forint) but with other texts prints the
+wrong text. Each matcher has to compare the literals. Found testing BUG-285.
+Reproducer: [bug286.c](tests/known-bugs/bug286.c).
 
 ## Tracking new bugs
 
@@ -430,4 +430,4 @@ the bug ID to its section and use `—` for an issue number that has yet to be a
 | [BUG-282](#bug-282) | — | compile error | `typedef` after the type name is rejected |
 | [BUG-283](#bug-283) | — | compile error | A struct defined in `sizeof` in an initializer cannot be used by the next declaration |
 | [BUG-284](#bug-284) | — | wrong result | The difference of row pointers whose left side is a cast is counted in elements |
-| [BUG-285](#bug-285) | — | wrong result | A function that matches an exact kernel can print a literal `x` or `o` for `%x` or `%o` |
+| [BUG-286](#bug-286) | — | wrong result | A function that matches an exact kernel can print another of its string literals |
