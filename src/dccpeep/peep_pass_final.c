@@ -796,6 +796,54 @@ int pass_elim_dead_register_loads(void)
 }
 
 /*
+ * Copies of IY to HL that dcc's index arithmetic leaves behind:
+ *   push iy / pop hl                  with HL not read again: removed
+ *   push hl / push iy / pop hl / add hl,hl / pop de / add hl,de
+ *     is HL + 2*IY: push iy / pop de / add hl,de / add hl,de, when neither
+ *     DE nor the flags are read again.
+ * Every match is found before the first edit, and matches cannot overlap.
+ */
+int pass_iy_to_hl_copies(void)
+{
+    const unsigned hl = PEEP_REG_H | PEEP_REG_L;
+    const unsigned de = PEEP_REG_D | PEEP_REG_E;
+    const unsigned flags = PEEP_FLAG_C | PEEP_FLAG_Z | PEEP_FLAG_S | PEEP_FLAG_PV;
+    unsigned char *remove = peep_new_edit_mask();
+    int changed = 0;
+    int i;
+
+    for (i = 0; i + 1 < nlines; ++i) {
+        if (!eq(i, "push iy") || !eq(i + 1, "pop hl"))
+            continue;
+        if (peep_registers_dead_after(i + 1, hl)) {
+            remove[i] = remove[i + 1] = 1;
+            changed = 1;
+        } else if (i > 0 && i + 4 < nlines && eq(i - 1, "push hl") &&
+                   eq(i + 2, "add hl,hl") && eq(i + 3, "pop de") &&
+                   eq(i + 4, "add hl,de") &&
+                   peep_registers_dead_after(i + 4, de) &&
+                   peep_flags_dead_after(i + 4, flags)) {
+            remove[i - 1] = 2;
+            changed = 1;
+        }
+    }
+    for (i = 0; changed && i < nlines; ++i)
+        if (remove[i] == 2) {
+            replace1_tagged(i, "push iy", "add_twice_iy");
+            replace1(i + 1, "pop de");
+            replace1(i + 2, "add hl,de");
+            replace1(i + 3, "add hl,de");
+            remove[i] = 0;
+            remove[i + 4] = remove[i + 5] = 1;
+            i += 5;
+        }
+    if (changed)
+        peep_delete_marked(remove);
+    free(remove);
+    return changed;
+}
+
+/*
  * ld h,0 / ld a,l / cp N / jp cc,L: when the target does not read H, only the
  * path that falls through needs the zero, so load it after the branch. Every
  * match is found before the first edit; the windows cannot overlap.

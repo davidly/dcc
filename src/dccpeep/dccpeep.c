@@ -14740,6 +14740,7 @@ int main(int argc, char **argv)
         RUN_PASS(pass_remove_unreferenced_labels);
         RUN_PASS(pass_labels);
     }
+    RUN_PASS(pass_iy_to_hl_copies);
     RUN_PASS(pass_unused_iy_save);
     /* Before jp_to_jr, which decides each retargeted jump's final form. */
     if (RUN_PASS(pass_loop_edge_skip_reload))

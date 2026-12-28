@@ -1,0 +1,45 @@
+; HL + 2*IY, and a copy nothing reads
+	public _index
+_index:
+	push iy
+	ld iy,0
+L1:
+	push iy
+	pop hl
+	ld a,l
+	cp 20
+	jp nc, L2
+	ld hl,(_row)
+	push hl
+	push iy
+	pop hl
+	add hl,hl
+	pop de
+	add hl,de
+	ld (hl),1
+	inc iy
+	push iy
+	pop hl
+	jp L1
+L2:
+	pop iy
+	ret
+; DE keeps the base for the second store
+	public _base
+_base:
+	push iy
+	ld iy,(_n)
+	ld hl,(_row)
+	push hl
+	push iy
+	pop hl
+	add hl,hl
+	pop de
+	add hl,de
+	ld (hl),1
+	ex de,hl
+	ld (hl),2
+	push iy
+	pop hl
+	pop iy
+	ret

@@ -387,6 +387,7 @@ int pass_fold_const_sign_extend(void);
 int pass_elim_dead_reg16_reload(void);
 int pass_elim_dead_register_loads(void);
 int pass_sink_zero_h_below_byte_branch(void);
+int pass_iy_to_hl_copies(void);
 int pass_elim_dead_epilogue_cleanup_pops(void);
 int pass_elim_redundant_carry_clear(void);
 
