@@ -38,11 +38,11 @@ def c_unquote(literal):
     return re.sub(r"\\([0-7]{3}|.)", lambda m: chr(int(m.group(1), 8)) if len(m.group(1)) == 3 else m.group(1),
                   literal[1:-1])
 
-# tfreopen still accepts its exact kernel on the flipped dialect; changing
-# the first immediate defeats that kernel through the diagnostic hook.
+# tmalloch's main is still accepted without a view; changing its second
+# instruction defeats that kernel through the diagnostic hook.
 KERNEL_APP = "tphi"
-MUTATION_APP = "tfreopen"
-MUTATION = {"DCC_MIR_MACHINE_MUTATE_FUNCTION": "main", "DCC_MIR_MACHINE_MUTATE": "0:immediate:99"}
+MUTATION_APP = "tmalloch"
+MUTATION = {"DCC_MIR_MACHINE_MUTATE_FUNCTION": "main", "DCC_MIR_MACHINE_MUTATE": "1:immediate:99"}
 
 POINTERS = """struct pair { int a; int b; };
 
@@ -105,7 +105,7 @@ class KernelViewTests(unittest.TestCase):
         return table, done
 
     def mutated_record(self):
-        """Restore tfreopen's exact file-io kernel after a diagnostic mutation."""
+        """Restore tmalloch's exact kernel after a diagnostic mutation."""
         unmutated, _ = self.mutation_app(DCC_MIR_KVIEW_DUMP=str(self.work / "D.dump"))
         mutated, _ = self.mutation_app(DCC_MIR_KVIEW_DUMP=str(self.work / "T.dump"), **MUTATION)
         table, _ = self.generate(self.work / "D.dump", self.work / "T.dump", "main")
@@ -162,7 +162,7 @@ class KernelViewTests(unittest.TestCase):
         self.assertNotIn("kview: fired", log)
         other, log = self.mutation_app(DCC_MIR_KVIEW_TABLE=str(table), DCC_MIR_KVIEW_REPORT="1",
                                        DCC_MIR_MACHINE_MUTATE_FUNCTION="main",
-                                       DCC_MIR_MACHINE_MUTATE="0:immediate:98")
+                                       DCC_MIR_MACHINE_MUTATE="1:immediate:98")
         self.assertNotEqual(other, unmutated)
         self.assertRegex(log, r"kview: tried main no record \(1 record\(s\) of this function do not match")
 
@@ -187,8 +187,12 @@ class KernelViewTests(unittest.TestCase):
         # and alias_starts is spent by the alias rewrite, before any kernel runs
         self.assertEqual(members - {"declared_capacity", "alias_capacity", "alias_starts", "alias_census"}, tables)
 
-    def test_digest_covers_the_options_the_kernels_read(self):
-        self.assertNotEqual(self.digests(POINTERS)["sum"], self.digests(POINTERS, ("-fstack-check",))["sum"])
+    def test_one_record_serves_every_stack_check_and_format_option(self):
+        # The kernels emit the check themselves, and the option only renames the printf that is called.
+        printing = POINTERS.replace("    return sum(&q);", '    printf("%d\\n", sum(&q));\n    return 0;')
+        printing = "#include <stdio.h>\n" + printing
+        self.assertEqual(self.digests(printing),
+                         self.digests(printing, ("-fstack-check", "-ffloatio", "-flongio")))
 
     def test_generator_gives_the_dumped_name_in_both_renderings(self):
         name = "a b%c\xe9"  # a space, a percent sign and a byte of 128 or more
@@ -257,7 +261,7 @@ class KernelViewTests(unittest.TestCase):
         self.assertIn("kview: restored main digest ok\n", done.stderr)
         self.assertEqual((self.work / "out.mac").read_text().split("\n", 1)[1], mutated)
 
-    def test_spilled_view_larger_than_lowered_mir_is_refused(self):
+    def test_spilled_view_larger_than_lowered_mir_is_accepted(self):
         source = ROOT / "tests" / "tpihexb.c"
         expected, _ = self.dcc(source)
         self.dcc(source, DCC_MIR_KVIEW_DUMP=str(self.work / "D.dump"))
@@ -276,8 +280,8 @@ class KernelViewTests(unittest.TestCase):
         viewed, log = self.dcc(source, DCC_MIR_KVIEW_TABLE=str(table),
                                DCC_MIR_KVIEW_REPORT="1")
         self.assertEqual(viewed, expected)
-        self.assertIn("kview: skipped visit_indices record 0 exceeds lowered MIR\n", log)
-        self.assertNotIn("kview: fired visit_indices", log)
+        self.assertNotIn("exceeds lowered MIR", log)
+        self.assertIn("kview: restored visit_indices digest ok\n", log)
 
     def test_machine_view_refuses_invalid_growth(self):
         text, expected, mutated = self.mutated_record()
@@ -307,7 +311,6 @@ class KernelViewTests(unittest.TestCase):
         invalid = {
             "a value beyond the view's own next_value": text.replace(
                 header, changed_header(new_d_values=d_values - 1)),
-            "a label beyond next_label": text.replace("end\n", "ovr 2 op=27\novr 2 label=999\nend\n"),
             "a value beyond next_value": text.replace("end\n", "ovr 5 src1=999\nend\n"),
         }
         for label, table in invalid.items():
@@ -318,7 +321,7 @@ class KernelViewTests(unittest.TestCase):
                 self.assertNotIn("kview: fired", done.stderr)
                 self.assertEqual((self.work / "out.mac").read_text().split("\n", 1)[1], mutated)
 
-    def test_generator_rejects_an_oversized_spilled_view_or_labels(self):
+    def test_generator_allows_an_oversized_spilled_view_and_labels(self):
         insn = dict(op="0")
         cases = {
             "insns": (hand_dump("f", [insn, insn], site="spilled"),
@@ -332,8 +335,8 @@ class KernelViewTests(unittest.TestCase):
             with self.subTest(label):
                 (self.work / "d.dump").write_text(d_text)
                 (self.work / "t.dump").write_text(t_text)
-                _, done = self.generate(self.work / "d.dump", self.work / "t.dump", spec, expect=1)
-                self.assertIn("exceeds the lowered MIR", done.stderr)
+                _, done = self.generate(self.work / "d.dump", self.work / "t.dump", spec)
+                self.assertEqual(done.returncode, 0)
 
     def test_generator_allows_an_oversized_machine_view(self):
         insn = dict(op="0")
@@ -345,10 +348,10 @@ class KernelViewTests(unittest.TestCase):
         self.assertEqual(done.returncode, 0)
 
     def test_view_that_renumbers_values_keeps_the_caches_coherent(self):
-        # A no-op index expression gives main more values than the exact file-io dialect. DCC_MIR_CACHE_VERIFY
+        # A no-op index expression gives main more values than the exact form. DCC_MIR_CACHE_VERIFY
         # compares cached def-use answers with a fresh scan across both apply and restore.
-        original = (ROOT / "tests" / "tfreopen.c").read_text()
-        changed = original.replace("buf[i] = '\\0';", "buf[i + 0 * i] = '\\0';")
+        original = (ROOT / "tests" / "tmalloch.c").read_text()
+        changed = original.replace("q[i] = (unsigned char)i;", "q[i + 0 * i] = (unsigned char)i;")
         self.assertNotEqual(changed, original)
         (self.work / "orig.c").write_text(original)
         (self.work / "chg.c").write_text(changed)

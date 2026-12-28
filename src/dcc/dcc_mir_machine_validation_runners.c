@@ -1557,8 +1557,8 @@ static int mir_memory_runner_semantic_payload(void)
             mir_memory_runner_hash_value(
                 &first, &second, values[item]);
     }
-    if (first == 0xc1b9f579e3df5e92ULL &&
-        second == 0x798904dd7c1f7465ULL)
+    if (first == 0xf407b3d7fd9454e6ULL &&
+        second == 0xda2ccd2e8766ce3eULL)
         return 1;
     if (getenv("DCC_MIR_MACHINE_REPORT") != NULL)
         fprintf(stderr,
@@ -3431,7 +3431,7 @@ static int mir_match_file_io_runner(struct MirFileIoRunner *plan)
         13, 38, 63, 79, 151, 170, 186, 258, 298, 313
     };
     static const int print_ordinals[] = {
-        1, 5, 9, 11, 13, 15, 17, 19, 23, 27
+        1, 5, 9, 11, 13, 15, 17, 19, 22, 26
     };
     static const int print_arguments[][2] = {
         {11, -1}, {36, -1}, {61, -1}, {77, -1}, {147, 149},
@@ -3458,7 +3458,7 @@ static int mir_match_file_io_runner(struct MirFileIoRunner *plan)
     memset(plan, 0, sizeof(*plan));
     if (mir.count != 316 || mir_cfg_block_count() != 29 ||
         mir.next_value != 179 || mir.next_label != 49 ||
-        mir.next_call_id != 28 || mir.next_inline_temp_id != 1 ||
+        mir.next_call_id != 27 || mir.next_inline_temp_id != 1 ||
         mir.has_vla || mir.local_bytes != 40 ||
         mir.dead_local_suffix_bytes != 0 ||
         mir.aggregate_temp_bytes != 0 ||
@@ -3535,7 +3535,7 @@ static int mir_match_file_io_runner(struct MirFileIoRunner *plan)
     arguments[1] = 286;
     arguments[2] = 288;
     if (!mir_abort_runner_call(
-            290, plan->reopen_function, 24, 3, arguments))
+            290, plan->reopen_function, 23, 3, arguments))
         return mir_machine_reject(
             "file-io-runner", "missing-reopen-call");
     {
@@ -3554,7 +3554,7 @@ static int mir_match_file_io_runner(struct MirFileIoRunner *plan)
     }
     {
         static const int calls[] = {307, 310};
-        static const int ordinals[] = {25, 26};
+        static const int ordinals[] = {24, 25};
         static const int definitions[] = {305, 308};
 
         for (item = 0; item < 2; ++item) {
@@ -9233,10 +9233,10 @@ static int mir_wide_string_semantic_payload(
             goto mismatch;
     }
     /* Production tstr layout, with default and canonical I/O calls. */
-    if ((first == 0x4836d8483ec1a8c9ULL &&
-         second == 0x558134c4978883dbULL) ||
-        (first == 0x3de31af465506156ULL &&
-         second == 0x563bbe4d322318dfULL) ||
+    if ((first == 0xc80e311a874f9672ULL &&
+         second == 0x38a00aa9d017da9cULL) ||
+        (first == 0x3d60176933357ec1ULL &&
+         second == 0x0d9ba43e72ec013bULL) ||
         /* Dedicated fixture with equivalent static helper identities. */
         (first == 0x210cfb9c9a1ea1acULL &&
          second == 0xc7cac348269ec1cbULL) ||
@@ -12256,8 +12256,8 @@ static int mir_scope_block_payload(void)
             &first, &second,
             (unsigned long long)(uint32_t)
                 mir.alias_declaration_indices[declared]);
-    if (first == 0x614b85838de27af3ULL &&
-        second == 0x73f910628ba3dd60ULL)
+    if (first == 0xdc0a50b4f940e8c8ULL &&
+        second == 0xa6a8fa1a0b03c3a3ULL)
         return 1;
 mismatch:
     if (getenv("DCC_MIR_MACHINE_REPORT") != NULL)
@@ -15428,7 +15428,7 @@ static int mir_buffered_console_instruction_metadata(void)
     } while (0)
 
     if (mir.next_value != 290 || mir.next_label != 25 ||
-        mir.next_call_id != 72 || mir.next_inline_temp_id != 1 ||
+        mir.next_call_id != 70 || mir.next_inline_temp_id != 1 ||
         mir.opaque_count != 0 || mir.has_runtime_stride_param ||
         mir.is_variadic_function || mir.has_indirect_incdec ||
         mir.has_pointer_difference || mir.has_narrowed_for_counter ||
@@ -15669,59 +15669,59 @@ static int mir_match_buffered_console_runner(
         {65, 14, MIR_BUFFER_PRINT, 1, {63}},
         {68, 15, MIR_BUFFER_PRINT, 1, {66}},
         {72, 16, MIR_BUFFER_FLUSH, 1, {69}},
-        {82, 22, MIR_BUFFER_ALLOCATE, 1, {79}},
-        {94, 18, MIR_BUFFER_CONFIGURE, 4, {84, 87, 89, 91}},
-        {97, 19, MIR_BUFFER_PRINT, 1, {95}},
-        {101, 20, MIR_BUFFER_FLUSH, 1, {98}},
-        {104, 21, MIR_BUFFER_FREE, 1, {102}},
-        {116, 23, MIR_BUFFER_CONFIGURE, 4, {106, 109, 111, 113}},
-        {120, 24, MIR_BUFFER_ALLOCATE, 1, {117}},
-        {180, 25, MIR_BUFFER_PRINT, 2, {176, 178}},
-        {184, 26, MIR_BUFFER_FLUSH, 1, {181}},
-        {188, 27, MIR_BUFFER_FREE, 1, {185}},
-        {199, 28, MIR_BUFFER_CONFIGURE, 4, {189, 192, 194, 196}},
-        {205, 29, MIR_BUFFER_PUTS_STREAM, 2, {200, 202}},
-        {208, 30, MIR_BUFFER_PUTS, 1, {206}},
-        {220, 31, MIR_BUFFER_CONFIGURE, 4, {209, 212, 215, 217}},
-        {223, 32, MIR_BUFFER_PRINT, 1, {221}},
-        {226, 33, MIR_BUFFER_PUTCHAR, 1, {224}},
-        {229, 34, MIR_BUFFER_PUTCHAR, 1, {227}},
-        {232, 35, MIR_BUFFER_PUTCHAR, 1, {230}},
-        {235, 36, MIR_BUFFER_PUTCHAR, 1, {233}},
-        {245, 45, MIR_BUFFER_ALLOCATE, 1, {242}},
-        {252, 38, MIR_BUFFER_SETBUF, 2, {247, 250}},
-        {255, 39, MIR_BUFFER_PRINT, 1, {253}},
-        {262, 40, MIR_BUFFER_CHECK, 3, {256, 258, 260}},
-        {266, 41, MIR_BUFFER_FLUSH, 1, {263}},
-        {269, 42, MIR_BUFFER_FREE, 1, {267}},
-        {276, 43, MIR_BUFFER_SETBUF, 2, {270, 273}},
-        {279, 44, MIR_BUFFER_PRINT, 1, {277}},
-        {290, 46, MIR_BUFFER_FPRINT, 4, {281, 284, 286, 288}},
-        {296, 47, MIR_BUFFER_FPRINT, 2, {291, 294}},
-        {308, 48, MIR_BUFFER_CONFIGURE, 4, {297, 300, 303, 305}},
-        {315, 49, MIR_BUFFER_PRINT, 1, {313}},
-        {320, 50, MIR_BUFFER_PRINT, 1, {318}},
-        {332, 51, MIR_BUFFER_CLEAR, 3, {324, 327, 329}},
-        {343, 52, MIR_BUFFER_CONFIGURE, 4, {333, 336, 338, 340}},
-        {346, 53, MIR_BUFFER_PRINT, 1, {344}},
-        {351, 54, MIR_BUFFER_OPEN, 2, {347, 349}},
-        {361, 55, MIR_BUFFER_PRINT, 1, {359}},
-        {368, 56, MIR_BUFFER_ALLOCATE, 1, {365}},
-        {380, 57, MIR_BUFFER_CONFIGURE, 4, {371, 373, 375, 377}},
-        {386, 58, MIR_BUFFER_PRINT, 1, {384}},
-        {392, 59, MIR_BUFFER_SETBUF, 2, {388, 390}},
-        {397, 60, MIR_BUFFER_FPRINT, 2, {393, 395}},
-        {400, 61, MIR_BUFFER_CLOSE, 1, {398}},
-        {403, 62, MIR_BUFFER_FREE, 1, {401}},
-        {408, 63, MIR_BUFFER_PRINT, 1, {406}},
-        {415, 64, MIR_BUFFER_CHECK, 3, {409, 411, 413}},
-        {419, 65, MIR_BUFFER_FLUSH, 1, {416}},
-        {422, 66, MIR_BUFFER_REMOVE, 1, {420}},
-        {435, 67, MIR_BUFFER_CONFIGURE, 4, {424, 427, 430, 432}},
-        {439, 68, MIR_BUFFER_FREE, 1, {436}},
-        {447, 69, MIR_BUFFER_PRINT, 1, {445}},
-        {454, 70, MIR_BUFFER_PRINT, 2, {450, 452}},
-        {458, 71, MIR_BUFFER_PRINT, 1, {456}}
+        {82, 21, MIR_BUFFER_ALLOCATE, 1, {79}},
+        {94, 17, MIR_BUFFER_CONFIGURE, 4, {84, 87, 89, 91}},
+        {97, 18, MIR_BUFFER_PRINT, 1, {95}},
+        {101, 19, MIR_BUFFER_FLUSH, 1, {98}},
+        {104, 20, MIR_BUFFER_FREE, 1, {102}},
+        {116, 22, MIR_BUFFER_CONFIGURE, 4, {106, 109, 111, 113}},
+        {120, 23, MIR_BUFFER_ALLOCATE, 1, {117}},
+        {180, 24, MIR_BUFFER_PRINT, 2, {176, 178}},
+        {184, 25, MIR_BUFFER_FLUSH, 1, {181}},
+        {188, 26, MIR_BUFFER_FREE, 1, {185}},
+        {199, 27, MIR_BUFFER_CONFIGURE, 4, {189, 192, 194, 196}},
+        {205, 28, MIR_BUFFER_PUTS_STREAM, 2, {200, 202}},
+        {208, 29, MIR_BUFFER_PUTS, 1, {206}},
+        {220, 30, MIR_BUFFER_CONFIGURE, 4, {209, 212, 215, 217}},
+        {223, 31, MIR_BUFFER_PRINT, 1, {221}},
+        {226, 32, MIR_BUFFER_PUTCHAR, 1, {224}},
+        {229, 33, MIR_BUFFER_PUTCHAR, 1, {227}},
+        {232, 34, MIR_BUFFER_PUTCHAR, 1, {230}},
+        {235, 35, MIR_BUFFER_PUTCHAR, 1, {233}},
+        {245, 43, MIR_BUFFER_ALLOCATE, 1, {242}},
+        {252, 36, MIR_BUFFER_SETBUF, 2, {247, 250}},
+        {255, 37, MIR_BUFFER_PRINT, 1, {253}},
+        {262, 38, MIR_BUFFER_CHECK, 3, {256, 258, 260}},
+        {266, 39, MIR_BUFFER_FLUSH, 1, {263}},
+        {269, 40, MIR_BUFFER_FREE, 1, {267}},
+        {276, 41, MIR_BUFFER_SETBUF, 2, {270, 273}},
+        {279, 42, MIR_BUFFER_PRINT, 1, {277}},
+        {290, 44, MIR_BUFFER_FPRINT, 4, {281, 284, 286, 288}},
+        {296, 45, MIR_BUFFER_FPRINT, 2, {291, 294}},
+        {308, 46, MIR_BUFFER_CONFIGURE, 4, {297, 300, 303, 305}},
+        {315, 47, MIR_BUFFER_PRINT, 1, {313}},
+        {320, 48, MIR_BUFFER_PRINT, 1, {318}},
+        {332, 49, MIR_BUFFER_CLEAR, 3, {324, 327, 329}},
+        {343, 50, MIR_BUFFER_CONFIGURE, 4, {333, 336, 338, 340}},
+        {346, 51, MIR_BUFFER_PRINT, 1, {344}},
+        {351, 52, MIR_BUFFER_OPEN, 2, {347, 349}},
+        {361, 53, MIR_BUFFER_PRINT, 1, {359}},
+        {368, 54, MIR_BUFFER_ALLOCATE, 1, {365}},
+        {380, 55, MIR_BUFFER_CONFIGURE, 4, {371, 373, 375, 377}},
+        {386, 56, MIR_BUFFER_PRINT, 1, {384}},
+        {392, 57, MIR_BUFFER_SETBUF, 2, {388, 390}},
+        {397, 58, MIR_BUFFER_FPRINT, 2, {393, 395}},
+        {400, 59, MIR_BUFFER_CLOSE, 1, {398}},
+        {403, 60, MIR_BUFFER_FREE, 1, {401}},
+        {408, 61, MIR_BUFFER_PRINT, 1, {406}},
+        {415, 62, MIR_BUFFER_CHECK, 3, {409, 411, 413}},
+        {419, 63, MIR_BUFFER_FLUSH, 1, {416}},
+        {422, 64, MIR_BUFFER_REMOVE, 1, {420}},
+        {435, 65, MIR_BUFFER_CONFIGURE, 4, {424, 427, 430, 432}},
+        {439, 66, MIR_BUFFER_FREE, 1, {436}},
+        {447, 67, MIR_BUFFER_PRINT, 1, {445}},
+        {454, 68, MIR_BUFFER_PRINT, 2, {450, 452}},
+        {458, 69, MIR_BUFFER_PRINT, 1, {456}}
     };
     static const int first_calls[MIR_BUFFER_FUNCTION_COUNT] = {
         3, 7, 20, 43, 47, 104, 205, 208, 226, 252,

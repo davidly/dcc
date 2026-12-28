@@ -209,7 +209,8 @@ int ast_expr_stmt_supported(const struct AstNode *n);
 int ast_stmt_supported(const struct AstNode *n);
 void ast_normalize_vla_row_dereferences(struct AstArena *ar, struct AstNode *n);
 int ast_for_decl_storage_supported(const struct AstNode *n);
-int ast_decl_span_defines_tag(const struct AstNode *n);
+int ast_for_decl_declares_function(const struct AstNode *n);
+int ast_for_decl_is_empty(const struct AstNode *n);
 int ast_process_statement(void);
 
 #endif /* DCC_AST_INTERNAL_H */

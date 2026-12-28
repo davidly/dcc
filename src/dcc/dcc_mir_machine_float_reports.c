@@ -3976,8 +3976,8 @@ static int mir_match_float_sweep_schedule(
     if (!((mir.count == 431 &&
            ((first == 0xcb278e6c08ea5f91ULL &&
              second == 0xbe11011b7eccdc20ULL) ||
-            (first == 0x9ce7bd423fd22d5dULL &&
-             second == 0x6f3444ba93375a01ULL))) ||
+            (first == 0xbbd5b2747aa4da69ULL &&
+             second == 0x13cdf4969434aeabULL))) ||
           (mir.count == 434 &&
            first == 0xc2dc2e48ad5db8adULL &&
            second == 0x517152793e0b8218ULL))) {

@@ -134,7 +134,7 @@ int ast_cmp_operand_ok(const struct AstNode *e)
             return 0;
         if (e->a->kind != AST_IDENT)
             return 0;
-        ps = find_sym(e->a->sval);
+        ps = ast_type_symbol(e->a);
         if (ps == NULL)
             return 0;
         base = type_decay_ptr(ps->type);
@@ -157,7 +157,7 @@ int ast_cmp_operand_ok(const struct AstNode *e)
         if (!ast_index_plain_int_read(e))
             return 0;
         if (e->a->kind == AST_IDENT) {
-            base = find_sym(e->a->sval);
+            base = ast_type_symbol(e->a);
             if (base == NULL)
                 return 0;
             decayed = base->is_array ? type_add_ptr(base->type) : base->type;
@@ -174,7 +174,7 @@ int ast_cmp_operand_ok(const struct AstNode *e)
     }
     if (e->kind != AST_IDENT)
         return 0;
-    s = find_sym(e->sval);
+    s = ast_type_symbol(e);
     if (s == NULL)
         return 0;
     if (s->is_array || s->is_const_value || s->storage == SC_FUNC)
@@ -247,7 +247,7 @@ int ast_const_cmp_extract(const struct AstNode *n, struct Sym **sp,
     if (op != '<' && op != TOK_GE)
         return 0;
 
-    s = find_sym(idn->sval);
+    s = ast_type_symbol(idn);
     if (s == NULL)
         return 0;
     if (s->is_array || s->is_const_value || s->storage == SC_FUNC)
@@ -327,7 +327,7 @@ static int ast_low_byte_sum_operand_cond(const struct AstNode *e, struct ByteOpe
         return 0;
 
     if (e->kind == AST_IDENT) {
-        s = find_sym(e->sval);
+        s = ast_type_symbol(e);
         if (s != NULL && sym_can_ix_direct(s) && type_size(s->type) <= 4) {
             op->kind = 6;
             op->sym = s;
@@ -344,7 +344,7 @@ static int ast_low_byte_sum_operand_cond(const struct AstNode *e, struct ByteOpe
     rhs = e->b;
     if (lhs == NULL || lhs->kind != AST_IDENT)
         return 0;
-    s = find_sym(lhs->sval);
+    s = ast_type_symbol(lhs);
     if (s == NULL || !sym_can_ix_direct(s) || type_size(s->type) > 4)
         return 0;
     op->kind = 6;
@@ -352,7 +352,7 @@ static int ast_low_byte_sum_operand_cond(const struct AstNode *e, struct ByteOpe
     op->idx_sym = NULL;
     op->val = 0;
     if (rhs != NULL && rhs->kind == AST_IDENT) {
-        t = find_sym(rhs->sval);
+        t = ast_type_symbol(rhs);
         if (t == NULL || !sym_can_ix_direct(t) || type_size(t->type) > 4)
             return 0;
         op->idx_sym = t;
@@ -373,7 +373,7 @@ int ast_byte_operand(const struct AstNode *e, struct ByteOperand *op)
     if (e == NULL)
         return 0;
     if (e->kind == AST_IDENT) {
-        s = find_sym(e->sval);
+        s = ast_type_symbol(e);
         if (s != NULL && sym_can_ix_direct(s) &&
             type_size(s->type) == 1 && (s->type & TYPE_UNSIGNED)) {
             op->kind = 1;
@@ -404,7 +404,7 @@ int ast_byte_operand(const struct AstNode *e, struct ByteOperand *op)
                 return 1;
             }
             if (e->b->kind == AST_IDENT) {
-                struct Sym *idx = find_sym(e->b->sval);
+                struct Sym *idx = ast_type_symbol(e->b);
                 if (idx == NULL || !sym_can_ix_direct(idx) ||
                     type_size(idx->type) != 1 || !(idx->type & TYPE_UNSIGNED))
                     return 0;
@@ -421,7 +421,7 @@ int ast_byte_operand(const struct AstNode *e, struct ByteOperand *op)
     if (e->kind == AST_UNARY && e->op == '*' &&
         e->a != NULL && e->a->kind == AST_IDENT) {
         int base;
-        struct Sym *ps = find_sym(e->a->sval);
+        struct Sym *ps = ast_type_symbol(e->a);
         if (ps == NULL || !sym_can_ix_direct(ps))
             return 0;
         base = type_decay_ptr(ps->type);
@@ -434,12 +434,12 @@ int ast_byte_operand(const struct AstNode *e, struct ByteOperand *op)
     if (e->kind == AST_INDEX && e->a != NULL && e->a->kind == AST_IDENT &&
         e->b != NULL) {
         int base;
-        struct Sym *ps = find_sym(e->a->sval);
+        struct Sym *ps = ast_type_symbol(e->a);
         if (ps != NULL && sym_can_ix_direct(ps)) {
             base = type_decay_ptr(ps->type);
             if (type_size(base) == 1) {
                 if (e->b->kind == AST_IDENT) {
-                    struct Sym *idx = find_sym(e->b->sval);
+                    struct Sym *idx = ast_type_symbol(e->b);
                     /* A byte-sized unsigned index and a plain int index both
                      * describe a valid 16-bit element offset.
                      * Originally only the 2-byte case was handled;
@@ -503,7 +503,7 @@ int ast_is_direct_byte_bitand_cond(const struct AstNode *n)
     if (n->a == NULL || n->a->kind != AST_IDENT ||
         n->b == NULL || n->b->kind != AST_INT_LIT)
         return 0;
-    s = find_sym(n->a->sval);
+    s = ast_type_symbol(n->a);
     if (s == NULL || !sym_can_ix_direct(s) || type_size(s->type) != 1)
         return 0;
     return n->b->ival >= 0 && n->b->ival <= 255;
@@ -525,7 +525,7 @@ int ast_is_direct_wide_bitand_cond(const struct AstNode *n)
     if (n->a == NULL || n->a->kind != AST_IDENT ||
         n->b == NULL || n->b->kind != AST_INT_LIT)
         return 0;
-    s = find_sym(n->a->sval);
+    s = ast_type_symbol(n->a);
     if (s == NULL || !sym_can_ix_direct(s))
         return 0;
     if (!ast_is_plain_int_type(s->type) && !type_is_long(s->type))
@@ -563,7 +563,7 @@ int ast_is_direct_long_const_eq_cond(const struct AstNode *n)
     } else {
         return 0;
     }
-    s = find_sym(idn->sval);
+    s = ast_type_symbol(idn);
     if (s == NULL || s->is_array || s->is_const_value || s->storage == SC_FUNC)
         return 0;
     if (!type_is_long(s->type))
@@ -655,7 +655,7 @@ static int ast_cond_indexed_array_row_operand(const struct AstNode *n, int *out_
     if (out_count != NULL)
         *out_count = count;
     if (root->kind == AST_IDENT) {
-        s = find_sym(root->sval);
+        s = ast_type_symbol(root);
         if (s == NULL || s->is_const_value || s->storage == SC_FUNC)
             return 0;
         if (s->is_array)
@@ -833,7 +833,7 @@ int ast_is_local_self_add_stmt(const struct AstNode *e)
 
     if (lhs == NULL || lhs->kind != AST_IDENT)
         return 0;
-    s = find_sym(lhs->sval);
+    s = ast_type_symbol(lhs);
     if (s == NULL || !sym_can_ix_direct(s) || type_size(s->type) != 2)
         return 0;
     rhs = e->b;
@@ -845,10 +845,10 @@ int ast_is_local_self_add_stmt(const struct AstNode *e)
     b = rhs->b;
     if (a == NULL || a->kind != AST_IDENT || b == NULL || b->kind != AST_IDENT)
         return 0;
-    s = find_sym(a->sval);
+    s = ast_type_symbol(a);
     if (s == NULL || !sym_can_ix_direct(s) || type_size(s->type) != 2)
         return 0;
-    s = find_sym(b->sval);
+    s = ast_type_symbol(b);
     if (s == NULL || !sym_can_ix_direct(s) || type_size(s->type) != 2)
         return 0;
     return 1;
@@ -862,7 +862,7 @@ struct Sym *ast_deadincdec_sym_direct(const struct AstNode *e)
     struct Sym *s;
     if (e->a == NULL || e->a->kind != AST_IDENT)
         return NULL;
-    s = find_sym(e->a->sval);
+    s = ast_type_symbol(e->a);
     if (s == NULL || s->is_const_value || s->storage == SC_FUNC || s->is_array)
         return NULL;
     if (!sym_can_ix_direct(s) && !is_global_word_sym(s))
@@ -915,7 +915,7 @@ int ast_index_lvalue_elem_type(const struct AstNode *n, int *out_type)
         return 1;
     }
     if (n->a->kind == AST_IDENT) {
-        s = find_sym(n->a->sval);
+        s = ast_type_symbol(n->a);
         if (s == NULL || s->is_const_value || s->storage == SC_FUNC)
             return 0;
         decayed = s->is_array ? type_add_ptr(s->type) : s->type;
@@ -954,7 +954,7 @@ int ast_deadincdec_addr_lvalue_type(const struct AstNode *e, int *out_type)
         return 0;
     switch (lv->kind) {
     case AST_IDENT:
-        s = find_sym(lv->sval);
+        s = ast_type_symbol(lv);
         if (s == NULL || s->is_const_value || s->storage == SC_FUNC || s->is_array)
             return 0;
         t = s->type;
@@ -1206,98 +1206,27 @@ int ast_stmt_supported(const struct AstNode *n)
         rename_count = for_scope_rename_count(for_seq);
 
         if (n->a != NULL && n->a->kind == AST_DECL) {
-            int s_nlocals = g_frame.nlocals;
-            int s_local_size = g_frame.local_size;
-            int s_forren_n = g_func_pass.forren_n;
-            int s_nulabels = nulabels;
-            int s_static_seq = g_func_pass.static_local_seq;
-            int s_scope_depth = g_func_pass.scope_depth;
-            int s_has_call = current_function_has_call;
-            int s_decl_seq = g_func_pass.for_decl_seq;
-            int s_decl_index = g_func_pass.for_decl_rename_index;
-            int s_decl_recording = g_func_pass.for_decl_recording;
-            int s_decl_nonobject = g_for_decl_saw_nonobject;
-            int decl_object_count;
-            int decl_saw_nonobject;
-            int s_scan_mode = scan_mode;
-            int s_nenum = nenum_consts;
-            int s_enum_scope = enum_scope_base;
-
-            ok = ast_for_decl_storage_supported(n->a);
-            if (!ok)
+            if (!ast_for_decl_storage_supported(n->a)) {
                 g_for_init_reject = "for-loop initial declaration cannot use a storage class other than auto or register";
-            /* g_func_pass.for_decl_recording=1 (not 0): nothing pre-populates
-            * the for_seq rename count any more (see ast_plan_for_metadata);
-            * the hand-written frame-sizing scanner
-             * that used to do that recording is gone), so this probe must
-             * record its own fresh count from the just-reset slot rather
-             * than validate against a stale/zero one. */
-            scan_mode = 1;
-            g_func_pass.for_decl_seq = for_seq;
-            g_func_pass.for_decl_rename_index = 0;
-            g_func_pass.for_decl_recording = 1;
-            g_for_decl_saw_nonobject = 0;
-            if (ok) {
-                enum_scope_base = nenum_consts;
-                enter_for_init_tags();
-                bind_stat("P1.for_probe");
-                if (mir_is_active()) {
-                    int checkpoint = mir_instruction_checkpoint();
-                    bind_stat("P1.for_probe_mir");
-                    ast_replay_decl_span(n->a);
-                    mir_neutralize_decl_probe_since(checkpoint);
-                } else
-                    ast_scan_decl_span(n->a);
-                exit_for_init_tags(for_seq);
+                return 0;
             }
-            decl_object_count = g_func_pass.for_decl_rename_index;
-            decl_saw_nonobject = g_for_decl_saw_nonobject;
-            /* Declaration replay changes the symbols visible to the loop's
-             * condition, increment and body. Discard support decisions that
-             * may have been cached while the builder inspected those nodes
-             * before the for-init local existed. */
-            ast_support_cache_begin();
-            g_func_pass.for_decl_seq = s_decl_seq;
-            g_func_pass.for_decl_rename_index = s_decl_index;
-            g_func_pass.for_decl_recording = s_decl_recording;
-            g_for_decl_saw_nonobject = s_decl_nonobject;
-
-            if (ok && decl_saw_nonobject) {
+            if (ast_for_decl_declares_function(n->a)) {
                 g_for_init_reject = "for-loop initial declaration cannot declare a function";
-                ok = 0;
+                return 0;
             }
-            /* A tag or enum defined without an object is accepted. */
-            if (ok && decl_object_count == 0 && !ast_decl_span_defines_tag(n->a))
-                ok = 0;
-            if (ok) {
-                ast_normalize_vla_row_dereferences(&g_ast_arena, n->b);
-                ast_normalize_vla_row_dereferences(&g_ast_arena, n->c);
-            }
-            if (ok && n->b != NULL && !ast_cond_generic(n->b)) {
-                ok = 0;
-            }
-            if (ok && n->c != NULL &&
-                !ast_is_local_self_add_stmt(n->c) && !ast_dead_expr_supported(n->c)) {
-                ok = 0;
-            }
-            if (ok) {
-                old_nflow = nflow;
-                nflow++;
-                ok = ast_stmt_supported(n->d);
-                nflow = old_nflow;
-            }
-            scan_mode = s_scan_mode;
-
-            g_frame.nlocals = s_nlocals;
-            g_frame.local_size = s_local_size;
-            g_func_pass.forren_n = s_forren_n;
-            nulabels = s_nulabels;
-            g_func_pass.static_local_seq = s_static_seq;
-            g_func_pass.scope_depth = s_scope_depth;
-            current_function_has_call = s_has_call;
-            leave_for_tags(for_seq);
-            nenum_consts = s_nenum;
-            enum_scope_base = s_enum_scope;
+            if (ast_for_decl_is_empty(n->a))
+                return 0;
+            ast_normalize_vla_row_dereferences(&g_ast_arena, n->b);
+            ast_normalize_vla_row_dereferences(&g_ast_arena, n->c);
+            if (n->b != NULL && !ast_cond_generic(n->b))
+                return 0;
+            if (n->c != NULL &&
+                !ast_is_local_self_add_stmt(n->c) && !ast_dead_expr_supported(n->c))
+                return 0;
+            old_nflow = nflow;
+            nflow++;
+            ok = ast_stmt_supported(n->d);
+            nflow = old_nflow;
             return ok;
         }
 
@@ -1340,92 +1269,14 @@ int ast_stmt_supported(const struct AstNode *n)
         return ok;
     }
     case AST_COMPOUND: {
-        /* A brace block is emittable when every child statement is.  Block
-         * declarations are AST_DECL spans (always emittable themselves); but a
-         * *later* sibling referencing a block-local name cannot resolve it at
-         * gate time because codegen only creates the local when the decl is
-         * emitted.  So replay each declaration with emission suppressed
-         * in scan mode to materialise its local slots and scope, gate the
-         * remaining children while they resolve, then roll back every mutated
-         * parser counter. */
+        /* A declaration is judged when it is replayed; the statements after it
+         * find what it declares through their bound records. */
         int i;
-        int ok;
-        int has_decl;
-        int dead = 0;
 
-        has_decl = 0;
-        for (i = 0; i < n->list_len; ++i) {
-            if (n->list[i]->kind == AST_DECL) {
-                has_decl = 1;
-                break;
-            }
-        }
-        if (!has_decl) {
-            for (i = 0; i < n->list_len; ++i) {
-                int checkpoint = mir_instruction_checkpoint();
-                if (!ast_stmt_supported(n->list[i]))
-                    return 0;
-                if (dead && !ast_stmt_has_reentry_label(n->list[i]))
-                    mir_neutralize_probe_since(checkpoint);
-                else
-                    dead = ast_stmt_exits(n->list[i]);
-            }
-            return 1;
-        }
-
-        {
-            int s_nlocals = g_frame.nlocals;
-            int s_local_size = g_frame.local_size;
-            int s_scope_depth = g_func_pass.scope_depth;
-            int s_forren_n = g_func_pass.forren_n;
-            int s_nulabels = nulabels;
-            int s_static_seq = g_func_pass.static_local_seq;
-            int s_has_call = current_function_has_call;
-            int s_scan_mode = scan_mode;
-            /* Replayed enum declarations add their constants too. */
-            int s_nenum_consts = nenum_consts;
-
-            scan_mode = 1;
-            enter_scope();
-            ok = 1;
-            for (i = 0; i < n->list_len; ++i) {
-                struct AstNode *c = n->list[i];
-                int checkpoint = mir_instruction_checkpoint();
-                if (c->kind == AST_DECL) {
-                    bind_stat("P2.block_probe");
-                    if (mir_is_active()) {
-                        bind_stat("P2.block_probe_mir");
-                        ast_replay_decl_span(c);
-                        /* Keep the symbol and frame facts from the probe.
-                         * The declaration's initializer belongs in its block. */
-                        mir_neutralize_decl_probe_since(checkpoint);
-                    } else
-                        ast_scan_decl_span(c);
-                } else if (!ast_stmt_supported(c)) {
-                    ok = 0;
-                    break;
-                }
-                /* A dead declaration's probe must not evaluate scalar or
-                 * VLA-bound side effects at function entry. Keep its symbol
-                 * and frame accounting for diagnostics and later replay. */
-                if (dead && !ast_stmt_has_reentry_label(c))
-                    mir_neutralize_probe_since(checkpoint);
-                else
-                    dead = ast_stmt_exits(c);
-            }
-            leave_scope();
-            scan_mode = s_scan_mode;
-
-            g_frame.nlocals = s_nlocals;
-            g_frame.local_size = s_local_size;
-            g_func_pass.scope_depth = s_scope_depth;
-            g_func_pass.forren_n = s_forren_n;
-            nulabels = s_nulabels;
-            g_func_pass.static_local_seq = s_static_seq;
-            current_function_has_call = s_has_call;
-            nenum_consts = s_nenum_consts;
-            return ok;
-        }
+        for (i = 0; i < n->list_len; ++i)
+            if (n->list[i]->kind != AST_DECL && !ast_stmt_supported(n->list[i]))
+                return 0;
+        return 1;
     }
     default:
         return 0;

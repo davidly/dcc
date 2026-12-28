@@ -1398,6 +1398,7 @@ int ast_bind_lookup_ident(const char *name);
  * which hides every enumeration constant of that spelling declared further
  * out. With a mark (ast_bind_scope_mark()), only the declarations bound at
  * or after it count: those newer than a point of the build. */
+int ast_bind_declares_function(const char *name);
 int ast_bind_declares_ident(const char *name, int mark);
 /* Census only (DCC_BIND_STATS): what the bind knows of the declarator the real
  * replay is about to install, as AST_BIND_CENSUS_* bits (0: no bound record). */

@@ -5577,6 +5577,10 @@ static void mir_emit_frame_objects(FILE *destination, int local_shift)
 
         if (storage != SC_LOCAL && storage != SC_PARAM)
             continue;
+        /* Never accessed: other slots have its reclaimed bytes. */
+        if (storage == SC_LOCAL &&
+            -mir.declared_offsets[i] > mir_effective_local_bytes())
+            continue;
         /* This table keeps one shape per name; a reused name may have had
          * another extent. */
         if (mir.declared_type_unstable[i] &&

@@ -917,6 +917,8 @@ struct MirKViewSaved {
     int next_value;
     int capacity;
     int view_capacity;
+    int next_label;
+    int oversized;              /* the view outgrows tables sized for the lowered MIR */
     unsigned long long digest[2];
 };
 

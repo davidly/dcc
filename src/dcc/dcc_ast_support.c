@@ -67,7 +67,7 @@ struct AstValueCacheEntry {
 struct Sym *ast_called_symbol(const struct AstNode *callee)
 {
     struct Sym *global = find_global(callee->sval);
-    const struct Sym *visible = callee->sym != NULL ? callee->sym : find_sym(callee->sval);
+    const struct Sym *visible = callee->sym != NULL ? callee->sym : ast_type_symbol(callee);
 
     if (callee->bound_global)
         return global;
@@ -206,7 +206,7 @@ static int ast_scalar_binary_supported_uncached(const struct AstNode *n)
              * including constant operands such as `-PI`. */
             if ((n->op == '-' || n->op == '+') && n->a != NULL &&
                 n->a->kind == AST_IDENT) {
-                struct Sym *fs = find_sym(n->a->sval);
+                struct Sym *fs = ast_type_symbol(n->a);
                 if (fs != NULL && fs->storage != SC_FUNC && !fs->is_array &&
                     type_is_float(fs->type))
                     return 1;
@@ -248,7 +248,7 @@ static int ast_scalar_binary_supported_uncached(const struct AstNode *n)
             struct Sym *as;
             if (n->a == NULL || n->a->kind != AST_IDENT)
                 return 0;
-            as = find_sym(n->a->sval);
+            as = ast_type_symbol(n->a);
             if (as == NULL || as->is_const_value || as->storage == SC_FUNC)
                 return 0;
             return 1;
@@ -354,7 +354,7 @@ static int ast_integer_compound_supported(const struct AstNode *n)
 
     switch (n->a->kind) {
     case AST_IDENT:
-        s = find_sym(n->a->sval);
+        s = ast_type_symbol(n->a);
         if (s == NULL || s->is_array || s->is_const_value || s->storage == SC_FUNC)
             return 0;
         type = s->type;
@@ -408,7 +408,7 @@ static int ast_assign_supported_uncached(const struct AstNode *n)
                                              NULL, NULL, NULL))
             return 1;
         if (n->op == '=' && n->a->kind == AST_IDENT) {
-            s = find_sym(n->a->sval);
+            s = ast_type_symbol(n->a);
             if (s != NULL && !s->is_array && !s->is_const_value &&
                 type_is_struct_object(s->type) &&
                 ast_struct_return_call_assign_supported(s->type, n->b))
@@ -532,7 +532,7 @@ static int ast_assign_supported_uncached(const struct AstNode *n)
                        ast_int_elem_assign_rhs_ok(n);
             }
             if (n->op == '=' && ast_index_addressable_addr(n->a)) {
-                base = find_sym(n->a->a->sval);
+                base = ast_type_symbol(n->a->a);
                 decayed = base->is_array ? type_add_ptr(base->type) : base->type;
                 elem = type_decay_ptr(decayed);
                 if (type_ptr_depth(elem) > 0)
@@ -598,7 +598,7 @@ static int ast_assign_supported_uncached(const struct AstNode *n)
                 return 0;
             if (!ast_int_elem_assign_rhs_ok(n))
                 return 0;
-            base = find_sym(n->a->a->sval);
+            base = ast_type_symbol(n->a->a);
             /* An enumerator in front of a block-local pointer (`E[p] = v`)
              * names no object. */
             if (base == NULL)
@@ -748,7 +748,7 @@ static int ast_assign_supported_uncached(const struct AstNode *n)
         }
         if (n->a->kind != AST_IDENT)
             return 0;
-        s = find_sym(n->a->sval);
+        s = ast_type_symbol(n->a);
         if (s == NULL)
             return 0;
         if (s->is_array || s->is_const_value)
@@ -841,7 +841,7 @@ static int ast_assign_supported_uncached(const struct AstNode *n)
             if (n->b->kind == AST_INT_LIT)
                 return 1;
             if (n->b->kind == AST_IDENT) {
-                struct Sym *rs = find_sym(n->b->sval);
+                struct Sym *rs = ast_type_symbol(n->b);
                 if (sym_can_ix_direct(rs) || is_global_word_sym(rs) ||
                     (rs != NULL &&
                      (rs->storage == SC_GLOBAL || rs->storage == SC_EXTERN) &&
@@ -996,7 +996,7 @@ static int ast_other_supported_uncached(const struct AstNode *n)
     }
     case AST_VA_START:
         return ast_va_cursor_supported(n->a) && n->b != NULL &&
-               n->b->kind == AST_IDENT && find_sym(n->b->sval) != NULL;
+               n->b->kind == AST_IDENT && ast_type_symbol(n->b) != NULL;
     case AST_VA_END:
         return ast_va_cursor_supported(n->a);
     case AST_VA_COPY:
@@ -1187,7 +1187,7 @@ int ast_call_arg_word_supported(const struct AstNode *arg)
     if (arg->kind == AST_UNARY && arg->op == '&')
         return 1;                         /* object address in HL */
     if (arg->kind == AST_IDENT) {
-        s = find_sym(arg->sval);
+        s = ast_type_symbol(arg);
         if (s != NULL && !s->is_const_value && s->storage == SC_FUNC)
             return 1;                     /* function designator in HL */
         if (s != NULL && !s->is_const_value && s->storage != SC_FUNC &&
@@ -1232,7 +1232,7 @@ static int ast_update_lvalue_float_type(const struct AstNode *n, int *out_type)
     }
     if (n->kind != AST_IDENT)
         return 0;
-    s = find_sym(n->sval);
+    s = ast_type_symbol(n);
     if (s == NULL || s->is_const_value || s->storage == SC_FUNC ||
         s->is_array || !type_is_float(s->type))
         return 0;
@@ -1271,7 +1271,7 @@ static int ast_update_lvalue_long_type(const struct AstNode *n, int *out_type)
     }
     if (n->kind != AST_IDENT)
         return 0;
-    s = find_sym(n->sval);
+    s = ast_type_symbol(n);
     if (s == NULL || s->is_const_value || s->storage == SC_FUNC ||
         s->is_array || !type_is_long(s->type))
         return 0;
@@ -1323,7 +1323,7 @@ static int ast_value_is_long_word_uncached(const struct AstNode *arg)
     if (arg->kind == AST_COMPOUND_LITERAL)
         return type_is_long(arg->type);
     if (arg->kind == AST_IDENT) {
-        s = find_sym(arg->sval);
+        s = ast_type_symbol(arg);
          return s != NULL && s->storage != SC_FUNC && !s->is_array &&
              type_is_long(s->type);
     }
@@ -1344,7 +1344,7 @@ static int ast_value_is_long_word_uncached(const struct AstNode *arg)
     if (arg->kind == AST_ASSIGN && arg->a != NULL) {
         int lhs_type;
         if (arg->a->kind == AST_IDENT) {
-            s = find_sym(arg->a->sval);
+            s = ast_type_symbol(arg->a);
             return s != NULL && !s->is_const_value && s->storage != SC_FUNC &&
                    !s->is_array && type_is_long(s->type);
         }
@@ -1389,7 +1389,7 @@ int ast_long_word_type(const struct AstNode *arg, int *out_type)
             *out_type = arg->type;
         return type_is_long(arg->type);
     case AST_IDENT:
-        rhs_sym = find_sym(arg->sval);
+        rhs_sym = ast_type_symbol(arg);
         if (rhs_sym == NULL || rhs_sym->is_const_value || rhs_sym->storage == SC_FUNC ||
             rhs_sym->is_array || !type_is_long(rhs_sym->type))
             return 0;
@@ -1441,7 +1441,7 @@ int ast_call_arg_supported(struct Sym *fn_sym, int arg_index,
                ast_value_is_float_word(arg);
     }
     if (arg->kind == AST_IDENT) {
-        arg_sym = find_sym(arg->sval);
+        arg_sym = ast_type_symbol(arg);
         if (arg_sym != NULL && type_is_struct_object(arg_sym->type))
             return 1;
     }
@@ -1467,7 +1467,7 @@ int ast_call_named_args_supported(const struct AstNode *n)
     cname = n->a->sval;
     if (!strcmp(cname, "cb_is_zero") && n->list_len == 1)
         return 0;
-    call_sym = find_sym(cname);
+    call_sym = ast_type_symbol(n->a);
     if (call_sym != NULL && call_sym->storage != SC_FUNC &&
         type_ptr_depth(call_sym->type) > 0)
         return 0;
@@ -1608,7 +1608,7 @@ static int ast_callable_expr_prototype(
             callee = addressed->a;
         } else if (addressed != NULL && addressed->kind == AST_IDENT) {
             symbol = addressed->sym != NULL
-                ? addressed->sym : find_sym(addressed->sval);
+                ? addressed->sym : ast_type_symbol(addressed);
             if (symbol == NULL || symbol->storage != SC_FUNC)
                 return 0;
             callee = addressed;
@@ -1715,7 +1715,7 @@ static int ast_call_star_indirect_supported_as(const struct AstNode *n,
     if (base == NULL)
         return 0;
     if (base->kind == AST_IDENT) {
-        s = find_sym(base->sval);
+        s = ast_type_symbol(base);
         if (s == NULL || s->is_const_value || s->is_array)
             return 0;
         if (s->storage != SC_FUNC && type_ptr_depth(s->type) <= 0)
@@ -1768,7 +1768,7 @@ static int ast_call_indirect_supported_as(const struct AstNode *n,
     if (n == NULL || n->kind != AST_CALL || n->a == NULL)
         return 0;
     if (n->a->kind == AST_IDENT) {
-        callee_sym = find_sym(n->a->sval);
+        callee_sym = ast_type_symbol(n->a);
         if (callee_sym == NULL || callee_sym->storage == SC_FUNC ||
             type_ptr_depth(callee_sym->type) <= 0)
             return 0;
@@ -1813,7 +1813,7 @@ int ast_call_indirect_struct_value_supported(const struct AstNode *n,
     if (n == NULL || n->kind != AST_CALL || n->a == NULL)
         return 0;
     if (n->a->kind == AST_IDENT) {
-        const struct Sym *callee = find_sym(n->a->sval);
+        const struct Sym *callee = ast_type_symbol(n->a);
 
         if (callee == NULL || callee->storage == SC_FUNC)
             return 0;
@@ -1861,7 +1861,7 @@ static int ast_value_is_float_word_uncached(const struct AstNode *arg)
     if (arg->kind == AST_UNARY && arg->op == '*')
         return ast_deref_float_read(arg);
     if (arg->kind == AST_IDENT) {
-        s = find_sym(arg->sval);
+        s = ast_type_symbol(arg);
         return s != NULL && s->storage != SC_FUNC && !s->is_array &&
                type_is_float(s->type);
     }
@@ -1884,7 +1884,7 @@ static int ast_value_is_float_word_uncached(const struct AstNode *arg)
     if (arg->kind == AST_ASSIGN && arg->a != NULL) {
         int lhs_type;
         if (arg->a->kind == AST_IDENT) {
-            s = find_sym(arg->a->sval);
+            s = ast_type_symbol(arg->a);
             return s != NULL && !s->is_const_value && s->storage != SC_FUNC &&
                    !s->is_array && type_is_float(s->type);
         }
@@ -1935,7 +1935,7 @@ int ast_value_is_pointer_word(const struct AstNode *n)
             return ast_deref_pointer_word_read(n);
         return 0;
     case AST_IDENT:
-        s = find_sym(n->sval);
+        s = ast_type_symbol(n);
          return s != NULL && !s->is_const_value &&
              (s->storage == SC_FUNC || s->is_array || type_ptr_depth(s->type) > 0);
     case AST_CALL:
@@ -2166,7 +2166,7 @@ static int ast_const_integer_fold(const struct AstNode *n, long *out)
             *out = (long)(int)enum_const_values[ei];
             return 1;
         }
-        s = find_sym(n->sval);
+        s = ast_type_symbol(n);
         if (s != NULL && s->is_const_value && !type_is_float(s->type)) {
             *out = (long)s->const_value;
             return 1;
@@ -2281,7 +2281,7 @@ static int ast_const_float_value(const struct AstNode *n, float *out, int depth)
         bits = n->uval;
         break;
     case AST_IDENT:
-        s = find_sym(n->sval);
+        s = ast_type_symbol(n);
         if (s == NULL || !s->is_const_value || !type_is_float(s->type))
             return 0;
         bits = s->const_value;
@@ -2475,7 +2475,7 @@ int ast_global_byte_array_const_store(const struct AstNode *n,
         n->a->a->kind != AST_IDENT || n->a->b == NULL ||
         n->a->b->kind != AST_INT_LIT)
         return 0;
-    arr = find_sym(n->a->a->sval);
+    arr = ast_type_symbol(n->a->a);
     if (arr == NULL || arr->storage != SC_GLOBAL || !arr->is_array ||
         type_size(arr->type) != 1)
         return 0;
@@ -2514,7 +2514,7 @@ int ast_global_byte_array_fast_store(const struct AstNode *n,
     if (n->a == NULL || n->a->kind != AST_INDEX || n->a->a == NULL ||
         n->a->a->kind != AST_IDENT || n->a->b == NULL)
         return 0;
-    arr = find_sym(n->a->a->sval);
+    arr = ast_type_symbol(n->a->a);
     if (arr == NULL || arr->storage != SC_GLOBAL || !arr->is_array ||
         type_size(arr->type) != 1)
         return 0;
@@ -2526,7 +2526,7 @@ int ast_global_byte_array_fast_store(const struct AstNode *n,
         idx_const = n->a->b->ival;
         idx_has_const = 1;
     } else if (n->a->b->kind == AST_IDENT) {
-        idx_sym = find_sym(n->a->b->sval);
+        idx_sym = ast_type_symbol(n->a->b);
         if (!sym_can_ix_direct(idx_sym))
             return 0;
         if (type_size(idx_sym->type) != 1 &&
@@ -2540,7 +2540,7 @@ int ast_global_byte_array_fast_store(const struct AstNode *n,
     rhs_const = 0;
     rhs_kind = 0;
     if (n->b != NULL && n->b->kind == AST_IDENT) {
-        rhs_sym = find_sym(n->b->sval);
+        rhs_sym = ast_type_symbol(n->b);
         if (!sym_can_ix_direct(rhs_sym) || type_size(rhs_sym->type) != 1)
             return 0;
         rhs_kind = 1;
@@ -3212,7 +3212,7 @@ int ast_for_hoist_global_member_value_supported(const struct AstNode *n,
     if (member->a == NULL || member->a->kind != AST_IDENT || member->a->sval == NULL)
         return 0;
 
-    base_sym = find_sym(member->a->sval);
+    base_sym = ast_type_symbol(member->a);
     if (base_sym == NULL || base_sym->storage != SC_GLOBAL || !base_sym->is_static)
         return 0;
     if (!is_global_word_sym(base_sym))

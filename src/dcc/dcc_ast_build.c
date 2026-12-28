@@ -998,7 +998,12 @@ static struct AstNode *p_primary(struct AstArena *ar)
         /* Freeze the declaration selected while its lexical rename is still
          * active, unless a pending declaration in this block hides it. */
         n->sym = find_sym(g_lex.tok.text);
-        if (n->sym != NULL && ast_block_decl_hides(n->sval)) {
+        if (n->sym != NULL && n->sym->storage != SC_FUNC && ast_bind_building(ar) &&
+            ast_bind_declares_function(n->sval)) {
+            n->sym = find_global(n->sval);  /* `extern int f(int);` hides a local f */
+            n->bound_global = n->sym != NULL;
+        }
+        if (n->sym != NULL && !n->bound_global && ast_block_decl_hides(n->sval)) {
             bind_stat("A1.hidden_sym");
             n->hidden_sym = n->sym;
             n->sym = NULL;
@@ -1006,23 +1011,17 @@ static struct AstNode *p_primary(struct AstArena *ar)
         if (g_s3p1_pass == S3P1_GEN && n->sym != NULL)
             note_outer_use(n->sym, g_lex.tok_start_pos);
         ast_row_bind_ident(n, n->sym);
-        if (ast_bind_building(ar)) {
+        if (ast_bind_building(ar) && !n->bound_global) {
             n->decl_id = ast_bind_lookup_ident(n->sval);
             if (n->decl_id != 0 && n->sym != NULL) {
                 n->hidden_sym = n->sym;
                 n->sym = NULL;
             }
+            /* An enumerator of the block was a literal above, so one found
+             * here belongs to a scope outside the declaration. */
             n->hides_enum = n->sym == NULL && find_enum_const(n->sval) >= 0 &&
-                            ast_bind_declares_ident(n->sval, 0);
-            /* A declarator of a span that used to be a barrier, named like an
-             * enum constant the build resolves to the constant: before such
-             * spans were bound the identifier was left to the name, and the
-             * constant still answers. */
-            if (n->decl_id != 0 && n->sym == NULL && !n->hides_enum &&
-                find_enum_const(n->sval) >= 0) {
-                bind_stat("S2e8.enum_hidden_pin");
-                n->decl_id = 0;
-            }
+                            (n->decl_id != 0 ||
+                             ast_bind_declares_ident(n->sval, 0));
         }
         if (ar == &g_ast_arena || ar == &g_ast_init_arena) {
             n->rec = s3p1_ident_rec(n->sval, g_lex.tok_start_pos);
@@ -2110,7 +2109,7 @@ static struct AstNode *ast_build_decl_span(struct AstArena *ar);
 
 static int ast_block_decl_count;
 static void ast_block_decl_push(const struct AstNode *decl);
-static void ast_decl_span_bind_tags(const struct AstNode *n);
+static void ast_decl_span_bind_tags(struct AstArena *ar, const struct AstNode *n);
 static void ast_decl_span_bind_names(const struct AstNode *n, int functions);
 static void ast_decl_span_bind(struct AstArena *ar, const struct AstNode *n, int scope_mark,
                                int for_init);
@@ -2136,7 +2135,7 @@ static struct AstNode *ast_build_for_stmt_scoped(struct AstArena *ar)
         if (init == NULL)
             return NULL;
         ast_block_decl_push(init);
-        ast_decl_span_bind_tags(init);
+        ast_decl_span_bind_tags(ar, init);
         ast_decl_span_bind_names(init, 0);
         ast_decl_span_bind(ar, init, ast_bind_scope_mark(), 1);
     } else {
@@ -2601,12 +2600,23 @@ int ast_for_decl_storage_supported(const struct AstNode *n)
     return sp != NULL && !sp->unsupported_for_storage;
 }
 
-int ast_decl_span_defines_tag(const struct AstNode *n)
+/* Whether a for-init declares a function, or nothing at all: it must declare
+ * an object or a tag. A span without records is judged when it is replayed. */
+int ast_for_decl_declares_function(const struct AstNode *n)
 {
-    const struct DeclSpan *sp;
+    const struct AstBoundDecl *rec;
 
-    return n != NULL && n->kind == AST_DECL &&
-           (sp = (const struct DeclSpan *)n->aux) != NULL && sp->defines_tag;
+    for (rec = ((const struct DeclSpan *)n->aux)->bound; rec != NULL; rec = rec->next)
+        if (!rec->is_object)
+            return 1;
+    return 0;
+}
+
+int ast_for_decl_is_empty(const struct AstNode *n)
+{
+    const struct DeclSpan *sp = (const struct DeclSpan *)n->aux;
+
+    return sp->bind_state == 1 && sp->bound == NULL && !sp->defines_tag;
 }
 
 /* Seeks the lexer to the start of the declaration span n captures, saving
@@ -2818,7 +2828,6 @@ struct AstBodyProof {
     long pos;
     long gen;
     int kind;                   /* 0 struct, 1 union, 2 enum */
-    int plain;                  /* the base type of the declaration, not nested */
     int clean;                  /* no diagnostic while registering */
     int sid;
     int first;
@@ -2833,7 +2842,7 @@ static struct {
     const struct AstNode *owner;
     int n;
     int overflow;
-    int used;
+    int in_initializer;         /* an initializer, which the bind skips, has a body */
     int failed;
     struct AstBodyProof e[AST_BODY_PROOF_MAX];
 } s_proof;
@@ -2847,7 +2856,7 @@ static int ast_lead_token(int kind)
            kind == TOK_INLINE;
 }
 
-static void ast_proof_note(long pos, int kind, int plain, int clean,
+static void ast_proof_note(long pos, int kind, int clean,
                            int type, int first, int count, int type_names,
                            const DeclState *after, int was_enum)
 {
@@ -2861,7 +2870,6 @@ static void ast_proof_note(long pos, int kind, int plain, int clean,
     p->pos = pos;
     p->gen = g_src_generation;
     p->kind = kind;
-    p->plain = plain;
     p->clean = clean;
     p->sid = kind != 2 && (type & TYPE_STRUCT) && type_ptr_depth(type) == 0
                  ? type_struct_id(type) : 0;
@@ -2875,19 +2883,24 @@ static void ast_proof_note(long pos, int kind, int plain, int clean,
 /* Binds the tags and enum constants a block declaration defines. Replay does
  * so again later, finding each tag by its definition position, but type names
  * and constant expressions built before then must already see them. */
-static void ast_decl_span_bind_tags(const struct AstNode *n)
+static void ast_decl_span_bind_tags(struct AstArena *ar, const struct AstNode *n)
 {
     struct DeclSpanSave save;
     int depth = 0;
-    int lead = 1;
+    int initializer = 0;
     int first = nenum_consts;
     int i;
 
     s_proof.owner = NULL;
     s_proof.n = 0;
     s_proof.overflow = 0;
-    if (!ast_decl_span_seek(n, &save))
+    s_proof.in_initializer = 0;
+    if (!ast_decl_span_seek_any(n, &save))
         return;
+    if (g_lex.tok.kind == TOK_STATIC_ASSERT || g_lex.tok.kind == TOK_TYPEDEF) {
+        ast_decl_span_restore(&save);
+        return;
+    }
     s_proof.owner = n;
     while (g_lex.tok.kind != TOK_EOF) {
         if (g_lex.tok.kind == TOK_ENUM || g_lex.tok.kind == TOK_STRUCT ||
@@ -2909,21 +2922,25 @@ static void ast_decl_span_bind_tags(const struct AstNode *n)
                 int base;
 
                 lex_restore(&at);
+                /* `char c[sizeof(x)]` may name a local of an open block. */
+                g_bind_overlay_on = ast_bind_building(ar);
                 base = parse_base_type();
+                g_bind_overlay_on = 0;
                 after = g_decl;
                 was_enum = g_parse_type_was_enum;
                 g_decl = saved_decl;
-                ast_proof_note(body_pos, kw == TOK_ENUM ? 2 : kw == TOK_UNION,
-                               depth == 0 && lead,
-                               g_diag_error_count == diagnostics, base,
-                               enum_first, nenum_consts - enum_first,
-                               g_base_type_calls - calls - 1, &after, was_enum);
-                lead = 0;
+                if (initializer)
+                    s_proof.in_initializer = 1;
+                else
+                    ast_proof_note(body_pos, kw == TOK_ENUM ? 2 : kw == TOK_UNION,
+                                   g_diag_error_count == diagnostics, base,
+                                   enum_first, nenum_consts - enum_first,
+                                   g_base_type_calls - calls - 1, &after, was_enum);
                 continue;
             }
         }
-        if (lead && !ast_lead_token(g_lex.tok.kind))
-            lead = 0;
+        if (depth == 0 && (g_lex.tok.kind == '=' || g_lex.tok.kind == ','))
+            initializer = g_lex.tok.kind == '=';
         if (g_lex.tok.kind == '(' || g_lex.tok.kind == '[' ||
             g_lex.tok.kind == '{')
             depth++;
@@ -3061,9 +3078,9 @@ static const struct AstBodyProof *ast_proof_find(void)
 }
 
 /* Consumes a tag body, from its '{' through the token after its '}', and says
- * whether it holds nothing a bind may not skip: no body of another tag, no
- * static assertion, and for an enum exactly the enumerators the proof
- * registered, in order. */
+ * whether the proof stands for it: an enum's enumerators must be among those
+ * the proof registered, in order (ones nested in a value are registered too).
+ * The clean parse registered inner tags and checked static assertions. */
 static int ast_skip_tag_body(const struct AstBodyProof *p)
 {
     int depth = 0;
@@ -3084,8 +3101,6 @@ static int ast_skip_tag_body(const struct AstBodyProof *p)
         if (kind == '{') {
             depth++;
             want_name = depth == 1;
-            if (p != NULL && p->kind == 2 && depth > 1)
-                ok = 0;
         } else if (kind == '}') {
             if (--depth == 0) {
                 next_token();
@@ -3097,29 +3112,32 @@ static int ast_skip_tag_body(const struct AstBodyProof *p)
             paren--;
         else if (kind == ',' && depth == 1 && paren == 0)
             want_name = 1;
-        else if (kind == TOK_STATIC_ASSERT)
-            ok = 0;
-        else if (kind == TOK_STRUCT || kind == TOK_UNION || kind == TOK_ENUM) {
-            LexState at = lex_save();
-
-            next_token();
-            if (g_lex.tok.kind == TOK_ID)
-                next_token();
-            if (g_lex.tok.kind == '{')
-                ok = 0;
-            lex_restore(&at);
-        } else if (kind == TOK_ID && was_name && depth == 1 && paren == 0 &&
+        else if (kind == TOK_ID && was_name && depth == 1 && paren == 0 &&
                    p != NULL && p->kind == 2) {
-            if (named >= p->count || p->first + named >= nenum_consts ||
-                strcmp(enum_const_names[p->first + named], g_lex.tok.text) != 0)
+            while (named < p->count &&
+                   strcmp(enum_const_names[p->first + named], g_lex.tok.text) != 0)
+                named++;
+            if (named++ >= p->count)
                 ok = 0;
-            named++;
         }
         next_token();
     }
-    if (ok && p->kind == 2 && named != p->count)
-        ok = 0;
     return ok;
+}
+
+/* A base type in a body (a member's, or one an enumerator's value names) resets
+ * the declaration's flags, which a parsed body leaves as the last one set. */
+static void ast_proof_state_after(const struct AstBodyProof *p)
+{
+    if (p->type_names == 0)
+        return;
+    g_decl.is_inline = p->after.is_inline;
+    g_decl.is_noreturn = p->after.is_noreturn;
+    g_decl.is_fastcall = p->after.is_fastcall;
+    g_decl.is_const = p->after.is_const;
+    g_decl.bank_typedef_const = p->after.bank_typedef_const;
+    g_decl.is_register = p->after.is_register;
+    g_parse_type_was_enum = p->was_enum;
 }
 
 /* The struct id the tags pass registered for the body at the current '{' (of
@@ -3132,7 +3150,7 @@ int ast_bind_skip_struct_body(const char *name, int is_union)
     const struct AstBodyProof *p = ast_proof_find();
     int sid = 0;
 
-    if (p != NULL && p->kind == (is_union ? 1 : 0) && p->plain &&
+    if (p != NULL && p->kind == (is_union ? 1 : 0) &&
         p->clean && p->sid > 0 && p->sid <= nstruct_defs) {
         const struct StructDef *sd = &struct_defs[p->sid - 1];
         int hits = 0;
@@ -3151,18 +3169,8 @@ int ast_bind_skip_struct_body(const char *name, int is_union)
     }
     if (!ast_skip_tag_body(sid > 0 ? p : NULL))
         sid = 0;
-    if (sid > 0 && p->type_names > 0) {
-        /* The members' base types reset the declaration's flags, which a
-         * parsed body leaves as the last of them set. */
-        g_decl.is_inline = p->after.is_inline;
-        g_decl.is_noreturn = p->after.is_noreturn;
-        g_decl.is_fastcall = p->after.is_fastcall;
-        g_decl.is_const = p->after.is_const;
-        g_decl.bank_typedef_const = p->after.bank_typedef_const;
-        g_decl.is_register = p->after.is_register;
-        g_parse_type_was_enum = p->was_enum;
-    }
-    s_proof.used++;
+    if (sid > 0)
+        ast_proof_state_after(p);
     if (sid == 0)
         s_proof.failed = 1;
     return sid;
@@ -3171,15 +3179,13 @@ int ast_bind_skip_struct_body(const char *name, int is_union)
 int ast_bind_skip_enum_body(void)
 {
     const struct AstBodyProof *p = ast_proof_find();
-    /* An enumerator that names a type (sizeof, a cast) resets the
-     * declaration's qualifiers when parsed; skipping cannot reproduce that. */
-    int ok = p != NULL && p->kind == 2 && p->plain && p->clean &&
-             p->type_names == 0 &&
+    int ok = p != NULL && p->kind == 2 && p->clean &&
              p->count >= 0 && p->first + p->count <= nenum_consts;
 
     if (!ast_skip_tag_body(ok ? p : NULL))
         ok = 0;
-    s_proof.used++;
+    if (ok)
+        ast_proof_state_after(p);
     if (!ok)
         s_proof.failed = 1;
     return ok;
@@ -3191,20 +3197,18 @@ static const char *ast_tag_span_cause(const struct AstNode *n)
 {
     int i;
 
-    if (s_proof.owner != n || s_proof.n == 0)
+    if (s_proof.owner != n || (s_proof.n == 0 && !s_proof.in_initializer))
         return "no_proof";
+    if (s_proof.n == 0)
+        return NULL;
     if (s_proof.overflow)
         return "overflow";
     for (i = 0; i < s_proof.n; ++i)
         if (!s_proof.e[i].clean)
             return "unclean";
     for (i = 0; i < s_proof.n; ++i)
-        if (!s_proof.e[i].plain)
-            return "nested";
-    if (s_proof.n != 1)
-        return "multi";
-    if (s_proof.e[0].gen != g_src_generation)
-        return "generation";
+        if (s_proof.e[i].gen != g_src_generation)
+            return "generation";
     return NULL;
 }
 
@@ -3235,6 +3239,7 @@ static void ast_decl_span_bind(struct AstArena *ar, const struct AstNode *n, int
     const char *cause = NULL;
     int tag_pre = -1;
     int enum_span = 0;
+    int has_vla = 0;
     unsigned long digest = 0;
 
     if (!ast_bind_building(ar))
@@ -3258,10 +3263,9 @@ static void ast_decl_span_bind(struct AstArena *ar, const struct AstNode *n, int
         ast_decl_span_restore(&save);
         return;
     }
-    if (sp->defines_tag) {
+    if (sp->defines_tag && s_proof.n != 0) {
         tag_pre = ast_bind_scope_mark();
         enum_span = s_proof.e[0].kind == 2;
-        s_proof.used = 0;
         s_proof.failed = 0;
     }
     /* The narrowing probes build statements while this block is still being
@@ -3287,17 +3291,9 @@ static void ast_decl_span_bind(struct AstArena *ar, const struct AstNode *n, int
         g_bind_tag_skip = 1;
     }
     base = parse_base_type();
-    if (tag_pre >= 0) {
-        g_bind_tag_skip = 0;
-        if (ast_bind_audit_enabled() && digest != ast_bind_tables_digest())
-            fatal("bind audit: skipping a tag body changed the tag, field or enum tables");
-        if (s_proof.failed || s_proof.used != 1) {
-            ok = 0;
-            bind_stat("S2e8.span_fallback.skip_failed");
-        } else if (g_lex.tok.kind == ';') {
-            ok = 0;
-            bind_stat("S2e8.span_fallback.tag_only");
-        }
+    if (tag_pre >= 0 && g_lex.tok.kind == ';') {
+        ok = 0;
+        bind_stat("S2e8.span_fallback.tag_only");
     }
     if (ok && g_lex.tok.kind != ';') {
         decl_base_capture(&decl_base, base);
@@ -3313,6 +3309,7 @@ static void ast_decl_span_bind(struct AstArena *ar, const struct AstNode *n, int
                 break;
             }
             rec = ast_bind_record_new(index++, &r, status, is_static, for_init);
+            has_vla |= rec->view.is_vla;
             *tail = rec;
             tail = &rec->next;
             while (g_lex.tok.kind != TOK_EOF &&
@@ -3330,7 +3327,18 @@ static void ast_decl_span_bind(struct AstArena *ar, const struct AstNode *n, int
             }
         }
     }
+    if (tag_pre >= 0) {
+        g_bind_tag_skip = 0;
+        if (ast_bind_audit_enabled() && digest != ast_bind_tables_digest())
+            fatal("bind audit: skipping a tag body changed the tag, field or enum tables");
+        if (s_proof.failed) {
+            ok = 0;
+            bind_stat("S2e8.span_fallback.skip_failed");
+        }
+    }
     ast_bind_end();
+    if (has_vla)
+        current_function_has_vla = 1;
     if (saved_decls != NULL) {
         memcpy((void *)ast_block_decls, (const void *)saved_decls,
                (size_t)saved_decl_count * sizeof(*saved_decls));
@@ -3553,7 +3561,7 @@ static struct AstNode *ast_build_compound_stmt(struct AstArena *ar)
                 ast_scan_decl_span(child);
                 g_decl = saved_decl;
             } else {
-                ast_decl_span_bind_tags(child);
+                ast_decl_span_bind_tags(ar, child);
                 ast_decl_span_bind_names(child, 1);
                 ast_decl_span_bind(ar, child, bind_mark, 0);
             }

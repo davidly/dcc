@@ -4461,6 +4461,35 @@ static int mir_dead_local_range_is_unique(int candidate)
     return 1;
 }
 
+/* The lowest frame offset that an object or a scalar access of this function
+ * covers; `boundary` when an access has no known location.  Bytes below it
+ * belong to declarations the function never reached. */
+static int mir_lowest_used_local_offset(int boundary)
+{
+    int lowest = 0;
+    int i;
+
+    for (i = 0; i < mir.object_count; ++i)
+        if (mir.objects[i].storage == SC_LOCAL &&
+            mir.objects[i].offset < lowest)
+            lowest = mir.objects[i].offset;
+    for (i = 0; i < mir.count; ++i) {
+        const struct MirInsn *insn = &mir.insns[i];
+        int type;
+        int storage;
+        int offset;
+
+        if (insn->opcode != MIR_PARAM && insn->opcode != MIR_LOAD &&
+            insn->opcode != MIR_STORE)
+            continue;
+        if (!mir_scalar_memory_location(insn, &type, &storage, &offset))
+            return boundary;
+        if (storage == SC_LOCAL && offset < lowest)
+            lowest = offset;
+    }
+    return lowest;
+}
+
 void mir_compute_dead_local_suffix(void)
 {
     int reclaimed = 0;
@@ -4468,6 +4497,12 @@ void mir_compute_dead_local_suffix(void)
     mir.dead_local_suffix_bytes = 0;
     if (!mir_dead_local_suffix_allowed())
         return;
+    if (mir.local_bytes > 0) {
+        int lowest = mir_lowest_used_local_offset(-mir.local_bytes);
+
+        if (lowest > -mir.local_bytes)
+            reclaimed = lowest + mir.local_bytes;
+    }
     for (;;) {
         int boundary = -mir.local_bytes + reclaimed;
         int found = -1;
@@ -36493,6 +36528,10 @@ done:
 static int mir_try_emit_spilled_semantic_kernels(MirStream *out)
 {
     struct MirKViewSaved view;
+    int *slots = mir.backend_slots;
+    int *labels = mir_spilled_cfg_labels;
+    int *true_labels = mir_boolean_phi_true_labels;
+    unsigned char *eliminated = mir_boolean_phi_eliminated;
     int accepted;
 
     mir_kview_dump(MIR_KVIEW_SPILLED);
@@ -36500,7 +36539,17 @@ static int mir_try_emit_spilled_semantic_kernels(MirStream *out)
     if (accepted || mir_stream_size(out) != 0 ||
         !mir_kview_apply(&view, MIR_KVIEW_SPILLED))
         return accepted;
+    if (view.oversized) {
+        mir.backend_slots = NULL;
+        mir_spilled_cfg_labels = NULL;
+        mir_boolean_phi_true_labels = NULL;
+        mir_boolean_phi_eliminated = NULL;
+    }
     accepted = mir_emit_spilled_semantic_chain(out);
+    mir.backend_slots = slots;
+    mir_spilled_cfg_labels = labels;
+    mir_boolean_phi_true_labels = true_labels;
+    mir_boolean_phi_eliminated = eliminated;
     mir_kview_restore(&view);
     return accepted;
 }

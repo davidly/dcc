@@ -6971,8 +6971,8 @@ static int mir_endgame_scope_payload(void)
             mir_endgame_scope_hash_value(
                 &first, &second, values[item]);
     }
-    if (first == 0x08cca1caae5b9b0a3ULL &&
-        second == 0x8c1b26826c51c1f1ULL)
+    if (first == 0xd6b978179a3abb93ULL &&
+        second == 0x46b95098d44ccceaULL)
         return 1;
     if (getenv("DCC_MIR_MACHINE_REPORT") != NULL)
         fprintf(stderr,
