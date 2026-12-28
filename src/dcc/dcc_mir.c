@@ -13188,6 +13188,16 @@ static void mir_count_alias_rewrite(int census, const struct MirInsn *insn,
     }
 }
 
+/* A member access is named after the member, and a goto after its label, which
+ * a block local of the same spelling does not hide. */
+static int mir_names_an_object(const struct MirInsn *insn)
+{
+    return insn->opcode != MIR_MEMBER_ADDRESS &&
+           insn->opcode != MIR_LOAD_INDIRECT &&
+           insn->opcode != MIR_STORE_INDIRECT &&
+           insn->opcode != MIR_VLA_RESTORE;
+}
+
 /* M1: rewrites the source spellings of block locals declared under an alias
  * (source name -> internal name) inside the alias's recorded range. Works on
  * `insns` so the audit-only shadow check can run it on a scratch copy;
@@ -13272,7 +13282,8 @@ static void mir_rewrite_aliases(struct MirInsn *insns, int count)
             struct MirInsn *insn = &insns[instruction];
             int hit = 0;
 
-            if (strcmp(insn->name, mir.alias_source_names[i]) == 0) {
+            if (strcmp(insn->name, mir.alias_source_names[i]) == 0 &&
+                mir_names_an_object(insn)) {
                 if (count && bind_stats_enabled())
                     mir_count_alias_rewrite(mir.alias_census[i], insn, "name");
                 if (count && bind_stats_enabled() &&

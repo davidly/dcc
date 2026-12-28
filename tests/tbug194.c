@@ -1,7 +1,5 @@
-/* BUG-194: a function with a `struct T` declared in a nested block and a local
- * `int m` of the same spelling as a field (`t.m`, `p->m`) fails with
- * "dcc: fatal: MIR emission is required" on valid C: the legacy M1 range
- * rewrite renames the field operand together with the local. */
+/* A block local may be spelled like a member of a struct declared in the same
+ * block: `t.m` and `p->m` still name the member (BUG-194). */
 #include <stdio.h>
 #include <stdint.h>
 
