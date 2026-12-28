@@ -361,6 +361,8 @@ int peep_local_jump_table_dispatch(int line, int func_start, int func_end);
 void peep_frame_alloc_analyze(void);
 
 /* Function-wide frame-slot value reuse, narrowing and dead-state removal. */
+#define PEEP_FRAME_OBJECTS ";@dcc.frame-objects"
+int peep_parse_frame_ranges(const char *at, long ranges[][2], int limit);
 int pass_frame_values(void);
 int pass_forward_byte_through_a(void);
 

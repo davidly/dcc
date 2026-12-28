@@ -5430,8 +5430,36 @@ static int mir_candidate_dominates_incumbent(MirStream *candidate_stream,
     return accepted;
 }
 
-/* True when some instruction forms the address of declaration `index`. */
-static int mir_declared_address_is_formed(int index)
+static int mir_declared_frame_size(int index)
+{
+    int size = mir.declared_sizes[index];
+    int type = type_size(mir.declared_types[index]);
+
+    return size < type ? type : size;
+}
+
+/* Whether an address is used only to read or write a fixed place in the
+ * object it points to, so that no pointer to the object exists. */
+static int mir_address_stays_private(int value, int depth)
+{
+    int use;
+
+    for (use = mir_next_use(value, -1); use >= 0; use = mir_next_use(value, use)) {
+        const struct MirInsn *insn = &mir.insns[use];
+
+        if (insn->opcode == MIR_MEMBER_ADDRESS && depth < 8 &&
+            mir_address_stays_private(insn->dst, depth + 1))
+            continue;
+        if (insn->src1 != value || insn->src2 == value ||
+            (insn->opcode != MIR_LOAD_INDIRECT && insn->opcode != MIR_STORE_INDIRECT))
+            return 0;
+    }
+    return 1;
+}
+
+/* Whether the function takes the address of a declared object; `escapes`
+ * leaves out the addresses that stay private. */
+static int mir_declared_address_is_formed(int index, int escapes)
 {
     int i;
 
@@ -5440,14 +5468,92 @@ static int mir_declared_address_is_formed(int index)
 
         if (insn->opcode != MIR_ADDRESS)
             continue;
-        if (strcmp(insn->name, mir.declared_names[index]) == 0)
-            return 1;
-        if (insn->object >= 0 && insn->object < mir.object_count &&
-            mir.objects[insn->object].storage == mir.declared_storage[index] &&
-            mir.objects[insn->object].offset == mir.declared_offsets[index])
+        if (strcmp(insn->name, mir.declared_names[index]) != 0 &&
+            (insn->object < 0 || insn->object >= mir.object_count ||
+             mir.objects[insn->object].storage != mir.declared_storage[index] ||
+             mir.objects[insn->object].offset != mir.declared_offsets[index]))
+            continue;
+        if (!escapes || !mir_address_stays_private(insn->dst, 0))
             return 1;
     }
     return 0;
+}
+
+/* Whether an object of this type has a volatile part. A struct that is too
+ * deep for the frame limit never gets here, which bounds the recursion. */
+static int mir_type_has_volatile_member(int type)
+{
+    int id = type_ptr_depth(type) == 0 ? type_struct_id(type) : 0;
+    int i;
+
+    for (i = 0; id > 0 && i < nfield_defs; ++i)
+        if (field_defs[i].parent_struct_id == id &&
+            (field_defs[i].is_volatile ||
+             mir_type_has_volatile_member(field_defs[i].is_array ? field_defs[i].elem_type
+                                                                 : field_defs[i].type)))
+            return 1;
+    return 0;
+}
+
+/* Bytes the selected code puts between IX and the locals: 2 when it saves IY
+ * right after it sets IX. The declared offsets do not include them. */
+static int mir_selected_local_shift(MirStream *generated)
+{
+    char line[256];
+    int has_frame = 0;
+
+    mir_stream_rewind(generated);
+    while (mir_stream_gets(line, sizeof(line), generated) != NULL) {
+        if (line[0] == ';')
+            continue;
+        if (has_frame)
+            return mir_regional_line_is(line, "\tpush iy\n") ? 2 : 0;
+        if (line[0] != '\t')
+            return 0;
+        has_frame = mir_regional_line_is(line, "\tadd ix,sp\n");
+    }
+    return 0;
+}
+
+/* Write "off:size" for a declared object to a note. Saving IY before IX is
+ * set moves every parameter up one word, so its range covers both places. */
+static int mir_print_frame_range(char *text, size_t size, int index, int local_shift)
+{
+    int offset = mir.declared_offsets[index];
+    int bytes = mir_declared_frame_size(index);
+
+    if (mir.declared_storage[index] == SC_PARAM)
+        bytes = (bytes < 2 ? 2 : bytes) + 2;
+    else
+        offset -= local_shift;
+    return snprintf(text, size, " %d:%d", offset, bytes);
+}
+
+/* Name the slots whose every access counts: volatile locals, and locals and
+ * parameters with a volatile member. Returns whether there are any. */
+static int mir_emit_volatile_slots(FILE *destination, int local_shift)
+{
+    char range[32];
+    int count = 0;
+    int i;
+
+    for (i = 0; i < mir.declared_count; ++i) {
+        int storage = mir.declared_storage[i];
+
+        if ((storage != SC_LOCAL || !mir.declared_is_volatile[i]) &&
+            ((storage != SC_LOCAL && storage != SC_PARAM) ||
+             !mir_type_has_volatile_member(mir.declared_types[i])))
+            continue;
+        /* A line holds a few slots: assembler lines are short. */
+        if (count % 8 == 0)
+            fprintf(destination, "%s;@dcc.volatile-local", count ? "\n" : "");
+        ++count;
+        mir_print_frame_range(range, sizeof(range), i, local_shift);
+        fputs(range, destination);
+    }
+    if (count > 0)
+        fputc('\n', destination);
+    return count > 0;
 }
 
 /* Tell dccpeep which frame bytes a pointer may legitimately reach: every
@@ -5456,10 +5562,10 @@ static int mir_declared_address_is_formed(int index)
  * dccpeep treats the whole frame as escaped when the line is missing, or
  * when it sees a frame address outside the listed ranges, so an omission
  * costs optimization, never correctness. */
-static void mir_emit_frame_objects(FILE *destination)
+static void mir_emit_frame_objects(FILE *destination, int local_shift)
 {
-    char text[400];
-    size_t used = 0;
+    char text[400], private_text[400];  /* the second lists part of the first */
+    size_t used = 0, private_used = 0;
     int i;
 
     if (mir.has_vla)
@@ -5467,7 +5573,7 @@ static void mir_emit_frame_objects(FILE *destination)
     text[0] = 0;
     for (i = 0; i < mir.declared_count; ++i) {
         int storage = mir.declared_storage[i];
-        int size = mir.declared_sizes[i];
+        int size = mir_declared_frame_size(i);
 
         if (storage != SC_LOCAL && storage != SC_PARAM)
             continue;
@@ -5476,25 +5582,24 @@ static void mir_emit_frame_objects(FILE *destination)
         if (mir.declared_type_unstable[i] &&
             (mir.declared_is_array[i] || size > 4 ||
              (mir.declared_types[i] & TYPE_STRUCT) != 0 ||
-             mir_declared_address_is_formed(i)))
+             mir_declared_address_is_formed(i, 0)))
             return;
-        if (size < type_size(mir.declared_types[i]))
-            size = type_size(mir.declared_types[i]);
         if (storage == SC_LOCAL && !mir.declared_is_array[i] && size <= 4 &&
             (mir.declared_types[i] & TYPE_STRUCT) == 0 &&
-            !mir_declared_address_is_formed(i))
+            !mir_declared_address_is_formed(i, 0))
             continue;
-        if (storage == SC_PARAM && !mir_declared_address_is_formed(i))
+        if (storage == SC_PARAM && !mir_declared_address_is_formed(i, 0))
             continue;
-        /* Saving IY below IX moves every parameter up one word. */
-        if (storage == SC_PARAM)
-            size = (size < 2 ? 2 : size) + 2;
         if (used + 32 > sizeof(text))
             return;
-        used += (size_t)snprintf(text + used, sizeof(text) - used, " %d:%d",
-                                 mir.declared_offsets[i], size);
+        used += (size_t)mir_print_frame_range(text + used, sizeof(text) - used, i, local_shift);
+        if (!mir_declared_address_is_formed(i, 1))
+            private_used += (size_t)mir_print_frame_range(
+                private_text + private_used, sizeof(private_text) - private_used, i, local_shift);
     }
     fprintf(destination, ";@dcc.frame-objects%s\n", text);
+    if (private_used > 0)
+        fprintf(destination, ";@dcc.frame-private%s\n", private_text);
 }
 
 void mir_end_function(void)
@@ -5877,20 +5982,15 @@ void mir_end_function(void)
             }
     }
     {
-        int declaration,cacheable=1;
-        for (declaration=0; declaration<mir.declared_count; ++declaration)
-            if (mir.declared_storage[declaration] == SC_LOCAL &&
-                mir.declared_is_volatile[declaration]) {
-                fputs(";@dcc.volatile-local\n",destination);
-                cacheable=0;
-                break;
-            }
+        int local_shift=mir_selected_local_shift(generated);
+        int has_volatile=mir_emit_volatile_slots(destination,local_shift);
+        int declaration,opaque=0;
         for(declaration=0;declaration<mir.count;++declaration)
-            if(mir.insns[declaration].opcode==MIR_OPAQUE)cacheable=0;
-        if(cacheable) {
+            if(mir.insns[declaration].opcode==MIR_OPAQUE)opaque=1;
+        if (!has_volatile && !opaque)
             fputs(";@dcc.frame-cacheable\n",destination);
-            mir_emit_frame_objects(destination);
-        }
+        if (!opaque)
+            mir_emit_frame_objects(destination,local_shift);
     }
     if(type_ptr_depth(mir.return_type)==0 && (mir.return_type&15)==TYPE_VOID)
         fputs(";@dcc.return-void\n",destination);

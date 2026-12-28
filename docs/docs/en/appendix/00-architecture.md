@@ -650,7 +650,10 @@ Key design points:
   extension, and removes stores no path reads. It needs dcc's
   `;@dcc.frame-cacheable` line, and `;@dcc.frame-objects off:size ...`, which
   lists the slots a pointer can reach. Without that list, or when the code forms
-  a frame address outside it, every slot counts as reachable. Functions with
+  a frame address outside it, every slot counts as reachable. The dead-store
+  pass reads the same list, `;@dcc.frame-private` (listed objects no pointer
+  is kept to) and `;@dcc.volatile-local` (slots whose every store counts).
+  Functions with
   volatile slots, `setjmp`, inline assembly, local subroutines or a
   hand-scheduled body are left alone.
 - **Two optimization goals.** `-Ot` (default, "time") inlines helper sequences

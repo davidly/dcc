@@ -148,10 +148,9 @@ static void escape_range(FrameFunction *function, long offset, long size)
         function->escaped[slot + SLOT_BIAS] = 1;
 }
 
-/* Parse ";@dcc.frame-objects off:size ..."; ranges[] receives pairs. */
-static int parse_frame_objects(const char *line, long ranges[][2], int limit)
+/* Parse the "off:size ..." of a note; ranges[] receives pairs. */
+int peep_parse_frame_ranges(const char *at, long ranges[][2], int limit)
 {
-    const char *at = line + strlen(";@dcc.frame-objects");
     int count = 0;
 
     while (*at) {
@@ -238,7 +237,7 @@ static int allocation_base_is_unused(int line, int end, int in_prologue)
 
 static int prepare_function(FrameFunction *function)
 {
-    static const char marker[] = ";@dcc.frame-objects";
+    static const char marker[] = PEEP_FRAME_OBJECTS;
     long ranges[64][2];
     int range_count = -1;
     int cacheable = 0, prologue = -1, everything = 0;
@@ -260,8 +259,8 @@ static int prepare_function(FrameFunction *function)
             if (strstr(lines[line], "@dcc.frame-cacheable"))
                 cacheable = 1;
             else if (!strncmp(lines[line], marker, sizeof(marker) - 1))
-                range_count = parse_frame_objects(
-                    lines[line], ranges, (int)(sizeof(ranges) / sizeof(ranges[0])));
+                range_count = peep_parse_frame_ranges(
+                    lines[line] + sizeof(marker) - 1, ranges, (int)(sizeof(ranges) / sizeof(ranges[0])));
             continue;
         }
         if (prologue < 0 && eq(line, "push ix") &&

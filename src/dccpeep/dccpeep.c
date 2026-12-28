@@ -442,9 +442,102 @@ static int scan_ix_frame_addr(int i, long *lowest_offset)
 
 static int may_access_escaped_frame(const char *s)
 {
-    if (strncmp(s, "call ", 5) == 0 || strncmp(s, "rst ", 4) == 0)
+    if (strncmp(s, "call ", 5) == 0 || strncmp(s, "rst ", 4) == 0 ||
+        strcmp(s, "ldir") == 0 || strcmp(s, "lddr") == 0 ||
+        strcmp(s, "ldi") == 0 || strcmp(s, "ldd") == 0 ||
+        strcmp(s, "cpir") == 0 || strcmp(s, "cpi") == 0)
         return 1;
     return strchr(s, '(') != NULL && strstr(s, "(ix") == NULL;
+}
+
+/* Labels other than the local L... ones start a function. */
+static int is_function_label(const char *s)
+{
+    size_t length = strlen(s);
+
+    return length > 1 && s[length - 1] == ':' && s[0] != ' ' && s[0] != '\t' && s[0] != 'L';
+}
+
+/* What the dead-store pass must know about a function's frame slots, indexed
+ * by offset + 128. */
+struct FrameStoreFacts {
+    int has_setjmp;
+    int first_escape;                   /* no slot is escaped before this line */
+    unsigned char escaped[256];         /* a pointer may reach it */
+    unsigned char is_volatile[256];     /* every store counts */
+};
+
+/* Set the slots of the "off:size ..." ranges of a dcc note; 0 on bad text. */
+static int mark_frame_ranges(unsigned char slots[256], const char *ranges_text, int mark)
+{
+    long ranges[64][2], offset;
+    int count = peep_parse_frame_ranges(ranges_text, ranges, 64);
+    int k;
+
+    for (k = 0; k < count; ++k)
+        for (offset = ranges[k][0]; offset < ranges[k][0] + ranges[k][1]; ++offset)
+            if (offset >= -128 && offset <= 127)
+                slots[offset + 128] = (unsigned char)mark;
+    return count >= 0;
+}
+
+/* Describe the function that starts at `start`. A pointer reaches the whole
+ * of an object, below its own address too, so the objects dcc lists escape
+ * with any frame address. Other addresses belong to temporaries, variable
+ * arguments and hand-scheduled bodies, which use what lies above them. Without
+ * a list no slot is private. The code before the first label runs once, so
+ * nothing has escaped there until an address is formed. */
+static void find_frame_store_facts(int start, struct FrameStoreFacts *facts)
+{
+    static const char volatile_local[] = ";@dcc.volatile-local";
+    static const char private_objects[] = ";@dcc.frame-private";
+    char text[MAX_LINE];
+    long offset, lowest = 128;
+    int listed = 0, own_layout = 0, has_address = 0, i;
+
+    memset(facts, 0, sizeof(*facts));
+    facts->first_escape = -1;
+    for (i = start; i < nlines; ++i) {
+        const char *line = lines[i];
+
+        strip_peep_comment_copy(text, line);
+        if (i > start && is_function_label(text))
+            break;
+        if (*line == ';') {
+            if (!strncmp(line, PEEP_FRAME_OBJECTS, strlen(PEEP_FRAME_OBJECTS)))
+                listed = mark_frame_ranges(facts->escaped, line + strlen(PEEP_FRAME_OBJECTS), 1);
+            else if (!strncmp(line, private_objects, sizeof(private_objects) - 1))
+                mark_frame_ranges(facts->escaped, line + sizeof(private_objects) - 1, 0);
+            else if (!strncmp(line, volatile_local, sizeof(volatile_local) - 1)) {
+                if (!mark_frame_ranges(facts->is_volatile, line + sizeof(volatile_local) - 1, 1))
+                    memset(facts->is_volatile, 1, 256);
+            }
+            else if (strstr(line, "@dcc.volatile-parameter"))
+                memset(facts->is_volatile + 128, 1, 128);
+            else if (strstr(line, "@dcc.mir exact-kernel"))
+                own_layout = 1;
+        } else if (strstr(text, "call _setjmp"))
+            facts->has_setjmp = 1;
+        else if (text[0] == 'L' && text[strlen(text) - 1] == ':') {
+            if (facts->first_escape < 0)
+                facts->first_escape = i;
+        } else if (scan_ix_frame_addr(i, &offset)) {
+            has_address = 1;
+            if (facts->first_escape < 0)
+                facts->first_escape = i;
+            if (offset < lowest &&
+                (own_layout || offset < -128 || offset > 127 || !facts->escaped[offset + 128]))
+                lowest = offset;
+        }
+    }
+    if (!has_address || own_layout)
+        memset(facts->escaped, 0, 256);
+    else if (!listed)
+        lowest = -128;
+    if (lowest < -128)
+        lowest = -128;
+    if (lowest < 128)
+        memset(facts->escaped + lowest + 128, 1, (size_t)(128 - lowest));
 }
 
 /*
@@ -460,6 +553,7 @@ static int may_access_escaped_frame(const char *s)
  *     stores (we can no longer prove they are overwritten before read).
  *   - Segment boundaries (_Z...: labels etc.) also flush — the new segment's
  *     IX frame is different from the old one.
+ *   - Every store to a volatile slot is kept.
  *
  * Fires on crc_update_byte: ix-8..ix-5 (temp "t") are written but never read
  * (16 dead stores); earlier writes to ix-4..ix-1 (idx) and ix+4..ix+7 (crc)
@@ -468,7 +562,7 @@ static int may_access_escaped_frame(const char *s)
 static int pass_elim_dead_ix_stores(void)
 {
     static char is_dead[MAX_LINES];
-    static char in_setjmp_function[MAX_LINES];
+    struct FrameStoreFacts facts;
     int last_store[256];  /* last_store[offset+128] = line index; -1 = none */
     int i, idx, changed;
     char tmp[MAX_LINE];
@@ -476,44 +570,19 @@ static int pass_elim_dead_ix_stores(void)
     char *endp;
     long v;
     int n;
-    int escaped_from;
 
     memset(is_dead, 0, sizeof(is_dead));
     memset(last_store, -1, sizeof(last_store));
     changed = 0;
-    escaped_from = 128;
-
-    /* In a function that calls setjmp, any later call may longjmp back to
-     * code that reads the frame, so a store before a call is never dead. */
-    {
-        int seg_start = 0;
-        int has_setjmp = 0;
-
-        for (i = 0; i <= nlines; i++) {
-            int boundary = i == nlines;
-
-            if (!boundary) {
-                strip_peep_comment_copy(tmp, lines[i]);
-                n = (int)strlen(tmp);
-                boundary = n > 1 && tmp[n-1] == ':' && tmp[0] != ' ' &&
-                           tmp[0] != '\t' && tmp[0] != 'L';
-            }
-            if (boundary) {
-                for (idx = seg_start; idx < i; idx++)
-                    in_setjmp_function[idx] = (char)has_setjmp;
-                seg_start = i;
-                has_setjmp = 0;
-            }
-            if (i < nlines && strstr(tmp, "call _setjmp") != NULL)
-                has_setjmp = 1;
-        }
-    }
+    find_frame_store_facts(0, &facts);
 
     for (i = 0; i < nlines; i++) {
         strip_peep_comment_copy(tmp, lines[i]);
         n = (int)strlen(tmp);
 
-        if (in_setjmp_function[i] && strncmp(tmp, "call ", 5) == 0) {
+        /* In a function that calls setjmp, any later call may longjmp back to
+         * code that reads the frame, so a store before a call is never dead. */
+        if (facts.has_setjmp && strncmp(tmp, "call ", 5) == 0) {
             memset(last_store, -1, sizeof(last_store));
             continue;
         }
@@ -521,18 +590,11 @@ static int pass_elim_dead_ix_stores(void)
         /* Compiler and optimizer local labels all start with L, including
          * LS/LI/LR and the longer optimizer-generated prefixes. */
         if (n > 1 && tmp[n-1] == ':' && tmp[0] != ' ' && tmp[0] != '\t') {
-            if (tmp[0] != 'L') {
-                /* Segment boundary: flush (remaining stores from previous
-                   segment are addressed by the old IX — not our problem) */
-                memset(last_store, -1, sizeof(last_store));
-                escaped_from = 128;
-            } else {
-                /* Internal label: conservative flush — a branch from elsewhere
-                   might rely on a pending store being present. Keep
-                   escaped_from: an address saved in a pointer remains escaped
-                   across control flow for the rest of this function. */
-                memset(last_store, -1, sizeof(last_store));
-            }
+            /* A branch from elsewhere may rely on a pending store, and a new
+             * segment has another IX. */
+            memset(last_store, -1, sizeof(last_store));
+            if (tmp[0] != 'L')
+                find_frame_store_facts(i, &facts);
             continue;
         }
 
@@ -552,28 +614,16 @@ static int pass_elim_dead_ix_stores(void)
             continue;
         }
 
-        /* Once HL holds a frame address, assembly text cannot prove whether
-         * the pointer is used directly, saved, or retained by a call. Flush
-         * pending stores and protect all later direct stores from the lowest
-         * offset visited while constructing that address. */
-        {
-            long lowest_offset;
-            if (scan_ix_frame_addr(i, &lowest_offset)) {
-                memset(last_store, -1, sizeof(last_store));
-                if ((int)lowest_offset < escaped_from)
-                    escaped_from = (int)lowest_offset;
-            }
-        }
-
         /* A direct store to escaped frame storage remains removable until an
          * indirect access or call could observe it. */
         if (may_access_escaped_frame(tmp)) {
             /* MIR uses IY as a second frame base for large frames. Such reads
              * alias IX slots without constructing an address in HL. */
-            int first_escaped = strstr(tmp, "(iy") != NULL || escaped_from < -128
-                                ? 0 : escaped_from + 128;
-            for (idx = first_escaped; idx < 256; ++idx)
-                last_store[idx] = -1;
+            int all = strstr(tmp, "(iy") != NULL;
+
+            for (idx = 0; idx < 256; ++idx)
+                if (all || (i >= facts.first_escape && facts.escaped[idx]))
+                    last_store[idx] = -1;
         }
 
         /* Check whether this instruction touches an IX-indexed address */
@@ -588,7 +638,7 @@ static int pass_elim_dead_ix_stores(void)
                 idx = (int)v + 128;
                 if (last_store[idx] >= 0)
                     is_dead[last_store[idx]] = 1;  /* overwritten → dead */
-                last_store[idx] = i;
+                last_store[idx] = facts.is_volatile[idx] ? -1 : i;
             }
         } else {
             /* Any other use of (ix+N): mark the pending store as live */
@@ -12943,10 +12993,14 @@ static int pass_a_tracks_ix_byte(void)
     int a_valid = 0;
     int a_off = 0;
     char tmp[MAX_LINE];
+    struct FrameStoreFacts facts;
 
+    find_frame_store_facts(0, &facts);
     for (i = 0; i < nlines; i++) {
         if (starts_label(lines[i])) {
             a_valid = 0;
+            if (lines[i][0] != 'L')
+                find_frame_store_facts(i, &facts);
             continue;
         }
 
@@ -12985,7 +13039,7 @@ static int pass_a_tracks_ix_byte(void)
                     if (i > 0) i--;
                     continue;
                 }
-                a_valid = 1;
+                a_valid = !facts.is_volatile[v + 128];
                 a_off = (int)v;
             } else {
                 a_valid = 0;
@@ -13020,7 +13074,7 @@ static int pass_a_tracks_ix_byte(void)
             long v = strtol(tmp + 6, &endp, 0);
             if (*endp == ')' && v >= -128 && v <= 127) {
                 if (endp[1] == ',' && endp[2] == 'a' && endp[3] == 0) {
-                    a_valid = 1;
+                    a_valid = !facts.is_volatile[v + 128];
                     a_off = (int)v;
                 } else if (a_valid && (int)v == a_off) {
                     a_valid = 0;
@@ -13983,11 +14037,16 @@ static int pass_dup_ix_load_to_reg_copy(void)
 {
     int i;
     int changed = 0;
+    struct FrameStoreFacts facts;
 
+    find_frame_store_facts(0, &facts);
     for (i = 0; i + 3 < nlines; ++i) {
         int hl_off, de_off;
 
-        if (!peep_parse_ld_ix_pair(lines[i], lines[i + 1], &hl_off))
+        if (starts_label(lines[i]) && lines[i][0] != 'L')
+            find_frame_store_facts(i, &facts);
+        if (!peep_parse_ld_ix_pair(lines[i], lines[i + 1], &hl_off) ||
+            facts.is_volatile[(hl_off + 128) & 255])
             continue;
         if (!peep_parse_ld_ix_pair(lines[i + 2], lines[i + 3], &de_off)) {
             /* lines[i+2]/[i+3] are ld e,(ix)/ld d,(ix), not ld l/ld h, so the
