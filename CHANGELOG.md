@@ -10,6 +10,7 @@
   that differ only at the end are two variables (BUG-207, BUG-288).
 - dccpeep no longer drops the load of a local that is read again after a compare
   with a small constant (BUG-291).
+- A block of a `static` function may declare an external function (BUG-294).
 - A block object is found by its declaration in every stage of the compiler, no
   longer by its spelling.
 

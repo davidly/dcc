@@ -3585,7 +3585,7 @@ static struct Sym *declare_function_declarator(const char *name, int type,
         g_ptr_array_dim_count = 0;
         g_ptr_array_elem_size = 0;
     }
-    if (g_decl.is_static) {
+    if (g_decl.is_static && !block_scope) {
         s->is_static = 1;
         s->needs_extrn = 0;
     }
