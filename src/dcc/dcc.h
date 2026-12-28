@@ -493,7 +493,9 @@ struct StructDef {
     int definition_had_errors;
     int local_anon; /* anonymous struct/union defined inside a function body; merge_local_anon_struct() folds equal re-parses of one definition into one entry */
     long definition_pos;
+    long mention_pos;           /* the token after the tag where the entry was made */
     long definition_generation;
+    long mention_generation;
 };
 
 /* Constant-folding value: a raw 32-bit payload plus the dcc type it carries. */

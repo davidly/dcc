@@ -541,6 +541,17 @@ int add_struct_def(const char *name, int declares_tag, int anonymous)
                struct_defs[id - 1].scope_depth == tag_scope_depth()))
         return id;
 
+    /* A later pass that mentions a tag before its definition means the entry
+     * the first pass made there, which that definition completes. */
+    if (!anonymous && tag_scope_depth() > 0)
+        for (i = nstruct_defs - 1; i >= 0; --i)
+            if (struct_defs[i].mention_generation == g_src_generation &&
+                struct_defs[i].mention_pos == g_lex.tok_start_pos &&
+                !strcmp(struct_defs[i].name, name)) {
+                struct_defs[i].scope_depth = tag_scope_depth();
+                return i + 1;
+            }
+
     if (nstruct_defs >= MAX_STRUCTS)
         fatal("too many structs");
 
@@ -549,6 +560,8 @@ int add_struct_def(const char *name, int declares_tag, int anonymous)
     dcc_copy_str(struct_defs[id - 1].name, sizeof(struct_defs[id - 1].name), name);
     struct_defs[id - 1].first_field = nfield_defs;
     struct_defs[id - 1].scope_depth = anonymous ? 0 : tag_scope_depth();
+    struct_defs[id - 1].mention_generation = g_src_generation;
+    struct_defs[id - 1].mention_pos = g_lex.tok_start_pos;
     return id;
 }
 
@@ -634,12 +647,34 @@ static void parse_tag_definition(int sid)
     tag->is_complete = 1;
 }
 
+/* Each parse of a declarator captures its prototype anew. */
+static int funcptr_prototypes_same(const struct Sym *a, const struct Sym *b)
+{
+    for (; a != NULL && b != NULL; a = a->funcptr_result_prototype,
+                                   b = b->funcptr_result_prototype) {
+        int i;
+
+        if (a == b)
+            return 1;
+        if (a->type != b->type || a->is_funcptr != b->is_funcptr ||
+            a->pointee_volatile_mask != b->pointee_volatile_mask ||
+            a->funcptr_return_type != b->funcptr_return_type ||
+            a->has_proto != b->has_proto || a->proto_nargs != b->proto_nargs ||
+            a->proto_variadic != b->proto_variadic)
+            return 0;
+        for (i = 0; i < MAX_PROTO_PARAMS; ++i)
+            if (a->proto_types[i] != b->proto_types[i])
+                return 0;
+    }
+    return a == b;
+}
+
 static int field_defs_same(const struct FieldDef *a, const struct FieldDef *b)
 {
     int i;
 
     if (strcmp(a->name, b->name) != 0 || a->type != b->type ||
-        a->funcptr_prototype != b->funcptr_prototype ||
+        !funcptr_prototypes_same(a->funcptr_prototype, b->funcptr_prototype) ||
         a->is_const != b->is_const || a->is_volatile != b->is_volatile ||
         a->pointee_volatile_mask != b->pointee_volatile_mask ||
         a->offset != b->offset || a->size != b->size ||
@@ -769,6 +804,7 @@ void parse_struct_definition(int struct_id)
     int ftype;
     char fname[64];
     int bytes;
+    struct FieldDef field;
     int bit_next;
     int bit_unit_offset;
     int decl_type;
@@ -922,33 +958,32 @@ void parse_struct_definition(int struct_id)
                 continue;
             }
 
-            if (nfield_defs >= MAX_FIELDS)
-                fatal("too many struct fields");
-
             bit_next = 0;
             bytes = type_size(ftype);
 
-            memset(&field_defs[nfield_defs], 0, sizeof(field_defs[nfield_defs]));
-            dcc_copy_str(field_defs[nfield_defs].name, sizeof(field_defs[nfield_defs].name), fname);
-            field_defs[nfield_defs].type = ftype;
-            field_defs[nfield_defs].funcptr_prototype = capture_funcptr_prototype(ftype, is_funcptr_field);
-            field_defs[nfield_defs].is_const = g_decl.is_const || g_decl.bank_typedef_const;
-            field_defs[nfield_defs].is_volatile = g_decl.is_volatile;
-            field_defs[nfield_defs].pointee_volatile_mask =
+            /* Filled in a local: an array bound may define a struct of its own,
+             * whose members take the next slots. */
+            memset(&field, 0, sizeof(field));
+            dcc_copy_str(field.name, sizeof(field.name), fname);
+            field.type = ftype;
+            field.funcptr_prototype = capture_funcptr_prototype(ftype, is_funcptr_field);
+            field.is_const = g_decl.is_const || g_decl.bank_typedef_const;
+            field.is_volatile = g_decl.is_volatile;
+            field.pointee_volatile_mask =
                 g_decl.pointee_volatile_mask |
                 (unsigned int)(g_decl.pointee_is_volatile != 0);
-            field_defs[nfield_defs].parent_struct_id = struct_id;
+            field.parent_struct_id = struct_id;
             /* union: all fields at offset 0; struct: cumulative */
-            field_defs[nfield_defs].offset = sd->is_union ? 0 : sd->size;
+            field.offset = sd->is_union ? 0 : sd->size;
 
-            field_defs[nfield_defs].elem_type = ftype;
-            field_defs[nfield_defs].elem_size = bytes;
+            field.elem_type = ftype;
+            field.elem_size = bytes;
 
             if (is_funcptr_field && g_funcptr_decl_array_len > 0) {
-                field_defs[nfield_defs].is_array = 1;
-                field_defs[nfield_defs].array_len = g_funcptr_decl_array_len;
-                field_defs[nfield_defs].dims[0] = g_funcptr_decl_array_len;
-                field_defs[nfield_defs].dim_count = 1;
+                field.is_array = 1;
+                field.array_len = g_funcptr_decl_array_len;
+                field.dims[0] = g_funcptr_decl_array_len;
+                field.dim_count = 1;
                 bytes *= g_funcptr_decl_array_len;
             }
 
@@ -956,11 +991,11 @@ void parse_struct_definition(int struct_id)
                 int flen;
                 flen = parse_typed_array_bound_expr();
                 expect(']');
-                field_defs[nfield_defs].is_array = 1;
-                if (field_defs[nfield_defs].array_len == 0)
-                    field_defs[nfield_defs].array_len = flen;
-                if (field_defs[nfield_defs].dim_count < 4)
-                    field_defs[nfield_defs].dims[field_defs[nfield_defs].dim_count++] = flen;
+                field.is_array = 1;
+                if (field.array_len == 0)
+                    field.array_len = flen;
+                if (field.dim_count < 4)
+                    field.dims[field.dim_count++] = flen;
                 if (!target_size_multiply(bytes, flen, &bytes))
                     error_here("object size exceeds 16-bit address space");
             }
@@ -972,19 +1007,22 @@ void parse_struct_definition(int struct_id)
                 int ti;
 
                 for (ti = 0; ti < td_dim_count; ++ti) {
-                    field_defs[nfield_defs].is_array = 1;
-                    if (field_defs[nfield_defs].array_len == 0)
-                        field_defs[nfield_defs].array_len = td_dims[ti];
-                    if (field_defs[nfield_defs].dim_count < 4)
-                        field_defs[nfield_defs].dims[field_defs[nfield_defs].dim_count++] =
+                    field.is_array = 1;
+                    if (field.array_len == 0)
+                        field.array_len = td_dims[ti];
+                    if (field.dim_count < 4)
+                        field.dims[field.dim_count++] =
                             td_dims[ti];
                     if (!target_size_multiply(bytes, td_dims[ti], &bytes))
                         error_here("object size exceeds 16-bit address space");
                 }
             }
 
-            field_defs[nfield_defs].size = bytes;
-            field_defs[nfield_defs].is_anonymous = is_anonymous_field;
+            field.size = bytes;
+            field.is_anonymous = is_anonymous_field;
+            if (nfield_defs >= MAX_FIELDS)
+                fatal("too many struct fields");
+            field_defs[nfield_defs] = field;
             field_index = nfield_defs;
             nfield_defs++;
 
