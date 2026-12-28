@@ -1158,7 +1158,7 @@ int expected_arg_type(struct Sym *fn, int arg_index, int *ptype)
         return 0;
     if (arg_index < 0)
         return 0;
-    if (arg_index >= fn->proto_nargs)
+    if (arg_index >= fn->proto_nargs || arg_index >= MAX_PROTO_PARAMS)
         return 0;          /* variadic or excess args use normal/default behavior */
     ptype[0] = fn->proto_types[arg_index];
     return 1;

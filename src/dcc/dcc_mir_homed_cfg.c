@@ -1079,6 +1079,7 @@ static int mir_homed_call_valid(
             return 0;
         if (callee->has_proto &&
             argument->immediate < callee->proto_nargs &&
+            argument->immediate < MAX_PROTO_PARAMS &&
             argument->type !=
                 callee->proto_types[argument->immediate])
             return 0;

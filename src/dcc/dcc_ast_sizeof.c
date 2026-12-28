@@ -479,7 +479,8 @@ static int sz_call_param_type(const struct AstNode *call, int index)
     }
     if (fn == NULL)
         fn = ast_indirect_call_proto_sym(call);
-    if (fn == NULL || !fn->has_proto || index >= fn->proto_nargs)
+    if (fn == NULL || !fn->has_proto || index >= fn->proto_nargs ||
+        index >= MAX_PROTO_PARAMS)
         return TYPE_INT;   /* default argument promotion: 16-bit */
     return fn->proto_types[index];
 }

@@ -2775,7 +2775,7 @@ static int mir_lower_aggregate_call_address_impl(const struct AstNode *call,
                 : NULL;
         struct Sym nested_temporary;
         if (prototype != NULL && prototype->has_proto &&
-            i < prototype->proto_nargs) {
+            i < prototype->proto_nargs && i < MAX_PROTO_PARAMS) {
             argument_type = prototype->proto_types[i];
         } else if (argument_symbol != NULL && argument_symbol->is_array) {
             argument_type = type_add_ptr(argument_symbol->type);
@@ -5738,7 +5738,8 @@ static int mir_lower_expr_impl(const struct AstNode *node)
                     : NULL;
             struct Sym nested_temporary;
             if (call_prototype != NULL && call_prototype->has_proto &&
-                argument_index < call_prototype->proto_nargs) {
+                argument_index < call_prototype->proto_nargs &&
+                argument_index < MAX_PROTO_PARAMS) {
                 argument_type =
                     call_prototype->proto_types[argument_index];
             } else if (argument_symbol != NULL && argument_symbol->is_array) {
@@ -12700,6 +12701,7 @@ static void mir_refresh_unprototyped_argument_types(int require_signature)
             if (call_id >= 0 && call_id < mir.call_signature_capacity &&
                 mir.call_signatures[call_id].present &&
                 mir.call_signatures[call_id].has_proto && position >= 0 &&
+                position < MAX_PROTO_PARAMS &&
                 position < mir.call_signatures[call_id].parameter_count)
                 target_type =
                     mir.call_signatures[call_id].parameter_types[position];
@@ -13682,6 +13684,7 @@ void mir_resolve_deferred_metadata(void)
                 if (mir.insns[argument].opcode == MIR_ARG &&
                     mir.insns[argument].secondary_offset == call_id &&
                     mir.insns[argument].immediate >= 0 &&
+                    mir.insns[argument].immediate < MAX_PROTO_PARAMS &&
                     mir.insns[argument].immediate <
                         mir.declared_proto_nargs[declaration]) {
                     int argument_type =
@@ -19685,7 +19688,8 @@ static int mir_verify_structure(void)
                     continue;
                 mir_resolve_call_prototype(call, prior, &prototype);
                 if (prototype.has_proto && insn->immediate >= 0 &&
-                    insn->immediate < prototype.parameter_count)
+                    insn->immediate < prototype.parameter_count &&
+                    insn->immediate < MAX_PROTO_PARAMS)
                     target_type =
                         prototype.parameter_types[insn->immediate];
                 if (target_type != 0 && insn->type != target_type) {
