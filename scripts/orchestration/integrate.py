@@ -19,7 +19,7 @@ The orchestrator's integration routine (replaces the hand-typed sequence). It ne
      --push (not combinable with --skip-prepush: the verification must have run) pushes ONLY after everything passed:
      it re-fetches, requires local <branch> == the verified sha == the worktree HEAD, <remote>/<branch> an ancestor of that
      sha, then runs `git -C <main-tree> push <remote> <branch>` (fast-forward only, never --force) and prints
-     `INTEGRATE PUSHED <sha>`. --watch-ci then finds the run of that sha (`gh run list --branch <branch> --limit 10 --json
+     `INTEGRATE PUSHED <sha>`. --watch-ci then finds the run of that sha (`gh run list --workflow ci.yml --branch <branch> --limit 10 --json
      databaseId,headSha,status,conclusion`, waits up to 3 min for it to appear) and runs `gh run watch <id> --exit-status`;
      a cancelled job (conclusion cancelled) is re-run ONCE with `gh run rerun <id> --failed` and watched again.
 Exit: 0 READY/PUSHED (CI green with --watch-ci), 1 verification or CI failed, 2 usage, 3 refused (manual action needed).
@@ -245,7 +245,7 @@ def gh(args, *argv, timeout=900):
 def watch_ci(args, sha):
     run = None
     for _ in range(36):
-        proc = gh(args, 'run', 'list', '--branch', args.branch, '--limit', '10', '--json',
+        proc = gh(args, 'run', 'list', '--workflow', 'ci.yml', '--branch', args.branch, '--limit', '10', '--json',
                   'databaseId,headSha,status,conclusion', timeout=60)
         try:
             run = pick_run(json.loads(proc.stdout or '[]'), sha)

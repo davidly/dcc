@@ -17,7 +17,7 @@ always redone); a new commit changes the sha, so nothing stale is reused. Steps,
             LEAK, host errors and a non-RG exit always fail.
   fuzz      (with --fuzz) fuzzsplit.py <wt> <task> <windows>; every window's tally line (`BLK1 200 programs: ok 160, ...`) must
             match prove-parent-tallies.json (next to this script: per window the programs and, per label, the allowed
-            [min, max]; BLK1 ok 160-161 + 0-1 INVALID / 39 limit-only, BLK2 171 ok / 29 limit-only, FLT 118 ok / 2 INVALID,
+            [min, max]; BLK1 ok 160-162 + 0-1 INVALID / 37-39 limit-only, BLK2 171 ok / 29 limit-only, FLT 118 ok / 2 INVALID,
             FRONT 34 ok); an unknown label (WRONG, MISMATCH, ...) or a count outside its range fails
   perf      `git diff <base>...HEAD -- tests/perf_baselines.csv` has no removed/changed (`-`) line; the appended rows are listed
   deadcode  (with --deadcode) deadcode.sh <wt> count <= 103
@@ -68,15 +68,19 @@ def parse_env_runs(text):
 
 
 def parse_tallies(text):
-    """fuzzsplit.py output -> {window: {'programs': n, label: n}} from the `WINDOW [prefix ]N programs: label n, ...` lines."""
+    """fuzzsplit.py output -> {window: {'programs': n, label: n}} from the `WINDOW [prefix ]N programs: label n, ...` lines.
+    The frontend programs that run along with another window are kept apart, as `WINDOW frontend`."""
     out = {}
     for line in text.splitlines():
-        match = re.match(r'^(BLK1|BLK2|FLT|FRONT) (?:\S+ )?(\d+) programs: (.*)$', line)
+        match = re.match(r'^(BLK1|BLK2|FLT|FRONT) (?:(\S+) )?(\d+) programs: (.*)$', line)
         if not match:
             continue
-        counts = out.setdefault(match.group(1), {'programs': 0})
-        counts['programs'] += int(match.group(2))
-        for item in match.group(3).split(', '):
+        window, prefix, programs, labels = match.groups()
+        if prefix and window != 'FRONT':
+            window += ' ' + prefix
+        counts = out.setdefault(window, {'programs': 0})
+        counts['programs'] += int(programs)
+        for item in labels.split(', '):
             label, _, number = item.rpartition(' ')
             if number.isdigit():
                 counts[label] = counts.get(label, 0) + int(number)
@@ -105,6 +109,9 @@ def compare_tallies(got, parent, windows):
             for label, (low, _) in want['counts'].items():
                 if low > have.get(label, 0):
                     problems.append('%s: %s %d below the parent minimum %d' % (window, label, have.get(label, 0), low))
+        for name, counts in got.items():
+            if name.startswith(window + ' ') and counts.get('ok', 0) != counts['programs']:
+                problems.append('%s: %d of %d programs ok' % (name, counts.get('ok', 0), counts['programs']))
     return problems
 
 
@@ -187,6 +194,10 @@ def selftest():
     check('tally ok', compare_tallies(got, parent, ['BLK1', 'FRONT']), [])
     bad = {'BLK1': {'programs': 200, 'ok': 158, 'limit-only': 39, 'WRONG': 3}}
     check('tally bad', len(compare_tallies(bad, parent, ['BLK1'])), 3)
+    along = parse_tallies(out + 'BLK1 frontend 51 programs: ok 51\n')
+    check('tally frontend', compare_tallies(along, parent, ['BLK1']), [])
+    along = parse_tallies(out + 'BLK1 frontend 51 programs: ok 50, WRONG 1\n')
+    check('tally frontend bad', len(compare_tallies(along, parent, ['BLK1'])), 1)
     check('tally missing', len(compare_tallies({}, parent, ['FLT'])), 1)
     check('tally text', tally_text(got, ['BLK1']), 'BLK1:ok160,INVALID1,limit-only39')
     hist = ['abc1234 full PASS clean 2026-01-01', 'abc1234 fast PASS clean x', 'ffff111 full PASS clean x']
