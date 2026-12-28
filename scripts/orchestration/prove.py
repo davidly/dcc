@@ -17,7 +17,7 @@ always redone); a new commit changes the sha, so nothing stale is reused. Steps,
             LEAK, host errors and a non-RG exit always fail.
   fuzz      (with --fuzz) fuzzsplit.py <wt> <task> <windows>; every window's tally line (`BLK1 200 programs: ok 160, ...`) must
             match prove-parent-tallies.json (next to this script: per window the programs and, per label, the allowed
-            [min, max]; BLK1 ok 160-162 + 0-1 INVALID / 37-39 limit-only, BLK2 171 ok / 29 limit-only, FLT 118 ok / 2 INVALID,
+            [min, max]; BLK1 ok 162-164 + 0-1 INVALID / 35-37 limit-only, BLK2 172-174 ok / 26-28 limit-only, FLT 118 ok / 2 INVALID,
             FRONT 34 ok); an unknown label (WRONG, MISMATCH, ...) or a count outside its range fails
   perf      `git diff <base>...HEAD -- tests/perf_baselines.csv` has no removed/changed (`-`) line; the appended rows are listed
   deadcode  (with --deadcode) deadcode.sh <wt> count <= 103

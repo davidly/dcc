@@ -155,6 +155,11 @@ remaining case needs suppression to survive argument substitution.
 | Performance check of the frame-scan fix | Keep frame storage for the locals of a statement that only the final pass accepts; expression spills shared their slots and overwrote them | [tscanfrm.c](tests/tscanfrm.c) |
 | Typing hidden names from their declarations | Read a `for` variable that is `const`, `volatile`, `float`, a struct, a pointer or an array, or an `int32_t` over a hidden `int8_t`, by its own type, and take `sizeof` of it. It was read as the hidden object, or rejected (DCC-E0602) | [tfortyp.c](tests/tfortyp.c) |
 | Typing hidden names from their declarations | Let an object or parameter hide a typedef name: `(T) + 1` was a cast, and `T *= 2;` was rejected (DCC-E1104) | [ttdhide.c](tests/ttdhide.c) |
+| Known-bug reproducers (BUG-196) | A for-init union or struct that hides an outer struct of another type was rejected (DCC-E0509) in its condition and step | [tbug196.c](tests/tbug196.c) |
+| Known-bug reproducers (BUG-205) | A for-init pointer that hides a function-scope `static` read the wrong object | [tbug205.c](tests/tbug205.c) |
+| Known-bug reproducers (BUG-209) | A for-init pointer did not hide a function-level struct local after an earlier statement and was rejected (DCC-E0602) | [tbug209.c](tests/tbug209.c) |
+| Known-bug reproducers (BUG-210) | At function level, a use before a later same-named local read that local | [tbug210.c](tests/tbug210.c) |
+| Known-bug reproducers (BUG-213) | `v >>= (y, y)` on a signed byte with an unsigned word count was a logical shift | [tbug213.c](tests/tbug213.c) |
 
 For BUG-096 through BUG-099, all reported seeds passed seven compiler
 configurations. The wider campaigns found zero mismatches across 602 seeds,
@@ -292,21 +297,6 @@ if (n) {
 }
 ```
 
-## BUG-196
-
-A for-init declaration of a union (or a struct of another type) that hides an
-outer local of the same spelling is typed against the outer object in its
-condition and step, so `for (union U y = { 0 }; y.i < 3; y.i++)` with an
-outer `struct P y` is rejected with DCC-E0509 "unknown struct field". Found
-by the S2e6 generated-program hunt. Reproducer:
-[bug196.c](tests/known-bugs/bug196.c).
-
-```c
-struct P y;
-for (union U y = { 0 }; y.i < 3; y.i++)   /* DCC-E0509 */
-    r += y.i;
-```
-
 ## BUG-197
 
 A local array that is only stored element by element and read through a
@@ -346,21 +336,6 @@ form). Reproducer: [bug199.c](tests/known-bugs/bug199.c).
 int16_t (*rp)[3] = m;
 rp++;
 r += (*rp)[2];   /* wrong value */
-```
-
-## BUG-205
-
-A function-scope `static` hidden by a for-init data pointer of the same name
-(`static int r = 9; for (int *r = b + 3; r < b + 5; r++) cnt += *r;`) is
-miscompiled: the loop reads the wrong object and the program prints garbage
-instead of `9 9`. Static arrays and structs hidden by a for-init pointer are
-affected too, and whether the result is right depends on the layout. Found
-reviewing S2e3. Reproducer: [bug205.c](tests/known-bugs/bug205.c).
-
-```c
-static int r = 9;
-for (int *r = b + 3; r < b + 5; r++)
-    cnt += *r;               /* wrong */
 ```
 
 ## BUG-200
@@ -441,59 +416,6 @@ for (enum { Q = 1 } B = Q; B < n; ++B)
     r += B;                  /* B reads as 6 */
 ```
 
-## BUG-209
-
-A for-init data pointer does not hide a function-level struct local of the same
-name when a statement precedes the loop: `struct S b = {10, 20}; acc = b.x;
-for (int *b = &g[2]; b < &g[4]; b++) acc += b[1];` is rejected with DCC-E0602
-"subscripted value is not an array or pointer", as if `b` still named the
-struct. With no statement before the loop, a different name, or a for-init
-`int b`, the same program compiles. Found by the S4a0 generated-program hunt.
-Reproducer: [bug209.c](tests/known-bugs/bug209.c).
-
-```c
-struct S b = { 10, 20 };
-acc = b.x;
-for (int *b = &g[2]; b < &g[4]; b++)
-    acc += b[1];             /* DCC-E0602 */
-```
-
-## BUG-210
-
-At function level, a use that precedes a later declaration of the same name
-reads the later local instead of the outer object: `r = gd; int32_t gd = 100;`
-stores the new local's value (0 before its initializer) in `r`, and a use
-inside a `for` before the declaration does the same. The same shape inside a
-nested block is correct. Found while measuring scope boundaries for the
-declaration pre-pass design. Reproducer: [bug210.c](tests/known-bugs/bug210.c).
-
-```c
-int32_t gd = 7;
-...
-r = gd;                      /* reads the local below: r is 0, not 7 */
-int32_t gd = 100;
-return r + gd;               /* 100, not 107 */
-```
-
-## BUG-213
-
-A signed byte right-shifted in place by an unsigned word-sized count that is
-typed only after lowering (a nested-block local reached through a comma
-expression, `v >>= (y, y)`) is shifted logically: `-128 >>= 9` gives 127
-instead of -1, and the code uses `srl h` / `rr l` where `sra` is needed. The
-same shift by a count read directly (`v >>= y`) is correct. The count's type
-leaks into the shift's result type; the BUG-212 fix clamps only counts wider
-than a word. Found by the T2a code review. Reproducer:
-[bug213.c](tests/known-bugs/bug213.c).
-
-```c
-int8_t v = a;
-{
-    uint16_t y = b;
-    v >>= (y, y);            /* logical shift: 127, not -1 for a = -128 */
-}
-```
-
 ## Tracking new bugs
 
 Use the [known-bug workflow](tests/known-bugs/README.md) to park a reproducer
@@ -512,16 +434,11 @@ the bug ID to its section and use `—` for an issue number that has yet to be a
 | [BUG-177](#bug-177) | — | wrong result | A pointer-to-array local declared in a nested block indexes the wrong storage |
 | [BUG-194](#bug-194) | — | compile error | A nested-block struct field named like a local (`t.m` with a local `int m`) fails with "MIR emission is required" on valid C |
 | [BUG-195](#bug-195) | — | compile error | A `static` with an initializer after a nested block that declares a `static` struct is rejected with DCC-E0905 |
-| [BUG-196](#bug-196) | — | compile error | A for-init union or struct hiding an outer struct local of another type is typed against the outer object and rejected |
 | [BUG-197](#bug-197) | — | wrong result | A local array read through a pointer local of a nested block is stored as bytes while the pointer reads words |
 | [BUG-198](#bug-198) | — | compile error | A local declared through a typedef of a pointer-to-array type is rejected (nested block or function scope) |
 | [BUG-199](#bug-199) | — | wrong result | A row pointer advanced with `rp++` reads the wrong element through `(*rp)[2]` |
 | [BUG-200](#bug-200) | — | compile error | A VLA bound naming a parameter or local that hides a file-scope enumeration constant is rejected with DCC-E0401 |
 | [BUG-201](#bug-201) | — | wrong result | A block enumerator does not hide a same-named parameter in the declaration initializer of a nested block |
-| [BUG-205](#bug-205) | — | wrong result | A function-scope static hidden by a for-init data pointer of the same name is read through the wrong object |
 | [BUG-206](#bug-206) | — | compile error | In a `switch`, a case block's initialised `static` followed by a later case block's `static` array is rejected with DCC-E0906 |
 | [BUG-207](#bug-207) | — | compile error | A nested-block declaration whose name has 32 or more characters is rejected with DCC-E0201 at its first use |
 | [BUG-208](#bug-208) | — | wrong result | A for-init object declared together with an enum definition does not hide a file-scope enumerator of the same name in the loop |
-| [BUG-209](#bug-209) | — | compile error | A for-init data pointer does not hide a function-level struct local of the same name when a statement precedes the loop |
-| [BUG-210](#bug-210) | — | wrong result | At function level, a use before a later same-named local reads the later local instead of the outer object |
-| [BUG-213](#bug-213) | — | wrong result | A signed byte shifted right in place by an unsigned word count typed only after lowering (`v >>= (y, y)`) is shifted logically |

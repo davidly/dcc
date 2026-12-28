@@ -1,8 +1,5 @@
-/* BUG-209: a for-init data pointer does not hide a function-level struct local
- * of the same name when a statement precedes the loop: `b[1]` is rejected with
- * DCC-E0602 "subscripted value is not an array or pointer", as if `b` still
- * named the struct. Without the preceding statement, or with a for-init
- * `int b`, the program compiles. */
+/* A for-init pointer hides a function-level struct of the same name after a
+ * statement precedes the loop (BUG-209). */
 #include <stdint.h>
 #include <stdio.h>
 

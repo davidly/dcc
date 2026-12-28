@@ -8,6 +8,8 @@
   in the previous entry.
 - An object or parameter can hide a typedef name. `(T) + 1` was compiled as a
   cast, and `T *= 2;` was rejected.
+- BUG-196, BUG-205 and BUG-209 are fixed. BUG-210 and BUG-213 already were; all
+  five are now regular tests.
 - Signed 32-bit comparisons with a constant branch directly on the flags; a
   comparison with zero tests only the sign bit.
 - Byte loop counters kept in memory are stepped and compared in place, and

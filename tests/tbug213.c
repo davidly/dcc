@@ -1,8 +1,5 @@
-/* BUG-213: a signed byte right-shifted in place by an unsigned word-sized
- * count that is typed only after lowering (a nested-block local reached
- * through a comma expression) is shifted logically: `-128 >>= 9` gives 127
- * instead of -1. The same shift by a count read directly (`v >>= y`) is
- * correct. */
+/* A signed byte shifted right in place by an unsigned count read through a comma
+ * expression is shifted arithmetically (BUG-213). */
 #include <stdint.h>
 #include <stdio.h>
 

@@ -2366,9 +2366,9 @@ class StaticIdentity(unittest.TestCase):
 
     @unittest.skipUnless(PARENT.exists(), "build/dcc-parent not present")
     def test_known_bug_fixtures_keep_the_parents_output(self):
-        # BUG-194 (field name), BUG-195/206 (rejected valid statics) and BUG-205 (hiding for-init
-        # pointer) fail or miscompile in the parent: the new compiler must not change one byte.
-        for name in ("bug194", "bug195", "bug205", "bug206"):
+        # BUG-194 (field name) and BUG-195/206 (rejected valid statics) fail or miscompile in the
+        # parent: the new compiler must not change one byte.
+        for name in ("bug194", "bug195", "bug206"):
             source = (ROOT / "tests" / "known-bugs" / (name + ".c")).read_text()
             with self.subTest(name):
                 for flags in FLAGS:
