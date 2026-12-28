@@ -985,7 +985,8 @@ struct AstBoundDecl *ast_bind_record_new(int declarator, const struct LocalDeclR
     s_all = rec;
     rec->decl_id = ++s_next_id;
     s_ids[rec->decl_id - 1] = rec;
-    bind_stat("S2c2.ids");
+    if (mir_is_active()) /* the sizing scan binds the same declarations first */
+        bind_stat("S2c2.ids");
     rec->declarator = declarator;
     rec->tags = s_cur_snap;
     rec->is_static = is_static;

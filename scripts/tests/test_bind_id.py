@@ -1366,30 +1366,16 @@ class BindIdTests(unittest.TestCase):
             self.assertGreater(counter(done, "S2e3.id_insns_ptr"), 1, flags)
             self.assertEqual(counter(done, "M1.rewrite.pointer"), 0, flags)
 
-    def test_excluded_pointer_families_stay_name_keyed(self):
+    def test_row_function_and_volatile_pointee_pointers_carry_identity(self):
         for flags in FLAGS:
             done = compile_source(POINTER_EXCLUDED, flags, audit=True)
             self.assertEqual(done.returncode, 0, done.stderr)
             self.assertNotIn("identity pass and M1", done.stderr)
             self.assertEqual(counter(done, "S2e3.id_ptr_decls"), 2, flags)
-            for key in ("M1.rewrite.pointer.row", "M1.rewrite.pointer.funcptr",
-                        "M1.rewrite.pointer.pointee_volatile"):
-                self.assertGreater(counter(done, key), 0, (key, flags))
+            self.assertEqual(counter(done, "M1.rewrite.pointer"), 0, flags)
             # `int *volatile pv` (the pointer itself volatile) is stamped.
             self.assertEqual(counter(done, "M1.rewrite.volatile"), 0, flags)
             self.assertGreater(counter(done, "S2e5.id_insns_volatile"), 0, flags)
-            self.assertEqual(counter(done, "M1.rewrite.pointer.data"), 0, flags)
-            self.assertEqual(counter(done, "M1.rewrite.pointer.struct"), 0, flags)
-
-    def test_pointer_census_splits_the_residue_by_family(self):
-        done = compile_source(POINTER_EXCLUDED)
-        self.assertEqual(done.returncode, 0, done.stderr)
-        total = counter(done, "M1.rewrite.pointer")
-        parts = sum(counter(done, "M1.rewrite.pointer." + sub)
-                    for sub in ("data", "struct", "funcptr", "row", "vlastride",
-                                "pointee_volatile"))
-        self.assertGreater(total, 0)
-        self.assertEqual(total, parts)
 
     def test_block_scope_fixtures_publish_everything_they_replay(self):
         for name in ("tblkshd.c", "tblkhide.c", "tblkbind.c", "tblkstor.c"):
@@ -1553,16 +1539,16 @@ class ArrayVlaIdentity(unittest.TestCase):
         # The for-init array hides the VLA: its sizes are constants.
         done = self.audited(ARRAY_SYMNAME, ())
         self.assertEqual(counter(done, "S2e4.vlasize_symname"), 1)
-        self.assertEqual(counter(done, "S2e4.vlasize_root_symname"), 2)
+        self.assertEqual(counter(done, "S2e4.vlasize_root_symname"), 3)
         self.assertEqual(counter(done, "M1.rewrite_note.vlasize_symname.array"), 0)
 
-    def test_excluded_families_stay_name_keyed(self):
+    def test_volatile_function_pointer_and_row_families_carry_identity(self):
         for flags in FLAGS:
             done = self.audited(ARRAY_EXCLUDED, flags)
             self.assertEqual(counter(done, "S2e4.id_insns_array"), 2, flags)   # plain[] only
-            for key in ("M1.rewrite.array.volatile", "M1.rewrite.array.funcptr",
-                        "M1.rewrite.pointer.row"):
-                self.assertGreater(counter(done, key), 0, (key, flags))
+            self.assertGreater(counter(done, "S2c2.id_insns"), 4, flags)
+            for key in ("M1.rewrite.array", "M1.rewrite.pointer"):
+                self.assertEqual(counter(done, key), 0, (key, flags))
             self.assertGreater(counter(done, "S2e7.id_insns_static_agg"), 0, flags)
             self.assertEqual(counter(done, "M1.rewrite.static"), 0, flags)
 
@@ -1575,7 +1561,7 @@ class ArrayVlaIdentity(unittest.TestCase):
             vla = sum(counter(done, "M1.rewrite.vla." + sub) for sub in ("plain", "rowstride"))
             self.assertEqual(counter(done, "M1.rewrite.array"), array)
             self.assertEqual(counter(done, "M1.rewrite.vla"), vla)
-            self.assertEqual(array + vla > 0, source is ARRAY_EXCLUDED)
+            self.assertEqual(array + vla, 0)
 
     def test_hidden_outer_loop_object_is_retargeted_by_declaration_id(self):
         done = self.audited(ARRAY_MERGE, ())
@@ -1635,7 +1621,7 @@ class VolatileConstFloatIdentity(unittest.TestCase):
                 have = counter(done, "S2e5.id_insns_" + kind)
                 self.assertEqual(have > 0, kind == only, (kind, only))
 
-    def test_pointer_that_is_itself_volatile_is_stamped_but_pointee_volatile_is_not(self):
+    def test_volatile_pointers_and_pointers_to_volatile_carry_identity(self):
         for flags in FLAGS:
             done = self.audited(VCF_POINTER_VOLATILE, flags)
             self.assertGreater(counter(done, "S2e5.id_insns_volatile"), 0, flags)
@@ -1643,10 +1629,9 @@ class VolatileConstFloatIdentity(unittest.TestCase):
             done = self.audited(VCF_VOLATILE_EXCLUDED, flags)
             self.assertEqual(counter(done, "S2e5.id_insns_volatile"), 0, flags)
             self.assertEqual(self.stamped(done), 0, flags)
-            self.assertEqual(counter(done, "S2c2.id_insns"), 0, flags)
-            for key in ("M1.rewrite.pointer.pointee_volatile", "M1.rewrite.volatile.pointer",
-                        "M1.rewrite.volatile.funcptr"):
-                self.assertGreater(counter(done, key), 0, (key, flags))
+            self.assertGreater(counter(done, "S2c2.id_insns"), 0, flags)
+            for key in ("M1.rewrite.pointer", "M1.rewrite.volatile"):
+                self.assertEqual(counter(done, key), 0, (key, flags))
 
     def test_object_hiding_a_visible_symbol_is_stamped(self):
         for source in (VCF_GUARD, VCF_VOLATILE_FOR):
@@ -1677,7 +1662,7 @@ class VolatileConstFloatIdentity(unittest.TestCase):
             total = counter(done, "M1.rewrite.volatile")
             parts = sum(counter(done, "M1.rewrite.volatile." + sub)
                         for sub in ("data", "pointer", "struct", "funcptr", "row"))
-            self.assertEqual(total > 0, source is VCF_VOLATILE_EXCLUDED)
+            self.assertEqual(total, 0)
             self.assertEqual(total, parts)
 
     @unittest.skipUnless(PARENT.exists(), "build/dcc-parent not present")
@@ -2005,17 +1990,12 @@ class StructIdentity(unittest.TestCase):
         self.assertGreater(counter(done, "S2e6.id_insns_struct"), 0)
         self.assertEqual(counter(done, "S2e6.id_insns_vstruct"), 0)
 
-    def test_pointer_to_volatile_struct_and_other_families_are_unchanged(self):
+    def test_only_the_struct_residue_stays_on_m1(self):
         done = self.audited(STRUCT_RESIDUE)
-        for key in ("M1.rewrite.struct", "M1.rewrite.pointer.pointee_volatile"):
-            self.assertGreater(counter(done, key), 0, key)
+        self.assertGreater(counter(done, "M1.rewrite.struct"), 0)
+        for key in ("M1.rewrite.pointer", "M1.rewrite.array", "M1.rewrite.static"):
+            self.assertEqual(counter(done, key), 0, key)
         self.assertEqual(counter(done, "S2e6.id_insns_vstruct"), 0)
-        parent = PARENT
-        if parent.exists():
-            old = compile_source(STRUCT_RESIDUE, compiler=parent)
-            for key in ("M1.rewrite.pointer", "M1.rewrite.pointer.struct", "M1.rewrite.static",
-                        "M1.rewrite.array", "M1.rewrite.array.struct", "M1.rewrite.pointer.pointee_volatile"):
-                self.assertEqual(counter(done, key), counter(old, key), key)
 
     def test_struct_hiding_a_visible_symbol_is_stamped(self):
         for flags in FLAGS:
@@ -2316,11 +2296,11 @@ class StaticIdentity(unittest.TestCase):
         done = self.audited(STATIC_QUALIFIED)
         self.assertGreater(counter(done, "S2e7.id_decls_static_vol"), 0)
 
-    def test_function_pointer_statics_stay_on_m1(self):
+    def test_function_pointer_statics_carry_identity(self):
         for flags in FLAGS:
             done = self.audited(STATIC_FUNCPTR, flags)
-            self.assertGreater(counter(done, "M1.rewrite.static.funcptr"), 0, flags)
-            self.assertEqual(counter(done, "S2e7.id_insns_static"), 0, flags)
+            self.assertEqual(counter(done, "M1.rewrite.static"), 0, flags)
+            self.assertGreater(counter(done, "S2c2.id_insns"), 0, flags)
 
     def test_a_name_whose_alias_would_be_truncated_is_not_stamped(self):
         # 63 bytes cap the alias `name#__sl<function>_<seq>`; it is never stamped when
@@ -2543,7 +2523,8 @@ class BarrierSpanIdentity(unittest.TestCase):
         self.assertGreaterEqual(counter(done, "S2e8.span_fallback.tag_only"), 2)
         self.assertGreaterEqual(counter(done, "S2e8.span_fallback.skip_failed"), 3)
         self.assertGreaterEqual(counter(done, "S2e8.span_fallback.nested"), 1)
-        self.assertEqual(counter(done, "S2e8.span_bound_struct"), 2)
+        # Two spans, each bound by the sizing scan and by the final pass.
+        self.assertEqual(counter(done, "S2e8.span_bound_struct"), 4)
         self.assertEqual(counter(done, "S2e8.span_bound_enum"), 0)
         self.assertGreater(counter(done, "M1.rewrite.struct.flag_unbound"), 0)
 
@@ -2940,11 +2921,12 @@ class ObjectMergeIdentity(unittest.TestCase):
             self.assertEqual(counter(done, "OM.id_stamped"), 0, flags)
             self.assertEqual(objmerge_m1_sites(done), 0, flags)
 
-    def test_row_and_function_pointer_hiders_stay_on_m1_and_anonymous_structs_bind(self):
+    def test_row_function_pointer_and_anonymous_struct_hiders_bind(self):
         done = self.audited(OBJMERGE_ROW_FUNCTION_POINTER)
-        self.assertGreater(objmerge_ineligible(done), 0)
-        self.assertGreater(objmerge_m1_sites(done), 0)
-        self.assertEqual(counter(done, "OM.id_stamped"), 0)
+        self.assertEqual(objmerge_ineligible(done), 0)
+        self.assertEqual(objmerge_m1_sites(done), 0)
+        self.assertEqual(counter(done, "OM.id_unbound"), 0)
+        self.assertGreater(counter(done, "S2c2.id_insns"), 0)
         done = self.audited(OBJMERGE_ANONYMOUS_STRUCT)
         self.assertEqual(counter(done, "OM.id_unbound"), 0)
         self.assertEqual(objmerge_m1_sites(done), 0)

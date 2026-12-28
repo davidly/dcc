@@ -4860,7 +4860,10 @@ static int mir_lower_expr_impl(const struct AstNode *node)
             if (vla != NULL && vla->vla_size_offset != 0) {
                 insn = mir_emit(MIR_VLA_SIZE);
                 insn->immediate = vla->vla_size_offset;
-                mir_copy_name(insn->name, vla->name);
+                if (node->a->kind == AST_IDENT)
+                    mir_copy_ident_name(insn->name, node->a, vla->name);
+                else
+                    mir_copy_name(insn->name, vla->name);
                 mir_symname_size_note(value, "S2e4.vlasize_symname");
             } else if (node->a != NULL && node->a->kind == AST_IDENT) {
                 insn = mir_emit(MIR_VLA_SIZE);
@@ -4882,12 +4885,13 @@ static int mir_lower_expr_impl(const struct AstNode *node)
                 insn->memory_flags |= 8;
                 insn->secondary_offset = ast_sizeof_expr_value(node->a);
                 insn->bit_width = depth;
-                if (root != NULL) {
-                    mir_copy_name(insn->name, root->name);
-                    mir_symname_size_note(value, "S2e4.vlasize_root_symname");
-                } else if (base != NULL && base->kind == AST_IDENT)
+                if (base != NULL && base->kind == AST_IDENT)
                     mir_copy_ident_name(insn->name, base,
-                                        mir_ident_name(base));
+                                        root != NULL ? root->name : mir_ident_name(base));
+                else if (root != NULL)
+                    mir_copy_name(insn->name, root->name);
+                if (root != NULL)
+                    mir_symname_size_note(value, "S2e4.vlasize_root_symname");
             } else if (unreplayed) {
                 /* The operand derives from an unreplayed nested-block local
                  * (member, dereference, ...): its type is unknown until the

@@ -57,12 +57,15 @@ MANIFEST = {
     "tpromo2": ("main",),
     "tpromo32": ("main",),
     "tptrarr": ("step",),
+    "tptrlhs": ("touch_locals",),
     "trowptr": ("memory_target",),
     "tstr": ("test_wide",),
     "tstrconv": ("main",),
     "tstring": ("main",),
     "tsvbuf2": ("main",),
     "tunion2": ("main",),
+    "tvla": ("vla_ptr10d_deref_chain", "vla_ptr2d_deref_chain", "vla_ptr2d_deref_chain_switch",
+             "vla_ptr2d_deref_chain_while", "vla_ptr3d_deref_chain", "vla_ptr3d_deref_chain_do"),
     "tvlaparm": ("smooth",),
 }
 CONFIGS = (("plain", ()), ("perf", ("-fstack-check", "-ffloatio", "-flongio")))
