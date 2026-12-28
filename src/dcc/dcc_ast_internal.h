@@ -145,6 +145,7 @@ int ast_is_const_zero_condition(const struct AstNode *n);
 int ast_is_const_nonzero_condition(const struct AstNode *n);
 int ast_expr_yields_bool01(const struct AstNode *n);
 struct Sym *ast_type_symbol(const struct AstNode *n);
+int ast_std_stream(const struct AstNode *n);
 void ast_support_cache_begin(void);
 int ast_expr_supported(const struct AstNode *n);
 int ast_call_arg_word_supported(const struct AstNode *arg);

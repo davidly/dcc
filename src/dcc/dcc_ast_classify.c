@@ -34,6 +34,24 @@ struct Sym *ast_type_symbol(const struct AstNode *n)
     return symbol != NULL ? symbol : find_sym(n->sval);
 }
 
+/* 0, 1 or 2 for a use of the standard stream stdin, stdout or stderr, which is
+ * a constant, else -1: a local object may have one of these names. */
+int ast_std_stream(const struct AstNode *n)
+{
+    static const char *const names[] = { "stdin", "stdout", "stderr" };
+    const struct Sym *symbol;
+    int stream;
+
+    for (stream = 2; stream >= 0; --stream)
+        if (!strcmp(n->sval, names[stream]))
+            break;
+    if (stream < 0)
+        return -1;
+    symbol = ast_type_symbol(n);
+    return symbol == NULL || (n->decl_id == 0 && find_global(n->sval) == symbol)
+           ? stream : -1;
+}
+
 int ident_supported(const char *name)
 {
     int ei;
@@ -181,8 +199,7 @@ static int ast_value_is_plain_int_uncached(const struct AstNode *n)
         return ast_va_arg_type(n, NULL) && ast_is_plain_int_type(n->type) &&
                (type_size(n->type) == 1 || type_size(n->type) == 2);
     case AST_IDENT:
-        if (!strcmp(n->sval, "stdin") || !strcmp(n->sval, "stdout") ||
-            !strcmp(n->sval, "stderr"))
+        if (ast_std_stream(n) >= 0)
             return 1;                       /* emitted as TYPE_INT */
         s = ast_type_symbol(n);
         if (s == NULL) {

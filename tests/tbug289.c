@@ -1,0 +1,55 @@
+/* BUG-289: a local or a parameter named like a standard stream is that object,
+ * not the stream. */
+#include <stdio.h>
+
+static int param(int stdin) { return stdin + 1; }
+
+static long wide(long stderr) { return stderr * 2; }
+
+static int loop(void)
+{
+    int sum = 0;
+    for (int stderr = 1; stderr < 4; stderr++) sum += stderr;
+    return sum;
+}
+
+static int nested(int n)
+{
+    int r = 0;
+    if (n) {
+        int stdout = 5;
+        r = stdout;
+        {
+            char stdin = 9;
+            static int stderr = 7;
+            r += stdin + stderr++;
+        }
+        stdout += 2;
+        r += stdout;
+    }
+    return r;
+}
+
+static int pointer(void)
+{
+    int v[3] = { 11, 22, 33 };
+    int *stdout = v;
+    int stdin[2] = { 3, 4 };
+    return stdout[1] + *(stdout + 2) + stdin[1];
+}
+
+static int constant(void)
+{
+    enum { stdin = 40, stdout = 41 };
+    return stdin + stdout;
+}
+
+int main(void)
+{
+    printf("%d %ld\n", param(20), wide(70000L));
+    printf("%d %d %d\n", loop(), nested(1), nested(1));
+    printf("%d %d\n", pointer(), constant());
+    fprintf(stdout, "out\n");
+    fputs("still out\n", stdout);
+    return 0;
+}

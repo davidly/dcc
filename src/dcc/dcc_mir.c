@@ -4787,14 +4787,13 @@ static int mir_lower_expr_impl(const struct AstNode *node)
             struct Sym *symbol = mir_ident_symbol(node);
             const struct Sym *metadata = mir_ident_metadata_symbol(node);
             int enum_index;
-        if (!strcmp(name, "stdin") || !strcmp(name, "stdout") ||
-            !strcmp(name, "stderr")) {
+            int stream = node->sval != NULL ? ast_std_stream(node) : -1;
+        if (stream >= 0) {
             value = mir_new_value();
             insn = mir_emit(MIR_CONST);
             insn->dst = value;
             insn->type = TYPE_INT;
-            insn->immediate = !strcmp(name, "stdin") ? 0
-                : !strcmp(name, "stdout") ? 1 : 2;
+            insn->immediate = stream;
             return value;
         }
         enum_index = node->sval != NULL ? ast_ident_enum_index(node) : -1;
