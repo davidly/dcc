@@ -1355,7 +1355,9 @@ _gstate_set:
                     if ( g_State & stateSoftReset )
                     {
                         g_State &= ~stateSoftReset;
-                        cpu.pc = get_word( 0xfffc );
+                        /* NMOS reset reads three stack slots without writing them. */
+                        cpu.sp -= 3;
+                        power_on();
                         continue;
                     }
                 }
