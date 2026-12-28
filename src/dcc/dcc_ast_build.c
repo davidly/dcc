@@ -1700,7 +1700,8 @@ static struct AstNode *p_conditional(struct AstArena *ar)
                                           ast_types_deferred(else_e);
             if (conditional->deferred_types)
                 bind_stat("A2.deferred_types_cond");
-            ast_row_bind_value(conditional, then_e);
+            /* The other arm of a null pointer constant names the row. */
+            ast_row_bind_value(conditional, then_e->row_ndims != 0 ? then_e : else_e);
             return conditional;
         }
     }
