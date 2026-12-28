@@ -1,5 +1,5 @@
-/* BUG-273: a row of a two-dimensional array as the right operand of a comma
- * expression cannot be indexed; it is rejected with DCC-E1002. */
+/* A row of a two-dimensional array as the right operand of a comma expression
+ * can be indexed (BUG-273). */
 #include <stdio.h>
 
 int main(void)

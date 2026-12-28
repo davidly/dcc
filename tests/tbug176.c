@@ -1,6 +1,5 @@
-/* BUG-176: in a nested block, a use of a pointer-to-array local through a
- * parenthesised pointer sum (`(pp + 1)[0][1][1]`) is rejected with DCC-E1002
- * "unsupported AST statement"; the same code at function scope compiles. */
+/* In a nested block, a pointer to an array may be used through a parenthesised
+ * pointer sum: `(pp + 1)[0][1][1]` (BUG-176). */
 #include <stdint.h>
 #include <stdio.h>
 

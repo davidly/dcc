@@ -1218,6 +1218,13 @@ int ast_index_scalar_pointer_elem_type(const struct AstNode *n, int *out_type)
     return 1;
 }
 
+/* Whether the pointer n decays to still designates rows: the elements of a row
+ * of the last dimension are plain objects. no_deref is what n itself has. */
+static int ast_decayed_no_deref(const struct AstNode *n, int no_deref)
+{
+    return ast_row_is_object(n) ? n->row_ndims > 1 : no_deref;
+}
+
 int ast_pointer_expr_type(const struct AstNode *n, int *out_type,
                                  int *out_no_deref)
 {
@@ -1386,7 +1393,7 @@ int ast_pointer_expr_type(const struct AstNode *n, int *out_type,
                 !(elem_size == 1 && ast_value_is_long_word(n->a)))
                 return 0;
             *out_type = ptr_type;
-            *out_no_deref = no_deref;
+            *out_no_deref = ast_decayed_no_deref(n->b, no_deref);
             return 1;
         }
         if (n->op == '-' && ast_pointer_expr_type(n->b, &ptr_type, &no_deref))
@@ -1396,9 +1403,7 @@ int ast_pointer_expr_type(const struct AstNode *n, int *out_type,
             !(elem_size == 1 && ast_value_is_long_word(n->b)))
             return 0;
         *out_type = ptr_type;
-        *out_no_deref = no_deref;
-        if (ast_row_is_object(n->a) && n->a->row_ndims > 1)
-            *out_no_deref = 1;
+        *out_no_deref = ast_decayed_no_deref(n->a, no_deref);
         return 1;
 
     case AST_MEMBER:
@@ -1561,13 +1566,18 @@ int ast_pointer_expr_type(const struct AstNode *n, int *out_type,
         if (!true_ptr && !false_ptr)
             return 0;
         *out_type = true_ptr ? true_type : false_type;
-        *out_no_deref = true_ptr && false_ptr && true_no_deref && false_no_deref;
+        *out_no_deref = true_ptr && false_ptr &&
+                        ast_decayed_no_deref(n->b, true_no_deref) &&
+                        ast_decayed_no_deref(n->c, false_no_deref);
         return 1;
     }
 
     case AST_COMMA:
-        return (ast_is_local_self_add_stmt(n->a) || ast_dead_expr_supported(n->a)) &&
-               ast_pointer_expr_type(n->b, out_type, out_no_deref);
+        if ((!ast_is_local_self_add_stmt(n->a) && !ast_dead_expr_supported(n->a)) ||
+            !ast_pointer_expr_type(n->b, out_type, &no_deref))
+            return 0;
+        *out_no_deref = ast_decayed_no_deref(n->b, no_deref);
+        return 1;
 
     default:
         return 0;
@@ -2527,6 +2537,14 @@ int ast_pointer_cmp_supported(const struct AstNode *n)
     return ast_pointer_cmp_operand_ok(n->a) && ast_pointer_cmp_operand_ok(n->b);
 }
 
+/* The bytes one step of pointer n crosses; 0 when they are unknown. */
+static int ast_pointer_step(const struct AstNode *n, int type, int no_deref)
+{
+    if (ast_row_stride(n) > 0)
+        return ast_row_stride(n);
+    return no_deref ? 0 : type_index_elem_size(type);
+}
+
 int ast_pointer_diff_supported(const struct AstNode *n)
 {
     int lhs_type;
@@ -2539,13 +2557,9 @@ int ast_pointer_diff_supported(const struct AstNode *n)
     if (!ast_pointer_expr_type(n->a, &lhs_type, &lhs_no_deref) ||
         !ast_pointer_expr_type(n->b, &rhs_type, &rhs_no_deref))
         return 0;
-    if (n->a->row_ndims != 0 && n->b->row_ndims != 0)
-        return ast_row_stride(n->a) > 0 &&
-               ast_row_stride(n->a) == ast_row_stride(n->b);
-    if (lhs_no_deref || rhs_no_deref)
-        return 0;
-    return type_index_elem_size(lhs_type) >= 1 &&
-           type_index_elem_size(lhs_type) == type_index_elem_size(rhs_type);
+    return ast_pointer_step(n->a, lhs_type, lhs_no_deref) >= 1 &&
+           ast_pointer_step(n->a, lhs_type, lhs_no_deref) ==
+               ast_pointer_step(n->b, rhs_type, rhs_no_deref);
 }
 
 int ast_long_cmp_supported(const struct AstNode *n)

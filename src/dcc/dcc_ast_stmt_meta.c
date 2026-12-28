@@ -401,7 +401,7 @@ int ast_scan_for_stmt(void)
     s_scan_mode = scan_mode;
     scan_mode = 2;
 
-    n = ast_build_stmt(&g_ast_arena);
+    n = ast_build_stmt_bound(&g_ast_arena);
     if (n != NULL) {
         ast_support_cache_begin();
         if (ast_stmt_supported(n))

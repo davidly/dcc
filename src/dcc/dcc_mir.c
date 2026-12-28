@@ -3619,7 +3619,15 @@ static int mir_compound_pointer_lhs_deferred(const struct AstNode *lvalue)
  * established shapes. */
 static const struct AstNode *mir_discarded_expr;
 
-static int mir_lower_compound_value(int left, int right, int operation,
+/* The bytes one step of the pointer lvalue node of the given type crosses. */
+static int mir_lvalue_step(const struct AstNode *node, int type)
+{
+    return ast_row_stride(node) > 0 ? ast_row_stride(node)
+                                    : type_index_elem_size(type);
+}
+
+static int mir_lower_compound_value(const struct AstNode *target,
+                                    int left, int right, int operation,
                                     int target_type, int result_used,
                                     int deferred_rhs)
 {
@@ -3643,7 +3651,7 @@ static int mir_lower_compound_value(int left, int right, int operation,
 
     if (type_ptr_depth(target_type) > 0 &&
         (operation == '+' || operation == '-')) {
-        int stride = type_index_elem_size(target_type);
+        int stride = mir_lvalue_step(target, target_type);
         if (stride > 1) {
             int scale = mir_new_value();
             int scaled = mir_new_value();
@@ -3778,7 +3786,7 @@ static int mir_lower_incdec(const struct AstNode *operand, int operation,
             operand_type = field->type;
     }
     if (type_ptr_depth(operand_type) > 0)
-        step = type_index_elem_size(operand_type);
+        step = mir_lvalue_step(operand, operand_type);
     if (operand->kind == AST_IDENT) {
         old_value = mir_lower_expr(operand);
     } else {
@@ -5544,7 +5552,7 @@ static int mir_lower_expr_impl(const struct AstNode *node)
                     insn->memory_flags |= 8;
                 right = mir_lower_expr(node->b);
                 value = mir_lower_compound_value(
-                    left, right, binary_operator, target_type,
+                    node->a, left, right, binary_operator, target_type,
                     node != mir_discarded_expr,
                     mir_compound_rhs_deferred(node->b));
             }
@@ -5631,7 +5639,7 @@ static int mir_lower_expr_impl(const struct AstNode *node)
                 pointer_deferred =
                     mir_compound_pointer_lhs_deferred(node->a);
                 value = mir_lower_compound_value(
-                    left, right, binary_operator, target_type,
+                    node->a, left, right, binary_operator, target_type,
                     node != mir_discarded_expr,
                     mir_compound_rhs_deferred(node->b) || pointer_deferred);
                 /* With no pointee type assumed at all, lowering left no
@@ -5681,7 +5689,7 @@ static int mir_lower_expr_impl(const struct AstNode *node)
             {
                 int target_type = mir_lvalue_type(node->a);
             value = mir_lower_compound_value(
-                left, right, binary_operator, target_type,
+                node->a, left, right, binary_operator, target_type,
                 node != mir_discarded_expr,
                 mir_compound_rhs_deferred(node->b));
             }

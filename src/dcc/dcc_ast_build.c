@@ -1223,25 +1223,70 @@ static int ast_reverse_subscript(struct AstNode *index, int lvalue)
     return 1;
 }
 
-/* `*(row + i)` is `row[i]` (C11 6.5.2.1p2): built that way, a step within a
- * multidimensional array takes the subscript's row type. NULL unless sum adds
- * to a named array, or a row of one; a member's rows already lower as sums. */
-static struct AstNode *ast_row_step_index(struct AstArena *ar, const struct AstNode *sum)
-{
-    const struct AstNode *root;
-    struct AstNode *element;
+static struct AstNode *ast_arithmetic(struct AstArena *ar, int k,
+                                      struct AstNode *lhs, struct AstNode *rhs);
 
-    if (sum->kind != AST_BINARY || sum->op != '+' || !ast_row_is_object(sum->a))
-        return NULL;
-    ast_index_root_and_count(sum->a, &root);
-    if (root == NULL || root->kind != AST_IDENT)
-        return NULL;
-    element = ast_new(ar, AST_INDEX);
-    element->a = sum->a;
-    element->b = sum->b;
+static struct AstNode *ast_row_index(struct AstArena *ar, struct AstNode *base,
+                                     struct AstNode *index)
+{
+    struct AstNode *element = ast_new(ar, AST_INDEX);
+
+    element->a = base;
+    element->b = index != NULL ? index : ast_int_lit(ar, 0, TYPE_INT);
     ast_note_height(element);
     ast_row_bind_deref(element);
     return element;
+}
+
+/* Splits a sum of steps from an array of rows, a row or a pointer to one into
+ * that base and the total step (NULL for none). NULL when p designates no row;
+ * a one-dimensional named array keeps its spelling. A base `*q` is `q[0]`. */
+static struct AstNode *ast_row_split(struct AstArena *ar, struct AstNode *p,
+                                     struct AstNode **step)
+{
+    struct AstNode *base;
+    struct AstNode *other;
+
+    if (p->kind != AST_BINARY || (p->op != '+' && p->op != '-')) {
+        if (p->row_ndims == 0 ||
+            (p->row_object && p->row_ndims == 1 &&
+             (p->kind == AST_IDENT || p->kind == AST_MEMBER)))
+            return NULL;
+        return p->kind == AST_UNARY && p->op == '*'
+                   ? ast_row_index(ar, p->a, NULL) : p;
+    }
+    base = ast_row_split(ar, p->a, step);
+    other = p->b;
+    if (base == NULL && p->op == '+') {
+        base = ast_row_split(ar, p->b, step);
+        other = p->a;
+    }
+    if (base == NULL || type_ptr_depth(ast_expr_value_type(other)) != 0)
+        return NULL;
+    if (*step == NULL && p->op == '+')
+        *step = other;
+    else
+        *step = ast_arithmetic(ar, p->op, *step != NULL ? *step
+                               : ast_int_lit(ar, 0, TYPE_INT), other);
+    return base;
+}
+
+/* `*p` is `p[0]` and `(p + i)[j]` is `p[i + j]` (C11 6.5.2.1p2). Built that
+ * way wherever rows are involved, every step takes the row its base
+ * designates. index is NULL for `*p`. NULL when p designates no row, or for a
+ * plain `*q` of a pointer to rows and a plain `q[j]`, which stay as they are. */
+static struct AstNode *ast_row_subscript(struct AstArena *ar, struct AstNode *p,
+                                         struct AstNode *index)
+{
+    struct AstNode *step = NULL;
+    struct AstNode *base = ast_row_split(ar, p, &step);
+
+    if (base == NULL ||
+        (step == NULL && base == p && (index != NULL || !p->row_object)))
+        return NULL;
+    if (step != NULL && index != NULL)
+        step = ast_arithmetic(ar, '+', step, index);
+    return ast_row_index(ar, base, step != NULL ? step : index);
 }
 
 static struct AstNode *p_postfix_tail(struct AstArena *ar, struct AstNode *n)
@@ -1252,33 +1297,6 @@ static struct AstNode *p_postfix_tail(struct AstArena *ar, struct AstNode *n)
             int base_type = ast_expr_type_for_sizeof(n);
             int invalid_base = 0;
             LexState subscript;
-            /* `(*p)[i]` is exactly `p[0][i]` when p points to an array.
-             * Preserve that equivalence in the AST so every later lowering
-             * uses the established pointer-to-N-dimensional-array indexing
-             * path (and its row strides), rather than treating `*p` as a
-             * scalar pointer load. */
-            if (n != NULL && n->kind == AST_UNARY && n->op == '*' &&
-                n->a != NULL && n->a->kind == AST_IDENT) {
-                struct Sym *pointer_sym = ast_ident_symbol(n->a);
-                if (pointer_sym != NULL && !pointer_sym->is_array &&
-                    type_ptr_depth(pointer_sym->type) > 0 &&
-                    pointer_sym->dim_count > 0) {
-                    struct AstNode *zero_index = ast_new(ar, AST_INDEX);
-                    zero_index->a = n->a;
-                    zero_index->b = ast_int_lit(ar, 0, TYPE_INT);
-                    ast_row_bind_deref(zero_index);
-                    n = zero_index;
-                    base_type = ast_expr_type_for_sizeof(n);
-                }
-            }
-            if (n != NULL && n->kind == AST_UNARY && n->op == '*' && ast_row_is_object(n)) {
-                struct AstNode *row = ast_row_step_index(ar, n->a);
-
-                if (row != NULL) {
-                    n = row;
-                    base_type = ast_expr_type_for_sizeof(n);
-                }
-            }
             if (n != NULL && n->kind == AST_IDENT) {
                 struct Sym *base_sym = ast_ident_symbol(n);
                 if (base_sym != NULL && !base_sym->is_array && type_ptr_depth(base_type) == 0)
@@ -1306,9 +1324,12 @@ static struct AstNode *p_postfix_tail(struct AstArena *ar, struct AstNode *n)
                 lex_restore(&end);
             }
             expect(']');
-            ast_note_height(m);
-            ast_row_bind_deref(m);
-            n = m;
+            n = ast_row_subscript(ar, m->a, m->b);
+            if (n == NULL) {
+                ast_note_height(m);
+                ast_row_bind_deref(m);
+                n = m;
+            }
         } else if (g_lex.tok.kind == '(') {
             struct AstNode *call;
 
@@ -1456,8 +1477,8 @@ static struct AstNode *p_unary_operand(struct AstArena *ar)
                 return operand->a;
             }
         }
-        if (k == '*' && operand->kind == AST_BINARY && operand->a->kind == AST_INDEX) {
-            struct AstNode *element = ast_row_step_index(ar, operand);
+        if (k == '*') {
+            struct AstNode *element = ast_row_subscript(ar, operand, NULL);
 
             if (element != NULL)
                 return element;
@@ -1584,6 +1605,35 @@ static int ast_binary_operand_is_bitfield(const struct AstNode *n)
     return field != NULL && field->bit_width > 0;
 }
 
+/* A typed arithmetic, shift, comparison or bitwise node. */
+static struct AstNode *ast_arithmetic(struct AstArena *ar, int k,
+                                      struct AstNode *lhs, struct AstNode *rhs)
+{
+    int left_type;
+    int right_type;
+
+    lhs = ast_binary(ar, AST_BINARY, k, lhs, rhs, 0);
+    lhs->decl_id = ast_stepped_decl_id(lhs);
+    lhs->type = ast_expr_type_for_sizeof(lhs);
+    left_type = ast_promoted_operand_type(lhs->a);
+    right_type = ast_promoted_operand_type(lhs->b);
+    if (k == TOK_SHL || k == TOK_SHR)
+        lhs->operand_type = left_type;
+    else
+        lhs->operand_type = common_arith_type(left_type, right_type);
+    lhs->deferred_types = ast_types_deferred(lhs->a) ||
+                          ast_types_deferred(lhs->b);
+    if (lhs->deferred_types)
+        bind_stat("A2.deferred_types_binary");
+    ast_row_bind_arith(lhs);
+    if (k != '<' && k != '>' && k != TOK_LE && k != TOK_GE &&
+        k != TOK_EQ && k != TOK_NE &&
+        (ast_binary_operand_is_bitfield(lhs->a) ||
+         ast_binary_operand_is_bitfield(lhs->b)))
+        lhs->type = lhs->operand_type;
+    return lhs;
+}
+
 static struct AstNode *p_binary(struct AstArena *ar, int min_level)
 {
     struct AstNode *lhs = p_unary(ar);
@@ -1604,29 +1654,8 @@ static struct AstNode *p_binary(struct AstArena *ar, int min_level)
             lhs = ast_binary(ar, AST_LOGAND, k, lhs, rhs, 0);
         else if (k == TOK_OROR)
             lhs = ast_binary(ar, AST_LOGOR, k, lhs, rhs, 0);
-        else {
-            int left_type;
-            int right_type;
-            lhs = ast_binary(ar, AST_BINARY, k, lhs, rhs, 0);
-            lhs->decl_id = ast_stepped_decl_id(lhs);
-            lhs->type = ast_expr_type_for_sizeof(lhs);
-            left_type = ast_promoted_operand_type(lhs->a);
-            right_type = ast_promoted_operand_type(lhs->b);
-            if (k == TOK_SHL || k == TOK_SHR)
-                lhs->operand_type = left_type;
-            else
-                lhs->operand_type = common_arith_type(left_type, right_type);
-            lhs->deferred_types = ast_types_deferred(lhs->a) ||
-                                  ast_types_deferred(lhs->b);
-            if (lhs->deferred_types)
-                bind_stat("A2.deferred_types_binary");
-            ast_row_bind_arith(lhs);
-            if (k != '<' && k != '>' && k != TOK_LE && k != TOK_GE &&
-                k != TOK_EQ && k != TOK_NE &&
-                (ast_binary_operand_is_bitfield(lhs->a) ||
-                 ast_binary_operand_is_bitfield(lhs->b)))
-                lhs->type = lhs->operand_type;
-        }
+        else
+            lhs = ast_arithmetic(ar, k, lhs, rhs);
         if (ast_expr_too_deep(lhs))
             return NULL;
     }

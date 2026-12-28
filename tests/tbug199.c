@@ -1,6 +1,5 @@
-/* BUG-199: a row pointer (`int16_t (*rp)[3]`) advanced with `rp++` reads the
- * wrong element through `(*rp)[2]`, even at function scope (BUG-177 is the
- * nested-block form). */
+/* A pointer to a row (`int16_t (*rp)[3]`) steps by whole rows: `rp++`
+ * (BUG-199). */
 #include <stdio.h>
 #include <stdint.h>
 

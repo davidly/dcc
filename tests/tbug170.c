@@ -1,6 +1,5 @@
-/* BUG-170: the dereference of a multi-dimensional array member (`*s.m`,
- * `*p->m`) is not the row it designates: it prints garbage, and the
- * difference of two rows (`*(p->m + 1) - *p->m`) is wrong. */
+/* The dereference of a multi-dimensional array member (`*s.m`, `*p->m`) is the
+ * row it designates, and two rows subtract by elements (BUG-170). */
 #include <stdio.h>
 
 struct S {
