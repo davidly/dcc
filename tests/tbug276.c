@@ -1,5 +1,5 @@
-/* BUG-276: a static inline function that calls its function-pointer parameter
- * stops with "MIR emission is required". */
+/* A static inline function that calls its function-pointer parameter
+ * (BUG-276). */
 #include <stdio.h>
 
 static int next(int a)

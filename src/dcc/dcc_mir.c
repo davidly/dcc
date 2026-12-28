@@ -2057,7 +2057,9 @@ static int mir_inline_arg_is_body_independent(const struct AstNode *node)
         if (ast_ident_enum_index(node) >= 0)
             return 1;
         symbol = s3p1_reader_local(node, S3P6A_MIR);
-        return symbol != NULL && !symbol->is_static && !symbol->is_volatile &&
+        if (symbol == NULL)
+            return ast_ident_is_function(node);
+        return !symbol->is_static && !symbol->is_volatile &&
                (symbol->storage == SC_LOCAL || symbol->storage == SC_PARAM) &&
                local_name_address_taken_in_function(node->sval) == 0;
     case AST_UNARY:
@@ -2250,6 +2252,8 @@ static int mir_plan_inline_arg_temps(const struct AstNode *call,
         if (!mir_inline_arg_needs_temp(call->list[i],
                                        fn_sym->inline_param_use_count[i]))
             continue;
+        if (ast_inline_calls_param(fn_sym, i))
+            return 0;
         want_type = fn_sym->proto_types[i] ? fn_sym->proto_types[i] : TYPE_INT;
         if ((type_size(want_type) != 2 &&
              !(fn_sym->auto_inline_byte_predicate && type_size(want_type) == 1)) ||

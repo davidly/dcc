@@ -288,6 +288,8 @@ int ast_for_mod_fill_supported(const struct AstNode *n, struct Sym **out_arr,
 int is_cmp_op(int op);
 int ast_expr_references_ident(const struct AstNode *n, const char *name);
 int ast_expr_has_side_effects(const struct AstNode *n);
+int ast_ident_is_function(const struct AstNode *n);
+int ast_inline_calls_param(struct Sym *fn, int p);
 
 /* True if `n` provably yields exactly 0 or 1 on its own: a bool-typed
  * subexpression, a 0/1 integer literal, `!`, a comparison operator, `&&`/

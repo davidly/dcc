@@ -293,7 +293,9 @@ static int inline_arg_is_body_independent(const struct AstNode *n)
         if (ast_ident_enum_index(n) >= 0)
             return 1;
         s = s3p1_reader_local(n, S3P6A_CAP);
-        return s != NULL && !s->is_static && !s->is_volatile &&
+        if (s == NULL)
+            return ast_ident_is_function(n);
+        return !s->is_static && !s->is_volatile &&
                (s->storage == SC_LOCAL || s->storage == SC_PARAM) &&
                local_name_address_taken_in_function(n->sval) == 0;
     case AST_UNARY:
@@ -326,6 +328,44 @@ static int inline_arg_needs_temp(const struct AstNode *n, int use_count)
     if (!inline_arg_is_body_independent(n))
         return 1;
     return use_count > 1 && !inline_arg_reusable(n);
+}
+
+/* A function's name with no local declaration in front of it. */
+int ast_ident_is_function(const struct AstNode *n)
+{
+    return n->decl_id == 0 && n->sym != NULL && n->sym->storage == SC_FUNC;
+}
+
+static int inline_body_calls_param(struct Sym *fn, const struct AstNode *n, int p)
+{
+    int i;
+
+    if (n == NULL)
+        return 0;
+    if (n->kind == AST_CALL) {
+        const struct AstNode *callee = n->a;
+
+        while (callee != NULL && callee->kind == AST_UNARY && callee->op == '*')
+            callee = callee->a;
+        if (callee != NULL && callee->kind == AST_IDENT &&
+            inline_param_index_for_call(fn, callee->sval) == p)
+            return 1;
+    }
+    if (inline_body_calls_param(fn, n->a, p) || inline_body_calls_param(fn, n->b, p) ||
+        inline_body_calls_param(fn, n->c, p) || inline_body_calls_param(fn, n->d, p))
+        return 1;
+    for (i = 0; i < n->list_len; ++i)
+        if (inline_body_calls_param(fn, n->list[i], p))
+            return 1;
+    return 0;
+}
+
+/* Does the inline function fn call its parameter p? An argument temp has no
+ * function type to call through, so such a call is not expanded. */
+int ast_inline_calls_param(struct Sym *fn, int p)
+{
+    return type_ptr_depth(fn->proto_types[p]) > 0 &&
+           inline_body_calls_param(fn, inline_substitution_body(fn), p);
 }
 
 static unsigned long g_inline_live_temp_mask;
@@ -385,6 +425,8 @@ static int prepare_inline_arg_temps(
 
         if (!inline_arg_needs_temp(n->list[i], fn->inline_param_use_count[i]))
             continue;
+        if (ast_inline_calls_param(fn, i))
+            return 0;
 
         slot = i;
         if ((unavailable & (1UL << slot)) != 0) {
