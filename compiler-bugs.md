@@ -399,6 +399,57 @@ name (`int s = n; { int s[s]; }`). The array gets the wrong size when the outer
 object is a local, and is rejected (DCC-E1002) when it is a global. Found
 reviewing BUG-290. Reproducer: [bug293.c](tests/known-bugs/bug293.c).
 
+## BUG-295
+
+A function-scope array with an omitted length counts its initializer wrongly or
+is rejected when it is an automatic array of structs with a string and no inner
+braces (`{ "red", 1, "green", 2 }`), a `static` array of an array typedef, an
+array of function pointers, or an array of rows of wide strings. A repair has to
+keep the errors in a compound literal under `sizeof`, and has to count one brace
+group per row for a `static` array (BUG-301). Found settling `sizeof` at lowering.
+Reproducer: [bug295.c](tests/known-bugs/bug295.c).
+
+## BUG-297
+
+In an array bound, `sizeof *b` of `int16_t b[2][3]` is 2, not 6, and `sizeof c[0]`
+of a row pointer `int8_t (*c)[5]` is 1, not 5. The same operand in an ordinary
+expression is right. Found reviewing BUG-296.
+Reproducer: [bug297.c](tests/known-bugs/bug297.c).
+
+## BUG-298
+
+`sizeof v` of an `int8_t` parameter of an inlined function is 2 when the
+argument is the constant 1. Found reviewing BUG-296.
+Reproducer: [bug298.c](tests/known-bugs/bug298.c).
+
+## BUG-299
+
+An inlined function that indexes a row-pointer parameter (`int16_t (*p)[3]`,
+`p[1][2]`) reads the wrong element when the argument is a local array. Found reviewing BUG-296.
+Reproducer: [bug299.c](tests/known-bugs/bug299.c).
+
+## BUG-300
+
+A constant expression takes no postfix operator after a parenthesized name in
+`sizeof`, so `int8_t b[sizeof(a) / sizeof((a)[0])];` is rejected (DCC-E1105, or
+DCC-E1002 in a nested block). Macros that count elements are written this way. Found reviewing BUG-296.
+Reproducer: [bug300.c](tests/known-bugs/bug300.c).
+
+## BUG-301
+
+In `struct T x[][2] = { { 1, 2 }, { 3, 4 } };` at file scope or `static`, each
+brace group is a row. dcc reads it as one struct, so the array gets half its rows.
+With the length written out the result is right. BUG-164 is the automatic form.
+Found reviewing BUG-295.
+Reproducer: [bug301.c](tests/known-bugs/bug301.c).
+
+## BUG-302
+
+A string in parentheses that initializes a character array in a `static` struct
+is rejected (`static struct N n = { ("abc"), 5 };`). gcc and clang accept it.
+Found reviewing BUG-295.
+Reproducer: [bug302.c](tests/known-bugs/bug302.c).
+
 ## Tracking new bugs
 
 Use the [known-bug workflow](tests/known-bugs/README.md) to park a reproducer
@@ -424,3 +475,10 @@ the bug ID to its section and use `—` for an issue number that has yet to be a
 | [BUG-286](#bug-286) | — | wrong result | A function that matches an exact kernel can print another of its string literals |
 | [BUG-292](#bug-292) | — | compile error | An enumeration defined in a `sizeof` operand can stop the compiler with an internal error |
 | [BUG-293](#bug-293) | — | wrong result | A variable-length array whose bound names an outer object of its own name gets the wrong size |
+| [BUG-295](#bug-295) | — | compile error | A local array whose length only its initializer gives is rejected or gets the wrong length for some element types |
+| [BUG-297](#bug-297) | — | wrong result | `sizeof` of a row in a constant expression gives the size of an element or less |
+| [BUG-298](#bug-298) | — | wrong result | `sizeof` of an inlined parameter gives the size of the argument |
+| [BUG-299](#bug-299) | — | wrong result | An inlined function reads the wrong element through a row-pointer parameter given a local array |
+| [BUG-300](#bug-300) | — | compile error | `sizeof((a)[0])` is rejected in a constant expression |
+| [BUG-301](#bug-301) | — | wrong result | An array of rows of structs with an omitted length reads each brace group as one struct |
+| [BUG-302](#bug-302) | — | compile error | A parenthesized string in a `static` initializer is rejected |
