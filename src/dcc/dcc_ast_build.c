@@ -526,6 +526,9 @@ static int ast_expr_is_pointer_assignment_rhs(const struct AstNode *n)
 {
     if (n == NULL)
         return 0;
+    if (n->kind == AST_COMMA)   /* (i, 0) is no null pointer constant */
+        return !ast_expr_is_null_pointer_constant(n->b) &&
+               ast_expr_is_pointer_assignment_rhs(n->b);
     if (ast_expr_is_null_pointer_constant(n))
         return 1;
     /*

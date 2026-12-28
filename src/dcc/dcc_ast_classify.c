@@ -1565,6 +1565,10 @@ int ast_pointer_expr_type(const struct AstNode *n, int *out_type,
         return 1;
     }
 
+    case AST_COMMA:
+        return (ast_is_local_self_add_stmt(n->a) || ast_dead_expr_supported(n->a)) &&
+               ast_pointer_expr_type(n->b, out_type, out_no_deref);
+
     default:
         return 0;
     }
