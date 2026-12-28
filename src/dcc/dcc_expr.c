@@ -9,7 +9,7 @@
  * labels, and supplies callable/aggregate type queries.
  *
  * @par Key entry points
- * parse_sizeof_expr_operand(), sizeof_parse_type_operand(),
+ * sizeof_parse_type_operand(),
  * char_array_string_initializer_extent(), parse_funcptr_declarator(),
  * parse_abstract_funcptr_declarator(), parse_funcptr_prototype_suffix(),
  * parse_array_declarator_dims(), initializer_array_extent(),
@@ -24,50 +24,6 @@
 
 #include "dcc.h"
 #include "dcc_ast.h"
-
-int parse_sizeof_expr_operand(void)
-{
-    int type;
-    int sz;
-    int rhs_type;
-    int rhs_sz;
-    int op;
-
-    if (!sizeof_parse_primary_type(&type, &sz))
-        return sz;
-
-    /* Consume a simple expression without emitting code.  This is intentionally
-     * conservative, but it is enough for C89 sizeof expression cases such as:
-     *     sizeof a + b       (as parsed by caller inside parentheses)
-     *     sizeof(a + 1L)
-     *     sizeof(p[0])
-     *     sizeof(s.field)
-     * Stop at delimiters that belong to the surrounding grammar. */
-    while (g_lex.tok.kind != TOK_EOF && g_lex.tok.kind != ')' && g_lex.tok.kind != ']' &&
-           g_lex.tok.kind != ',' && g_lex.tok.kind != ';') {
-        op = g_lex.tok.kind;
-
-        if (op == '?' || op == ':')
-            break;
-
-        /* post-increment/decrement are unary postfix: no right operand */
-        if (op == TOK_INC || op == TOK_DEC) {
-            next_token();
-            continue;
-        }
-
-        next_token();
-        if (!sizeof_parse_primary_type(&rhs_type, &rhs_sz))
-            break;
-
-        type = sizeof_common_type(type, rhs_type, op);
-        sz = type_size(type);
-        if (sz <= 0) sz = 2;
-    }
-
-    return sz;
-}
-
 
 int type_is_struct_object(int type)
 {

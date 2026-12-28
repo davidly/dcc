@@ -1753,7 +1753,6 @@ int parse_type_name_decl(int *typep, int *sizep)
     return 1;
 }
 
-int parse_sizeof_expr_operand(void);
 
 /* On this target, unsigned char promotes to int and unsigned int fits long. */
 int type_is_unsigned(int t)

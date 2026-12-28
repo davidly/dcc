@@ -275,6 +275,11 @@ void ast_validate_expr_symbols(const struct AstNode *node)
     ast_validate_symbols_in(node, NULL, 0);
 }
 
+void ast_validate_expr_members(const struct AstNode *node)
+{
+    ast_validate_symbols_in(node, NULL, 1);
+}
+
 /* Checks a statement the AST gate accepted before it reaches code
  * generation. Locals its own declarations introduce are not in the symbol
  * table yet, so any name one of them touches is taken as declared; member

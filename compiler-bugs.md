@@ -175,6 +175,8 @@ remaining case needs suppression to survive argument substitution.
 | Found reviewing `sizeof` (BUG-305) | A member of a struct in a function whose bound measures a local (`struct { int8_t m[sizeof a]; }`) had size 1 | [tbug305.c](tests/tbug305.c) |
 | Known-bug reproducer (BUG-301) | The same in an array of rows of structs whose length the initializer gives (`struct T x[][2] = { {1, 2}, {3, 4} };`), also at file scope and `static`: the array got half its rows | [tbug301.c](tests/tbug301.c) |
 | Known-bug reproducer (BUG-295) | A local array whose length only its initializer gives did not compile or got the wrong length when it was an automatic array of structs with a string and no inner braces (`{ "red", 1, "green", 2 }`), a `static` array of an array typedef, an array of function pointers, or had rows of wide strings | [tbug295.c](tests/tbug295.c) |
+| Known-bug reproducers (BUG-297) | In a constant expression `sizeof` of a row (`*b`, `p->m[0]`, `c[0]` of a row pointer) gave the size of an element or less | [tbug297.c](tests/tbug297.c) |
+| Known-bug reproducers (BUG-300) | In a constant expression `sizeof` rejected an operand with parentheses, a cast or a unary operator (`sizeof((a)[0])`, `sizeof(((struct S *)0)->m)`) | [tbug300.c](tests/tbug300.c) |
 | Found reviewing `sizeof` (BUG-296) | An `int` array or `register` scalar kept in bytes showed the narrowed size to a `sizeof` in a declaration, a type name or a constant expression (`int16_t a[3], b[sizeof a];`) | [tnarsz.c](tests/tnarsz.c) |
 | Known-bug reproducer (BUG-201) | A block enumerator did not hide a parameter or object of the same name in the initializers of a nested block | [tbug201.c](tests/tbug201.c) |
 | Known-bug reproducers (BUG-196) | A for-init union or struct that hides an outer struct of another type was rejected (DCC-E0509) in its condition and step | [tbug196.c](tests/tbug196.c) |
@@ -393,13 +395,6 @@ name (`int s = n; { int s[s]; }`). The array gets the wrong size when the outer
 object is a local, and is rejected (DCC-E1002) when it is a global. Found
 reviewing BUG-290. Reproducer: [bug293.c](tests/known-bugs/bug293.c).
 
-## BUG-297
-
-In an array bound, `sizeof *b` of `int16_t b[2][3]` is 2, not 6, and `sizeof c[0]`
-of a row pointer `int8_t (*c)[5]` is 1, not 5. The same operand in an ordinary
-expression is right. Found reviewing BUG-296.
-Reproducer: [bug297.c](tests/known-bugs/bug297.c).
-
 ## BUG-298
 
 `sizeof v` of an `int8_t` parameter of an inlined function is 2 when the
@@ -411,13 +406,6 @@ Reproducer: [bug298.c](tests/known-bugs/bug298.c).
 An inlined function that indexes a row-pointer parameter (`int16_t (*p)[3]`,
 `p[1][2]`) reads the wrong element when the argument is a local array. Found reviewing BUG-296.
 Reproducer: [bug299.c](tests/known-bugs/bug299.c).
-
-## BUG-300
-
-A constant expression takes no postfix operator after a parenthesized name in
-`sizeof`, so `int8_t b[sizeof(a) / sizeof((a)[0])];` is rejected (DCC-E1105, or
-DCC-E1002 in a nested block). Macros that count elements are written this way. Found reviewing BUG-296.
-Reproducer: [bug300.c](tests/known-bugs/bug300.c).
 
 ## BUG-302
 
@@ -450,8 +438,6 @@ the bug ID to its section and use `—` for an issue number that has yet to be a
 | [BUG-286](#bug-286) | — | wrong result | A function that matches an exact kernel can print another of its string literals |
 | [BUG-292](#bug-292) | — | compile error | An enumeration defined in a `sizeof` operand can stop the compiler with an internal error |
 | [BUG-293](#bug-293) | — | wrong result | A variable-length array whose bound names an outer object of its own name gets the wrong size |
-| [BUG-297](#bug-297) | — | wrong result | `sizeof` of a row in a constant expression gives the size of an element or less |
 | [BUG-298](#bug-298) | — | wrong result | `sizeof` of an inlined parameter gives the size of the argument |
 | [BUG-299](#bug-299) | — | wrong result | An inlined function reads the wrong element through a row-pointer parameter given a local array |
-| [BUG-300](#bug-300) | — | compile error | `sizeof((a)[0])` is rejected in a constant expression |
 | [BUG-302](#bug-302) | — | compile error | A parenthesized string in a `static` initializer is rejected |

@@ -25,6 +25,8 @@
 - `sizeof` in a constant expression of a nested block measures the innermost
   object of the name (BUG-304).
 - A struct member whose bound measures a local has its full size (BUG-305).
+- `sizeof` in a constant expression takes the same operands, and gives the same
+  sizes, as elsewhere: rows, casts, `sizeof(((struct S *)0)->m)` (BUG-297, BUG-300).
 - A block object is found by its declaration in every stage of the compiler, no
   longer by its spelling.
 

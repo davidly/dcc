@@ -208,6 +208,7 @@ struct AstCompoundLitSpan {
 void ast_arena_init(struct AstArena *ar);
 void *ast_arena_alloc(struct AstArena *ar, size_t n);
 void ast_arena_reset(struct AstArena *ar);   /* keep first block, drop rest */
+void ast_arena_free(struct AstArena *ar);    /* drop every block */
 
 /* ---- node construction (all allocate from `ar`) ---- */
 void ast_note_height(struct AstNode *n);
@@ -234,6 +235,7 @@ void ast_scan_decl_span(const struct AstNode *n);
 void ast_replay_compound_literal(const struct AstNode *n);
 void ast_process_expr_metadata(const struct AstNode *n);
 void ast_validate_expr_symbols(const struct AstNode *n);
+void ast_validate_expr_members(const struct AstNode *n);
 void ast_validate_stmt_symbols(const struct AstNode *n);
 int ast_process_inline_call_metadata(
     const struct AstNode *call, int result_dead);
@@ -331,6 +333,7 @@ int ast_sizeof_expr_value(const struct AstNode *n);
 /* As above, for an operand lowered before its nested-block locals were
  * replayed: first re-derives the stale parse-time types of its subtree. */
 int ast_sizeof_expr_value_replayed(const struct AstNode *n);
+int ast_parse_constant_sizeof(void);
 int ast_bound_pointer_type(const struct AstNode *n);
 struct Sym *ast_called_symbol(const struct AstNode *callee);
 struct FieldDef *ast_unique_field_by_name(const char *name);

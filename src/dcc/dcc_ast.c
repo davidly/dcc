@@ -100,6 +100,16 @@ void ast_arena_reset(struct AstArena *ar)
     }
 }
 
+void ast_arena_free(struct AstArena *ar)
+{
+    int i;
+
+    for (i = 0; i < ar->nblocks; i++)
+        free(ar->blocks[i]);
+    free(ar->blocks);
+    ast_arena_init(ar);
+}
+
 /* ------------------------------------------------------------------------- *
  * Node constructors.
  * ------------------------------------------------------------------------- */

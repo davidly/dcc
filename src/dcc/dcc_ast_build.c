@@ -1042,7 +1042,8 @@ static struct AstNode *p_primary(struct AstArena *ar)
                 n->bound_global = n->sym != NULL;
             }
         }
-        if (n->sym != NULL && !n->bound_global && ast_block_decl_hides(n->sval)) {
+        if (n->sym != NULL && !n->bound_global && ast_block_decl_hides(n->sval) &&
+            !(g_bind_overlay_on && n->sym == ast_bind_overlay_find(n->sval))) {
             bind_stat("A1.hidden_sym");
             n->hidden_sym = n->sym;
             n->sym = NULL;
@@ -3894,4 +3895,50 @@ void ast_dump(const struct AstNode *n, int depth)
     ast_dump(n->d, depth + 1);
     for (i = 0; i < n->list_len; i++)
         ast_dump(n->list[i], depth + 1);
+}
+
+static int ast_has_unknown_member(const struct AstNode *n)
+{
+    int i;
+
+    if (n == NULL)
+        return 0;
+    if ((n->kind == AST_MEMBER && ast_member_field_for_sizeof(n) == NULL) ||
+        ast_has_unknown_member(n->a) || ast_has_unknown_member(n->b) ||
+        ast_has_unknown_member(n->c) || ast_has_unknown_member(n->d))
+        return 1;
+    for (i = 0; i < n->list_len; ++i)
+        if (ast_has_unknown_member(n->list[i]))
+            return 1;
+    return 0;
+}
+
+/* The size of a sizeof operand in a constant expression: the lexer is on a
+ * unary expression that is not a type name. The tree is only measured, so it
+ * lives here and is dropped. */
+int ast_parse_constant_sizeof(void)
+{
+    struct AstArena arena;
+    struct AstNode *operand;
+    int overlay = g_bind_overlay_on;
+    int diagnostics = g_diag_error_count;
+    int size = 0;
+
+    ast_arena_init(&arena);
+    /* The objects of a block still being built are not in the local table. */
+    g_bind_overlay_on = 1;
+    operand = p_unary(&arena);
+    if (operand != NULL)
+        ast_validate_expr_members(operand);
+    if (g_diag_error_count == diagnostics) {
+        if (ast_sizeof_whole_vla_sym(operand) != NULL)
+            error_here("sizeof applied to a variable-length array is not supported");
+        else if (operand == NULL || ast_has_unknown_member(operand))
+            error_here("unsupported sizeof expression");
+        else
+            size = ast_sizeof_expr_value(operand);
+    }
+    g_bind_overlay_on = overlay;
+    ast_arena_free(&arena);
+    return size > 0 ? size : 2;
 }

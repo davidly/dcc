@@ -994,8 +994,6 @@ int type_is_incomplete_struct(int type);
 void check_local_object_complete(const char *name, int type);
 void skip_balanced_bracket(int open_ch, int close_ch);
 int parse_offsetof_value(void);
-int sizeof_common_type(int a, int b, int op);
-int sizeof_parse_primary_type(int *typep, int *sizep);
 
 /* ---- fold ---- */
 unsigned long cf_mask_for_type(int type);
@@ -1024,7 +1022,6 @@ int try_parse_speculative_const_expr_value(struct ConstVal *out);
 int try_parse_integer_const_expr_value(struct ConstVal *out);
 
 /* ---- expr ---- */
-int parse_sizeof_expr_operand(void);
 int sizeof_parse_type_operand(int *typep);
 int type_is_struct_object(int type);
 int same_struct_type(int a, int b);
