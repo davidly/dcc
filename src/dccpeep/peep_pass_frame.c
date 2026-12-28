@@ -903,12 +903,12 @@ static long ix_operand_offset(int line)
  * the save on entry, a restore before each return and loads of a constant
  * that no callee could take. Every other function preserves IY, so none of
  * them is needed. The save sits between the caller's arguments and the saved
- * IX, so a function that reads an argument, or addresses through SP other
- * than to allocate, is left alone.
+ * IX, so a function that reads an argument, takes the frame's address or
+ * addresses through SP other than to allocate is left alone.
  */
 static void remove_unused_iy_save(FrameFunction *function)
 {
-    int line, save = -1, loads = 0, calls = 0;
+    int line, save = -1, loads = 0, calls = 0, frames = 0;
 
     if (peep_function_has_local_calls(function->start, function->end))
         return;
@@ -934,6 +934,8 @@ static void remove_unused_iy_save(FrameFunction *function)
         } else if (!strncmp(code, "ld iy,", 6) &&
                    info->right.kind == PEEP_OPERAND_IMMEDIATE) {
             ++loads;
+        } else if (!strcmp(code, "push ix")) {
+            ++frames;
         } else if (info->opcode == PEEP_OPCODE_CALL) {
             calls += strcmp(code, "call __stchk") != 0;
         } else if (strstr(code, "iy") || ix_operand_offset(line) > 0 ||
@@ -945,7 +947,8 @@ static void remove_unused_iy_save(FrameFunction *function)
             return;
         }
     }
-    if (loads > 0 && calls > 0)
+    /* A second `push ix` takes the frame's address. */
+    if (frames > 1 || (loads > 0 && calls > 0))
         return;
     for (line = function->start; save >= 0 && line < function->end; ++line)
         if (peep_line_info(line)->kind == PEEP_LINE_INSTRUCTION &&
