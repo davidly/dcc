@@ -416,6 +416,7 @@ static int try_scan_inline_local_decl(struct Sym *fn, struct AstNode *body)
         return 0;
     if (!ast_decl_span_seek(first, &save))
         return 0;
+    bind_stat("P6.inline_scan");
 
     ok = 0;
     name[0] = 0;
@@ -442,6 +443,7 @@ static int try_scan_inline_local_decl(struct Sym *fn, struct AstNode *body)
 
     if (!ok)
         return 0;
+    bind_stat("P6.inline_scan_adopted");
 
     namelen = strlen(name);
     if (namelen > sizeof(fn->inline_local_name) - 1)
@@ -2391,6 +2393,7 @@ static int scan_compound_literal_if_present(void)
         g_tok_unsigned_suffix = save_unsigned_suffix;
         return 0;
     }
+    bind_stat("P6.compound_literal_scan");
 
     lex_restore(&_ls);
     g_tok_long_suffix = save_long_suffix;

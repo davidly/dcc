@@ -32,11 +32,16 @@ CONFIGS = {
     "nonarrow": ["-fno-narrow"],
 }
 
-# Generator seeds of the BLK1/BLK2 fuzz windows.
+# Generator seeds of the fuzz windows.
 FUZZ_WINDOWS = {
     "BLK1": "53964-54003,58652-58691,66436-66475,67047-67086,69961-70000",
     "BLK2": "11460-11499,17444-17483,19000-19039,20200-20239,26400-26439",
+    "FLT": "9408-9447,11294-11333,14552-14591",
+    "FRONT": "1-34",
 }
+
+# Windows that do not use the integer generator.
+FUZZ_GENERATORS = {"FLT": "float", "FRONT": "frontend"}
 
 LINE_RE = re.compile(r"^; BIND-STATS fn=(\S+)((?: [A-Za-z0-9_.]+=\d+)*)\s*$")
 CALL_RE = re.compile(r"\b(?:bind_stat|BIND_PHASE_END)\s*\(")
@@ -131,11 +136,11 @@ def compile_source(
     return parse_stats(completed.stderr), ""
 
 
-def generate_fuzz(seed: int, directory: Path) -> Path | None:
+def generate_fuzz(seed: int, directory: Path, generator: str) -> Path | None:
     target = directory / ("seed%d.c" % seed)
     completed = subprocess.run(
         [sys.executable, str(ROOT / "scripts" / "clang-oracle-fuzz.py"),
-         "--generate", str(seed), str(target)],
+         "--gen", generator, "--generate", str(seed), str(target)],
         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False,
         cwd=ROOT)
     return target if completed.returncode == 0 and target.exists() else None
@@ -206,7 +211,8 @@ def parse_args() -> argparse.Namespace:
         help="extended-test sources (skipped when absent)")
     parser.add_argument(
         "--fuzz", action="append", default=[],
-        help="BLK1, BLK2 or a seed list such as 11460-11499,17444 (repeatable)")
+        help="BLK1, BLK2, FLT, FRONT or an integer seed list such as "
+             "11460-11499,17444 (repeatable)")
     parser.add_argument(
         "--configs", default="default,stackcheck,nonarrow",
         help="comma list of: " + ", ".join(CONFIGS))
@@ -240,11 +246,12 @@ def collect(args: argparse.Namespace) -> dict:
         groups["extended"] = mine(sorted(extended.glob("*.c")))
     for name in args.fuzz:
         spec = FUZZ_WINDOWS.get(name, name)
+        generator = FUZZ_GENERATORS.get(name, "int")
         directory = work / name
         directory.mkdir(parents=True, exist_ok=True)
         with ThreadPoolExecutor(max_workers=max(1, args.jobs)) as pool:
             seeds = mine(seed_list(spec))
-            paths = list(pool.map(lambda s: generate_fuzz(s, directory), seeds))
+            paths = list(pool.map(lambda s: generate_fuzz(s, directory, generator), seeds))
         for seed, path in zip(seeds, paths):
             if path is None:
                 failures.append("fuzz-%s/gen/seed%d: generator failed" % (name, seed))

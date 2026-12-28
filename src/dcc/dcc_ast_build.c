@@ -499,8 +499,10 @@ static int ast_expr_is_pointer_assignment_rhs(const struct AstNode *n)
      * default it to int.  Do not treat that as an integer-to-pointer
      * assignment; a genuinely undeclared identifier is diagnosed later.
      */
-    if (ast_expr_base_ident_unresolved(n))
+    if (ast_expr_base_ident_unresolved(n)) {
+        bind_stat("A6.unresolved_rhs");
         return 1;
+    }
     /* AST validation runs before nested-block declarations have entered the
      * active symbol table.  Preserve that uncertainty through pointer
      * arithmetic as well: `p[i] = local_ptr + 1` is otherwise inferred as
@@ -509,8 +511,10 @@ static int ast_expr_is_pointer_assignment_rhs(const struct AstNode *n)
      * undeclared identifier. */
     if (n->kind == AST_BINARY && (n->op == '+' || n->op == '-') &&
         (ast_expr_base_ident_unresolved(n->a) ||
-         (n->op == '+' && ast_expr_base_ident_unresolved(n->b))))
+         (n->op == '+' && ast_expr_base_ident_unresolved(n->b)))) {
+        bind_stat("A6.unresolved_arith");
         return 1;
+    }
     if (type_ptr_depth(ast_expr_type_for_sizeof(n)) > 0)
         return 1;
     if (ast_expr_is_array_decay(n) || ast_expr_is_array_row(n) ||
@@ -2435,6 +2439,7 @@ int ast_decl_span_simple_type(const struct AstNode *n, const char *name)
     if (n == NULL || n->kind != AST_DECL || (sp = n->aux) == NULL ||
         sp->simple_type == 0 || strcmp(sp->simple_name, name) != 0)
         return 0;
+    bind_stat("A8.simple_type_hit");
     return sp->simple_type;
 }
 
@@ -2444,8 +2449,11 @@ int ast_decl_span_touches_name(const struct AstNode *n, const char *name)
 
     if (n == NULL || n->kind != AST_DECL || (sp = n->aux) == NULL)
         return 1;
-    return sp->names_overflow ||
-           decl_span_has_name(sp->touched, sp->touched_count, name) ||
+    if (sp->names_overflow) {
+        bind_stat("A9.names_overflow_touch");
+        return 1;
+    }
+    return decl_span_has_name(sp->touched, sp->touched_count, name) ||
            decl_span_has_name(sp->declared, sp->declared_count, name);
 }
 
@@ -2455,8 +2463,11 @@ int ast_decl_span_declares_name(const struct AstNode *n, const char *name)
 
     if (n == NULL || n->kind != AST_DECL || (sp = n->aux) == NULL)
         return 1;
-    return sp->names_overflow ||
-           decl_span_has_name(sp->declared, sp->declared_count, name);
+    if (sp->names_overflow) {
+        bind_stat("A9.names_overflow_declare");
+        return 1;
+    }
+    return decl_span_has_name(sp->declared, sp->declared_count, name);
 }
 
 const struct AstBoundDecl *ast_decl_bound_records(const struct AstNode *n)
@@ -2477,8 +2488,10 @@ int ast_decl_unbound_may_declare(const struct AstNode *n, const char *name)
     if (n == NULL || n->kind != AST_DECL || (sp = n->aux) == NULL ||
         sp->bind_state != 2)
         return 0;
-    if (sp->names_overflow)
+    if (sp->names_overflow) {
+        bind_stat("A9.names_overflow_may_declare");
         return 1;
+    }
     /* The scanner records declared names clipped to DECL_SPAN_NAME_LEN - 1
      * characters without raising the overflow flag, so a longer name is
      * matched by its clipped prefix, which can only over-approximate. */
@@ -2494,6 +2507,7 @@ const char *ast_decl_span_int_counter(const struct AstNode *n, long *init)
     if (n == NULL || n->kind != AST_DECL || (sp = n->aux) == NULL ||
         sp->counter_name[0] == 0 || sp->counter_init > 0x7fff)
         return NULL;
+    bind_stat("A8.counter_hit");
     *init = sp->counter_init;
     return sp->counter_name;
 }
@@ -3235,8 +3249,10 @@ static const struct DeclBinding *ast_block_decl_binding(const char *name)
         const struct DeclBinding *binding;
 
         for (binding = span->bindings; binding != NULL; binding = binding->next)
-            if (strcmp(binding->name, name) == 0)
+            if (strcmp(binding->name, name) == 0) {
+                bind_stat("A3.binding_hit");
                 return binding;
+            }
     }
     return NULL;
 }
@@ -3249,7 +3265,11 @@ static int ast_block_decl_hides(const char *name)
 static int ast_block_decl_is_array(const char *name)
 {
     const struct DeclBinding *binding = ast_block_decl_binding(name);
-    return binding != NULL && binding->is_array;
+    if (binding != NULL && binding->is_array) {
+        bind_stat("A3.is_array_hit");
+        return 1;
+    }
+    return 0;
 }
 
 /* Build a brace-delimited block `{ stmt* }`.  Local declarations (and

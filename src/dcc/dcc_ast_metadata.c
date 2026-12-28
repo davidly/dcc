@@ -242,20 +242,25 @@ static void ast_validate_symbols_in(const struct AstNode *node,
     }
     if (node->kind == AST_IDENT &&
         find_sym(node->sval) == NULL &&
-        find_enum_const(node->sval) < 0 &&
-        !ast_stmt_decl_touches_name(scope, node->sval)) {
-        char message[MAX_TOK_TEXT + 64];
-        const char *source_file =
-            node->file != NULL && node->file[0] != 0
-                ? node->file
-                : (input_name ? input_name : "<input>");
+        find_enum_const(node->sval) < 0) {
+        if (ast_stmt_decl_touches_name(scope, node->sval)) {
+            /* The statement's own declaration touches the name: the
+             * exemption that keeps validation from reporting it. */
+            bind_stat("A9.decl_touch_exemption");
+        } else {
+            char message[MAX_TOK_TEXT + 64];
+            const char *source_file =
+                node->file != NULL && node->file[0] != 0
+                    ? node->file
+                    : (input_name ? input_name : "<input>");
 
-        sprintf(message, "use of undeclared identifier '%s'",
-                node->sval);
-        dcc_error_at(source_file,
-                     node->line > 0 ? node->line : g_lex.tok_line,
-                     node->line > 0 ? node->pos : -1, message, NULL);
-        return;
+            sprintf(message, "use of undeclared identifier '%s'",
+                    node->sval);
+            dcc_error_at(source_file,
+                         node->line > 0 ? node->line : g_lex.tok_line,
+                         node->line > 0 ? node->pos : -1, message, NULL);
+            return;
+        }
     }
     ast_validate_symbols_in(node->a, scope, members);
     ast_validate_symbols_in(node->b, scope, members);

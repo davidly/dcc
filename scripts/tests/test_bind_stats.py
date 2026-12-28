@@ -77,7 +77,7 @@ class ParseTests(unittest.TestCase):
                 tests_dir=str(work / "corpus"), extended_dir=str(work / "none"),
                 work_dir=str(work / "scratch"))
             original = bind_stats.generate_fuzz
-            bind_stats.generate_fuzz = lambda seed, directory: None
+            bind_stats.generate_fuzz = lambda seed, directory, generator: None
             try:
                 raw = bind_stats.collect(args)
             finally:

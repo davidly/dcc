@@ -203,14 +203,18 @@ int ast_capture_struct_value_element(struct Sym *s, int offset, int type)
     struct AstNode *n;
     int errors_before = errors;
 
+    bind_stat("P5.trial_build");
     n = struct_value_element_build(type);
-    if (n == NULL)
+    if (n == NULL) {
+        bind_stat("P5.unrecognized");
         return 0;
+    }
     ast_validate_expr_symbols(n);
     if (errors == errors_before) {
         mir_capture_struct_element_copy(s, offset, type, n);
         ast_process_expr_metadata(n);
-    }
+    } else
+        bind_stat("P5.rewound");
     ast_arena_reset(&g_ast_init_arena);
     return 1;
 }
@@ -220,8 +224,11 @@ int ast_capture_struct_value_element(struct Sym *s, int offset, int type)
  * left after the expression and nothing is captured. */
 int ast_skip_struct_value_element(int type)
 {
-    if (struct_value_element_build(type) == NULL)
+    bind_stat("P5.skip_build");
+    if (struct_value_element_build(type) == NULL) {
+        bind_stat("P5.skip_unrecognized");
         return 0;
+    }
     ast_arena_reset(&g_ast_init_arena);
     return 1;
 }
