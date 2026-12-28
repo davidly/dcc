@@ -1439,7 +1439,10 @@ int sizeof_parse_primary_type(int *typep, int *sizep)
         return 0;
     }
 
-    s = find_sym(g_lex.tok.text);
+    /* An object of a block still being built has no entry in the local table. */
+    s = ast_bind_overlay_find(g_lex.tok.text);
+    if (!s)
+        s = find_sym(g_lex.tok.text);
     if (!s) {
         /* enum constants behave like int; unknown identifiers are diagnosed. */
         for (i = 0; i < nenum_consts; ++i) {
