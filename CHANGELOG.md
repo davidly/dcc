@@ -29,6 +29,8 @@
   sizes, as elsewhere: rows, casts, `sizeof(((struct S *)0)->m)` (BUG-297, BUG-300).
 - An `enum`, a `typedef` or a `_Static_assert` of a nested block that mentions an
   object does not hide it (BUG-309).
+- `sizeof L"abc"`, `sizeof *n` of an array of pointers and `sizeof *v` of a
+  two-dimensional variable-length array are right (BUG-310, BUG-313).
 - A block object is found by its declaration in every stage of the compiler, no
   longer by its spelling.
 

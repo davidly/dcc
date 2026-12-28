@@ -326,6 +326,9 @@ int ast_expr_type_for_sizeof(const struct AstNode *n)
     case AST_UNARY:
         lt = ast_expr_type_for_sizeof(n->a);
         if (n->op == '*') {
+            /* An array names its elements by their type already. */
+            if (ast_expr_is_array_decay(n->a))
+                return lt;
             lt = type_decay_ptr(lt);
             return (lt & 15) == TYPE_VOID ? TYPE_CHAR : lt;
         }
@@ -608,10 +611,20 @@ int ast_sizeof_expr_value(const struct AstNode *n)
         }
         break;
     case AST_STR_LIT:
-        return (int)n->uval + 1;
+        return ((int)n->uval + 1) * (n->ival ? 2 : 1);
     case AST_COMPOUND_LITERAL:
         if (n->sym != NULL && n->sym->size > 0)
             return n->sym->size;
+        break;
+    case AST_UNARY:
+        index_count = 0;
+        for (root = n; root != NULL && root->kind == AST_UNARY && root->op == '*'; root = root->a)
+            ++index_count;
+        s = root != NULL && root->kind == AST_IDENT ? ast_ident_symbol(root) : NULL;
+        if (s != NULL && s->is_vla && s->dim_count > index_count)
+            return type_size(s->type) * sym_array_elems_from_level(s, index_count);
+        if (s != NULL && s->is_vla && s->dim_count == index_count)
+            return type_size(s->type);
         break;
     case AST_INDEX:
         index_count = ast_index_root_and_count(n, &root);
