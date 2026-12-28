@@ -117,21 +117,62 @@ int mir_stream_puts(const char *s, MirStream *stream)
     return 0;
 }
 
-int mir_stream_ends_with(const MirStream *stream, const char *text)
+/* The start of the line that ends at `end`. */
+static size_t mir_stream_line_start(const MirStream *stream, size_t end)
 {
-    size_t n = strlen(text);
+    while (end > 0 && stream->data[end - 1] != '\n')
+        --end;
+    return end;
+}
 
-    return stream->position == stream->length && stream->length >= n &&
-           memcmp(stream->data + stream->length - n, text, n) == 0;
+/* Match the lines of `text` against the last ones written, looking past
+ * comment lines (-gline puts markers between instructions). With `remove`
+ * the matched lines are taken out and the comments stay. */
+static int mir_stream_match_tail(MirStream *stream, const char *text, int remove)
+{
+    size_t starts[8], ends[8];
+    size_t left = strlen(text);
+    size_t end = stream->length;
+    int count = 0;
+
+    if (stream->position != stream->length)
+        return 0;
+    while (left > 0) {
+        size_t start, size;
+
+        if (end == 0 || stream->data[end - 1] != '\n' || count == 8)
+            return 0;
+        start = mir_stream_line_start(stream, end - 1);
+        size = end - start;
+        if (stream->data[start] != ';') {
+            if (size > left ||
+                (size < left && text[left - size - 1] != '\n') ||
+                memcmp(stream->data + start, text + left - size, size) != 0)
+                return 0;
+            starts[count] = start;
+            ends[count++] = end;
+            left -= size;
+        }
+        end = start;
+    }
+    /* Last line first, so the earlier positions stay valid. */
+    for (end = 0; remove && end < (size_t)count; ++end) {
+        memmove(stream->data + starts[end], stream->data + ends[end],
+                stream->length - ends[end]);
+        stream->length -= ends[end] - starts[end];
+    }
+    stream->position = stream->length;
+    return 1;
+}
+
+int mir_stream_ends_with(MirStream *stream, const char *text)
+{
+    return mir_stream_match_tail(stream, text, 0);
 }
 
 int mir_stream_take_back(MirStream *stream, const char *text)
 {
-    if (!mir_stream_ends_with(stream, text))
-        return 0;
-    stream->length -= strlen(text);
-    stream->position = stream->length;
-    return 1;
+    return mir_stream_match_tail(stream, text, 1);
 }
 
 void mir_stream_pop_hl(MirStream *stream)
