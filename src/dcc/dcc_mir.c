@@ -20381,9 +20381,10 @@ enum MirConversionRole {
  * mir.insns[index] and may be left implicit, or -1. The emitters extend a
  * narrow operand, stored value, shift count or returned value by its own
  * type, so a single-use integer conversion that only feeds such a consumer
- * is redundant. Roles: an indirect-store value widened 1/2 -> 2/4 bytes and
- * stored in no more than the widened size; a shift count of any integer
- * type narrowed or widened to at most 2 bytes; a non-shift binary operand
+ * is redundant. Roles: an indirect-store value widened 1/2 -> 2/4 bytes or
+ * narrowed 2 -> 1, and stored in no more than the converted size; a shift
+ * count of any integer type narrowed or widened to at most 2 bytes; a
+ * non-shift binary operand
  * whose conversion width is the computation width (not a 16-bit division or
  * remainder); a 1/2-byte return value widened to the 2-byte return type.
  * Every role excludes constants, bit-fields, bool, pointers, object-tagged
@@ -20429,7 +20430,8 @@ static int mir_implicit_conversion_site(int index, int slot)
         return -1;
     source_bytes = type_size(source->type);
     widened_bytes = type_size(found->type);
-    if (widened_bytes < source_bytes && role != MIR_CONVERSION_ROLE_SHIFT_COUNT)
+    if (widened_bytes < source_bytes && role != MIR_CONVERSION_ROLE_SHIFT_COUNT &&
+        role != MIR_CONVERSION_ROLE_STORE_VALUE)
         return -1;
     if ((role == MIR_CONVERSION_ROLE_BINARY_OPERAND ||
          role == MIR_CONVERSION_ROLE_RETURN_VALUE) &&
@@ -20446,8 +20448,7 @@ static int mir_implicit_conversion_site(int index, int slot)
         if ((consumer->memory_size != 0 &&
              consumer->memory_size != store_bytes) ||
             (source_bytes != 1 && source_bytes != 2) ||
-            (widened_bytes != 2 && widened_bytes != 4) ||
-            widened_bytes <= source_bytes ||
+            widened_bytes == source_bytes ||
             (store_bytes != 1 && store_bytes != 2 && store_bytes != 4) ||
             store_bytes > widened_bytes)
             return -1;

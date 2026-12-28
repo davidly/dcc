@@ -2954,6 +2954,9 @@ int peep_values_dead_after(int line, unsigned registers, unsigned flags)
         if (strstr(lines[scan], "@dcc.return-void")) {
             return_clobbers |= PEEP_REG_DE | PEEP_REG_HL;
             break;
+        } else if (strstr(lines[scan], "@dcc.return-word")) {
+            return_clobbers |= PEEP_REG_DE;
+            break;
         }
     visited = calloc((size_t)nlines, sizeof(*visited));
     waiting = calloc((size_t)nlines, sizeof(*waiting));
@@ -2984,7 +2987,8 @@ int peep_values_dead_after(int line, unsigned registers, unsigned flags)
         if (peep_call_uses_stack_args_only(lines[at]) ||
             eq(at, "call __real"))
             continue;
-        /* C returns expose DE:HL. A, BC and flags are caller-clobbered. */
+        /* C returns expose DE:HL, a word return only HL. A, BC and flags
+         * are caller-clobbered. */
         if (eq(at, "ret") && (live & ~return_clobbers) == 0)
             continue;
         if (eq(at, "ex de,hl")) {
@@ -4796,6 +4800,69 @@ static int pass_ix_byte_load_to_de(void)
 
 
 /*
+ * A byte is widened in HL and exchanged into DE just before HL is loaded:
+ *   ld l,a / ld h,0 / ex de,hl / ld l,X / ld h,Y
+ *   -> ld e,a / ld d,0 / ld l,X / ld h,Y      (X, Y in B, C or the frame)
+ */
+static int pass_widen_byte_in_de(void)
+{
+    int i, changed = 0;
+
+    for (i = 0; i + 4 < nlines; i++) {
+        int off;
+
+        if (!eq(i, "ld l,a") || !eq(i + 1, "ld h,0") || !eq(i + 2, "ex de,hl"))
+            continue;
+        if (!(eq(i + 3, "ld l,c") && eq(i + 4, "ld h,b")) &&
+            !peep_parse_ld_ix_pair(lines[i + 3], lines[i + 4], &off))
+            continue;
+        replace1_tagged(i, "ld e,a", "widen_byte_in_de");
+        replace1(i + 1, "ld d,0");
+        delete_n(i + 2, 1);
+        changed = 1;
+    }
+    return changed;
+}
+
+/*
+ * A high byte is copied to another slot through L, and the whole word is
+ * loaded next. Copy it through H, which then already holds it:
+ *   ld l,(ix+N+1) / ld (ix+M),l / ld l,(ix+N) / ld h,(ix+N+1)
+ *   -> ld h,(ix+N+1) / ld (ix+M),h / ld l,(ix+N)
+ */
+static int pass_ix_high_byte_copy_reuse(void)
+{
+    char high[64], line[64];
+    int i, k, n, m, start, end = 0, owned = 0, changed = 0;
+
+    for (i = 0; i + 3 < nlines; i++) {
+        if (!peep_parse_ld_ix_pair(lines[i + 2], lines[i + 3], &n))
+            continue;
+        sprintf(high, "ld l,(ix%+d)", n + 1);
+        if (!eq(i, high) || sscanf(lines[i + 1], " ld (ix%d),l", &m) != 1)
+            continue;
+        sprintf(line, "ld (ix%+d),l", m);
+        if (!eq(i + 1, line) || m == n || m == n + 1)
+            continue;
+        if (i >= end) {
+            find_function_bounds_any(i, &start, &end);
+            for (owned = 0, k = start; k < end && !owned; ++k)
+                owned = strstr(lines[k], "@dcc.frame-cacheable") != NULL;
+        }
+        if (!owned)
+            continue;
+        sprintf(high, "ld h,(ix%+d)", n + 1);
+        replace1_tagged(i, high, "ix_high_byte_copy_reuse");
+        sprintf(line, "ld (ix%+d),h", m);
+        replace1(i + 1, line);
+        delete_n(i + 3, 1);
+        --end;
+        changed = 1;
+    }
+    return changed;
+}
+
+/*
  * Binary operations (ADD, SUB, CMP, etc.) load the second operand via:
  *
  *   push hl             ; save HL (first operand 'a')
@@ -4833,6 +4900,9 @@ static int pass_ix_pair_load_to_de(void)
         replace1_tagged(i, new_lo, "ix_pair_load_to_de");
         replace1(i + 1, new_hi);
         delete_n(i + 2, 2 + transfer);
+        /* A byte store takes only E. */
+        if (eq(i + 2, "ld (hl),e") && peep_values_dead_after(i + 2, PEEP_REG_D, 0))
+            delete_n(i + 1, 1);
 
         changed = 1;
         if (i > 0) i--;
@@ -14277,6 +14347,7 @@ int main(int argc, char **argv)
         { "pass_fold_const_sub_via_stack", pass_fold_const_sub_via_stack, 0 },
         { "pass_strlen_byte_counter", pass_strlen_byte_counter, 0 },
         { "pass_ix_pair_load_to_de", pass_ix_pair_load_to_de, 0 },
+        { "pass_widen_byte_in_de", pass_widen_byte_in_de, 0 },
         { "pass_bc_pair_load_to_de", pass_bc_pair_load_to_de, 0 },
         { "pass_ix_byte_load_to_de", pass_ix_byte_load_to_de, 0 },
         { "pass_remove_ix_store_reload_hl", pass_remove_ix_store_reload_hl, 0 },
@@ -14660,6 +14731,7 @@ int main(int argc, char **argv)
     RUN_PASS(pass_elim_dead_epilogue_cleanup_pops);
     RUN_PASS(pass_elim_redundant_carry_clear);
     RUN_PASS(pass_elim_dead_reg16_reload);
+    RUN_PASS(pass_ix_high_byte_copy_reuse);
     RUN_PASS(pass_reuse_spilled_hl_address);
     RUN_PASS(pass_elim_redundant_iy_hl_copyback);
     RUN_PASS(pass_ix_const_store_when_hl_dead);

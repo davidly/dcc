@@ -5994,6 +5994,8 @@ void mir_end_function(void)
     }
     if(type_ptr_depth(mir.return_type)==0 && (mir.return_type&15)==TYPE_VOID)
         fputs(";@dcc.return-void\n",destination);
+    else if (type_size(mir.return_type) <= 2)
+        fputs(";@dcc.return-word\n", destination);
     selected_hash = mir_copy_selected_stream(generated, destination);
 
     if (mir.report_mode)
