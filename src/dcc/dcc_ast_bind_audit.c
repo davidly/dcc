@@ -23,60 +23,33 @@
  * DCC_BIND_STATS counts S2c2.ids, S2c2.published, S2c2.unpublished_at_function_end
  * and S2c2.double_publish.
  *
- * The first consumer is the identity pass of MIR (S2c2b). An identifier that
- * names an object of any type that a nested compound-block declaration or a
- * for-init declares, or a block-scope `static` or `extern` of a nested compound
- * block, gets the
- * record's id in AstNode::decl_id (ast_bind_lookup_ident(): innermost record
- * first, so an excluded declaration or a span the bind gave up on shadows an
- * outer slice declaration), lowering names the instruction `#d<id>` (a load,
- * store, address, `sizeof` operand, member base or aggregate callee, S2e2), and the
- * publish hands the internal name to mir_publish_decl(). Lookup shares the
- * overlay with find_local, which only sees the visible records; function
+ * MIR names every block object by its record (S2c2b, S5c). An identifier that
+ * names an object that a nested block or a for-init declares gets the record's
+ * id in AstNode::decl_id (ast_bind_lookup_ident(): innermost record first, so a
+ * function declarator or a span the bind gave up on shadows an outer object).
+ * Lowering names the instruction `#d<id>`, the publish hands the internal name
+ * to mir_publish_decl(), and mir_resolve_decl_ids() puts it in. Lookup shares
+ * the overlay with find_local, which only sees the visible records; function
  * declarators, pruned declarators and give-up barriers ride along invisible.
- * DCC_BIND_AUDIT=1 also checks the identity pass against the legacy M1 pass.
- * A struct or union value is stamped by the flags of its
- * record only (never the tag, field list or size); one declared together with
- * its tag, a typedef or a static_assert is a span the bind gives up on (a
- * barrier), so it is not stamped either, except (S2e8a) a span that defines
- * exactly one enum or one named struct or union tag with a plain body: the
- * tags pass proved what it registered (AstBodyProof, dcc_ast_build.c), the
- * bind skips the body without touching a table (g_bind_tag_skip) and the span
- * is stamped like any other. Its records carry legacy_barrier: they look like
- * the old barrier to ast_bind_declares_ident() and hides_enum, so no consumer
- * but the identity pass sees a change. Anonymous tags, nested bodies, an
- * enumerator that names a type, tag-only spans and any doubt keep the barrier.
- * A static is stamped by the flags of its record only too (bind_static_common()).
- * The static is published before
- * decl_finish_static() files the alias, so mir_publish_decl() cannot know the
- * internal name yet: the slot waits (MirDeclId::await_alias) and the alias note
- * (mir_note_declared_alias -> mir_link_static_alias) completes it, after
- * comparing the published and the noted spelling and internal name; a stamped
- * static that is never linked is fatal in mir_resolve_decl_ids. A static
- * declared at function top level is installed live without a record and never
- * stamped; a for-init static is rejected.
- * Two array residues stay on M1: an operand inside the initializer of a later
- * declaration (parsed before the replay), and the `sizeof` forms whose
- * instruction carries the frozen symbol's spelling instead of the identifier
- * (the whole-VLA and index-root forms); so does a member operand spelled like
- * the array (`a->a`), and a field operand spelled like a hiding local (`x.x`).
+ * Every other name has its symbol in AstNode::sym. So no name of MIR is looked
+ * up by its spelling, and no object may be declared by a span the bind gave up
+ * on: ast_bind_publish() stops there. Such a span is a typedef, a static
+ * assertion, a tag alone, or one with an error.
+ * A span that defines tags with bodies is bound when the tags pass proved what
+ * it registered (AstBodyProof, dcc_ast_build.c); the bind skips the bodies
+ * without touching a table (g_bind_tag_skip).
+ * A static declared at function top level is installed live without a record
+ * and never stamped; a for-init static is rejected. An operand inside the
+ * initializer of a later declaration is parsed at the replay, where the live
+ * symbol has the internal name.
  * An identifier that no symbol resolves yet but that spells an enumeration
  * constant is marked AstNode::hides_enum when the innermost visible record of
  * the spelling is a nested declaration of any kind (ast_bind_declares_ident()),
- * so no later pass reads the constant for it; that test sees the innermost
- * record whatever its kind.
+ * so no later pass reads the constant for it.
  * The loop-header object merges (MIR_OBJECT_MERGE, S4a0) are stamped the same
  * way: mir_emit_object_merges() asks ast_bound_hider() for the innermost open
- * bound declaration of the merged object's spelling (the records of the open
- * AST_DECL spans, newest first; a function declarator never hides, a pruned
- * object declarator hides for M1 and so counts as a hider without identity)
- * and names the merge `#d<id>` of it. An eligible hider is retargeted by
- * the identity pass; the legacy M1 objmerge branch remains for what carries no
- * identity: a hider that is no eligible record (function pointer, row pointer,
- * pointee-volatile pointer, a pruned declarator, ...; counted by OM.hider_ineligible.*) and a hider
- * in a span the bind gives up on (anonymous tag, multi-tag, typedef or
- * static_assert span; OM.id_unbound). The audit compares each stamped merge
- * with the shadow M1 like any other stamped instruction.
+ * bound declaration of the merged object's spelling. A merge keeps the outer
+ * object when the hider has no id: a pruned declarator, which nothing uses.
  *
  * @par Key entry points
  * ast_build_stmt_bound(), ast_bind_begin()/ast_bind_end(), ast_bind_record_new(),
@@ -107,9 +80,6 @@ static struct AstBoundDecl **s_overlay;
 static int s_overlay_n;
 static int s_overlay_cap;
 static struct AstBindCursor s_cursor;
-/* The record the last install published, for the census of the static note
- * that follows it; cleared at every publish entry and cursor change. */
-static const struct AstBoundDecl *s_last_published;
 
 /* Tables a bind pass must leave exactly as it found them. A first mention of a
  * tag (`struct Foo *p;`) registers it in the struct table, which the pass
@@ -230,7 +200,6 @@ void ast_bind_function_begin(void)
         s_snaps = next;
     }
     s_cur_snap = NULL;
-    s_last_published = NULL;
     s_next_id = 0;
     s_placeholder_id = 0;
     s_ended = 0;
@@ -303,23 +272,7 @@ struct Sym *ast_bind_overlay_find(const char *name)
     return NULL;
 }
 
-/* The identity-keyed slice: what mir_object_eligible accepts of a local the
- * nested blocks or a for-init of a statement declare (an integer scalar, not
- * static, extern, array, VLA, volatile, folded constant, float, aggregate or
- * pointer). */
-static int bind_slice_eligible(const struct AstBoundDecl *rec)
-{
-    const struct Sym *v = &rec->view;
-
-    return rec->visible && rec->is_object && !rec->is_static &&
-           v->storage == SC_LOCAL && !v->is_const_value && !v->is_array &&
-           !v->is_vla && !v->is_volatile && !v->is_funcptr &&
-           !type_is_struct_object(v->type) && type_ptr_depth(v->type) == 0 &&
-           !type_is_float(v->type) && type_size(v->type) >= 1 &&
-           type_size(v->type) <= 4;
-}
-
-/* The data pointers of the same declarations: a pointer object (any depth,
+/* The data pointers a nested block or a for-init declares: a pointer object (any depth,
  * any pointee but a function) with no array, row (`T (*p)[N]` sets dim_count
  * on the pointer, a retained pointee row sets pointee_dim_count), runtime
  * stride or volatile qualification of the pointer or of what it points to. */
@@ -492,7 +445,7 @@ static int bind_id_kind(const struct AstBoundDecl *rec)
  * stops every name, and a record of a span
  * that used to be a barrier answers as the barrier did, for the consumers
  * that must see the nesting as it was before such spans were bound. */
-static const struct AstBoundDecl *bind_innermost(const char *name, int mark, int old_barriers)
+static const struct AstBoundDecl *bind_innermost(const char *name, int mark)
 {
     int i;
 
@@ -501,8 +454,6 @@ static const struct AstBoundDecl *bind_innermost(const char *name, int mark, int
     for (i = s_overlay_n - 1; i >= mark; --i) {
         const struct AstBoundDecl *rec = s_overlay[i];
 
-        if (old_barriers && (rec->barrier || rec->legacy_barrier))
-            return NULL;
         if (rec->barrier) {
             if (rec->barrier_decl == NULL ||
                 ast_decl_unbound_may_declare(rec->barrier_decl, name))
@@ -517,7 +468,7 @@ static const struct AstBoundDecl *bind_innermost(const char *name, int mark, int
 
 int ast_bind_lookup_ident(const char *name)
 {
-    const struct AstBoundDecl *rec = bind_innermost(name, 0, 0);
+    const struct AstBoundDecl *rec = bind_innermost(name, 0);
 
     if (rec == NULL)
         return 0;
@@ -526,7 +477,7 @@ int ast_bind_lookup_ident(const char *name)
 
 const struct Sym *ast_bind_hidden_object(const char *name, const struct Sym *outer)
 {
-    const struct AstBoundDecl *rec = bind_innermost(name, 0, 0);
+    const struct AstBoundDecl *rec = bind_innermost(name, 0);
     int i;
 
     if (rec == NULL || rec->is_object)
@@ -540,7 +491,7 @@ const struct Sym *ast_bind_hidden_object(const char *name, const struct Sym *out
 
 int ast_bind_declares_ident(const char *name, int mark)
 {
-    return bind_innermost(name, mark, 1) != NULL;
+    return bind_innermost(name, mark) != NULL;
 }
 
 int ast_bound_hider(const struct AstBoundDecl *head, const char *name, int *kind,
@@ -556,58 +507,10 @@ int ast_bound_hider(const struct AstBoundDecl *head, const char *name, int *kind
         return 0;
     *kind = bind_id_kind(hider);
     *for_init = hider->for_init;
-    /* A pruned declarator has no slot and no published id, but M1 still gives
-     * it a block alias that hides older ones: it is the hider, without identity. */
+    /* A pruned declarator has no slot and no published id; nothing uses it. */
     if (!hider->visible)
         return -1;
     return bind_id_eligible(hider) ? hider->decl_id : -1;
-}
-
-static int bind_census_bits(const struct AstBoundDecl *rec)
-{
-    int bits = AST_BIND_CENSUS_BOUND;
-
-    if (rec->for_init)
-        bits |= AST_BIND_CENSUS_FOR_INIT;
-    if (bind_slice_eligible(rec))
-        bits |= AST_BIND_CENSUS_SLICE;
-    if (bind_ptr_eligible(rec))
-        bits |= AST_BIND_CENSUS_POINTER;
-    if (bind_array_eligible(rec))
-        bits |= AST_BIND_CENSUS_ARRAY;
-    if (bind_vla_eligible(rec))
-        bits |= AST_BIND_CENSUS_VLA;
-    if (bind_volatile_eligible(rec))
-        bits |= AST_BIND_CENSUS_VOLATILE;
-    if (bind_float_eligible(rec))
-        bits |= AST_BIND_CENSUS_FLOAT;
-    if (bind_const_eligible(rec))
-        bits |= AST_BIND_CENSUS_CONST;
-    if (bind_struct_eligible(rec))
-        bits |= AST_BIND_CENSUS_STRUCT;
-    if (bind_volatile_struct_eligible(rec))
-        bits |= AST_BIND_CENSUS_VSTRUCT;
-    if (bind_static_data_eligible(rec))
-        bits |= AST_BIND_CENSUS_STATIC;
-    if (bind_static_agg_eligible(rec))
-        bits |= AST_BIND_CENSUS_STATIC_AGG;
-    if (bind_static_volatile_eligible(rec))
-        bits |= AST_BIND_CENSUS_STATIC_VOL;
-    return bits;
-}
-
-int ast_bind_replay_census(void)
-{
-    const struct AstBoundDecl *rec = s_cursor.next;
-
-    if (!s_cursor.active || scan_mode || s_cursor.state != 1 || rec == NULL)
-        return 0;
-    return bind_census_bits(rec);
-}
-
-int ast_bind_static_census(void)
-{
-    return s_last_published != NULL ? bind_census_bits(s_last_published) : 0;
 }
 
 static void bind_check_residue(const struct BindResidue *r)
@@ -1013,24 +916,6 @@ void ast_bind_barrier(const struct AstNode *decl)
     bind_overlay_push(rec);
 }
 
-/* The span bound at overlay index pre onward declares what a barrier there
- * used to hide: the barrier goes below its records, and they keep answering
- * as the barrier did to what asks about the nesting rather than for an id. */
-void ast_bind_span_commit(int pre, const struct AstNode *decl)
-{
-    int i;
-
-    ast_bind_barrier(decl);
-    for (i = s_overlay_n - 1; i > pre; --i) {
-        struct AstBoundDecl *rec = s_overlay[i - 1];
-
-        s_overlay[i - 1] = s_overlay[i];
-        s_overlay[i] = rec;
-    }
-    for (i = pre + 1; i < s_overlay_n; ++i)
-        s_overlay[i]->legacy_barrier = 1;
-}
-
 /* The records stay on the function's lists, as those of any span the bind
  * gave up on, but nothing looks them up. */
 void ast_bind_span_abandon(int pre, const struct AstNode *decl)
@@ -1077,7 +962,6 @@ void ast_bind_replay_enter(struct AstBindCursor *save, const struct AstBoundDecl
     if (scan_mode || s_busy)
         bind_internal_error("replay cursor opened by a scan, probe or bind pass");
     *save = s_cursor;
-    s_last_published = NULL;
     s_cursor.next = head;
     s_cursor.state = state;
     s_cursor.line = line;
@@ -1088,7 +972,6 @@ void ast_bind_replay_enter(struct AstBindCursor *save, const struct AstBoundDecl
 void ast_bind_replay_leave(const struct AstBindCursor *save)
 {
     s_cursor = *save;
-    s_last_published = NULL;
 }
 
 /* A published record's fields stay what the first install gave them. */
@@ -1124,11 +1007,9 @@ static void bind_publish(struct AstBoundDecl *rec, const struct LocalDeclResult 
         rec->installed_type = live->type;
     }
     rec->published = 1;
-    s_last_published = rec;
     bind_stat("S2c2.published");
     mir_publish_decl(rec->decl_id, rec->r.source_name, rec->internal_name,
-                     rec->for_init, bind_id_eligible(rec) ? bind_id_kind(rec) : 0,
-                     rec->is_static);
+                     rec->for_init, bind_id_eligible(rec) ? bind_id_kind(rec) : 0);
 }
 
 static void audit_fail(const char *source, const char *field, long bound, long live)
@@ -1298,20 +1179,14 @@ void ast_bind_publish(const struct LocalDeclResult *live, const struct Sym *s,
     }
     if (scan_mode)
         bind_internal_error("declarator installed by a scan or probe inside a real replay");
-    s_last_published = NULL;
     s_cursor.index++;
-    if (s_cursor.state == 0) {
-        if (audit)
-            bind_stat("S2c1.audit_unbound");
-        if (is_static)
-            bind_stat("S2e7.static_replay_unbound");
-        return;
-    }
     if (s_cursor.state != 1 || errors > 0) {
+        /* MIR names a block object by its declaration id alone, so a use of an
+         * object without one would read another object. */
+        if (errors == 0 && status != DECL_RESOLVE_FUNCTION)
+            replay_mismatch(live, "an object declaration was not bound");
         if (audit)
             bind_stat("S2c1.audit_skipped");
-        if (is_static)
-            bind_stat("S2e7.static_replay_unbound");
         return;
     }
     rec = (struct AstBoundDecl *)s_cursor.next;

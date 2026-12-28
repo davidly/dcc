@@ -370,8 +370,6 @@ void mir_reserve_alias(int index)
     MIR_GROW_COLUMN(mir.alias_source_names);
     MIR_GROW_COLUMN(mir.alias_internal_names);
     MIR_GROW_COLUMN(mir.alias_declaration_indices);
-    MIR_GROW_COLUMN(mir.alias_starts);
-    MIR_GROW_COLUMN(mir.alias_census);
     mir.alias_capacity = column_capacity_after(capacity, index);
 }
 
@@ -478,13 +476,9 @@ void mir_free_function_tables(void)
     free(mir.alias_source_names);
     free(mir.alias_internal_names);
     free(mir.alias_declaration_indices);
-    free(mir.alias_starts);
-    free(mir.alias_census);
     mir.alias_source_names = NULL;
     mir.alias_internal_names = NULL;
     mir.alias_declaration_indices = NULL;
-    mir.alias_starts = NULL;
-    mir.alias_census = NULL;
     mir.alias_capacity = 0;
     free(mir.block_binding_names);
     free(mir.block_binding_objects);
@@ -1518,14 +1512,42 @@ static int mir_find_object(const char *name)
     return -1;
 }
 
-/* A probe object can be reused by disjoint declarations, but not by
- * declarations with overlapping lexical lifetimes. */
+/* Declaration ids published for the function being compiled. The table is
+ * filled only by the bind publish at a real install (mir_publish_decl) and is
+ * the single source the identity pass reads. */
+struct MirDeclId {
+    char source[64];
+    char internal[64];
+    int published;
+    int renamed;     /* the internal name differs from the source spelling */
+    int declaration; /* index of the replayed declaration, -1 outside one */
+    int for_init;   /* declared by a for-init (census) */
+    int kind;       /* AST_BIND_CENSUS_{POINTER,ARRAY,VLA,VOLATILE,CONST,FLOAT,STRUCT,VSTRUCT}, 0 for an integer scalar */
+};
+
+static struct MirDeclId *mir_decl_ids;
+static int mir_decl_id_capacity;
+
+/* The published nested declaration with this internal name, or NULL. */
+static const struct MirDeclId *mir_renamed_declaration(const char *internal)
+{
+    int i;
+
+    for (i = 0; i < mir_decl_id_capacity; ++i)
+        if (mir_decl_ids[i].renamed && strcmp(mir_decl_ids[i].internal, internal) == 0)
+            return &mir_decl_ids[i];
+    return NULL;
+}
+
+/* An object can be reused by disjoint declarations, but not by declarations
+ * with overlapping lexical lifetimes. */
 static int mir_find_replayed_object(const char *name)
 {
     int object = mir_find_object(name);
-    int declaration = -1;
+    const struct MirDeclId *slot;
+    int first;
+    int last;
     int binding;
-    int i;
 
     if (object < 0 || mir.objects[object].bound_name[0] == 0 ||
         strcmp(mir.objects[object].bound_name, name) == 0)
@@ -1533,24 +1555,19 @@ static int mir_find_replayed_object(const char *name)
     for (binding = 0; binding < mir.block_binding_count; ++binding)
         if (strcmp(mir.block_binding_names[binding], name) == 0)
             return object;
-    for (i = 0; i < mir.alias_count; ++i)
-        if (strcmp(mir.alias_internal_names[i], name) == 0) {
-            declaration = mir.alias_declaration_indices[i];
-            break;
-        }
-    if (declaration < 0 || mir.declaration_scope_ends[declaration] < 0)
+    slot = mir_renamed_declaration(name);
+    if (slot == NULL || slot->declaration < 0)
         return object;
-    for (i = 0; i < mir.alias_count; ++i) {
-        int other = mir.alias_declaration_indices[i];
-
-        if (other < 0 || mir.declaration_scope_ends[other] < 0 ||
-            mir.declaration_placeholders[other] >= mir.declaration_scope_ends[declaration] ||
-            mir.declaration_placeholders[declaration] >= mir.declaration_scope_ends[other])
+    first = mir.declaration_placeholders[slot->declaration];
+    last = mir.declaration_scope_ends[slot->declaration];
+    for (binding = 0; last >= 0 && binding < mir.block_binding_count; ++binding) {
+        if (mir.block_binding_objects[binding] != object)
             continue;
-        for (binding = 0; binding < mir.block_binding_count; ++binding)
-            if (mir.block_binding_objects[binding] == object &&
-                strcmp(mir.block_binding_names[binding], mir.alias_internal_names[i]) == 0)
-                return -1;
+        slot = mir_renamed_declaration(mir.block_binding_names[binding]);
+        if (slot != NULL && slot->declaration >= 0 &&
+            mir.declaration_scope_ends[slot->declaration] > first &&
+            mir.declaration_placeholders[slot->declaration] < last)
+            return -1;
     }
     return object;
 }
@@ -1748,23 +1765,15 @@ static int mir_ident_declared_type(const struct AstNode *ident, const struct Sym
     return symbol != NULL ? symbol->type : 0;
 }
 
+/* The internal name of the declaration an identifier is bound to. A bound
+ * global keeps the name the inliner may have qualified. */
 static const char *mir_ident_name(const struct AstNode *node)
 {
-    const char *name;
-
-    if (node == NULL || node->sval == NULL)
-        return node != NULL && node->sym != NULL ? node->sym->name : "?";
-    if (node->sym != NULL && strchr(node->sym->name, '#') != NULL)
-        return node->sym->name;
-    name = resolve_local_rename(node->sval);
-    /* A pending inner declaration must be rebound by its source spelling,
-     * not the internal name of the outer static or for-init it hides. */
-    if (node->hidden_sym != NULL && name != node->sval &&
-        find_sym(name) == node->hidden_sym) {
-        bind_stat("A1.mir_ident_name_hidden");
-        return node->sval;
-    }
-    return name;
+    if (node == NULL)
+        return "?";
+    if (node->sval == NULL || (node->sym != NULL && node->decl_id == 0 && !node->bound_global))
+        return node->sym != NULL ? node->sym->name : "?";
+    return node->sval;
 }
 
 /* The name an instruction carries for the identifier: the identity
@@ -1784,121 +1793,20 @@ static void mir_copy_ident_name(char *dst, const struct AstNode *node,
         mir_copy_name(dst, name);
 }
 
-/* DCC_BIND_STATS only: the values of the VLA_SIZE insns whose name was copied
- * from a symbol (the whole-VLA and indexed-root branches of sizeof) rather
- * than from an identifier, so M1 hits on them can be told from stamped ones
- * without a field on the instruction. */
-static int *mir_symname_sizes;
-static int mir_symname_size_count;
-static int mir_symname_size_capacity;
-
-static void mir_symname_sizes_reset(void)
-{
-    mir_symname_size_count = 0;
-}
-
-static void mir_symname_size_note(int value, const char *key)
-{
-    if (!bind_stats_enabled())
-        return;
-    bind_stat(key);
-    if (mir_symname_size_count == mir_symname_size_capacity) {
-        int capacity = mir_symname_size_capacity > 0
-            ? mir_symname_size_capacity * 2 : 64;
-        int *grown = (int *)realloc((void *)mir_symname_sizes,
-                                    (size_t)capacity * sizeof(*grown));
-
-        if (grown == NULL)
-            fatal("out of memory counting symbol-named sizeof insns");
-        mir_symname_sizes = grown;
-        mir_symname_size_capacity = capacity;
-    }
-    mir_symname_sizes[mir_symname_size_count++] = value;
-}
-
-static int mir_symname_size_noted(int value)
-{
-    int i;
-
-    for (i = 0; i < mir_symname_size_count; ++i)
-        if (mir_symname_sizes[i] == value)
-            return 1;
-    return 0;
-}
-
-/* An identifier's symbol, through accessors with different contracts.
- *
- * A bind-overlay view (is_view) carries a block-local's type and shape but
- * has no frame slot, offset or replay state, and is bound before the
- * block's declaration span is replayed.
- * MIR_IDENT_OBJECT answers "which object" (frame slot, store, replay
- * state, register-address and va checks): it declines views, so a
- * block-local that is not live yet answers NULL and the name keys the
- * object, as before the identifier flip.
- * MIR_IDENT_METADATA answers "what type and shape" (index and array roots,
- * call arguments, deref and address-of fix-ups, the load's own type): it also
- * returns the view, so a use of an unreplayed block-local is typed from its
- * own declaration. A one-byte view behind a hidden outer symbol is the
- * exception: that use keeps the deferred type the declaration's replay
- * repairs, which a view typed ahead of the replay mis-sizes.
- * MIR_IDENT_INCDEC is the type ++/-- applies: the same, except a one-byte
- * view is used only for a for-loop step, so a byte ++/-- elsewhere stays
- * deferred and its narrowing is fixed up at the replay. */
-enum { MIR_IDENT_OBJECT, MIR_IDENT_METADATA, MIR_IDENT_INCDEC };
-
-/* Nonzero while the step expression of a for statement is lowered. */
-static int mir_for_step_depth;
-
-static int mir_view_usable(const struct Sym *view, int mode, int hidden)
-{
-    if (!view->is_view)
-        return 1;
-    if (mode == MIR_IDENT_OBJECT)
-        return 0;
-    if (type_size(view->type) != 1)
-        return 1;
-    return !hidden && (mode == MIR_IDENT_METADATA || mir_for_step_depth > 0);
-}
-
-static struct Sym *mir_ident_resolve(const struct AstNode *node, int mode)
-{
-    const char *name;
-    struct Sym *symbol;
-
-    if (node == NULL)
-        return NULL;
-    if (node->bound_global)
-        return node->sym;
-    if (mode != MIR_IDENT_OBJECT && node->decl_id != 0)
-        return ast_ident_symbol(node);
-    name = mir_ident_name(node);
-    symbol = find_sym(name);
-    if (node->hidden_sym != NULL && symbol == node->hidden_sym) {
-        /* The pending declaration hides the outer symbol find_sym still
-         * answers: only the symbol the build bound to the identifier itself
-         * stands for the local. */
-        if (node->sym != NULL && mir_view_usable(node->sym, mode, 1) &&
-            strcmp(node->sym->name, name) == 0)
-            return node->sym;
-        bind_stat("A1.mir_ident_symbol_hidden");
-        return NULL;
-    }
-    if (symbol != NULL)
-        return symbol;
-    if (node->sym != NULL && mir_view_usable(node->sym, mode, 0) &&
-        strcmp(node->sym->name, name) == 0)
-        return node->sym;
-    return NULL;
-}
-
-static struct Sym *mir_ident_symbol(const struct AstNode *node)
-{
-    return mir_ident_resolve(node, MIR_IDENT_OBJECT);
-}
-
+/* The type and shape of what an identifier names. The view of a block local
+ * that is not replayed yet has no frame slot, offset or replay state. */
 static struct Sym *mir_ident_metadata_symbol(const struct AstNode *node)
 {
-    return mir_ident_resolve(node, MIR_IDENT_METADATA);
+    if (node == NULL)
+        return NULL;
+    return node->decl_id != 0 ? ast_ident_symbol(node) : node->sym;
+}
+
+/* The object an identifier names: NULL for a block local, whose object exists
+ * only after its declaration is replayed; the identity pass links it. */
+static struct Sym *mir_ident_symbol(const struct AstNode *node)
+{
+    return node != NULL && node->decl_id == 0 ? node->sym : NULL;
 }
 
 /* True when the operand names a local whose nested-block declaration span
@@ -2135,6 +2043,7 @@ static struct AstNode *mir_clone_inline_expr(struct AstArena *arena,
             dst->rec = AST_REC_CLONE;
             dst->type = src->type;
             dst->sval = ast_arena_strdup(arena, mir_inline_local_temp_name);
+            dst->sym = find_local(mir_inline_local_temp_name);
             dst->line = src->line;
             return dst;
         }
@@ -2144,6 +2053,7 @@ static struct AstNode *mir_clone_inline_expr(struct AstArena *arena,
             dst->rec = AST_REC_CLONE;
             dst->type = src->type;
             dst->sval = ast_arena_strdup(arena, temp_names[i]);
+            dst->sym = find_local(temp_names[i]);
             dst->line = src->line;
             return dst;
         }
@@ -2182,7 +2092,7 @@ static struct AstNode *mir_clone_inline_expr(struct AstArena *arena,
      * local the caller's replay has not declared yet. */
     if (!dst->bound_global && src->kind == AST_IDENT && src->sval != NULL &&
         src->sym != NULL && src->sym == find_global(src->sval) &&
-        (mir_ident_symbol(dst) != src->sym ||
+        (find_local(src->sval) != NULL ||
          local_name_declared_exact(src->sval)))
         dst->bound_global = 1;
     if (dst->bound_global) {
@@ -2844,7 +2754,7 @@ static int mir_lower_aggregate_call_address_impl(const struct AstNode *call,
     if (temporary != NULL)
         mir_copy_name(insn->base_name, temporary->name);
     if (!indirect && call->a->kind == AST_IDENT)
-        mir_copy_ident_name(insn->name, call->a, call->a->sval);
+        mir_copy_ident_name(insn->name, call->a, mir_ident_name(call->a));
     else
         mir_copy_name(insn->name, "<indirect>");
     return value;
@@ -2939,19 +2849,6 @@ static void mir_set_field_memory(struct MirInsn *insn,
     insn->bit_mask = field->bit_mask;
 }
 
-/* True when a pending declaration in the current block hides the symbol the
- * parser resolved for the subscripted identifier and has not been replayed
- * yet, so name-based classifiers would see the hidden outer object. */
-static int mir_index_base_hidden(const struct AstNode *node)
-{
-    const struct AstNode *root = node;
-
-    while (root != NULL && root->kind == AST_INDEX)
-        root = root->a;
-    return root != NULL && root->kind == AST_IDENT &&
-           root->hidden_sym != NULL && mir_ident_metadata_symbol(root) == NULL;
-}
-
 /* True when lowering cannot tell whether the subscript is an element or a row:
  * its root names a declaration that is only known by its replay. */
 static int mir_index_rows_unknown(const struct AstNode *node)
@@ -2960,18 +2857,6 @@ static int mir_index_rows_unknown(const struct AstNode *node)
         node = node->a;
     return node != NULL && node->kind == AST_IDENT &&
            mir_ident_metadata_symbol(node) == NULL;
-}
-
-/* True when the subscript address indexes a pointer loaded by name, whose
- * element type is only known once the pending declaration is replayed. */
-static int mir_index_pending_base_load(int address)
-{
-    const struct MirInsn *index = mir_mutable_definition(address);
-    const struct MirInsn *base = index != NULL &&
-        index->opcode == MIR_INDEX_ADDRESS
-        ? mir_mutable_definition(index->src1) : NULL;
-
-    return base != NULL && base->opcode == MIR_LOAD;
 }
 
 static struct Sym *mir_index_root(const struct AstNode *node, int *depth)
@@ -3357,9 +3242,7 @@ static int mir_lower_lvalue_address(const struct AstNode *node)
         if (array_symbol != NULL && array_symbol->is_array) {
             element_type = array_symbol->type;
             element_type_resolved = 1;
-        } else if (mir_index_base_hidden(node))
-            element_type_resolved = 0;
-        else
+        } else
             element_type_resolved = ast_index_composite_elem_type(
                 node, &element_type);
         if (!element_type_resolved) {
@@ -3430,7 +3313,7 @@ static int mir_lower_lvalue_address(const struct AstNode *node)
     insn->immediate = field != NULL ? field->offset : 0;
     mir_copy_name(insn->name, node->sval);
     if (node->a != NULL && node->a->kind == AST_IDENT)
-        mir_copy_ident_name(insn->base_name, node->a, node->a->sval);
+        mir_copy_ident_name(insn->base_name, node->a, mir_ident_name(node->a));
     if (node->op == TOK_ARROW)
         insn->memory_flags |= 16;
     if (field != NULL)
@@ -3464,20 +3347,13 @@ static void mir_emit_ident_store(const struct AstNode *ident, int value)
         store->type = declared;
 }
 
-static int mir_lvalue_type_of(const struct AstNode *node, int mode);
-
 static int mir_lvalue_type(const struct AstNode *node)
-{
-    return mir_lvalue_type_of(node, MIR_IDENT_METADATA);
-}
-
-static int mir_lvalue_type_of(const struct AstNode *node, int mode)
 {
     int type;
     if (node == NULL)
         return 0;
     if (node->kind == AST_IDENT) {
-        const struct Sym *symbol = mir_ident_resolve(node, mode);
+        const struct Sym *symbol = mir_ident_metadata_symbol(node);
         return symbol != NULL ? symbol->type : node->type;
     }
     if (node->kind == AST_MEMBER) {
@@ -3491,9 +3367,6 @@ static int mir_lvalue_type_of(const struct AstNode *node, int mode)
                                     : mir_ident_metadata_symbol(node->a))
             : NULL;
         type = node->type;
-        if ((array_symbol == NULL || !array_symbol->is_array) &&
-            mir_index_base_hidden(node))
-            return type;
         if (!ast_index_composite_elem_type(node, &type) &&
             array_symbol != NULL && array_symbol->is_array)
             type = array_symbol->type;
@@ -3819,12 +3692,12 @@ static int mir_lower_incdec(const struct AstNode *operand, int operation,
     /* Normalize byte and wide arithmetic to the stored type even when its
      * result is discarded; untyped array operands otherwise update a word.
      * Keep the established word and pointer matcher shapes. */
-    lvalue_type = mir_lvalue_type_of(operand, MIR_IDENT_INCDEC);
+    lvalue_type = mir_lvalue_type(operand);
     if (type_size(lvalue_type) == 1 || type_size(lvalue_type) > 2 ||
         (result_used && operand_type == 0 && !postfix))
         operand_type = lvalue_type;
     if (operand->kind == AST_IDENT) {
-        const struct Sym *symbol = mir_ident_resolve(operand, MIR_IDENT_INCDEC);
+        const struct Sym *symbol = mir_ident_metadata_symbol(operand);
         if (symbol != NULL)
             operand_type = symbol->type;
     } else if (mir_compound_pointer_lhs_deferred(operand)) {
@@ -4865,7 +4738,6 @@ static int mir_lower_expr_impl(const struct AstNode *node)
                     mir_copy_ident_name(insn->name, node->a, vla->name);
                 else
                     mir_copy_name(insn->name, vla->name);
-                mir_symname_size_note(value, "S2e4.vlasize_symname");
             } else if (node->a != NULL && node->a->kind == AST_IDENT) {
                 insn = mir_emit(MIR_VLA_SIZE);
                 insn->memory_flags |= 8;
@@ -4875,7 +4747,7 @@ static int mir_lower_expr_impl(const struct AstNode *node)
                 if (mir_ident_metadata_symbol(node->a) == NULL)
                     insn->memory_flags |= 16;
                 insn->secondary_offset = ast_sizeof_expr_value(node->a);
-                mir_copy_ident_name(insn->name, node->a, node->a->sval);
+                mir_copy_ident_name(insn->name, node->a, mir_ident_name(node->a));
             } else if (node->a != NULL && node->a->kind == AST_INDEX) {
                 int depth = 0;
                 struct Sym *root = mir_index_root(node->a, &depth);
@@ -4891,8 +4763,6 @@ static int mir_lower_expr_impl(const struct AstNode *node)
                                         root != NULL ? root->name : mir_ident_name(base));
                 else if (root != NULL)
                     mir_copy_name(insn->name, root->name);
-                if (root != NULL)
-                    mir_symname_size_note(value, "S2e4.vlasize_root_symname");
             } else if (unreplayed) {
                 /* The operand derives from an unreplayed nested-block local
                  * (member, dereference, ...): its type is unknown until the
@@ -4936,15 +4806,6 @@ static int mir_lower_expr_impl(const struct AstNode *node)
             insn->immediate = enum_const_values[enum_index];
             return value;
         }
-        /* A block local that is not replayed yet is described by its bound
-         * declaration, with mir_view_usable()'s exception for a byte. */
-        if (metadata == NULL) {
-            const struct AstBoundDecl *bound = ast_bind_decl(node->decl_id);
-
-            if (bound != NULL && (bound->view.is_array || node->hidden_sym == NULL ||
-                                  type_size(bound->view.type) != 1))
-                metadata = &bound->view;
-        }
         value = mir_new_value();
         insn = mir_emit(metadata != NULL &&
                 ((metadata->is_array && !metadata->is_vla) ||
@@ -4969,7 +4830,6 @@ static int mir_lower_expr_impl(const struct AstNode *node)
         {
         int element_type = node->type;
         int row_pointer_type;
-        int deferred_element;
         struct Sym *array_symbol = node->a != NULL &&
                        node->a->kind == AST_IDENT
             ? (node->a->sym != NULL ? node->a->sym
@@ -4986,23 +4846,17 @@ static int mir_lower_expr_impl(const struct AstNode *node)
         }
         if (array_symbol != NULL && array_symbol->is_array)
             element_type = array_symbol->type;
-        else if (mir_index_base_hidden(node) ||
-                 !ast_index_composite_elem_type(node, &element_type)) {
+        else if (!ast_index_composite_elem_type(node, &element_type)) {
             const struct MirInsn *address_definition =
                 mir_mutable_definition(left);
             if (address_definition != NULL &&
                 type_ptr_depth(address_definition->type) > 0)
                 element_type = type_decay_ptr(address_definition->type);
         }
-        deferred_element = mir_index_base_hidden(node) &&
-                           mir_index_pending_base_load(left);
-        if (!deferred_element &&
-            (mir_index_result_is_array(node) ||
-             type_is_struct_object(element_type)))
+        if (mir_index_result_is_array(node) || type_is_struct_object(element_type))
             return left;
         value = mir_new_value();
         insn = mir_emit(MIR_LOAD_INDIRECT);
-        insn->deferred_operand_types = deferred_element;
         insn->dst = value;
         insn->src1 = left;
         insn->type = element_type;
@@ -5549,13 +5403,10 @@ static int mir_lower_expr_impl(const struct AstNode *node)
         if (type_is_struct_object(assignment_type)) {
             if (node->b != NULL && node->b->kind == AST_CALL &&
                 node->a->kind == AST_IDENT) {
-                struct Sym *destination_symbol =
-                    node->a->sym != NULL && !node->a->sym->is_view
-                    ? node->a->sym : find_sym(node->a->sval);
+                struct Sym *destination_symbol = mir_ident_symbol(node->a);
                 /* The object of a block local that is not replayed yet is
-                 * found by its name when the store is resolved. */
-                if (destination_symbol == NULL ||
-                    destination_symbol == node->a->hidden_sym) {
+                 * found by its identity when the store is resolved. */
+                if (destination_symbol == NULL) {
                     value = mir_lower_expr(node->b);
                     mir_emit_ident_store(node->a, value);
                     return value;
@@ -6158,7 +6009,7 @@ static int mir_small_loop_body(const struct AstNode *node, const char *counter, 
         node->kind == AST_SWITCH || node->kind == AST_INDEX || node->kind == AST_MEMBER ||
         type_is_float(node->type)) return 0;
     if (node->kind == AST_IDENT && (node->sval == NULL || strcmp(node->sval,counter))) {
-        struct Sym *s = node->sval ? find_sym(node->sval) : NULL;
+        struct Sym *s = mir_ident_symbol(node);
         if (s == NULL || s->storage != SC_LOCAL || !type_is_long(s->type) || s->is_volatile ||
             s->is_array || local_name_address_taken_in_function(s->name)) return 0;
     }
@@ -6526,9 +6377,7 @@ static void mir_lower_stmt(const struct AstNode *node)
                 if (counter_proof) ast_sizeof_loop_set_header(1);
                 mir_emit_label(continue_label);
                 if (node->c != NULL) {
-                    ++mir_for_step_depth;
                     mir_lower_discarded_expr(node->c);
-                    --mir_for_step_depth;
                 }
             }
         }
@@ -6597,20 +6446,6 @@ static void mir_lower_stmt(const struct AstNode *node)
     insn->immediate = node->kind;
 }
 
-/* Declaration ids published for the function being compiled. The table is
- * filled only by the bind publish at a real install (mir_publish_decl) and is
- * the single source the identity pass reads. */
-struct MirDeclId {
-    char source[64];
-    char internal[64];
-    int published;
-    int aliased;    /* mir_note_declared_alias recorded this declaration */
-    int await_alias; /* a static: published before its alias is noted, which links it */
-    int is_static;   /* a function-scope static: resolves only once linked */
-    int for_init;   /* declared by a for-init (census) */
-    int kind;       /* AST_BIND_CENSUS_{POINTER,ARRAY,VLA,VOLATILE,CONST,FLOAT,STRUCT,VSTRUCT}, 0 for an integer scalar */
-};
-
 /* Declaration names are appended during lowering. Store indices so
  * growing the declaration arrays cannot invalidate the table. */
 static unsigned mir_query_name_hash(const char *name);
@@ -6652,10 +6487,6 @@ static int mir_declared_index(const char *name)
     return -1;
 }
 
-static struct MirDeclId *mir_decl_ids;
-static int mir_decl_id_capacity;
-static int mir_decl_id_alias_mark;
-static int mir_decl_id_last_static; /* id of the last published static, 0 after its alias is noted */
 
 /* The identity counter of a stamped family: one per published declaration
  * (insn == 0) or per resolved instruction; scalars of the slice have none. */
@@ -6694,8 +6525,6 @@ static void mir_reset_decl_ids(void)
     if (mir_decl_ids != NULL)
         memset(mir_decl_ids, 0,
                (size_t)mir_decl_id_capacity * sizeof(*mir_decl_ids));
-    mir_decl_id_alias_mark = 0;
-    mir_decl_id_last_static = 0;
 }
 
 void mir_begin_function(const char *name, const char *assembly_name,
@@ -6757,7 +6586,6 @@ void mir_begin_function(const char *name, const char *assembly_name,
     mir.deferred_sizeof_count = 0;
     mir.alias_count = 0;
     mir_reset_decl_ids();
-    mir_symname_sizes_reset();
     mir.initializer_target = NULL;
     mir.init_expression_target = NULL;
     mir.vla_target = NULL;
@@ -7015,321 +6843,22 @@ void mir_note_narrowed_for_counter(void)
         mir.has_narrowed_for_counter = 1;
 }
 
-/* Census of the aliases M1 serves (DCC_BIND_STATS only): the kind of the
- * declared object and the flags of the declaration that noted it. */
-enum {
-    MIR_ALIAS_KIND_SLICE, MIR_ALIAS_KIND_FOR_INIT, MIR_ALIAS_KIND_SCALAR,
-    MIR_ALIAS_KIND_POINTER, MIR_ALIAS_KIND_ARRAY, MIR_ALIAS_KIND_VLA,
-    MIR_ALIAS_KIND_STRUCT, MIR_ALIAS_KIND_FLOAT, MIR_ALIAS_KIND_VOLATILE,
-    MIR_ALIAS_KIND_CONST, MIR_ALIAS_KIND_STATIC, MIR_ALIAS_KIND_OTHER,
-    MIR_ALIAS_KIND_COUNT
-};
-#define MIR_ALIAS_KIND_MASK 0xff
-#define MIR_ALIAS_FLAG_FOR_INIT 0x100
-#define MIR_ALIAS_FLAG_OUTSIDE_DECL 0x200
-#define MIR_ALIAS_FLAG_INLINE 0x400
-#define MIR_ALIAS_FLAG_UNBOUND 0x800
-#define MIR_ALIAS_FLAG_ELIGIBLE 0x1000
-#define MIR_ALIAS_SUB_SHIFT 16
-#define MIR_ALIAS_SUB_MASK 0x1f
-
-/* Partition of the `pointer` kind and of the `array` and `vla` kinds: the
- * exclusions first, so what the identity pass leaves to M1 is itemised, then
- * the families it can name. */
-enum {
-    MIR_ALIAS_SUB_NONE, MIR_ALIAS_SUB_DATA, MIR_ALIAS_SUB_STRUCT,
-    MIR_ALIAS_SUB_FUNCPTR, MIR_ALIAS_SUB_ROW, MIR_ALIAS_SUB_VLASTRIDE,
-    MIR_ALIAS_SUB_POINTEE_VOLATILE, MIR_ALIAS_SUB_ARRAY_OF,
-    MIR_ALIAS_SUB_MULTI, MIR_ALIAS_SUB_FLOAT, MIR_ALIAS_SUB_VOLATILE,
-    MIR_ALIAS_SUB_PLAIN, MIR_ALIAS_SUB_ROWSTRIDE, MIR_ALIAS_SUB_POINTER,
-    MIR_ALIAS_SUB_UNION, MIR_ALIAS_SUB_ANON, MIR_ALIAS_SUB_ARRAY,
-    MIR_ALIAS_SUB_COUNT
-};
-
-static const char *const mir_alias_sub_names[MIR_ALIAS_SUB_COUNT] = {
-    "", "data", "struct", "funcptr", "row", "vlastride", "pointee_volatile",
-    "array_of", "multi", "float", "volatile", "plain", "rowstride", "pointer",
-    "union", "anon", "array"
-};
-
-static const char *const mir_alias_kind_names[MIR_ALIAS_KIND_COUNT] = {
-    "slice", "for_init", "scalar", "pointer", "array", "vla",
-    "struct", "float", "volatile", "const", "static", "other"
-};
-
-/* The kinds whose identity pass has no range: the A11 cut counters watch them. */
-static int mir_alias_range_cut_kind(int census)
-{
-    switch (census & MIR_ALIAS_KIND_MASK) {
-    case MIR_ALIAS_KIND_POINTER:
-    case MIR_ALIAS_KIND_ARRAY:
-    case MIR_ALIAS_KIND_VLA:
-    case MIR_ALIAS_KIND_VOLATILE:
-    case MIR_ALIAS_KIND_FLOAT:
-    case MIR_ALIAS_KIND_CONST:
-    case MIR_ALIAS_KIND_STRUCT:
-    case MIR_ALIAS_KIND_STATIC:
-        return 1;
-    }
-    return 0;
-}
-
-/* A struct local: `union` or `anon` (an anonymous aggregate: the tag
- * allocator names it __anon_<n>), else none. */
-static int mir_alias_struct_sub(const struct Sym *symbol)
-{
-    int id = type_struct_id(symbol->type);
-
-    if (id >= 1 && id <= nstruct_defs) {
-        if (struct_defs[id - 1].is_union)
-            return MIR_ALIAS_SUB_UNION;
-        if (strncmp(struct_defs[id - 1].name, "__anon_", 7) == 0)
-            return MIR_ALIAS_SUB_ANON;
-    }
-    return MIR_ALIAS_SUB_NONE;
-}
-
-static int mir_alias_pointer_sub(const struct Sym *symbol)
-{
-    if (symbol->dim_count > 0 || symbol->pointee_dim_count > 0)
-        return MIR_ALIAS_SUB_ROW;
-    if (symbol->is_funcptr)
-        return MIR_ALIAS_SUB_FUNCPTR;
-    if (symbol->runtime_stride_name[0] != 0)
-        return MIR_ALIAS_SUB_VLASTRIDE;
-    if (symbol->pointee_is_volatile || symbol->pointee_volatile_mask != 0)
-        return MIR_ALIAS_SUB_POINTEE_VOLATILE;
-    return (symbol->type & TYPE_STRUCT) != 0 ? MIR_ALIAS_SUB_STRUCT
-                                             : MIR_ALIAS_SUB_DATA;
-}
-
-static int mir_alias_array_sub(const struct Sym *symbol, int vla)
-{
-    if (symbol->is_funcptr)
-        return MIR_ALIAS_SUB_FUNCPTR;
-    if (symbol->is_volatile || symbol->pointee_is_volatile ||
-        symbol->pointee_volatile_mask != 0)
-        return MIR_ALIAS_SUB_VOLATILE;
-    if (type_ptr_depth(symbol->type) > 0)
-        return MIR_ALIAS_SUB_ARRAY_OF;
-    if (type_is_struct_object(symbol->type))
-        return MIR_ALIAS_SUB_STRUCT;
-    if (type_is_float(symbol->type))
-        return MIR_ALIAS_SUB_FLOAT;
-    if (vla)
-        return symbol->dim_count > 1 || symbol->runtime_stride_name[0] != 0
-                   ? MIR_ALIAS_SUB_ROWSTRIDE : MIR_ALIAS_SUB_PLAIN;
-    return symbol->dim_count > 1 ? MIR_ALIAS_SUB_MULTI : MIR_ALIAS_SUB_DATA;
-}
-
-static int mir_alias_volatile_sub(const struct Sym *symbol)
-{
-    if (symbol->is_funcptr)
-        return MIR_ALIAS_SUB_FUNCPTR;
-    if (type_is_struct_object(symbol->type))
-        return MIR_ALIAS_SUB_STRUCT;
-    if (symbol->dim_count > 0 || symbol->pointee_dim_count > 0)
-        return MIR_ALIAS_SUB_ROW;
-    return type_ptr_depth(symbol->type) > 0 ? MIR_ALIAS_SUB_POINTER
-                                            : MIR_ALIAS_SUB_DATA;
-}
-
-/* A function-scope static, by the flags the predicates read (exclusions
- * first: what the identity pass will leave to M1 is itemised by sub-key). */
-static int mir_alias_static_sub(const struct Sym *symbol)
-{
-    if (symbol->is_funcptr)
-        return MIR_ALIAS_SUB_FUNCPTR;
-    if (!symbol->is_array && (symbol->dim_count > 0 ||
-                              symbol->pointee_dim_count > 0 ||
-                              symbol->runtime_stride_name[0] != 0))
-        return MIR_ALIAS_SUB_ROW;
-    if (symbol->pointee_is_volatile || symbol->pointee_volatile_mask != 0)
-        return MIR_ALIAS_SUB_POINTEE_VOLATILE;
-    if (symbol->is_volatile)
-        return MIR_ALIAS_SUB_VOLATILE;
-    if (type_is_struct_object(symbol->type))
-        return MIR_ALIAS_SUB_STRUCT;
-    if (symbol->is_array)
-        return MIR_ALIAS_SUB_ARRAY;
-    if (type_is_float(symbol->type))
-        return MIR_ALIAS_SUB_FLOAT;
-    return type_ptr_depth(symbol->type) > 0 ? MIR_ALIAS_SUB_POINTER
-                                            : MIR_ALIAS_SUB_DATA;
-}
-
-static int mir_alias_census_word(const struct Sym *symbol)
-{
-    int is_static = strstr(symbol->name, "#__sl") != NULL;
-    int bound = is_static ? ast_bind_static_census() : ast_bind_replay_census();
-    int word;
-
-    if (is_static) {
-        word = MIR_ALIAS_KIND_STATIC |
-               (mir_alias_static_sub(symbol) << MIR_ALIAS_SUB_SHIFT);
-        if ((bound & (AST_BIND_CENSUS_STATIC | AST_BIND_CENSUS_STATIC_AGG |
-                      AST_BIND_CENSUS_STATIC_VOL)) != 0)
-            word |= MIR_ALIAS_FLAG_ELIGIBLE;
-    }
-    else if (symbol->is_const_value) {
-        word = MIR_ALIAS_KIND_CONST;
-        if ((bound & AST_BIND_CENSUS_CONST) != 0)
-            word |= MIR_ALIAS_FLAG_ELIGIBLE;
-    }
-    else if (symbol->is_vla) {
-        word = MIR_ALIAS_KIND_VLA |
-               (mir_alias_array_sub(symbol, 1) << MIR_ALIAS_SUB_SHIFT);
-        if ((bound & AST_BIND_CENSUS_VLA) != 0)
-            word |= MIR_ALIAS_FLAG_ELIGIBLE;
-    }
-    else if (symbol->is_array) {
-        word = MIR_ALIAS_KIND_ARRAY |
-               (mir_alias_array_sub(symbol, 0) << MIR_ALIAS_SUB_SHIFT);
-        if ((bound & AST_BIND_CENSUS_ARRAY) != 0)
-            word |= MIR_ALIAS_FLAG_ELIGIBLE;
-    }
-    else if (symbol->is_volatile) {
-        word = MIR_ALIAS_KIND_VOLATILE |
-               (mir_alias_volatile_sub(symbol) << MIR_ALIAS_SUB_SHIFT);
-        if (symbol->is_volatile && type_is_struct_object(symbol->type)
-                ? (bound & AST_BIND_CENSUS_VSTRUCT) != 0
-                : (bound & AST_BIND_CENSUS_VOLATILE) != 0)
-            word |= MIR_ALIAS_FLAG_ELIGIBLE;
-    }
-    else if (type_is_struct_object(symbol->type)) {
-        word = MIR_ALIAS_KIND_STRUCT |
-               (mir_alias_struct_sub(symbol) << MIR_ALIAS_SUB_SHIFT);
-        if ((bound & AST_BIND_CENSUS_STRUCT) != 0)
-            word |= MIR_ALIAS_FLAG_ELIGIBLE;
-    }
-    else if (type_is_float(symbol->type)) {
-        word = MIR_ALIAS_KIND_FLOAT;
-        if ((bound & AST_BIND_CENSUS_FLOAT) != 0)
-            word |= MIR_ALIAS_FLAG_ELIGIBLE;
-    }
-    else if (type_ptr_depth(symbol->type) > 0 || symbol->is_funcptr) {
-        word = MIR_ALIAS_KIND_POINTER |
-               (mir_alias_pointer_sub(symbol) << MIR_ALIAS_SUB_SHIFT);
-        if ((bound & AST_BIND_CENSUS_POINTER) != 0)
-            word |= MIR_ALIAS_FLAG_ELIGIBLE;
-    }
-    else if (type_size(symbol->type) < 1 || type_size(symbol->type) > 4)
-        word = MIR_ALIAS_KIND_OTHER;
-    else if ((bound & AST_BIND_CENSUS_FOR_INIT) != 0)
-        word = MIR_ALIAS_KIND_FOR_INIT;
-    else if ((bound & AST_BIND_CENSUS_SLICE) != 0)
-        word = MIR_ALIAS_KIND_SLICE;
-    else
-        word = MIR_ALIAS_KIND_SCALAR;
-    if ((bound & AST_BIND_CENSUS_FOR_INIT) != 0)
-        word |= MIR_ALIAS_FLAG_FOR_INIT;
-    if ((bound & AST_BIND_CENSUS_BOUND) == 0)
-        word |= MIR_ALIAS_FLAG_UNBOUND;
-    if (!mir.declaration_active)
-        word |= MIR_ALIAS_FLAG_OUTSIDE_DECL;
-    if (mir_inline_expand_depth > 0)
-        word |= MIR_ALIAS_FLAG_INLINE;
-    return word;
-}
-
-/* Counts `M1.<what>.<kind>` and one `M1.<what>.flag_<flag>` per flag set. */
-static void mir_alias_census_count(const char *what, int word)
-{
-    char flag[24];
-    static const struct { int bit; const char *name; } flags[] = {
-        {MIR_ALIAS_FLAG_FOR_INIT, "for_init"},
-        {MIR_ALIAS_FLAG_OUTSIDE_DECL, "outside_decl"},
-        {MIR_ALIAS_FLAG_INLINE, "inline"},
-        {MIR_ALIAS_FLAG_UNBOUND, "unbound"},
-    };
-    char head[40];
-    char kind[40];
-    unsigned i;
-    int sub = (word >> MIR_ALIAS_SUB_SHIFT) & MIR_ALIAS_SUB_MASK;
-
-    snprintf(head, sizeof(head), "M1.%s", what);
-    bind_stat_join(head, mir_alias_kind_names[word & MIR_ALIAS_KIND_MASK], NULL);
-    if (sub != MIR_ALIAS_SUB_NONE) {
-        snprintf(kind, sizeof(kind), "%s.%s",
-                 mir_alias_kind_names[word & MIR_ALIAS_KIND_MASK],
-                 mir_alias_sub_names[sub]);
-        bind_stat_join(head, kind, NULL);
-    }
-    if ((word & MIR_ALIAS_FLAG_ELIGIBLE) != 0) {
-        snprintf(kind, sizeof(kind), "%s.eligible",
-                 mir_alias_kind_names[word & MIR_ALIAS_KIND_MASK]);
-        bind_stat_join(head, kind, NULL);
-        if (sub != MIR_ALIAS_SUB_NONE) {
-            snprintf(kind, sizeof(kind), "%s.%s.eligible",
-                     mir_alias_kind_names[word & MIR_ALIAS_KIND_MASK],
-                     mir_alias_sub_names[sub]);
-            bind_stat_join(head, kind, NULL);
-        }
-    }
-    for (i = 0; i < sizeof(flags) / sizeof(flags[0]); ++i)
-        if ((word & flags[i].bit) != 0) {
-            snprintf(flag, sizeof(flag), "flag_%s", flags[i].name);
-            bind_stat_join(head, flag, NULL);
-            if (mir_alias_range_cut_kind(word)) {
-                snprintf(kind, sizeof(kind), "%s.flag_%s",
-                         mir_alias_kind_names[word & MIR_ALIAS_KIND_MASK],
-                         flags[i].name);
-                bind_stat_join(head, kind, NULL);
-            }
-        }
-}
-
-/* The alias of a function-scope static is noted after its bind publish (the
- * install publishes, parses the initializer, then notes): link the slot the
- * publish left waiting. A note with no waiting publish is counted, and stays
- * unlinked, so the slot resolves to the source spelling, as M1 leaves it. */
-static void mir_link_static_alias(const char *source_name, const char *internal_name)
-{
-    int id = mir_decl_id_last_static;
-    struct MirDeclId *slot = id >= 1 && id <= mir_decl_id_capacity
-                                 ? &mir_decl_ids[id - 1] : NULL;
-
-    if (slot != NULL && slot->published && slot->await_alias) {
-        if (strcmp(slot->source, source_name) != 0 ||
-            strcmp(slot->internal, internal_name) != 0) {
-            bind_stat("S2e7.static_link_name_mismatch");
-            return;
-        }
-        slot->aliased = 1;
-        slot->await_alias = 0;
-        mir_decl_id_last_static = 0;
-        mir_decl_id_alias_mark = mir.alias_count;
-        bind_stat("S2e7.static_linked");
-    } else
-        bind_stat("S2e7.static_note_unpublished");
-}
-
+/* Records a declaration that got an internal name. Nothing is looked up here:
+ * the exact kernels read the list as part of a function's shape. */
 void mir_note_declared_alias(const char *source_name, struct Sym *symbol)
 {
     if (!mir.active || source_name == NULL || symbol == NULL ||
         strcmp(source_name, symbol->name) == 0)
         return;
-    if (!mir.declaration_active && strchr(symbol->name, '#') != NULL) {
-        if (strstr(symbol->name, "#__sl") != NULL)
-            bind_stat("S2e7.static_top_level");
+    if (!mir.declaration_active && strchr(symbol->name, '#') != NULL)
         return;
-    }
     mir_reserve_alias(mir.alias_count);
     bind_stat("M1.alias_noted");
-    mir.alias_census[mir.alias_count] = 0;
-    if (bind_stats_enabled()) {
-        mir.alias_census[mir.alias_count] = mir_alias_census_word(symbol);
-        mir_alias_census_count("alias_noted", mir.alias_census[mir.alias_count]);
-    }
     mir_copy_name(mir.alias_source_names[mir.alias_count], source_name);
     mir_copy_name(mir.alias_internal_names[mir.alias_count], symbol->name);
     mir.alias_declaration_indices[mir.alias_count] =
         mir.declaration_active ? mir.declaration_active_index : -1;
-    mir.alias_starts[mir.alias_count] =
-        mir.declaration_active ? mir.count - mir.declaration_capture_start : 0;
     ++mir.alias_count;
-    if (strstr(symbol->name, "#__sl") != NULL)
-        mir_link_static_alias(source_name, symbol->name);
 }
 
 void mir_begin_declaration(const struct AstNode *node)
@@ -13150,154 +12679,10 @@ static void mir_bind_census_deferrals(void)
             bind_stat(key);                                          \
     } while (0)
 
-static void mir_count_alias_rewrite(int census, const struct MirInsn *insn,
-                                    const char *field)
-{
-    char site[48];
-    char head[24];
-
-    snprintf(head, sizeof(head), "M1.%s", "rewrite_site");
-    snprintf(site, sizeof(site), "%s.%s", mir_opcode_name(insn->opcode), field);
-    bind_stat_join(head, mir_alias_kind_names[census & MIR_ALIAS_KIND_MASK], site);
-    if (((census & MIR_ALIAS_KIND_MASK) == MIR_ALIAS_KIND_STRUCT ||
-         (census & MIR_ALIAS_KIND_MASK) == MIR_ALIAS_KIND_STATIC) &&
-        ((census >> MIR_ALIAS_SUB_SHIFT) & MIR_ALIAS_SUB_MASK) != 0) {
-        char kind[28];
-
-        snprintf(kind, sizeof(kind), "%s.%s",
-                 mir_alias_kind_names[census & MIR_ALIAS_KIND_MASK],
-                 mir_alias_sub_names[(census >> MIR_ALIAS_SUB_SHIFT) &
-                                     MIR_ALIAS_SUB_MASK]);
-        bind_stat_join(head, kind, site);
-    }
-}
-
-/* A member access is named after the member, and a goto after its label, which
- * a block local of the same spelling does not hide. */
-static int mir_names_an_object(const struct MirInsn *insn)
-{
-    return insn->opcode != MIR_MEMBER_ADDRESS &&
-           insn->opcode != MIR_LOAD_INDIRECT &&
-           insn->opcode != MIR_STORE_INDIRECT &&
-           insn->opcode != MIR_VLA_RESTORE;
-}
-
-/* M1: rewrites the source spellings of block locals declared under an alias
- * (source name -> internal name) inside the alias's recorded range. Works on
- * `insns` so the audit-only shadow check can run it on a scratch copy;
- * `count` (the real run only) feeds the DCC_BIND_STATS census. */
-static void mir_rewrite_aliases(struct MirInsn *insns, int count)
-{
-    int i;
-
-    for (i = mir.alias_count - 1; i >= 0; --i) {
-        const char *internal_name = mir.alias_internal_names[i];
-        int internal_object = mir_find_replayed_object(internal_name);
-        int declaration = mir.alias_declaration_indices[i];
-        int first = 0;
-        int last = mir.count;
-        int scope_label = -1;
-        int instruction;
-        if (declaration != -1) {
-            if (declaration < 0 || declaration >= mir.declaration_count)
-                continue;
-            first = mir.declaration_placeholders[declaration];
-            last = mir.declaration_scope_ends[declaration];
-            scope_label = mir.declaration_scope_labels[declaration];
-            if (first < 0 || first >= mir.count)
-                continue;
-            /* `a = w, w = 5`: the initializers before the declarator still
-             * name the outer object. */
-            first += mir.alias_starts[i];
-            if (scope_label >= 0) {
-                int scope_end = mir_find_label(scope_label);
-                if (scope_end < first)
-                    continue;
-                last = scope_end;
-            } else if (strstr(mir.alias_internal_names[i], "#b") == NULL &&
-                       strstr(mir.alias_internal_names[i], "#__sl") == NULL) {
-                if (last < first || last > mir.count)
-                    continue;
-                /* A for-init alias ends at its loop-exit branch.  General
-                 * block and static-local aliases span conditional branches
-                 * within the block. */
-                for (instruction = first; instruction < last; ++instruction)
-                    if (mir.insns[instruction].opcode == MIR_BRANCH_FALSE) {
-                        int target =
-                            mir_find_label(mir.insns[instruction].label);
-                        if (target > instruction) {
-                            if (bind_stats_enabled()) {
-                                int cut;
-
-                                for (cut = target; cut < last; ++cut)
-                                    if (insns[cut].opcode == MIR_OBJECT_MERGE &&
-                                        strcmp(insns[cut].name,
-                                               mir.alias_source_names[i]) == 0)
-                                        bind_stat(count ? "OM.range_cut"
-                                                        : "OM.range_cut_shadow");
-                            }
-                            if (bind_stats_enabled() &&
-                                mir_alias_range_cut_kind(mir.alias_census[i])) {
-                                int cut;
-
-                                /* The real run sees only what the identity
-                                 * pass left under the spelling; the audit
-                                 * shadow still sees every stamped insn. */
-                                for (cut = target; cut < last; ++cut)
-                                    if (strcmp(insns[cut].name,
-                                               mir.alias_source_names[i]) == 0 ||
-                                        strcmp(insns[cut].base_name,
-                                               mir.alias_source_names[i]) == 0)
-                                        bind_stat_join(
-                                            count ? "M1.rewrite_note.range_cut"
-                                                  : "M1.rewrite_note.range_cut_shadow",
-                                            mir_alias_kind_names[
-                                                mir.alias_census[i] &
-                                                MIR_ALIAS_KIND_MASK], NULL);
-                            }
-                            last = target;
-                            break;
-                        }
-                    }
-            } else if (last < first || last > mir.count)
-                continue;
-        }
-        for (instruction = first; instruction < last; ++instruction) {
-            struct MirInsn *insn = &insns[instruction];
-            int hit = 0;
-
-            if (strcmp(insn->name, mir.alias_source_names[i]) == 0 &&
-                mir_names_an_object(insn)) {
-                if (count && bind_stats_enabled())
-                    mir_count_alias_rewrite(mir.alias_census[i], insn, "name");
-                if (count && bind_stats_enabled() &&
-                    insn->opcode == MIR_VLA_SIZE &&
-                    mir_symname_size_noted(insn->dst))
-                    bind_stat_join("M1.rewrite_note.vlasize_symname",
-                                   mir_alias_kind_names[
-                                       mir.alias_census[i] &
-                                       MIR_ALIAS_KIND_MASK], NULL);
-                mir_copy_name(insn->name, mir.alias_internal_names[i]);
-                insn->object = internal_object;
-                hit = 1;
-            }
-            if (strcmp(insn->base_name, mir.alias_source_names[i]) == 0) {
-                if (count && bind_stats_enabled())
-                    mir_count_alias_rewrite(mir.alias_census[i], insn, "base_name");
-                mir_copy_name(insn->base_name, mir.alias_internal_names[i]);
-                hit = 1;
-            }
-            if (hit && count && bind_stats_enabled())
-                mir_alias_census_count("rewrite", mir.alias_census[i]);
-        }
-    }
-}
-
 void mir_publish_decl(int id, const char *source_name, const char *internal_name,
-                      int for_init, int kind, int is_static)
+                      int for_init, int kind)
 {
     struct MirDeclId *slot;
-    int last;
 
     if (!mir.active)
         return;
@@ -13324,26 +12709,12 @@ void mir_publish_decl(int id, const char *source_name, const char *internal_name
     mir_copy_name(slot->source, source_name);
     mir_copy_name(slot->internal, internal_name);
     slot->published = 1;
+    slot->renamed = strcmp(slot->source, slot->internal) != 0;
     slot->for_init = for_init;
     slot->kind = kind;
     if (mir_id_kind_key(kind, 0) != NULL)
         bind_stat(mir_id_kind_key(kind, 0));
-    if (is_static) {
-        /* A static installs, publishes, parses its initializer and only then
-         * notes its alias: the note links this slot (mir_note_declared_alias). */
-        bind_stat("S2e7.static_published");
-        slot->is_static = 1;
-        slot->aliased = 0;
-        slot->await_alias = 1;
-        mir_decl_id_last_static = id;
-        return;
-    }
-    /* The install noted its alias just before it was published. */
-    last = mir.alias_count - 1;
-    slot->aliased = mir.alias_count > mir_decl_id_alias_mark &&
-                    strcmp(mir.alias_source_names[last], slot->source) == 0 &&
-                    strcmp(mir.alias_internal_names[last], slot->internal) == 0;
-    mir_decl_id_alias_mark = mir.alias_count;
+    slot->declaration = mir.declaration_active ? mir.declaration_active_index : -1;
 }
 
 /* The id of a `#d<digits>` placeholder, else 0. */
@@ -13362,10 +12733,8 @@ static int mir_decl_id_of(const char *name)
     return id;
 }
 
-/* Replaces the placeholder in `field` by what the declaration's own install
- * published: its internal name when the install noted an alias, else its
- * source spelling, which is what the lowering carried before. Returns the
- * declaration, or NULL when `field` is no placeholder. */
+/* Replaces the placeholder in `field` by the internal name of its declaration.
+ * Returns the declaration, or NULL when `field` is no placeholder. */
 static const struct MirDeclId *mir_resolve_decl_id_field(char *field)
 {
     int id = mir_decl_id_of(field);
@@ -13378,23 +12747,16 @@ static const struct MirDeclId *mir_resolve_decl_id_field(char *field)
         fatal("internal error: declaration binding: a live instruction names an unpublished declaration id");
     }
     slot = &mir_decl_ids[id - 1];
-    if (slot->is_static && !slot->aliased)
-        fatal("internal error: declaration binding: a stamped static was never linked to its alias");
-    mir_copy_name(field, slot->aliased ? slot->internal : slot->source);
+    mir_copy_name(field, slot->internal);
     return slot;
 }
 
 /* Identity pass: the placeholder names the lowering emitted for nested-block
- * locals are replaced by what each declaration's own install published,
- * before the name-keyed M1 pass runs for everything else. */
+ * locals are replaced by what each declaration's own install published. */
 static void mir_resolve_decl_ids(void)
 {
     int i;
 
-    if (bind_stats_enabled())
-        for (i = 0; i < mir_decl_id_capacity; ++i)
-            if (mir_decl_ids[i].published && mir_decl_ids[i].await_alias)
-                bind_stat("S2e7.static_unlinked");
     for (i = 0; i < mir.count; ++i) {
         struct MirInsn *insn = &mir.insns[i];
         const struct MirDeclId *slot;
@@ -13407,17 +12769,17 @@ static void mir_resolve_decl_ids(void)
         slot = mir_resolve_decl_id_field(insn->name);
         if (slot != NULL) {
             named = 1;
-            if (slot->aliased)
+            if (slot->renamed)
                 insn->object = mir_find_replayed_object(slot->internal);
             if (insn->opcode == MIR_OBJECT_MERGE && bind_stats_enabled()) {
                 char key[40];
 
                 bind_stat("OM.id_stamped");
-                if (slot->aliased)
+                if (slot->renamed)
                     bind_stat("OM.id_rewrite");
                 snprintf(key, sizeof(key), "%s.%s",
                          om_kind_name(slot->kind, slot->for_init),
-                         !slot->aliased ? "U" : insn->object >= 0 ? "A" : "B");
+                         !slot->renamed ? "U" : insn->object >= 0 ? "A" : "B");
                 bind_stat_join("OM.id_stamped", key, NULL);
             }
         }
@@ -13446,78 +12808,6 @@ static void mir_resolve_decl_ids(void)
     }
 }
 
-/* Audit-only shadow of the identity pass: the legacy name-keyed M1 applied to
- * a scratch copy that carries the source spelling instead of each
- * placeholder, compared after the real passes ran. Removable as one block. */
-struct MirDeclIdShadow {
-    struct MirInsn *insns;
-    char *flagged;
-};
-
-static void mir_decl_id_shadow_begin(struct MirDeclIdShadow *shadow)
-{
-    int i;
-
-    shadow->insns = NULL;
-    shadow->flagged = NULL;
-    if (!ast_bind_audit_enabled() || mir.count <= 0)
-        return;
-    shadow->insns = (struct MirInsn *)malloc((size_t)mir.count * sizeof(*shadow->insns));
-    shadow->flagged = (char *)calloc((size_t)mir.count, 1);
-    if (shadow->insns == NULL || shadow->flagged == NULL)
-        fatal("out of memory in the declaration binding shadow check");
-    memcpy(shadow->insns, mir.insns, (size_t)mir.count * sizeof(*shadow->insns));
-    for (i = 0; i < mir.count; ++i) {
-        struct MirInsn *insn = &shadow->insns[i];
-        int id;
-
-        id = mir_decl_id_of(insn->name);
-        if (id > 0 && id <= mir_decl_id_capacity && mir_decl_ids[id - 1].published) {
-            mir_copy_name(insn->name, mir_decl_ids[id - 1].source);
-            shadow->flagged[i] = 1;
-        }
-        id = mir_decl_id_of(insn->base_name);
-        if (id > 0 && id <= mir_decl_id_capacity && mir_decl_ids[id - 1].published) {
-            mir_copy_name(insn->base_name, mir_decl_ids[id - 1].source);
-            shadow->flagged[i] = 1;
-        }
-    }
-    mir_rewrite_aliases(shadow->insns, 0);
-}
-
-static void mir_decl_id_shadow_end(struct MirDeclIdShadow *shadow)
-{
-    int i;
-
-    if (shadow->insns == NULL)
-        return;
-    for (i = 0; i < mir.count; ++i) {
-        const struct MirInsn *legacy = &shadow->insns[i];
-        const struct MirInsn *now = &mir.insns[i];
-
-        /* Unreachable code is blanked on one side before its aliases are. */
-        if (!shadow->flagged[i] || now->opcode == MIR_NOP)
-            continue;
-        if (strcmp(legacy->name, now->name) != 0 ||
-            strcmp(legacy->base_name, now->base_name) != 0 ||
-            legacy->object != now->object) {
-            char msg[512];
-
-            snprintf(msg, sizeof(msg),
-                     "internal error: declaration binding: identity pass and M1 differ at "
-                     "instruction %d: id '%s'/'%s' object %d, M1 '%s'/'%s' object %d",
-                     i, now->name, now->base_name, now->object,
-                     legacy->name, legacy->base_name, legacy->object);
-            fatal(msg);
-        }
-        bind_stat("S2c2.id_m1_agree");
-    }
-    free(shadow->insns);
-    free(shadow->flagged);
-    shadow->insns = NULL;
-    shadow->flagged = NULL;
-}
-
 void mir_resolve_deferred_metadata(void)
 {
 
@@ -13535,15 +12825,11 @@ void mir_resolve_deferred_metadata(void)
      * on its own; only "does not itself mutate while reading" is. */
     int mir_use_cache_saved_scope = mir_use_cache_scope_active;
     unsigned long bind_phase_digest = 0;
-    struct MirDeclIdShadow shadow;
     mir_use_cache_scope_active = 0;
 
     mir_bind_census_deferrals();
     BIND_PHASE_BEGIN();
-    mir_decl_id_shadow_begin(&shadow);
     mir_resolve_decl_ids();
-    mir_rewrite_aliases(mir.insns, 1);
-    mir_decl_id_shadow_end(&shadow);
     BIND_PHASE_END("M1.alias_rewrite");
 
     BIND_PHASE_BEGIN();

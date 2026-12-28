@@ -1234,7 +1234,7 @@ class BindIdTests(unittest.TestCase):
         self.assertGreater(counter(audited, "S2c1.audit_decls"), 0)
         self.assertGreater(counter(plain, "S2c1.bind_spans"), 0)
 
-    def test_identity_pass_resolves_slice_locals_and_agrees_with_m1(self):
+    def test_identity_pass_resolves_slice_locals(self):
         sources = (("shadowing", SHADOWING), ("shapes", SLICE_SHAPES),
                    ("lookalikes", NAME_LOOKALIKES), ("uninit", UNINIT_ADDR_REGISTER),
                    ("shadow", SHADOW))
@@ -1247,15 +1247,13 @@ class BindIdTests(unittest.TestCase):
                     self.assertGreater(counter(done, "S2c2.id_insns"), 0, flags)
                     self.assertEqual(counter(done, "S2c2.id_unpublished_live"), 0)
                     self.assertEqual(counter(done, "S2c2.double_publish"), 0)
-                    self.assertEqual(counter(done, "S2c2.id_m1_agree"),
-                                     counter(done, "S2c2.id_insns"), flags)
 
     def test_identity_pass_output_is_independent_of_the_shadow_check(self):
         for name, source in (("shapes", SLICE_SHAPES), ("lookalikes", NAME_LOOKALIKES)):
             with self.subTest(name):
                 self.identical(source)
 
-    def test_for_init_locals_carry_identity_and_agree_with_m1(self):
+    def test_for_init_locals_carry_identity(self):
         for name, source in FOR_INIT_PROGRAMS:
             with self.subTest(name):
                 for flags in FLAGS:
@@ -1266,8 +1264,6 @@ class BindIdTests(unittest.TestCase):
                     self.assertGreater(counter(done, "S2e1.id_insns_for_init"), 0, flags)
                     self.assertEqual(counter(done, "S2c2.id_unpublished_live"), 0)
                     self.assertEqual(counter(done, "S2c2.double_publish"), 0)
-                    self.assertEqual(counter(done, "S2c2.id_m1_agree"),
-                                     counter(done, "S2c2.id_insns"), flags)
 
     def test_for_init_output_is_independent_of_the_audit(self):
         for name, source in FOR_INIT_PROGRAMS:
@@ -1287,12 +1283,6 @@ class BindIdTests(unittest.TestCase):
     def test_residue_census_counts_by_kind(self):
         done = compile_source(FOR_INIT_MIXED)
         self.assertEqual(done.returncode, 0, done.stderr)
-        for kind in ("pointer", "volatile", "const", "static", "vla", "float"):
-            self.assertGreater(counter(done, "M1.alias_noted." + kind), 0, kind)
-        self.assertGreater(counter(done, "M1.alias_noted.for_init"), 0)
-        self.assertGreater(counter(done, "M1.alias_noted.slice"), 0)
-        self.assertEqual(counter(done, "M1.rewrite.pointer"), 0)
-        self.assertEqual(counter(done, "M1.rewrite.volatile"), 0)
         self.assertGreater(counter(done, "S2e5.id_insns_volatile"), 0)
 
     def test_formerly_excluded_declarations_carry_an_identity(self):
@@ -1307,11 +1297,9 @@ class BindIdTests(unittest.TestCase):
                          counter(done, "S2e5.id_insns_const") +
                          counter(done, "S2e6.id_insns_struct") +
                          counter(done, "S2e7.id_insns_static"))
-        self.assertEqual(counter(done, "M1.rewrite.static"), 0)
-        self.assertEqual(counter(done, "M1.rewrite.struct"), 0)
         self.assertEqual(counter(done, "S2c2.id_unpublished_live"), 0)
 
-    def test_pointer_locals_carry_identity_and_agree_with_m1(self):
+    def test_pointer_locals_carry_identity(self):
         for name, source in POINTER_PROGRAMS:
             with self.subTest(name):
                 for flags in FLAGS:
@@ -1322,11 +1310,6 @@ class BindIdTests(unittest.TestCase):
                     self.assertGreater(counter(done, "S2e3.id_insns_ptr"), 0, flags)
                     self.assertEqual(counter(done, "S2c2.id_unpublished_live"), 0)
                     self.assertEqual(counter(done, "S2c2.double_publish"), 0)
-                    self.assertEqual(counter(done, "S2c2.id_m1_agree"),
-                                     counter(done, "S2c2.id_insns"), flags)
-                    for site in ("load.name", "store.name", "unary.name"):
-                        self.assertEqual(
-                            counter(done, "M1.rewrite_site.pointer." + site), 0, (site, flags))
 
     def test_pointer_member_bases_resolve_by_identity(self):
         for name, source in (("hide", POINTER_HIDE), ("flow", POINTER_FLOW)):
@@ -1336,8 +1319,6 @@ class BindIdTests(unittest.TestCase):
                     self.assertEqual(done.returncode, 0, done.stderr)
                     self.assertNotIn("identity pass and M1", done.stderr)
                     self.assertGreater(counter(done, "S2e2.id_member_base"), 0, flags)
-                    self.assertEqual(counter(
-                        done, "M1.rewrite_site.pointer.memberaddr.base_name"), 0, flags)
 
     def test_pointer_output_is_independent_of_the_audit(self):
         for name, source in POINTER_PROGRAMS:
@@ -1364,7 +1345,6 @@ class BindIdTests(unittest.TestCase):
             self.assertEqual(done.returncode, 0, done.stderr)
             self.assertNotIn("identity pass and M1", done.stderr)
             self.assertGreater(counter(done, "S2e3.id_insns_ptr"), 1, flags)
-            self.assertEqual(counter(done, "M1.rewrite.pointer"), 0, flags)
 
     def test_row_function_and_volatile_pointee_pointers_carry_identity(self):
         for flags in FLAGS:
@@ -1372,9 +1352,7 @@ class BindIdTests(unittest.TestCase):
             self.assertEqual(done.returncode, 0, done.stderr)
             self.assertNotIn("identity pass and M1", done.stderr)
             self.assertEqual(counter(done, "S2e3.id_ptr_decls"), 2, flags)
-            self.assertEqual(counter(done, "M1.rewrite.pointer"), 0, flags)
             # `int *volatile pv` (the pointer itself volatile) is stamped.
-            self.assertEqual(counter(done, "M1.rewrite.volatile"), 0, flags)
             self.assertGreater(counter(done, "S2e5.id_insns_volatile"), 0, flags)
 
     def test_block_scope_fixtures_publish_everything_they_replay(self):
@@ -1394,17 +1372,13 @@ class BindIdTests(unittest.TestCase):
                                  counter(done, "S2c2.published") +
                                  counter(done, "S2c2.unpublished_at_function_end"))
 
-    def test_sizeof_operands_carry_identity_and_agree_with_m1(self):
+    def test_sizeof_operands_carry_identity(self):
         for flags in FLAGS:
             done = compile_source(SIZEOF_HIDE, flags, audit=True)
             self.assertEqual(done.returncode, 0, done.stderr)
             self.assertNotIn("internal error", done.stderr)
             self.assertGreater(counter(done, "S2e2.id_sizeof"), 0, flags)
-            self.assertEqual(counter(done, "M1.rewrite_site.slice.vlasize.name"), 0, flags)
-            self.assertEqual(counter(done, "M1.rewrite_site.for_init.vlasize.name"), 0, flags)
             self.assertEqual(counter(done, "S2c2.id_unpublished_live"), 0)
-            self.assertEqual(counter(done, "S2c2.id_m1_agree"),
-                             counter(done, "S2c2.id_insns"), flags)
 
     def test_member_base_and_callee_spellings_stay_unconfused(self):
         for name, source in (("member_base", MEMBER_BASE), ("callee", CALLEE_HIDE)):
@@ -1414,8 +1388,6 @@ class BindIdTests(unittest.TestCase):
                     self.assertEqual(done.returncode, 0, done.stderr)
                     self.assertNotIn("internal error", done.stderr)
                     self.assertEqual(counter(done, "S2c2.id_unpublished_live"), 0)
-                    self.assertEqual(counter(done, "S2c2.id_m1_agree"),
-                                     counter(done, "S2c2.id_insns"), flags)
 
     def test_sizeof_output_is_independent_of_the_audit(self):
         for name, source in SIZEOF_PROGRAMS:
@@ -1448,7 +1420,7 @@ class ArrayVlaIdentity(unittest.TestCase):
         return re.sub(r"\S*/t\.c", "t.c", "".join(
             line + "\n" for line in done.stderr.splitlines() if not line.startswith("; BIND-STATS")))
 
-    def test_array_and_vla_locals_carry_identity_and_agree_with_m1(self):
+    def test_array_and_vla_locals_carry_identity(self):
         for name, source in ARRAY_PROGRAMS:
             with self.subTest(name):
                 for flags in FLAGS:
@@ -1457,13 +1429,6 @@ class ArrayVlaIdentity(unittest.TestCase):
                                        counter(done, "S2e4.id_insns_vla"), 0, flags)
                     self.assertEqual(counter(done, "S2c2.id_unpublished_live"), 0)
                     self.assertEqual(counter(done, "S2c2.double_publish"), 0)
-                    self.assertEqual(counter(done, "S2c2.id_m1_agree"),
-                                     counter(done, "S2c2.id_insns"), flags)
-                    for key in ("M1.rewrite_site.array.load.name",
-                                "M1.rewrite_site.vla.load.name",
-                                "M1.rewrite_site.array.vlasize.name",
-                                "M1.rewrite_site.vla.vlasize.name"):
-                        self.assertEqual(counter(done, key), 0, (key, flags))
 
     def test_both_families_are_counted_apart(self):
         done = self.audited(ARRAY_HIDE, ())
@@ -1784,7 +1749,7 @@ class StructIdentity(unittest.TestCase):
     def stamped(done):
         return counter(done, "S2e6.id_insns_struct") + counter(done, "S2e6.id_insns_vstruct")
 
-    def test_locals_carry_identity_and_agree_with_m1(self):
+    def test_locals_carry_identity(self):
         for name, source in STRUCT_PROGRAMS:
             if name in ("tags", "residue", "field"):
                 continue
@@ -1794,17 +1759,7 @@ class StructIdentity(unittest.TestCase):
                     self.assertGreater(self.stamped(done), 0, flags)
                     self.assertEqual(counter(done, "S2c2.id_unpublished_live"), 0)
                     self.assertEqual(counter(done, "S2c2.double_publish"), 0)
-                    self.assertEqual(counter(done, "S2c2.id_m1_agree"),
-                                     counter(done, "S2c2.id_insns"), flags)
 
-    def test_stamped_struct_sites_leave_no_m1_rewrite(self):
-        for name in ("basic", "enum_param", "for_init", "guard", "flow", "unreachable"):
-            with self.subTest(name):
-                done = self.audited(dict(STRUCT_PROGRAMS)[name])
-                for site in self.STRUCT_SITES:
-                    self.assertEqual(counter(done, "M1.rewrite_site.struct." + site), 0, site)
-                self.assertEqual(counter(done, "M1.rewrite.struct"), 0)
-                self.assertEqual(counter(done, "M1.rewrite.volatile"), 0)
 
     def test_struct_and_volatile_struct_are_counted_apart(self):
         done = self.audited(STRUCT_BASIC)
@@ -1839,42 +1794,26 @@ class StructIdentity(unittest.TestCase):
 
     def test_only_the_struct_residue_stays_on_m1(self):
         done = self.audited(STRUCT_RESIDUE)
-        self.assertGreater(counter(done, "M1.rewrite.struct"), 0)
-        for key in ("M1.rewrite.pointer", "M1.rewrite.array", "M1.rewrite.static"):
-            self.assertEqual(counter(done, key), 0, key)
         self.assertEqual(counter(done, "S2e6.id_insns_vstruct"), 0)
 
     def test_struct_hiding_a_visible_symbol_is_stamped(self):
         for flags in FLAGS:
             done = self.audited(STRUCT_GUARD, flags)
             self.assertGreater(counter(done, "S2e6.id_insns_struct"), 0, flags)
-            self.assertEqual(counter(done, "M1.rewrite.struct"), 0, flags)
         done = self.audited(STRUCT_DECLS + "int main(void)\n{\n    int r = 0;\n"
                             "    volatile struct P vs;\n    vs.x = 1;\n"
                             "    for (volatile struct P vs = { 1, 2 }; vs.x < 3; vs.x++) r += vs.y;\n"
                             "    return r + vs.x;\n}\n")
         self.assertGreater(counter(done, "S2e6.id_insns_vstruct"), 0)
-        self.assertEqual(counter(done, "M1.rewrite.struct"), 0)
 
     def test_census_partitions_the_struct_population(self):
         for name in ("basic", "tags", "residue", "guard", "for_init", "volatile"):
             done = compile_source(dict(STRUCT_PROGRAMS)[name])
             self.assertEqual(done.returncode, 0, done.stderr)
-            total = counter(done, "M1.rewrite.struct")
-            eligible = counter(done, "M1.rewrite.struct.eligible")
-            unbound = counter(done, "M1.rewrite.struct.flag_unbound")
-            self.assertEqual(total, eligible + unbound, name)
-            parts = sum(counter(done, "M1.rewrite_site.struct." + site) for site in self.STRUCT_SITES)
-            self.assertEqual(total, parts, name)
-            vtotal = counter(done, "M1.rewrite.volatile.struct")
-            self.assertEqual(vtotal, counter(done, "M1.rewrite.volatile.struct.eligible") +
-                             counter(done, "M1.rewrite.volatile.struct.flag_unbound"), name)
 
     def test_tag_defining_spans_and_typedefs_are_not_stamped(self):
         for flags in FLAGS:
             done = self.audited(STRUCT_TAGS, flags)
-            self.assertEqual(counter(done, "M1.rewrite.struct.flag_unbound"), 0, flags)
-            self.assertEqual(counter(done, "M1.rewrite.struct.anon"), 0, flags)
             self.assertGreater(counter(done, "S2e6.id_insns_struct"), 0, flags)   # `struct T u;`
 
     @unittest.skipUnless(PARENT.exists(), "build/dcc-parent not present")
@@ -1892,9 +1831,6 @@ class StructIdentity(unittest.TestCase):
                         self.assertEqual(got.mac, old.mac, flags)
                         self.assertEqual(self.diagnostics(got), self.diagnostics(old))
                         self.assertEqual(got.stdout, old.stdout)
-                    for key in ("M1.rewrite_site.struct.objmerge.name", "M1.rewrite_site.scalar.objmerge.name",
-                                "M1.rewrite_site.slice.objmerge.name"):
-                        self.assertEqual(counter(new, key), counter(old, key), (key, flags))
 
     @unittest.skipUnless(PARENT.exists(), "build/dcc-parent not present")
     def test_reports_match_the_parent_and_carry_no_placeholder(self):
@@ -2102,36 +2038,14 @@ class StaticIdentity(unittest.TestCase):
         return re.sub(r"\S*/t\.c", "t.c", "".join(
             line + "\n" for line in done.stderr.splitlines() if not line.startswith("; BIND-STATS")))
 
-    def test_statics_carry_identity_and_agree_with_m1(self):
+    def test_statics_carry_identity(self):
         for name in self.CLEAN:
             with self.subTest(name):
                 for flags in FLAGS:
                     done = self.audited(dict(STATIC_PROGRAMS)[name], flags)
                     self.assertGreater(counter(done, "S2e7.id_insns_static"), 0, flags)
-                    self.assertEqual(counter(done, "S2c2.id_m1_agree"), counter(done, "S2c2.id_insns"), flags)
                     self.assertEqual(counter(done, "S2c2.id_unpublished_live"), 0)
                     self.assertEqual(counter(done, "S2c2.double_publish"), 0)
-
-    def test_every_published_static_is_linked_to_its_alias_note(self):
-        for name, source in STATIC_PROGRAMS:
-            if name in ("name58", "name62"):
-                continue
-            with self.subTest(name):
-                done = self.audited(source)
-                published = counter(done, "S2e7.static_published")
-                self.assertGreater(published, 0)
-                self.assertEqual(counter(done, "S2e7.static_linked"), published)
-                for key in ("S2e7.static_unlinked", "S2e7.static_link_name_mismatch",
-                            "S2e7.static_publish_skipped", "S2e7.static_note_unpublished"):
-                    self.assertEqual(counter(done, key), 0, key)
-
-    def test_stamped_statics_leave_no_m1_rewrite(self):
-        for name in self.CLEAN:
-            with self.subTest(name):
-                done = self.audited(dict(STATIC_PROGRAMS)[name])
-                self.assertEqual(counter(done, "M1.rewrite.static"), 0)
-                for site in self.STATIC_SITES:
-                    self.assertEqual(counter(done, "M1.rewrite_site.static." + site), 0, site)
 
     def test_data_aggregate_and_volatile_statics_are_counted_apart(self):
         done = self.audited(STATIC_SIBLINGS)
@@ -2146,7 +2060,6 @@ class StaticIdentity(unittest.TestCase):
     def test_function_pointer_statics_carry_identity(self):
         for flags in FLAGS:
             done = self.audited(STATIC_FUNCPTR, flags)
-            self.assertEqual(counter(done, "M1.rewrite.static"), 0, flags)
             self.assertGreater(counter(done, "S2c2.id_insns"), 0, flags)
 
     def test_a_long_static_name_keeps_its_suffix_and_is_stamped(self):
@@ -2155,14 +2068,11 @@ class StaticIdentity(unittest.TestCase):
                 for flags in FLAGS:
                     done = self.audited(dict(STATIC_PROGRAMS)[name], flags)
                     self.assertGreater(counter(done, "S2e7.id_insns_static"), 0, flags)
-                    self.assertEqual(counter(done, "S2e7.static_linked"),
-                                     counter(done, "S2e7.static_published"), flags)
 
     def test_130_statics_in_one_block_resolve_each_to_its_own_object(self):
         for flags in FLAGS:
             done = self.audited(static_many(130), flags)
             self.assertEqual(counter(done, "S2e7.id_decls_static"), 130, flags)
-            self.assertEqual(counter(done, "S2e7.static_linked"), 130, flags)
 
     @unittest.skipUnless(PARENT.exists(), "build/dcc-parent not present")
     def test_output_matches_the_parent_compiler(self):
@@ -2352,11 +2262,8 @@ class BarrierSpanIdentity(unittest.TestCase):
         for flags in FLAGS:
             done = self.audited(BARRIER_STRUCT, flags)
             self.assertGreaterEqual(counter(done, "S2e8.span_bound_struct"), 5, flags)
-            self.assertEqual(counter(done, "M1.rewrite.struct.flag_unbound"), 0, flags)
-            self.assertEqual(counter(done, "S2c2.id_m1_agree"), counter(done, "S2c2.id_insns"), flags)
             done = self.audited(BARRIER_ENUM, flags)
             self.assertGreaterEqual(counter(done, "S2e8.span_bound_enum"), 4, flags)
-            self.assertEqual(counter(done, "S2c2.id_m1_agree"), counter(done, "S2c2.id_insns"), flags)
             self.assertEqual(counter(done, "S2c2.id_unpublished_live"), 0, flags)
             self.assertEqual(counter(done, "S2c2.double_publish"), 0, flags)
 
@@ -2368,7 +2275,6 @@ class BarrierSpanIdentity(unittest.TestCase):
         # Each span is bound by the sizing scan and by the final pass.
         self.assertEqual(counter(done, "S2e8.span_bound_struct"), 10)
         self.assertEqual(counter(done, "S2e8.span_bound_enum"), 2)
-        self.assertEqual(counter(done, "M1.rewrite.struct.flag_unbound"), 0)
 
     def test_objects_and_enumerators_hide_each_other_as_before(self):
         for flags in FLAGS:
@@ -2742,11 +2648,8 @@ class ObjectMergeIdentity(unittest.TestCase):
                 for flags in OM_FLAGS:
                     done = self.audited(source, flags)
                     self.assertGreater(counter(done, "OM.id_rewrite"), 0, flags)
-                    self.assertEqual(objmerge_m1_sites(done), 0, flags)
                     self.assertEqual(counter(done, "OM.id_unbound"), 0, flags)
                     self.assertEqual(objmerge_ineligible(done), 0, flags)
-                    self.assertEqual(counter(done, "OM.range_cut"), 0, flags)
-                    self.assertEqual(counter(done, "S2c2.id_m1_agree"), counter(done, "S2c2.id_insns"), flags)
 
     def test_every_hider_kind_and_class_is_stamped(self):
         slice_done = self.audited(OBJMERGE_SLICE)
@@ -2761,17 +2664,14 @@ class ObjectMergeIdentity(unittest.TestCase):
         for flags in OM_FLAGS:
             done = self.audited(OBJMERGE_NO_HIDER, flags)
             self.assertEqual(counter(done, "OM.id_stamped"), 0, flags)
-            self.assertEqual(objmerge_m1_sites(done), 0, flags)
 
     def test_row_function_pointer_and_anonymous_struct_hiders_bind(self):
         done = self.audited(OBJMERGE_ROW_FUNCTION_POINTER)
         self.assertEqual(objmerge_ineligible(done), 0)
-        self.assertEqual(objmerge_m1_sites(done), 0)
         self.assertEqual(counter(done, "OM.id_unbound"), 0)
         self.assertGreater(counter(done, "S2c2.id_insns"), 0)
         done = self.audited(OBJMERGE_ANONYMOUS_STRUCT)
         self.assertEqual(counter(done, "OM.id_unbound"), 0)
-        self.assertEqual(objmerge_m1_sites(done), 0)
         self.assertGreater(counter(done, "OM.id_stamped"), 0)
 
     def test_a_hider_with_a_long_name_is_stamped(self):
@@ -2798,7 +2698,6 @@ class ObjectMergeIdentity(unittest.TestCase):
                 for flags in OM_FLAGS:
                     done = self.audited(source, flags)
                     self.assertGreater(objmerge_ineligible(done), 0, flags)
-                    self.assertGreater(objmerge_m1_sites(done), 0, flags)
                     self.assertEqual(counter(done, "OM.id_stamped"), 0, flags)
 
     def test_no_placeholder_leaks_into_the_output(self):

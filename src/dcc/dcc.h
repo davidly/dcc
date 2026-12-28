@@ -1290,10 +1290,6 @@ struct AstBoundDecl {
     int visible;                /* an object declarator a lookup at bind time finds */
     int barrier;                /* stands for a span the bind gave up on; no id */
     const struct AstNode *barrier_decl; /* the barrier's AST_DECL, NULL if unknown */
-    int legacy_barrier;         /* declared by a span that used to be a barrier: an
-                                 * ordinary record to the id lookup, still a barrier to
-                                 * ast_bind_declares_ident, as the span was before it
-                                 * was bound */
     struct LocalDeclResult r;   /* semantic result; name and backing_name cleared */
     struct Sym view;            /* what a lookup at bind time sees */
     int published;              /* the real install filled the fields below */
@@ -1385,8 +1381,8 @@ int ast_decl_unbound_may_declare(const struct AstNode *n, const char *name);
 /* The innermost object declarator of a bound span's list spelled `name`
  * (a block function declarator never hides). Returns 0 when the span declares
  * none, else its declaration id if it is visible and carries identity
- * (bind_id_eligible()), or -1 if it stays on M1 (not eligible, or pruned /
- * extern / register: M1 still gives it a block alias). *kind
+ * (bind_id_eligible()), or -1 if it has none (pruned /
+ * extern / register). *kind
  * (AST_BIND_CENSUS_*, 0 for an integer scalar) and *for_init describe it, for
  * the counters only. */
 int ast_bound_hider(const struct AstBoundDecl *head, const char *name, int *kind,
@@ -1397,20 +1393,16 @@ int ast_bound_hider(const struct AstBoundDecl *head, const char *name, int *kind
  * volatile-scalar, float, struct/union or volatile struct/union local, or a
  * nested-block static, see bind_id_eligible); 0 otherwise. */
 int ast_bind_lookup_ident(const char *name);
+/* The object that an open block's own function declaration of `name` hides: one
+ * of an outer block, or `outer`, which the caller found. NULL without either. */
+const struct Sym *ast_bind_hidden_object(const char *name, const struct Sym *outer);
 /* Whether the innermost declaration of `name` visible while a statement is
  * built is an open block's or a for-init's own declaration (of any kind),
  * which hides every enumeration constant of that spelling declared further
  * out. With a mark (ast_bind_scope_mark()), only the declarations bound at
  * or after it count: those newer than a point of the build. */
-/* The object that an open block's own function declaration of `name` hides: one
- * of an outer block, or `outer`, which the caller found. NULL without either. */
-const struct Sym *ast_bind_hidden_object(const char *name, const struct Sym *outer);
 int ast_bind_declares_ident(const char *name, int mark);
-/* Census only (DCC_BIND_STATS): what the bind knows of the declarator the real
- * replay is about to install, as AST_BIND_CENSUS_* bits (0: no bound record). */
-#define AST_BIND_CENSUS_BOUND 1
-#define AST_BIND_CENSUS_FOR_INIT 2
-#define AST_BIND_CENSUS_SLICE 4
+/* The family of a declaration, for the counters of the identity pass. */
 #define AST_BIND_CENSUS_POINTER 8
 #define AST_BIND_CENSUS_ARRAY 16
 #define AST_BIND_CENSUS_VLA 32
@@ -1422,19 +1414,11 @@ int ast_bind_declares_ident(const char *name, int mark);
 #define AST_BIND_CENSUS_STATIC 2048
 #define AST_BIND_CENSUS_STATIC_AGG 4096
 #define AST_BIND_CENSUS_STATIC_VOL 8192
-int ast_bind_replay_census(void);
-/* The same bits for the record the install of a function-scope static just
- * published (its alias is noted after the publish, so the replay cursor
- * already points at the next record); 0 when that install published nothing. */
-int ast_bind_static_census(void);
 /* Marks that a span of the current block could not be bound (see the audit).
  * decl is its AST_DECL, or NULL if any name may be declared there. */
 void ast_bind_barrier(const struct AstNode *decl);
-/* A span that defines enum or named struct/union tags and was bound anyway:
- * pre is ast_bind_scope_mark() from before its bind. Commit puts the barrier
- * below the span's records and marks them legacy_barrier; abandon drops them
- * and leaves the barrier the span had before it could be bound. */
-void ast_bind_span_commit(int pre, const struct AstNode *decl);
+/* Drops the records of a span that defines tags and could not be bound after
+ * all, from ast_bind_scope_mark() `pre` on, and leaves a barrier. */
 void ast_bind_span_abandon(int pre, const struct AstNode *decl);
 /* A digest of the tag, field and enum tables, for the check that a skipped
  * tag body changed none of them (DCC_BIND_AUDIT=1). */

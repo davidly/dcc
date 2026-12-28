@@ -1020,18 +1020,23 @@ static struct AstNode *p_primary(struct AstArena *ar)
         }
         n = ast_new(ar, AST_IDENT);
         n->sval = cur_text(ar);
-        /* Freeze the declaration selected while its lexical rename is still
-         * active, unless a pending declaration in this block hides it. */
-        n->sym = find_sym(g_lex.tok.text);
-        if (ast_bind_building(ar)) {
+        /* An object of an open block is named by its declaration. For any other
+         * name, freeze the symbol selected while its lexical rename is still
+         * active. A tree that is only probed has no declaration ids: there a
+         * pending declaration of the block still hides the outer symbol. */
+        if (ast_bind_building(ar))
+            n->decl_id = ast_bind_lookup_ident(n->sval);
+        if (n->decl_id == 0)
+            n->sym = find_sym(g_lex.tok.text);
+        if (ast_bind_building(ar) && n->decl_id == 0) {
             int is_local = n->sym != NULL && n->sym->storage != SC_FUNC;
             const struct Sym *hidden =
                 ast_bind_hidden_object(n->sval, is_local ? n->sym : NULL);
 
             if (hidden != NULL && ast_hidden_name_is_ambiguous(n->sval, hidden, !is_local))
                 error_here("unsupported use of a block function that hides an object");
-            if (hidden != NULL && is_local) {
-                n->sym = find_global(n->sval);  /* `extern int f(int);` hides a local f */
+            if (hidden != NULL) {
+                n->sym = find_global(n->sval);  /* `extern int f(int);` hides an object f */
                 n->bound_global = n->sym != NULL;
             }
         }
@@ -1044,11 +1049,6 @@ static struct AstNode *p_primary(struct AstArena *ar)
             note_outer_use(n->sym, g_lex.tok_start_pos);
         ast_row_bind_ident(n, n->sym);
         if (ast_bind_building(ar) && !n->bound_global) {
-            n->decl_id = ast_bind_lookup_ident(n->sval);
-            if (n->decl_id != 0 && n->sym != NULL) {
-                n->hidden_sym = n->sym;
-                n->sym = NULL;
-            }
             /* An enumerator of the block was a literal above, so one found
              * here belongs to a scope outside the declaration. */
             n->hides_enum = n->sym == NULL && find_enum_const(n->sval) >= 0 &&
@@ -3193,7 +3193,8 @@ int ast_bind_skip_struct_body(const char *name, int is_union)
 
         for (i = 0; i < nstruct_defs; ++i)
             if (struct_defs[i].definition_generation == g_src_generation &&
-                struct_defs[i].definition_pos == g_lex.tok_start_pos)
+                struct_defs[i].definition_pos == g_lex.tok_start_pos &&
+                !struct_defs[i].definition_had_errors)
                 hits++;
         if (hits == 1 && sd->definition_generation == g_src_generation &&
             sd->definition_pos == g_lex.tok_start_pos && sd->is_complete &&
@@ -3383,7 +3384,6 @@ static void ast_decl_span_bind(struct AstArena *ar, const struct AstNode *n, int
     sp->bind_state = ok ? 1 : 2;
     if (tag_pre >= 0) {
         if (ok) {
-            ast_bind_span_commit(tag_pre, n);
             bind_stat(enum_span ? "S2e8.span_bound_enum" : "S2e8.span_bound_struct");
         } else
             ast_bind_span_abandon(tag_pre, n);
