@@ -15,6 +15,8 @@ Regenerating the data (after a lowering change that disabled a view, or to add o
      (more --parent/--typed groups add records of other configurations; SITE is machine (default) or spilled; CALL is the
      dump call of the parent, TCALL that of the typed dump, default CALL). All records are written sorted by
      (function, site, digest), so the order of the arguments does not matter. Rebuild dcc afterwards.
+     --append keeps the records the include already has, but for one of the same function, site and digest, so a change
+     that loses a few functions needs the dumps of those only.
   4. --check re-generates and compares with the checked-in include instead of writing: exit 1 on any difference.
 --table FILE also writes the text table that DCC_MIR_KVIEW_TABLE=FILE loads in place of the compiled-in data.
 With no FUNCTION arguments the include has no records. A spilled record whose D
@@ -231,6 +233,11 @@ def c_string(text):
     return '"' + "".join(body) + '"'
 
 
+def uncstring(body):
+    """The inverse of c_string, without its quotes."""
+    return re.sub(r"\\([0-7]{3}|.)", lambda m: chr(int(m.group(1), 8)) if len(m.group(1)) == 3 else m.group(1), body)
+
+
 def escape(text):
     return "".join("%%%02X" % ord(c) if ord(c) <= 32 or c == "%" or ord(c) >= 127 else c for c in text)
 
@@ -252,6 +259,32 @@ def render_inc(records):
                           len(r["values"]), n, len(r["indexes"]), n, len(r["overrides"])))
     lines.append("static const struct MirKView mir_kview_compiled[] = {\n" + "".join(entries) + SENTINEL + "\n};\n")
     return "".join(lines)
+
+
+def parse_inc(path):
+    """The records of a generated include (the inverse of render_inc)."""
+    text = Path(path).read_text()
+    runs = {}
+    for tag, n, body in re.findall(r"^static const struct MirKViewRun mir_kview_(\w+)_(\d+)\[\] = \{(.*)\};$", text, re.M):
+        runs[tag, int(n)] = [tuple(int(x) for x in run) for run in re.findall(r"\{(-?\d+),(-?\d+),(-?\d+)\}", body)]
+    string = r'"((?:[^"\\]|\\.)*)"'
+    for n, body in re.findall(r"^static const struct MirKViewOverride mir_kview_ovr_(\d+)\[\] = \{(.*)\};$", text, re.M):
+        runs["ovr", int(n)] = [
+            (int(i), f, uncstring(t) if f in TEXT_FIELDS else int(v))
+            for i, f, v, _, t in re.findall(r"\{(\d+)," + string + r",(-?\d+)L?,(0|" + string + r")\}", body)]
+    records = []
+    entry = (r"^    \{ " + string + r", MIR_KVIEW_(\w+), (\d+), (\d+), \{ 0x(\w{16})ULL, 0x(\w{16})ULL \}, (\d+), (\d+),\n"
+             r"      mir_kview_src_(\d+), (\d+), mir_kview_val_\d+, (\d+), mir_kview_idx_\d+, (\d+), mir_kview_ovr_\d+, (\d+) \},$")
+    for m in re.finditer(entry, text, re.M):
+        name, site, count, values, hi, lo, d_count, d_values, n, *sizes = m.groups()
+        r = {"function": uncstring(name), "site": site.lower(), "count": int(count), "next_value": int(values),
+             "digest": hi + lo, "d_count": int(d_count), "d_next_value": int(d_values)}
+        for tag, key, size in zip(("src", "val", "idx", "ovr"), ("sources", "values", "indexes", "overrides"), sizes):
+            r[key] = runs[tag, int(n)][:int(size)]
+        records.append(r)
+    if render_inc(records) != text:
+        fail("%s is not a generated include" % path)
+    return records
 
 
 def render_table(records):
@@ -280,12 +313,14 @@ def parse_spec(spec):
 
 def main(argv):
     inc = table = None
-    check = False
+    check = append = False
     groups, current = [], None
     tokens = iter(argv)
     for token in tokens:
         if token == "--check":
             check = True
+        elif token == "--append":
+            append = True
         elif token in ("--inc", "--table", "--parent", "--typed"):
             value = next(tokens, None)
             if value is None:
@@ -312,6 +347,11 @@ def main(argv):
             function, site, call, tcall = parse_spec(spec)
             records.append(build(function, site, select(d_blocks, group["parent"], function, site, call),
                                  select(t_blocks, group["typed"], function, site, tcall)))
+    if append:
+        if not inc:
+            fail("--append needs --inc")
+        new = {(r["function"], r["site"], r["digest"]) for r in records}
+        records += [r for r in parse_inc(inc) if (r["function"], r["site"], r["digest"]) not in new]
     records.sort(key=lambda r: (r["function"], r["site"], r["digest"]))
     for a, b in zip(records, records[1:]):
         if (a["function"], a["site"], a["digest"]) == (b["function"], b["site"], b["digest"]):
