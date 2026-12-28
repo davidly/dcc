@@ -598,3 +598,11 @@ crx02 re-review of f5136b68 (cr-crx02): VERDICT BLOCKING on ONE item D1 (debug n
 - THEN S4a-g with the corrected verdicts.
 - Added to S4e after the first integration run: e801a21d, parameter debug locations (`debug_param_shift`). CI does not run the debugger host tests (`debug-host` in prepush), so that failure had reached main unnoticed. Still open: a frameless function reports parameters as `frame N` although it never sets IX (`int id(int a, int b) { return a + b; }`).
 - `runall.py` keeps the build tree of a failed run in /dev/shm/dcc-runall (about 1.8 GB for a full run). A few failed gates fill it, and builds then fail with "cannot write output". Delete your own failed runs.
+
+## CURRENT STATE / WHERE TO RESUME (2026-12-28, S4f landed; supersedes the S4e entry; the session resumes from THIS entry)
+- S4f is on main (4aed77d6). Report `reports/s4f.md`: what was typed, deleted and fixed, and what still fires. NEXT (0) and NEXT (b) of the S4e entry are done, except a variable named like a function (not checked).
+- Coverage (`reports/ast-coverage-s4f/`, 4261 compiles): repair events 2418437 -> 1329891 (-45%; -62% against B0), A5.ident_type_int 711094 -> 31636, repair-free 297 (7.0%).
+- NEXT (0): make the hand-tuned matchers in `dcc_mir_machine_*.c` and `dcc_mir_spilled_cfg.c` independent of dead instructions. They compare exact `mir.count`/`next_value`, so typing MIR stores and addresses at lowering, or arrays and structs in the generation build, loses them (fint 322.9M -> 381.8M cycles). That blocks M2.retype_untyped (312083) and M2.retype_address (189438), now the two largest repairs.
+- NEXT (a), multidimensional rows, is unchanged from the S4e entry.
+- NEXT (c), as in the S4e entry, plus S4fx02 to S4fx06. S4fx05 is wrong code: in a nested block `a[2] = {1, w}, w = 5` reads the later `w`; `DeclBinding.pos` now records where each name is declared.
+- User decisions in the S4e entry still hold. bug205, 209, 210, 213 and 196 are promoted.

@@ -1,0 +1,6 @@
+fuzzsplit: every host is busy (local, mint, bee); waiting for the first to free up
+CENSUS (measured weights): local shard 0/3 (w=17.3, 39%) mint shard 1/3 (w=12.1, 27%) bee shard 2/3 (w=15.1, 34%)
+    local 1710 compiles 90s rc=0 | mint 1189 compiles 92s rc=0 | bee 1482 compiles 97s rc=0
+CENSUS merged: never hit (11): A6.unresolved_arith A9.names_overflow_may_declare M2.retype_unary M4.member_opaque M5.index_load_type M6.widening OM.hider_ineligible OM.long_name_skipped OM.range_cut OM.range_cut_shadow P5.rewound |   FAIL extended/default/00081.c: dcc: 1 error(s) |   FAIL extended/default/00104.c: dcc: 4 error(s) |   FAIL extended/default/00119.c: dcc: 1 error(s) |   FAIL extended/default/00128.c: dcc: 2 error(s) |   FAIL extended/default/00135.c: dcc: 2 error(s) |   FAIL extended/default/00178.c: dcc: 2 error(s) |   FAIL extended/default/00204.c: dcc: fatal: too many errors (full table: /home/dave/dcc-wt/s4f/build/fuzzsplit/cov-S4f-CENSUS-merged.txt)
+speed CENSUS: local 1.135 seeds/s/job (x1.00 of local), 18.2 seeds/s, 40% share | mint 0.521 seeds/s/job (x0.46 of local), 12.5 seeds/s, 27% share | bee 0.632 seeds/s/job (x0.56 of local), 15.2 seeds/s, 33% share
+fuzzsplit cov-S4f: PASS in 123s (logs: /home/dave/dcc-wt/s4f/build/fuzzsplit)
