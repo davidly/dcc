@@ -2725,15 +2725,54 @@ static struct AstNode *narrow_build_rest_of_block(struct AstArena *ar, const cha
     return seq;
 }
 
+/* Whether a `sizeof` operand between the current token and `end` names `name`:
+ * its value shows the width of the object. The operand can stand in a
+ * declaration, a type name or a constant expression, which the speculative
+ * tree does not contain, so this reads the tokens. Leaves the lexer at `end`. */
+static int narrow_sizeof_names(const char *name, const LexState *end)
+{
+    int in_operand = 0;
+    int depth = 0;
+    int found = 0;
+
+    while (!found && g_lex.tok.kind != TOK_EOF &&
+           g_lex.tok_start_pos < end->tok_start_pos) {
+        int kind = g_lex.tok.kind;
+
+        if (kind == TOK_SIZEOF)
+            in_operand = 1;
+        else if (in_operand) {
+            depth += (kind == '(') - (kind == ')');
+            found = kind == TOK_ID && !strcmp(g_lex.tok.text, name);
+            if (depth <= 0 && kind != '*' && kind != '&' && kind != '+' &&
+                kind != '-' && kind != '!' && kind != '~') {
+                in_operand = 0;
+                depth = 0;
+            }
+        }
+        next_token();
+    }
+    lex_restore(end);
+    return found;
+}
+
 static struct AstNode *narrow_build_speculative_scope(struct AstArena *ar, const char *name,
                                                       int base, int is_array)
 {
     int mark = ast_lookahead_decls_begin();
+    LexState start = lex_save();
     struct AstNode *seq;
 
     g_s3p1_narrow++;
     seq = narrow_build_rest_of_block(ar, name, base, is_array);
     g_s3p1_narrow--;
+    if (seq != NULL) {
+        LexState end = lex_save();
+
+        lex_restore(&start);
+        if (narrow_sizeof_names(name, &end))
+            seq = NULL;
+    }
     ast_lookahead_decls_end(mark);
     return seq;
 }
@@ -3108,9 +3147,8 @@ void scan_local_decl_after_type(int base)
  * and also supports uninitialized local static arrays.
  *
  * The install is published before the initializer is parsed, but the MIR alias
- * note (decl_finish_static, which also needs the final array size) comes after
- * it: mir_publish_decl() holds a static's id slot until that note links it
- * (S2e7).
+ * note (decl_finish_static) comes after it: mir_publish_decl() holds a static's
+ * id slot until that note links it (S2e7).
  */
 void scan_static_local_decl_after_type(int base)
 {

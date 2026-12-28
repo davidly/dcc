@@ -169,6 +169,7 @@ remaining case needs suppression to survive argument substitution.
 | Found binding names by declaration (BUG-291) | dccpeep dropped the load of a local when it turned a compare with a small constant into a byte test, though a later statement read the register | [tbug291.c](tests/tbug291.c) |
 | Found binding names by declaration | The size of a member of an anonymous struct in a nested block could not name a local (DCC-E1002) | [tanonsz.c](tests/tanonsz.c) |
 | Found binding names by declaration (BUG-294) | A function declared in a block of a `static` function was taken for a static one, and its call did not assemble | [tblkext.c](tests/tblkext.c) |
+| Found reviewing `sizeof` (BUG-296) | An `int` array or `register` scalar kept in bytes showed the narrowed size to a `sizeof` in a declaration, a type name or a constant expression (`int16_t a[3], b[sizeof a];`) | [tnarsz.c](tests/tnarsz.c) |
 | Known-bug reproducer (BUG-201) | A block enumerator did not hide a parameter or object of the same name in the initializers of a nested block | [tbug201.c](tests/tbug201.c) |
 | Known-bug reproducers (BUG-196) | A for-init union or struct that hides an outer struct of another type was rejected (DCC-E0509) in its condition and step | [tbug196.c](tests/tbug196.c) |
 | Known-bug reproducers (BUG-205) | A for-init pointer that hides a function-scope `static` read the wrong object | [tbug205.c](tests/tbug205.c) |

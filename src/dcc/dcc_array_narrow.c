@@ -945,36 +945,6 @@ static void narrow_collect_deps(const struct AstNode *n, struct NarrowGroup *kno
     narrow_collect_deps(n->b, known, deps, dep_is_array, n_deps, max_deps);
 }
 
-/* Shared engine for both narrow_array_is_byte_safe and
- * narrow_scalar_is_byte_safe: attempt to prove every value ever stored into
- * `name` (an array if is_array, else a plain scalar) within `scope` (a
- * compound statement - the enclosing function's body) is in [0,255].
- * Returns 1 if safe to narrow to unsigned char, 0 if declined. The only
- * difference the is_array flag makes to the proof itself is in the escape
- * check (narrow_name_escapes): a bare, non-indexed occurrence of an array
- * name decays to a pointer and is an escape, but a bare occurrence of a
- * scalar name is an ordinary read/use, not an escape. */
-static int narrow_name_used_by_sizeof(const struct AstNode *n,
-                                      const char *name)
-{
-    int i;
-
-    if (n == NULL)
-        return 0;
-    if (n->kind == AST_SIZEOF_EXPR && n->a != NULL &&
-        n->a->kind == AST_IDENT && !strcmp(n->a->sval, name))
-        return 1;
-    if (narrow_name_used_by_sizeof(n->a, name) ||
-        narrow_name_used_by_sizeof(n->b, name) ||
-        narrow_name_used_by_sizeof(n->c, name) ||
-        narrow_name_used_by_sizeof(n->d, name))
-        return 1;
-    for (i = 0; i < n->list_len; ++i)
-        if (narrow_name_used_by_sizeof(n->list[i], name))
-            return 1;
-    return 0;
-}
-
 /* Whether every value of `s`, or of an element when `is_array`, fits an
  * unsigned byte by its declared type alone. */
 static int narrow_dep_is_unsigned_byte(const struct Sym *s, int is_array)
@@ -1117,6 +1087,15 @@ static int narrow_dep_has_unseen_write(const struct Sym *dep, const char *name, 
     return narrow_scan_text(name, win->end, -1, &depth, 1, 1) != NARROW_TEXT_END;
 }
 
+/* Shared engine for both narrow_array_is_byte_safe and
+ * narrow_scalar_is_byte_safe: attempt to prove every value ever stored into
+ * `name` (an array if is_array, else a plain scalar) within `scope` (a
+ * compound statement - the enclosing function's body) is in [0,255].
+ * Returns 1 if safe to narrow to unsigned char, 0 if declined. The only
+ * difference the is_array flag makes to the proof itself is in the escape
+ * check (narrow_name_escapes): a bare, non-indexed occurrence of an array
+ * name decays to a pointer and is an escape, but a bare occurrence of a
+ * scalar name is an ordinary read/use, not an escape. */
 static int narrow_is_byte_safe_impl(const struct AstNode *scope, const char *name,
                                     int is_array, const struct NarrowWindow *win)
 {
@@ -1127,8 +1106,6 @@ static int narrow_is_byte_safe_impl(const struct AstNode *scope, const char *nam
     int i;
 
     if (scope == NULL || scope->kind != AST_COMPOUND)
-        return 0;
-    if (narrow_name_used_by_sizeof(scope, name))
         return 0;
 
     group.n = 0;
