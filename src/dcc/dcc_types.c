@@ -647,6 +647,28 @@ static void replace_tag_fields(int sid, int old, int fresh)
         nfield_defs = fresh;
 }
 
+/* The operand of a sizeof in a constant expression; the lexer is after the
+ * keyword. The expression may be a bound or a designator in a declaration, whose
+ * own typedef and qualifier facts a type name in the operand must not replace. */
+int parse_constant_sizeof(void)
+{
+    TagTypedefState typedef_state;
+    DeclState decl = g_decl;
+    int type;
+    int size;
+
+    tag_typedef_save(&typedef_state);
+    if (g_lex.tok.kind == '(' && paren_starts_cast()) {
+        next_token();
+        size = sizeof_parse_type_operand(&type);
+    } else {
+        size = ast_parse_constant_sizeof();
+    }
+    tag_typedef_restore(&typedef_state);
+    g_decl = decl;
+    return size;
+}
+
 static void parse_tag_definition(int sid)
 {
     struct StructDef *tag = &struct_defs[sid - 1];

@@ -992,7 +992,6 @@ int is_global_word_sym(struct Sym *s);
 int base_struct_id_from_type(int type);
 int type_is_incomplete_struct(int type);
 void check_local_object_complete(const char *name, int type);
-void skip_balanced_bracket(int open_ch, int close_ch);
 int parse_offsetof_value(void);
 
 /* ---- fold ---- */
@@ -1023,6 +1022,8 @@ int try_parse_integer_const_expr_value(struct ConstVal *out);
 
 /* ---- expr ---- */
 int sizeof_parse_type_operand(int *typep);
+int parse_constant_sizeof(void);
+int ast_parse_constant_sizeof(void);
 int type_is_struct_object(int type);
 int same_struct_type(int a, int b);
 int parse_funcptr_declarator(int *ptype, char *name, int namesz);

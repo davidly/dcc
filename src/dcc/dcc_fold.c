@@ -18,7 +18,6 @@
  */
 
 #include "dcc.h"
-#include "dcc_ast.h"
 
 unsigned long cf_mask_for_type(int type)
 {
@@ -298,12 +297,7 @@ int cf_parse_primary(struct ConstVal *out)
 
     if (g_lex.tok.kind == TOK_SIZEOF) {
         next_token();
-        if (g_lex.tok.kind == '(' && paren_starts_cast()) {
-            next_token();
-            v = sizeof_parse_type_operand(&t);
-        } else {
-            v = ast_parse_constant_sizeof();
-        }
+        v = parse_constant_sizeof();
         out->u = (unsigned long)v;
         out->type = TYPE_INT | TYPE_UNSIGNED;
         cf_cast_to_type(out, out->type);

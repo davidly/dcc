@@ -31,6 +31,8 @@
   object does not hide it (BUG-309).
 - `sizeof L"abc"`, `sizeof *n` of an array of pointers and `sizeof *v` of a
   two-dimensional variable-length array are right (BUG-310, BUG-313).
+- `sizeof` of an array typedef in a bound no longer adds its dimensions to the
+  array (BUG-311).
 - A block object is found by its declaration in every stage of the compiler, no
   longer by its spelling.
 

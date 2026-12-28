@@ -1230,24 +1230,6 @@ int base_struct_id_from_type(int type)
     return 0;
 }
 
-void skip_balanced_bracket(int open_ch, int close_ch)
-{
-    int depth;
-
-    depth = 1;
-    next_token();
-
-    while (g_lex.tok.kind != TOK_EOF && depth > 0) {
-        if (g_lex.tok.kind == open_ch) {
-            depth++;
-        } else if (g_lex.tok.kind == close_ch) {
-            depth--;
-        }
-
-        next_token();
-    }
-}
-
 int parse_offsetof_value(void)
 {
     int t;
