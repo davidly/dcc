@@ -183,6 +183,10 @@ remaining case needs suppression to survive argument substitution.
 | Known-bug reproducer (BUG-197) | A local array read through a pointer declared in a nested block was stored as bytes while the pointer read words | [tbug197.c](tests/tbug197.c) |
 | Known-bug reproducers (BUG-170, BUG-199, BUG-273, BUG-176) | Rows of multi-dimensional arrays: `*s.m`, `**rp`, `(*rp)[k]` after `rp++` and `&m[2] - &m[0]` gave a wrong value; `(k, m[1])[2]`, `(rp + 1)[0][1]` and differences of rows were rejected in some places | [tbug170.c](tests/tbug170.c), [tbug199.c](tests/tbug199.c), [tbug273.c](tests/tbug273.c), [tbug176.c](tests/tbug176.c), [trowstp.c](tests/trowstp.c) |
 | Known-bug reproducer (BUG-276) | A `static inline` function that calls its function-pointer parameter stopped with "MIR emission is required" | [tbug276.c](tests/tbug276.c), [tinlfpp.c](tests/tinlfpp.c) |
+| Review of the typed rows | A nested row pointer or array that hides one of another element type was read, stored or stepped with the outer type | [trowhid.c](tests/trowhid.c) |
+| Review of the typed rows | A global row pointer initialized with `a + 1` pointed to the next element, `(*p++)[0] = v` lost the step, and the rows of `(k ? p : q)[1]` and `(p += 2)[1]` had the wrong size | [trowtgt.c](tests/trowtgt.c) |
+| Review of the typed rows | A pointer plus a known 32-bit offset (`int32_t o = 2; *(p + o)`) read another address | [tlongofs.c](tests/tlongofs.c) |
+| Review of the typed rows | A chained assignment in the initializer of a nested declaration did not count as a write to the outer array | [tchninit.c](tests/tchninit.c) |
 | Hunt review of the declared types | dccpeep folded the sign extension of a constant word although the A register it set was still read, so the high half of a later `long` sum was wrong | [tpeepsxt.c](tests/tpeepsxt.c) |
 
 For BUG-096 through BUG-099, all reported seeds passed seven compiler
@@ -389,6 +393,30 @@ emission is required", because a prototype keeps the types of 16. C99 asks for
 127. Found by the sanitizer sweep of the typed stores. Reproducer:
 [bug274.c](tests/known-bugs/bug274.c).
 
+## BUG-277
+
+A pointer to a row (`int16_t (*rp)[3]`) stored in a static local, a struct
+member or an array element steps by elements: after `sp++` it points to the next
+element instead of the next row. Initializing one with `a + 1`, and subtracting
+two of them, have the same fault. The size of the row is known only to the
+declarator. Members, static locals and arrays of pointers would have to record
+it. Found reviewing the typed rows. Reproducer:
+[bug277.c](tests/known-bugs/bug277.c).
+
+## BUG-278
+
+The initializer of an array in a nested block that hides a volatile variable of
+an outer block is also stored over that variable. It can reach the return
+address, and the program then fails. The support check replays the declaration
+and leaves its stores behind. Found reviewing the typed rows. Reproducer:
+[bug278.c](tests/known-bugs/bug278.c).
+
+## BUG-279
+
+A VLA that hides a VLA of another element type is read with the outer type
+through `*(v + i)`. Found reviewing the typed rows. Reproducer:
+[bug279.c](tests/known-bugs/bug279.c).
+
 ## Tracking new bugs
 
 Use the [known-bug workflow](tests/known-bugs/README.md) to park a reproducer
@@ -411,3 +439,6 @@ the bug ID to its section and use `—` for an issue number that has yet to be a
 | [BUG-208](#bug-208) | — | wrong result | A for-init object declared together with an enum definition does not hide a file-scope enumerator of the same name in the loop |
 | [BUG-272](#bug-272) | — | compile error | A function declared in a nested block does not hide a local object of the same name; the call is rejected with DCC-E0808 |
 | [BUG-274](#bug-274) | — | compile error | A call to a prototyped function with more than 16 parameters stops with "MIR emission is required" |
+| [BUG-277](#bug-277) | — | wrong result | A pointer to a row stored in a static local, a member or an array element steps by elements |
+| [BUG-278](#bug-278) | — | wrong result | The initializer of a nested array that hides a volatile variable is also stored over that variable and the return address |
+| [BUG-279](#bug-279) | — | wrong result | A VLA that hides a VLA of another element type is read with the outer type through `*(v + i)` |

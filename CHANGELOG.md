@@ -12,6 +12,11 @@
   (BUG-197).
 - A `static inline` function may call its function-pointer parameter (BUG-276).
   With a function's name as the argument the call is direct.
+- A nested array or row pointer that hides an outer one of another element type
+  uses its own type. The rows of `(k ? p : q)`, `(p += 2)` and `*p++` have the
+  right size, also as the target of a store.
+- A pointer plus a known 32-bit offset (`int32_t o = 2; *(p + o)`) reads the
+  right address.
 - Every declaration of a nested block has its type before the statements that
   use it are read, and element and member accesses are typed when they are
   lowered, not by a later repair.
