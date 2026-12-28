@@ -1,6 +1,6 @@
 # S4h: nested declarations and array rows typed when the AST is built (2026-12-28)
 
-STATUS: all checks before the push pass on c6f3cfce. Landing and CI: see progress.md.
+STATUS: LANDED on main as e99b5e1b (last code commit c6f3cfce). CI run 52295342295 is green on Ubuntu, Windows and macOS.
 
 Branch `s4h` from 2f1c8bfc. Final code commit: c6f3cfce. Commits: `git log 2f1c8bfc..c6f3cfce`.
 

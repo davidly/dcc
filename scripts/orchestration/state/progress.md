@@ -642,3 +642,32 @@ crx02 re-review of f5136b68 (cr-crx02): VERDICT BLOCKING on ONE item D1 (debug n
 - Checks on c6f3cfce: proof 7/7, sanitizers, scaling, unit tests, review NON-BLOCKING ONLY. The push and CI come after this entry: check `git log origin/main` and the CI run.
 - NEXT (0): the small open findings of review 2 (report, "Review 2").
 - NEXT (1): S5a, prompt in `execute-s4h-s5a.md`: P1, P2, P3, A1, M1, M11, gap GL6, BUG-272, BUG-278.
+2026-12-28 23:26 S4h landed on local main (e99b5e1b); integrate.py --push --watch-ci running (scratch-s4h/integrate.log). S5a worktrees: ~/dcc-wt/s5a (branch s5a), s5a-base.
+2026-12-28 23:30 S4h pushed (e99b5e1b), CI run 52295342295. S5a prototype: block and for probes removed; names judged by bound records; only 4 tests left that do not compile (tags in static/initializer/sizeof-of-local bodies); ~60 functions lose an exact kernel (views needed, as in S4g).
+2026-12-28 23:35 S5a: (uncommitted in ~/dcc-wt/s5a) P1/P2/P3/M11 = 0 on tests, 850 tests correct, 197 diagnostics pass, GL6 + BUG-272, 278, 195, 206 fixed. Next: kernel views for functions that lost their form, then deletion of the dead code.
+2026-12-28 23:40 S4h: CI run 52295342295 finished; see conclusion in the report. S5a: kernel views 139 -> 240 records (limit on view size lifted); perf regressions 174 -> 66 measurements, still working on them.
+2026-12-28 23:48 S5a: fixed a run-merge bug in kview-gen.py (it dropped instructions); views regenerated (261 records), 3 kernels still lost (tfreopen, tstr test_wide, tsvbuf2). gdb works on mint and bee, not here (VM CPU has SME without SVE).
+- 2026-12-28: S5a: kernel views no longer depend on -fstack-check/-ffloatio/-flongio (digest leaves out the option and the assembler name of a call); table regenerated from empty: 106 records, 372 KB, no kernel lost in any variant of tests/ and mir-clobber/ (plain, stack-check+io, -c). Suite 850 passed; regressions 17 -> 7 (twcmp 3, tfiyals, tphihl, tpostcmp, tsizhigh). mir_compute_dead_local_suffix also reclaims bytes of unreached declarations.
+- 2026-12-29: Dave reported a size/speed regression from cba31f73 (uint8_t < sizeof(arr)-1 in a nested block is a 16-bit signed compare). Fixed as the first S5a commit bb4d6c75 (cp n for a byte-range value against a byte constant in both emitters, dccpeep sink_zero_h, test_byte_compare_codegen.py, tbytcmp.c). No wrong results were possible: dcc_ast_sizeof.c types the size int only when both readings agree. No suite regression from it.
+- 2026-12-29: 3bb4ad82 Reuse frame values in stack-checked functions that save IY: twcmp (peep) 12.7% -> 0.2% slower than its row; 6 small regressions left (twcmp 0.5/0.2%, tphihl nopeep 1.1%, tpostcmp, tfiyals, tsizhigh < 0.1%).
+- 2026-12-29: suite 851 passed, 0 performance regressions, no row changed. Commits so far on s5a: 1bfaf178 834e9b42 3941c52c 3bb4ad82 bb4d6c75. Next: unit tests, deletions, S5a commits, checks.
+- 2026-12-29 00:40 S5a: support check binds instead of replaying; P1/P2/P3 gone, M11 kept (reachable, tblkhome.c); suite 861/0, unit 671 ok; commits up to 240657ad; landing checks start
+- 2026-12-29 00:46 S5a: bee (dgBee) dropped off the network during prove rg; rg to be rerun, continuing on local+mint
+- 2026-12-29 00:56 S5a proof on 240657ad: gate, rg (bee back, 0 host errors), sanitizers 4344/0 ok; fuzz 0 wrong, more programs pass than the recorded range. Found: DCC_BIND_AUDIT fatal on a for-init in a dead branch (tfuzzcl7), audit-only; fix after the review
+- 2026-12-29 01:00 Dave: fix the schedule choice so it knows what dccpeep folds (tarrtd + 13 programs worse than parent in a column); worktree s5a-sel; S5a lands after it
+2026-12-29 S5a: review 1 of S5a BLOCKING (5 findings: 2 rejections, 2 wrong code, kernels lost under -gline/-fhexio/-foctio), all fixed in 716b9425..a92bb185 with tests tspanbd tvoidrow tlocext; also undeclared names in dead declarations; BUG-281..283 recorded. Cost ties now broken after dropping overwritten stores (09c245c6), as Dave asked: tarrtd back to 25226. Final proof runs next.
+2026-12-29 S5a: review 2 BLOCKING on two items of the fixes (format flags out of the view digest; block extern hiding an outer object). Both taken out per the rule; the extern fix is kept on local branch s5a-block-extern. BUG-284, BUG-285 recorded. Proof 3 started.
+2026-12-29 S5a: reviews 3-5 were about one item, a block function that hides an object; now only calls are accepted and nothing is worse than the parent but an always-true test of the name. Proof 6 runs on the final commit 6d5e2e80.
+
+2026-12-29 S5a: final code commit 81a56e92; proof 7/7, sanitizers, scaling, modes and census done; reviews 6 and 7 NON-BLOCKING ONLY. na.c differs only because the test reads past its own string.
+
+## CURRENT STATE / WHERE TO RESUME (2026-12-29, S5a ready to land; supersedes the S4h entry; the session resumes from THIS entry)
+- S5a: final code commit e5c3f233. Report `reports/s5a.md`. P1, P2, P3 deleted; M11 kept (tests/tblkhome.c reaches it). GL6 closed. Fixed: BUG-195, 206, 208, 272, 278, 279 and the byte compare Dave reported. Recorded: BUG-280 to 285.
+- Coverage (`reports/ast-coverage-s5a/`, 4261 compiles): repair events 542280 -> 217795, repair-free 1706 -> 1709 (40.1%). A1 and M1 hardly moved: that is S5c.
+- The push and CI come after this entry: check `git log origin/main` and the CI run.
+- Local branch s5a-block-extern (e33e28b3) keeps the withdrawn fix for block functions that hide an object.
+- NEXT (0): BUG-285 (literal `o`/`x` printed by small programs).
+- NEXT (1): S5c, names in dcc_mir.c by bound symbol (M1.alias_noted 81158, A1 about 47000).
+- NEXT (2): D.sizeof and M3.deferred_sizeof.
+2026-12-29 S5a: landing refused: 104 dead-code entries (limit 103). Two unused functions deleted in e5c3f233 (objects byte-identical); all checks rerun on it (scratch-s5a/final2.sh). State commit kept on branch s5a-state-tmp.
+2026-12-29 S5a: every check passes on e5c3f233 (proof 7/7, sanitizers 4364 compiles, scaling, modes, new census, review 8 CLEAN). Landing next.
