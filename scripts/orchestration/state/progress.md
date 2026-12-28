@@ -661,13 +661,33 @@ crx02 re-review of f5136b68 (cr-crx02): VERDICT BLOCKING on ONE item D1 (debug n
 
 2026-12-29 S5a: final code commit 81a56e92; proof 7/7, sanitizers, scaling, modes and census done; reviews 6 and 7 NON-BLOCKING ONLY. na.c differs only because the test reads past its own string.
 
-## CURRENT STATE / WHERE TO RESUME (2026-12-29, S5a ready to land; supersedes the S4h entry; the session resumes from THIS entry)
+## CURRENT STATE / WHERE TO RESUME (2026-12-29, S5a landed; supersedes the S4h entry; the session resumes from THIS entry)
 - S5a: final code commit e5c3f233. Report `reports/s5a.md`. P1, P2, P3 deleted; M11 kept (tests/tblkhome.c reaches it). GL6 closed. Fixed: BUG-195, 206, 208, 272, 278, 279 and the byte compare Dave reported. Recorded: BUG-280 to 285.
 - Coverage (`reports/ast-coverage-s5a/`, 4261 compiles): repair events 542280 -> 217795, repair-free 1706 -> 1709 (40.1%). A1 and M1 hardly moved: that is S5c.
-- The push and CI come after this entry: check `git log origin/main` and the CI run.
+- LANDED and pushed: e7726e5d. CI run 52330555460: Ubuntu, Windows green; macOS NOT TESTED (no runner, 3 reruns used). Rerun it when GitHub has runners.
 - Local branch s5a-block-extern (e33e28b3) keeps the withdrawn fix for block functions that hide an object.
 - NEXT (0): BUG-285 (literal `o`/`x` printed by small programs).
 - NEXT (1): S5c, names in dcc_mir.c by bound symbol (M1.alias_noted 81158, A1 about 47000).
 - NEXT (2): D.sizeof and M3.deferred_sizeof.
 2026-12-29 S5a: landing refused: 104 dead-code entries (limit 103). Two unused functions deleted in e5c3f233 (objects byte-identical); all checks rerun on it (scratch-s5a/final2.sh). State commit kept on branch s5a-state-tmp.
 2026-12-29 S5a: every check passes on e5c3f233 (proof 7/7, sanitizers 4364 compiles, scaling, modes, new census, review 8 CLEAN). Landing next.
+2026-12-29 S5a LANDED on local main e7726e5d; integrate.py --push --watch-ci running (scratch-s5a/integrate.log).
+2026-12-29 S5a pushed e7726e5d. CI run 52330555460: Ubuntu, Windows green; macOS had no runner; rerunning that job (up to 3 times).
+2026-12-29 03:55 S5a: macOS job got no runner in 3 reruns; stopped per the CI rules. Worktrees, branches and scratch removed. This line and the CI facts in s5a.md are local only (not pushed).
+2026-12-29 BUG-285: started, worktree ~/dcc-wt/bug285 branch s5c-bug285, parent ~/dcc-wt/s5c-parent; macOS job of run 52330555460 rerun (attempt 5)
+2026-12-29 BUG-285: committed ace2f338 on s5c-bug285; audit in ~/dcc-wt/scratch-b285; BUG-286 recorded; proof next
+2026-12-29 BUG-285: float/long promotion taken out (unreachable from valid C, and it would change rows texec, tfldparr); commit amended to cd5c98eb; proof and sanitizers running (scratch-b285/final.sh)
+2026-12-29 BUG-285: macOS job of run 52330555460 cancelled again (attempt 5, no runner); gate and rg PASS on cd5c98eb, fuzz running
+2026-12-29 S5c: M1 still rewrites names only from sites that emit node->sval (member base, sizeof, block callee); about 25 exact kernels hash mir.alias_*, so the list stays as a record, without lookups. Drafting piece 1 in ~/dcc-wt/s5c
+2026-12-29 BUG-285: review of cd5c98eb NON-BLOCKING ONLY, but it shows the float/long variant IS wrong from valid C (scratch rev-b285-scratch/fin/bufrow.c prints ld); reopening that half
+2026-12-29 BUG-285: committed c50d7db6 on s5c-bug285: BUG-287 (long/float entry) fixed without touching a row; final checks next
+2026-12-29 S5c: found valid C rejected on main: a nested local whose name has 32+ characters is 'undeclared' (span scanner clips to 31). Fixing first in S5c, own commit
+2026-12-29 S5c: committed abad0cdf BUG-288 long names (tlongnam.c) on s5c-names
+2026-12-29 BUG-285: review CLEAN on c50d7db6; proof 7/7, sanitizers, scaling pass. Report reports/bug285.md. Landing next.
+
+## CURRENT STATE / WHERE TO RESUME (2026-12-29, BUG-285 and BUG-287 done; supersedes the S5a entry; the session resumes from THIS entry)
+- BUG-285 (`%x`/`%o`) and BUG-287 (`%ld`/`%f`) in exact kernels: final code commit c50d7db6, report `reports/bug285.md`. BUG-286 recorded.
+- S5a (e7726e5d): CI run 52330555460: Ubuntu, Windows green; macOS NOT TESTED (no runner in five attempts).
+- IN PROGRESS: S5c, worktree ~/dcc-wt/s5c, branch s5c-names (task: `execute-bug285-s5c.md`). BUG-288 (long names) is its first commit;
+  piece 1 deletes mir_rewrite_aliases and its census.
+- NEXT: D.sizeof and M3.deferred_sizeof.

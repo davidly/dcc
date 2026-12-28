@@ -1,6 +1,6 @@
 # S5a: declarations are bound once
 
-Parent: e99b5e1b (S4h). Final code commit: e5c3f233. The push and the CI run come after this file was saved: see `git log origin/main` and progress.md.
+Parent: e99b5e1b (S4h). Final code commit: e5c3f233. Pushed as e7726e5d. CI run 52330555460: Ubuntu and Windows pass. **macOS was not tested**: GitHub had no runner for the job in the first run or in three reruns of that job.
 
 The support check no longer replays the declarations of `for` statements and compound statements. Every block declaration is
 resolved once, when the tree is built, and later stages find a name by its declaration record.
