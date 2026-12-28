@@ -2950,6 +2950,16 @@ static int mir_index_base_hidden(const struct AstNode *node)
            root->hidden_sym != NULL && mir_ident_metadata_symbol(root) == NULL;
 }
 
+/* True when lowering cannot tell whether the subscript is an element or a row:
+ * its root names a declaration that is only known by its replay. */
+static int mir_index_rows_unknown(const struct AstNode *node)
+{
+    while (node != NULL && node->kind == AST_INDEX)
+        node = node->a;
+    return node != NULL && node->kind == AST_IDENT &&
+           mir_ident_metadata_symbol(node) == NULL;
+}
+
 /* True when the subscript address indexes a pointer loaded by name, whose
  * element type is only known once the pending declaration is replayed. */
 static int mir_index_pending_base_load(int address)
@@ -3380,6 +3390,10 @@ static int mir_lower_lvalue_address(const struct AstNode *node)
             insn->memory_flags |=
                 MIR_MEMORY_FLAG_DEREFERENCED_POINTER_ARRAY;
         insn->memory_size = type_size(element_type);
+        /* A subscript of a named array selects a whole row of it. */
+        if (ast_row_is_object(node->a) && node->a->kind == AST_IDENT &&
+            node->a->row_ndims > 1)
+            insn->memory_size = ast_row_stride(node->a);
         return value;
     }
     if (node->kind != AST_MEMBER)
@@ -3639,6 +3653,7 @@ static int mir_lower_compound_value(const struct AstNode *target,
     int deferred_lhs = left_definition != NULL &&
         left_definition->type == 0 && left_definition->opcode != MIR_PHI;
     int deferred_operands = deferred_rhs;
+    int low_bits;
     int value;
 
     /* Extraction and arithmetic have different types: an unsigned field
@@ -3709,11 +3724,25 @@ static int mir_lower_compound_value(const struct AstNode *target,
             (operation == '/' || operation == '%'))
             right_type = mir_promoted_operand_type(right_definition);
         computation_type = common_arith_type(computation_type, right_type);
+        /* A member of at most a word keeps the low bits only, and these
+         * operations take them from the low bits of the operands: compute a
+         * word, whose byte operand the operation widens itself. A constant
+         * operand is already narrowed byte by byte. */
+        low_bits = target->kind == AST_MEMBER && target_type != 0 &&
+                   type_size(target_type) <= 2 && !type_is_bool(target_type) &&
+                   !type_is_float(computation_type) &&
+                   (operation == '+' || operation == '-' || operation == '&' ||
+                    operation == '|' || operation == '^');
+        if (low_bits && type_size(computation_type) == 4 &&
+            right_definition != NULL && right_definition->opcode != MIR_CONST)
+            computation_type = TYPE_INT | TYPE_UNSIGNED;
         deferred_operands = deferred_rhs ||
             (deferred_lhs && type_is_float(computation_type));
         /* With a nested-block rhs these conversions target an assumed type;
          * mark them so repair retypes them with the operation. */
-        converted = mir_lower_conversion(left, computation_type);
+        converted = low_bits && type_size(target_type) == 1 &&
+                    type_size(computation_type) == 2
+                        ? left : mir_lower_conversion(left, computation_type);
         if (deferred_operands && converted != left)
             mir_mutable_definition(converted)->deferred_operand_types = 1;
         left = converted;
@@ -3746,6 +3775,21 @@ static int mir_lower_compound_value(const struct AstNode *target,
         return result;
     }
     return mir_lower_conversion(value, target_type);
+}
+
+/* An access whose lvalue is still untyped has the type its address points to. */
+static void mir_type_access_from_address(struct MirInsn *access)
+{
+    const struct MirInsn *address = mir_definition(access->src1);
+    int type = address != NULL && type_ptr_depth(address->type) > 0
+                   ? type_decay_ptr(address->type) : 0;
+
+    if (access->type != 0 && access->type != type)
+        return;
+    if (access->bit_width == 0 && type_size(type) > 0 && !type_is_struct_object(type)) {
+        access->type = type;
+        access->memory_size = type_size(type);
+    }
 }
 
 static int mir_lower_incdec(const struct AstNode *operand, int operation,
@@ -3804,6 +3848,7 @@ static int mir_lower_incdec(const struct AstNode *operand, int operation,
             insn->memory_flags |= 8;
         else
             mir_set_node_memory(insn, operand);
+        mir_type_access_from_address(insn);
     }
     one = mir_new_value();
     insn = mir_emit(type_is_float(operand_type) ? MIR_FLOAT_CONST : MIR_CONST);
@@ -3850,6 +3895,7 @@ static int mir_lower_incdec(const struct AstNode *operand, int operation,
             insn->memory_flags |= 8;
         else
             mir_set_node_memory(insn, operand);
+        mir_type_access_from_address(insn);
     }
     if (!postfix && field != NULL && field->bit_width > 0)
         new_value = mir_reload_bitfield(address, field, operand_type);
@@ -4953,7 +4999,8 @@ static int mir_lower_expr_impl(const struct AstNode *node)
         insn->type = element_type;
         mir_set_node_memory(insn, node);
         insn->memory_size = type_size(element_type);
-        insn->memory_flags |= MIR_MEMORY_FLAG_SUBSCRIPT_VALUE;
+        if (mir_index_rows_unknown(node))
+            insn->memory_flags |= MIR_MEMORY_FLAG_SUBSCRIPT_VALUE;
         return value;
         }
     case AST_MEMBER:
@@ -5537,14 +5584,12 @@ static int mir_lower_expr_impl(const struct AstNode *node)
                 insn->dst = left;
                 insn->src1 = address;
                 insn->type = node->a->type;
-                /* High-bit-sensitive operations need declared extraction
-                 * signedness; a deferred non-field rhs also needs this type. */
+                /* High-bit-sensitive operations on a bit-field need its
+                 * declared extraction signedness. */
                 if (field != NULL &&
-                    ((field->bit_width > 0 &&
-                      (binary_operator == '/' || binary_operator == '%' ||
-                       binary_operator == TOK_SHR)) ||
-                     (field->bit_width == 0 &&
-                      mir_compound_rhs_deferred(node->b))))
+                    (field->bit_width == 0 ||
+                     binary_operator == '/' || binary_operator == '%' ||
+                     binary_operator == TOK_SHR))
                     insn->type = field->type;
                 if (field != NULL)
                     mir_set_field_memory(insn, field);
@@ -5573,7 +5618,8 @@ static int mir_lower_expr_impl(const struct AstNode *node)
             insn = mir_emit(MIR_STORE_INDIRECT);
             insn->src1 = address;
             insn->src2 = value;
-            insn->type = node->a->type;
+            insn->type = field != NULL && field->bit_width == 0
+                             ? field->type : node->a->type;
             insn->deferred_conversion_type =
                 mir_deferred_conversion_type(value, target_type);
             mir_copy_name(insn->name, node->a->sval);
