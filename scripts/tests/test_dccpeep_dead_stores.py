@@ -13,6 +13,9 @@ class DeadStoreTests(unittest.TestCase):
         source = ('; static function word\n_word:\n' + notes +
                   'push ix\nld ix,0\nadd ix,sp\npush hl\npush hl\n' + body +
                   '\nld sp,ix\npop ix\nret\nend\n')
+        return self.optimize_text(source)
+
+    def optimize_text(self, source):
         with tempfile.TemporaryDirectory(prefix='dcc-dead-stores-') as directory:
             before = Path(directory) / 'IN.MAC'
             after = Path(directory) / 'OUT.MAC'
@@ -68,6 +71,15 @@ class DeadStoreTests(unittest.TestCase):
         for name in 'ab':
             body = text.split('_%s:' % name)[1].split('ret\n')[0]
             self.assertEqual(body.count(',(ix-2)'), 2, body)
+
+    def iy_function(self, body):
+        text = self.optimize_text('_f:\npush iy\npush ix\nld ix,0\nadd ix,sp\npush hl\n' + body +
+                                  '\nld sp,ix\npop ix\npop iy\nret\nend\n')
+        return 'push iy' in text
+
+    def test_an_unused_iy_save_goes_unless_the_frame_address_is_taken(self):
+        self.assertFalse(self.iy_function('ld a,(_x)\nld (ix-1),a\ncall _g\nld a,(ix-1)\nld (_x),a'))
+        self.assertTrue(self.iy_function('push ix\npop hl\nld de,6\nadd hl,de\nld a,(hl)\nld (_x),a\ncall _g'))
 
     def test_a_saved_iy_moves_the_volatile_slots(self):
         text = self.compile('''struct A { int a, b, c; char d; };

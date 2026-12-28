@@ -191,8 +191,11 @@ class KernelViewTests(unittest.TestCase):
         # The kernels emit the check themselves, and the option only renames the printf that is called.
         printing = POINTERS.replace("    return sum(&q);", '    printf("%d\\n", sum(&q));\n    return 0;')
         printing = "#include <stdio.h>\n" + printing
-        self.assertEqual(self.digests(printing),
-                         self.digests(printing, ("-fstack-check", "-ffloatio", "-flongio")))
+        plain = self.digests(printing)
+        for flags in (("-fstack-check", "-ffloatio", "-flongio"), ("-gline",),
+                      ("-fhexio", "-foctio"), ("-fno-hexio",)):
+            with self.subTest(flags):
+                self.assertEqual(plain, self.digests(printing, flags))
 
     def test_generator_gives_the_dumped_name_in_both_renderings(self):
         name = "a b%c\xe9"  # a space, a percent sign and a byte of 128 or more
