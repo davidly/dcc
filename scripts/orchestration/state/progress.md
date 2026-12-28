@@ -691,3 +691,15 @@ crx02 re-review of f5136b68 (cr-crx02): VERDICT BLOCKING on ONE item D1 (debug n
 - IN PROGRESS: S5c, worktree ~/dcc-wt/s5c, branch s5c-names (task: `execute-bug285-s5c.md`). BUG-288 (long names) is its first commit;
   piece 1 deletes mir_rewrite_aliases and its census.
 - NEXT: D.sizeof and M3.deferred_sizeof.
+2026-12-29 BUG-285: David Lee's c5940d60 (tests/a1.c) was on origin; merged as 9ab05107 (gate base origin/main, because his CRLF lines fail diff-check); pushing
+2026-12-29 BUG-285: pushed 68d9087b (with a one-line host exclusion for David Lee's ta1reset); CI running
+2026-12-29 S5c: committed piece 1 (names by declaration), BUG-289 (std stream names), BUG-290/201 (enumerators) on s5c-names; next: kernel views, census
+2026-12-29 S5c: 1c3e21b2 = piece 1, BUG-289, BUG-290/201, kernel views, rows; cmp8 clean in 9 option sets; review and census started
+2026-12-29 S5c: review round 1 BLOCKING (2 regressions), both fixed; BUG-291 (dccpeep small_const_eq) fixed, BUG-292/293 recorded; head fc79f95f; round 2 running
+2026-12-29 S5c: review round 2 blocked on dccpeep host time (fixed: local walk); BUG-294 fixed; head 4176dca0; review round 3 and final checks next
+## CURRENT STATE / WHERE TO RESUME (2026-12-29, S5c done; supersedes the BUG-285 entry; the session resumes from THIS entry)
+- S5c: MIR finds block objects by declaration. Final code commit 4176dca0, report `reports/s5c.md`, census `reports/ast-coverage-s5c/`.
+  Deleted: M1 rewrite, the A1 fallbacks of MIR. Repair-free 1712 of 4261 (40.2%); 2112 (49.6%) without the two M1 bookkeeping counters.
+- Fixed: BUG-201, 207, 288, 289, 290, 291 (dccpeep), 294. Recorded: BUG-292, 293. Open and twice blocked before: BUG-281 (`s5a-block-extern`).
+- NEXT: S6 (initializers and `sizeof` settled when the tree is built), with S5d.
+- CI of 68d9087b (run 52363385056): Ubuntu, Windows green; macOS NOT TESTED (no runner in three attempts).
