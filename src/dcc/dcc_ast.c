@@ -300,6 +300,11 @@ static int ast_row_decay(struct AstNode *n, const struct AstNode *from)
     return 0;
 }
 
+void ast_row_bind_value(struct AstNode *n, const struct AstNode *from)
+{
+    ast_row_decay(n, from);
+}
+
 void ast_row_bind_arith(struct AstNode *n)
 {
     if ((n->op != '+' && n->op != '-') || n->a == NULL || n->b == NULL)

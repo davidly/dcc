@@ -221,6 +221,7 @@ void ast_row_bind_deref(struct AstNode *n);     /* *a and a[i]: from n->a   */
 void ast_row_bind_address(struct AstNode *n);   /* &a: from n->a            */
 void ast_row_bind_arith(struct AstNode *n);     /* a + b, a - b             */
 void ast_row_copy(struct AstNode *n, const struct AstNode *from);
+void ast_row_bind_value(struct AstNode *n, const struct AstNode *from); /* from, decayed */
 int ast_row_bytes(const struct AstNode *n);     /* sizeof the array; 0: n/a */
 int ast_row_stride(const struct AstNode *n);    /* bytes per +1 on n's value */
 int ast_row_is_object(const struct AstNode *n); /* n designates an array     */

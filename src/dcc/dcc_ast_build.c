@@ -123,7 +123,12 @@ static int ast_expr_is_array_row(const struct AstNode *n);
 
 struct Sym *ast_ident_symbol(const struct AstNode *n)
 {
-    struct Sym *symbol = find_sym(n->sval);
+    const struct AstBoundDecl *bound = ast_bind_decl(n->decl_id);
+    struct Sym *symbol;
+
+    if (bound != NULL)
+        return (struct Sym *)&bound->view;
+    symbol = find_sym(n->sval);
 
     /* A support probe or declaration replay can make the inner binding
      * visible after the identifier was parsed. */
@@ -212,6 +217,16 @@ static int ast_stepped_decl_id(const struct AstNode *n)
         type_ptr_depth(ast_expr_type_for_sizeof(n->b)) > 0)
         return 0;
     return n->a->decl_id;
+}
+
+/* The type of n as a value: an array or a row decays to a pointer. */
+static int ast_expr_value_type(const struct AstNode *n)
+{
+    int type = ast_expr_type_for_sizeof(n);
+
+    return ast_expr_is_array_decay(n) || ast_expr_is_array_row(n) ||
+           (ast_row_is_object(n) && n->kind == AST_UNARY)
+               ? type_add_ptr(type) : type;
 }
 
 int ast_expr_type_for_sizeof(const struct AstNode *n)
@@ -364,8 +379,8 @@ int ast_expr_type_for_sizeof(const struct AstNode *n)
     case AST_ASSIGN:
         return ast_expr_type_for_sizeof(n->a);
     case AST_COND:
-        lt = ast_expr_type_for_sizeof(n->b);
-        rt = ast_expr_type_for_sizeof(n->c);
+        lt = ast_expr_value_type(n->b);
+        rt = ast_expr_value_type(n->c);
         /* Two arms of one struct type: the conditional has that struct type. */
         if (type_is_struct_object(lt) && same_struct_type(lt, rt))
             return lt;
@@ -378,7 +393,7 @@ int ast_expr_type_for_sizeof(const struct AstNode *n)
         return common_arith_type(ast_promoted_operand_type(n->b),
                                  ast_promoted_operand_type(n->c));
     case AST_COMMA:
-        return ast_expr_type_for_sizeof(n->b);
+        return ast_expr_value_type(n->b);
     case AST_CALL:
         return ast_call_result_type(n);
     case AST_SIZEOF_EXPR:
@@ -1015,6 +1030,8 @@ static struct AstNode *p_primary(struct AstArena *ar)
         }
         if (n->sym == NULL)
             n->type = ast_pending_ident_type(n, ast_bind_building(ar));
+        if (n->decl_id != 0)
+            ast_row_bind_ident(n, ast_ident_symbol(n));
         if (g_s3p1_verify)
             s3p1_use(g_lex.tok.text, g_lex.tok_start_pos, n->sym, n->hidden_sym,
                      ast_bind_building(ar), 0, n->decl_id);
@@ -1646,8 +1663,7 @@ static struct AstNode *p_conditional(struct AstArena *ar)
                                           ast_types_deferred(else_e);
             if (conditional->deferred_types)
                 bind_stat("A2.deferred_types_cond");
-            if (then_e->row_ndims != 0 && !then_e->row_object)
-                ast_row_copy(conditional, then_e);
+            ast_row_bind_value(conditional, then_e);
             return conditional;
         }
     }
@@ -1705,8 +1721,7 @@ struct AstNode *ast_build_expr(struct AstArena *ar)
         if (rhs == NULL)
             return NULL;
         n = ast_binary(ar, AST_COMMA, ',', n, rhs, 0);
-        if (rhs->row_ndims != 0 && !rhs->row_object)
-            ast_row_copy(n, rhs);
+        ast_row_bind_value(n, rhs);
         if (ast_expr_too_deep(n))
             return NULL;
     }

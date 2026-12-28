@@ -1871,6 +1871,8 @@ static struct Sym *mir_ident_resolve(const struct AstNode *node, int mode)
         return NULL;
     if (node->bound_global)
         return node->sym;
+    if (mode != MIR_IDENT_OBJECT && node->decl_id != 0)
+        return ast_ident_symbol(node);
     name = mir_ident_name(node);
     symbol = find_sym(name);
     if (node->hidden_sym != NULL && symbol == node->hidden_sym) {
@@ -5087,6 +5089,13 @@ static int mir_lower_expr_impl(const struct AstNode *node)
         int right_is_pointer = ast_pointer_expr_type(
             node->b, &right_pointer_type, &right_no_deref);
         left = mir_lower_expr(node->a);
+        /* A byte element of a nested declaration widens as it is loaded; the
+         * exact kernels expect a function-level one to widen after the right
+         * operand. */
+        if (node->operand_type != 0 && !left_is_pointer && !right_is_pointer &&
+            node->a->kind == AST_INDEX && node->a->a->decl_id != 0 &&
+            type_size(ast_expr_type_for_sizeof(node->a)) == 1)
+            left = mir_lower_conversion(left, node->operand_type);
         right = mir_lower_expr(node->b);
         if (!left_is_pointer) {
             const struct MirInsn *definition = mir_mutable_definition(left);
@@ -5687,6 +5696,7 @@ static int mir_lower_expr_impl(const struct AstNode *node)
         int *argument_values = NULL;
         int call_id;
         int callee_value = -1;
+        int callee_last = 0;
         int reverse_conditional_arguments = 0;
         const char *syntactic_name;
         const char *call_name;
@@ -5735,7 +5745,15 @@ static int mir_lower_expr_impl(const struct AstNode *node)
             const struct AstNode *callee =
                 mir_call_callee_base(node->a);
             call_prototype = ast_indirect_call_proto_sym(node);
-            callee_value = mir_lower_expr(callee);
+            /* A named pointer the arguments cannot change is loaded next to
+             * the call, so it holds no register while they are evaluated. */
+            callee_last = callee->kind == AST_IDENT && callee == node->a &&
+                          node->a->decl_id != 0 &&
+                          !callee_identifier->is_volatile;
+            for (i = 0; callee_last && i < node->list_len; ++i)
+                callee_last = !ast_expr_has_side_effects(node->list[i]);
+            if (!callee_last)
+                callee_value = mir_lower_expr(callee);
         }
         mir_record_call_signature(call_id, call_prototype);
         if (function_symbol != NULL && node->list_len >= 3) {
@@ -5842,6 +5860,8 @@ static int mir_lower_expr_impl(const struct AstNode *node)
             free(argument_values);
             free(argument_types);
         }
+        if (callee_last)
+            callee_value = mir_lower_expr(node->a);
         value = mir_new_value();
         insn = mir_emit(MIR_CALL);
         insn->dst = value;

@@ -1,7 +1,5 @@
-/* BUG-177: pointer-to-array locals (`int16_t (*pp)[2][3]`, `int32_t (*pv)[4]`)
- * declared in a nested block index the wrong storage: `pp[1][1][2]` and
- * `(*pv)[3]` read garbage. The same declarations at function scope are
- * correct. */
+/* A pointer to an array declared in a nested block steps and indexes by the
+ * rows of its own declaration (BUG-177). */
 #include <stdint.h>
 #include <stdio.h>
 

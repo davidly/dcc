@@ -1,6 +1,5 @@
-/* BUG-275: a function pointer declared in a nested block without a typedef is
- * not typed before its declaration is replayed: a float result is taken for
- * an int, and the reverse where the pointer hides a float function. */
+/* A function pointer declared in a nested block without a typedef has the type
+ * of its own declaration, also where it hides a function (BUG-275). */
 #include <stdio.h>
 
 float e(int x)

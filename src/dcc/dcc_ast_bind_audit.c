@@ -24,11 +24,9 @@
  * and S2c2.double_publish.
  *
  * The first consumer is the identity pass of MIR (S2c2b). An identifier that
- * names an integer-scalar, data-pointer, array, variable-length-array,
- * folded-constant, volatile-scalar, float, struct/union or volatile struct/union
- * local of a nested compound-block
- * declaration or of a for-init, or a block-scope `static` of a nested compound
- * block (a plain, array, struct, union or volatile one; S2e7), gets the
+ * names an object of any type that a nested compound-block declaration or a
+ * for-init declares, or a block-scope `static` or `extern` of a nested compound
+ * block, gets the
  * record's id in AstNode::decl_id (ast_bind_lookup_ident(): innermost record
  * first, so an excluded declaration or a span the bind gave up on shadows an
  * outer slice declaration), lowering names the instruction `#d<id>` (a load,
@@ -37,8 +35,7 @@
  * overlay with find_local, which only sees the visible records; function
  * declarators, pruned declarators and give-up barriers ride along invisible.
  * DCC_BIND_AUDIT=1 also checks the identity pass against the legacy M1 pass.
- * Function pointers, row pointers, pointee-volatile pointers and volatile arrays
- * are not stamped at all. A struct or union value is stamped by the flags of its
+ * A struct or union value is stamped by the flags of its
  * record only (never the tag, field list or size); one declared together with
  * its tag, a typedef or a static_assert is a span the bind gives up on (a
  * barrier), so it is not stamped either, except (S2e8a) a span that defines
@@ -60,9 +57,7 @@
  * comparing the published and the noted spelling and internal name; a stamped
  * static that is never linked is fatal in mir_resolve_decl_ids. A static
  * declared at function top level is installed live without a record and never
- * stamped; a function-pointer static, a row-pointer static, a pointee-volatile
- * static and a for-init static stay on M1 (their residue is counted by
- * M1.rewrite.static.*).
+ * stamped; a for-init static is rejected.
  * Two array residues stay on M1: an operand inside the initializer of a later
  * declaration (parsed before the replay), and the `sizeof` forms whose
  * instruction carries the frozen symbol's spelling instead of the identifier
@@ -386,8 +381,7 @@ static int bind_const_eligible(const struct AstBoundDecl *rec)
 }
 
 /* Volatile data and `T *volatile p` (the pointer itself volatile, what it
- * points to not): the pointee-volatile pointers, row pointers, structs and
- * unions, function pointers and volatile arrays stay on the name-keyed path. */
+ * points to not). A census family only: every kind is stamped. */
 static int bind_volatile_eligible(const struct AstBoundDecl *rec)
 {
     const struct Sym *v = &rec->view;
@@ -484,14 +478,12 @@ static int bind_static_volatile_eligible(const struct AstBoundDecl *rec)
     return bind_static_common(rec) && rec->view.is_volatile;
 }
 
+/* Every object the block declares, but for a static whose alias name would be
+ * cut, or that a for-init declares (which is rejected). */
 static int bind_id_eligible(const struct AstBoundDecl *rec)
 {
-    return bind_slice_eligible(rec) || bind_ptr_eligible(rec) ||
-           bind_vla_eligible(rec) || bind_array_eligible(rec) ||
-           bind_const_eligible(rec) || bind_volatile_eligible(rec) ||
-           bind_float_eligible(rec) || bind_struct_eligible(rec) ||
-           bind_volatile_struct_eligible(rec) || bind_static_data_eligible(rec) ||
-           bind_static_agg_eligible(rec) || bind_static_volatile_eligible(rec);
+    return rec->visible && rec->is_object &&
+           (!rec->is_static || (!rec->for_init && bind_static_name_fits(rec)));
 }
 
 /* Which family a stamped declaration belongs to, for the identity counters

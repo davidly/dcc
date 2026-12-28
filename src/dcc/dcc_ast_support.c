@@ -1667,7 +1667,7 @@ static int ast_callable_expr_prototype(
     }
     if (callee != NULL && callee->kind == AST_IDENT) {
         *prototype =
-            callee->sym != NULL ? callee->sym : find_sym(callee->sval);
+            callee->sym != NULL ? callee->sym : ast_ident_symbol(callee);
         return *prototype != NULL;
     }
     return 0;
