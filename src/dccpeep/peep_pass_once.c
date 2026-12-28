@@ -601,6 +601,68 @@ static int try_posnfunc_setup_at(int i)
     return 0;
 }
 
+/* The line of a jump's label if it is near, else -1. */
+static int near_label_line(const char *label, int from)
+{
+    size_t length = strlen(label);
+    int distance;
+
+    for (distance = 1; distance <= 256; ++distance) {
+        int side;
+
+        for (side = 0; side < 2; ++side) {
+            int at = side ? from - distance : from + distance;
+
+            if (at >= 0 && at < nlines && !strncmp(lines[at], label, length) &&
+                lines[at][length] == ':')
+                return at;
+        }
+    }
+    return -1;
+}
+
+/* Whether a register of `live` is read from line `at` on before it is written:
+ * 0 no, 1 yes or not known within a short walk. Unlike the shared liveness
+ * this needs no index, so a pass may ask after each of its edits. */
+static int read_nearby(int at, unsigned live, int branches)
+{
+    int budget;
+
+    for (budget = 64; budget > 0 && at < nlines; --budget, ++at) {
+        PeepLineInfo info;
+        char condition[16], label[128];
+
+        peep_classify_line(&info, at);
+        if (info.kind == PEEP_LINE_COMMENT || info.kind == PEEP_LINE_BLANK ||
+            info.kind == PEEP_LINE_LABEL || !strncmp(lines[at], "extrn ", 6))
+            continue;
+        if (info.kind != PEEP_LINE_INSTRUCTION)
+            return 1;
+        if (peep_call_uses_stack_args_only(lines[at]))
+            return 0;
+        if (peep_parse_any_cond_jump(lines[at], condition, label)) {
+            int target = branches > 0 ? near_label_line(label, at) : -1;
+
+            if (target < 0 || read_nearby(target, live, branches - 1))
+                return 1;
+            continue;
+        }
+        if (jump_target_any(lines[at], label)) {
+            at = near_label_line(label, at);
+            if (at < 0)
+                return 1;
+            continue;
+        }
+        if (info.effects.unknown || info.effects.control_flow ||
+            (info.effects.reads & live))
+            return 1;
+        live &= ~info.effects.writes;
+        if (live == 0)
+            return 0;
+    }
+    return 1;
+}
+
 static int try_small_const_eq_at(int i)
 {
     /*
@@ -646,6 +708,7 @@ static int try_small_const_eq_at(int i)
             peep_parse_ld_d_ix(lines[i + 2], hoff) &&
             eq(i + 3, "or a") &&
             eq(i + 4, "sbc hl,de") &&
+            read_nearby(i + 5, PEEP_REG_HL | PEEP_REG_A, 2) == 0 &&
             (strncmp(lines[i + 5], "jp z,", 5) == 0 ||
              strncmp(lines[i + 5], "jp nz,", 6) == 0) &&
             !(strncmp(lines[i + 5], "jp z,", 5) == 0 &&
@@ -669,6 +732,8 @@ static int try_small_const_eq_at(int i)
             eq(i + 5, "pop hl") &&
             eq(i + 6, "or a") &&
             eq(i + 7, "sbc hl,de") &&
+            /* The byte test leaves no difference in HL and changes A. */
+            read_nearby(i + 8, PEEP_REG_HL | PEEP_REG_A, 2) == 0 &&
             (strncmp(lines[i + 8], "jp z,", 5) == 0 ||
              strncmp(lines[i + 8], "jp nz,", 6) == 0) &&
             /* Skip >= comparisons: "jp z,L; jp c,L" with the same label
@@ -692,42 +757,49 @@ static int try_small_const_eq_at(int i)
              * Keep the zero case compact; for nonzero constants emit
              * a correct low-byte/high-byte test.
              */
-            sprintf(newline, "ld a,(ix%s)", loff);
-            replace1_tagged(i, newline, "small_const_eq");
+            const char *tag = "small_const_eq";
+            char low[40], high[40], jump[MAX_LINE];
+            int at = i;
 
+            sprintf(low, "(ix%s)", loff);
+            sprintf(high, "(ix%s)", hoff);
+            strcpy(jump, lines[i + 8]);
+            if (read_nearby(i + 8, PEEP_REG_DE, 2)) {
+                /* Something may use the local that the compare left in DE. */
+                sprintf(newline, "ld e,%s", low);
+                replace1_tagged(at++, newline, tag);
+                sprintf(newline, "ld d,%s", high);
+                replace1(at++, newline);
+                strcpy(low, "e");
+                strcpy(high, "d");
+            }
+            sprintf(newline, "ld a,%s", low);
+            replace1_tagged(at++, newline, tag);
             if (imm == 0) {
-                sprintf(newline, "or (ix%s)", hoff);
-                replace1(i + 1, newline);
-                replace1(i + 2, lines[i + 8]);
-                delete_n(i + 3, 6);
-            } else if (strncmp(lines[i + 8], "jp nz,", 6) == 0) {
-                /* x != imm: branch if low differs or high is nonzero. */
-                sprintf(newline, "cp %d", imm);
-                replace1(i + 1, newline);
-                replace1(i + 2, lines[i + 8]);
-                sprintf(newline, "ld a,(ix%s)", hoff);
-                replace1(i + 3, newline);
-                replace1(i + 4, "or a");
-                replace1(i + 5, lines[i + 8]);
-                delete_n(i + 6, 3);
+                sprintf(newline, "or %s", high);
+                replace1(at++, newline);
+                replace1(at++, jump);
             } else {
-                /* x == imm: branch only if low matches and high is zero. */
+                int equal = strncmp(jump, "jp z,", 5) == 0;
                 char skip[64];
-                char jnzskip[96];
 
+                /* Branch on the high byte only if the low byte matches. */
                 sprintf(skip, "Lsceq_%d", i); /* see Lskrl_'s rationale above */
                 sprintf(newline, "cp %d", imm);
-                replace1(i + 1, newline);
-                sprintf(jnzskip, "jp nz, %s", skip);
-                replace1(i + 2, jnzskip);
-                sprintf(newline, "ld a,(ix%s)", hoff);
-                replace1(i + 3, newline);
-                replace1(i + 4, "or a");
-                replace1(i + 5, lines[i + 8]);
-                sprintf(newline, "%s:", skip);
-                replace1(i + 6, newline);
-                delete_n(i + 7, 2);
+                replace1(at++, newline);
+                sprintf(newline, "jp nz, %s", skip);
+                replace1(at++, equal ? newline : jump);
+                sprintf(newline, "ld a,%s", high);
+                replace1(at++, newline);
+                replace1(at++, "or a");
+                replace1(at++, jump);
+                if (equal) {
+                    sprintf(newline, "%s:", skip);
+                    replace1(at++, newline);
+                }
             }
+            if (at < i + 9)
+                delete_n(at, i + 9 - at);
         return 1;
         }
     }

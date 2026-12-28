@@ -378,6 +378,30 @@ static void classify_instruction(PeepLineInfo *info, const char *line)
     }
 }
 
+/* Classifies one line without the index, which every edit invalidates. */
+void peep_classify_line(PeepLineInfo *info, int line)
+{
+    memset(info, 0, sizeof(*info));
+    if (user_asm_original[line]) {
+        info->kind = PEEP_LINE_OPAQUE;
+        info->effects.unknown = 1;
+        info->effects.memory_read = PEEP_MEM_OPAQUE;
+        info->effects.memory_written = PEEP_MEM_OPAQUE;
+    } else if (!lines[line][0]) {
+        info->kind = PEEP_LINE_BLANK;
+    } else if (lines[line][0] == ';') {
+        info->kind = PEEP_LINE_COMMENT;
+    } else if (starts_label(lines[line])) {
+        info->kind = PEEP_LINE_LABEL;
+    } else if (peep_is_public_line(lines[line]) ||
+               !strncmp(lines[line], "extrn ", 6) ||
+               !strncmp(lines[line], "end", 3)) {
+        info->kind = PEEP_LINE_DIRECTIVE;
+    } else {
+        classify_instruction(info, lines[line]);
+    }
+}
+
 static void rebuild_line_info(void)
 {
     PeepIndexes *indexes = &peep_context.indexes;
@@ -393,28 +417,8 @@ static void rebuild_line_info(void)
         indexes->line_info = line_info;
         indexes->line_info_capacity = nlines;
     }
-    for (i = 0; i < nlines; ++i) {
-        PeepLineInfo *info = &indexes->line_info[i];
-        memset(info, 0, sizeof(*info));
-        if (user_asm_original[i]) {
-            info->kind = PEEP_LINE_OPAQUE;
-            info->effects.unknown = 1;
-            info->effects.memory_read = PEEP_MEM_OPAQUE;
-            info->effects.memory_written = PEEP_MEM_OPAQUE;
-        } else if (!lines[i][0]) {
-            info->kind = PEEP_LINE_BLANK;
-        } else if (lines[i][0] == ';') {
-            info->kind = PEEP_LINE_COMMENT;
-        } else if (starts_label(lines[i])) {
-            info->kind = PEEP_LINE_LABEL;
-        } else if (peep_is_public_line(lines[i]) ||
-                   !strncmp(lines[i], "extrn ", 6) ||
-                   !strncmp(lines[i], "end", 3)) {
-            info->kind = PEEP_LINE_DIRECTIVE;
-        } else {
-            classify_instruction(info, lines[i]);
-        }
-    }
+    for (i = 0; i < nlines; ++i)
+        peep_classify_line(&indexes->line_info[i], i);
     indexes->line_info_version = peep_context.program_version;
 }
 

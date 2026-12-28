@@ -2908,7 +2908,7 @@ static int pass_dead_hl_load_before_ldhl(void)
     return changed;
 }
 
-static int peep_call_uses_stack_args_only(const char *s)
+int peep_call_uses_stack_args_only(const char *s)
 {
     char tmp[MAX_LINE];
     const char *name;

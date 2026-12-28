@@ -344,6 +344,8 @@ int line_touches_bc(const char *s);
 int line_touches_de(const char *s);
 int line_touches_hl(const char *s);
 int line_touches_a(const char *s);
+void peep_classify_line(PeepLineInfo *info, int line);
+int peep_call_uses_stack_args_only(const char *s);
 const PeepLineInfo *peep_line_info(int line);
 const PeepFlowLine *peep_flow_line(int line);
 const PeepBasicBlock *peep_basic_block(int block);
