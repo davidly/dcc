@@ -52,6 +52,7 @@ static int ast_num_text_plain_decimal(const char *s)
 }
 
 struct FieldDef *ast_member_field_for_sizeof(const struct AstNode *n);
+int ast_null_pointer_const(const struct AstNode *n);
 
 static int ast_expr_is_null_pointer_constant(const struct AstNode *n)
 {
@@ -998,10 +999,17 @@ static struct AstNode *p_primary(struct AstArena *ar)
         /* Freeze the declaration selected while its lexical rename is still
          * active, unless a pending declaration in this block hides it. */
         n->sym = find_sym(g_lex.tok.text);
-        if (n->sym != NULL && n->sym->storage != SC_FUNC && ast_bind_building(ar) &&
-            ast_bind_declares_function(n->sval)) {
+        if (ast_bind_building(ar) &&
+            ast_bind_function_hides_object(n->sval, n->sym != NULL &&
+                                                    n->sym->storage != SC_FUNC)) {
             n->sym = find_global(n->sval);  /* `extern int f(int);` hides a local f */
             n->bound_global = n->sym != NULL;
+            if (n->bound_global) {
+                char qualified[24];
+
+                if (global_bound_name(n->sym, qualified, sizeof(qualified)))
+                    n->sval = ast_arena_strdup(ar, qualified);
+            }
         }
         if (n->sym != NULL && !n->bound_global && ast_block_decl_hides(n->sval)) {
             bind_stat("A1.hidden_sym");
@@ -1669,6 +1677,17 @@ static struct AstNode *p_binary(struct AstArena *ar, int min_level)
     return lhs;
 }
 
+/* An arm of a conditional: 1 for a null pointer constant, `(void *)0` too,
+ * -1 for any other `void *`, else 0. */
+static int ast_cond_void_arm(const struct AstNode *n)
+{
+    int is_void = ast_expr_type_for_sizeof(n) == (TYPE_VOID | TYPE_PTR);
+
+    if (n->kind == AST_CAST && is_void)
+        n = n->a;
+    return ast_null_pointer_const(n) ? 1 : -is_void;
+}
+
 static struct AstNode *p_conditional(struct AstArena *ar)
 {
     static int depth;
@@ -1699,8 +1718,13 @@ static struct AstNode *p_conditional(struct AstArena *ar)
                                           ast_types_deferred(else_e);
             if (conditional->deferred_types)
                 bind_stat("A2.deferred_types_cond");
-            /* The other arm of a null pointer constant names the row. */
-            ast_row_bind_value(conditional, then_e->row_ndims != 0 ? then_e : else_e);
+            /* The other arm of a null pointer constant names the row; any
+             * other `void *` arm makes the result a `void *`. */
+            if (ast_cond_void_arm(then_e) > 0)
+                ast_row_bind_value(conditional, else_e);
+            else if (ast_cond_void_arm(else_e) > 0 ||
+                     (ast_cond_void_arm(then_e) == 0 && ast_cond_void_arm(else_e) == 0))
+                ast_row_bind_value(conditional, then_e->row_ndims != 0 ? then_e : else_e);
             return conditional;
         }
     }
@@ -2837,14 +2861,13 @@ struct AstBodyProof {
     int was_enum;
 };
 
-#define AST_BODY_PROOF_MAX 8
 static struct {
     const struct AstNode *owner;
     int n;
-    int overflow;
     int in_initializer;         /* an initializer, which the bind skips, has a body */
     int failed;
-    struct AstBodyProof e[AST_BODY_PROOF_MAX];
+    int capacity;
+    struct AstBodyProof *e;
 } s_proof;
 
 int g_bind_tag_skip;
@@ -2862,9 +2885,14 @@ static void ast_proof_note(long pos, int kind, int clean,
 {
     struct AstBodyProof *p;
 
-    if (s_proof.n >= AST_BODY_PROOF_MAX) {
-        s_proof.overflow = 1;
-        return;
+    if (s_proof.n == s_proof.capacity) {
+        int capacity = s_proof.capacity != 0 ? s_proof.capacity * 2 : 8;
+
+        p = (struct AstBodyProof *)realloc(s_proof.e, (size_t)capacity * sizeof(*p));
+        if (p == NULL)
+            fatal("out of memory");
+        s_proof.e = p;
+        s_proof.capacity = capacity;
     }
     p = &s_proof.e[s_proof.n++];
     p->pos = pos;
@@ -2893,11 +2921,10 @@ static void ast_decl_span_bind_tags(struct AstArena *ar, const struct AstNode *n
 
     s_proof.owner = NULL;
     s_proof.n = 0;
-    s_proof.overflow = 0;
     s_proof.in_initializer = 0;
     if (!ast_decl_span_seek_any(n, &save))
         return;
-    if (g_lex.tok.kind == TOK_STATIC_ASSERT || g_lex.tok.kind == TOK_TYPEDEF) {
+    if (g_lex.tok.kind == TOK_TYPEDEF) {
         ast_decl_span_restore(&save);
         return;
     }
@@ -3201,8 +3228,6 @@ static const char *ast_tag_span_cause(const struct AstNode *n)
         return "no_proof";
     if (s_proof.n == 0)
         return NULL;
-    if (s_proof.overflow)
-        return "overflow";
     for (i = 0; i < s_proof.n; ++i)
         if (!s_proof.e[i].clean)
             return "unclean";

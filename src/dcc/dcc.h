@@ -700,6 +700,7 @@ extern int g_parse_type_was_enum; /* most recent parse_base_type consumed enum *
 extern char pending_asm_buf[8192];
 extern int  pending_asm_len;
 extern int  asm_suppress_depth;
+extern int g_dead_replay_depth; /* suppressed levels that only replay dead statements */
 extern int  g_diag_error_count;
 void flush_pending_asm(void);
 void pp_reset_asm_dedupe(void);
@@ -1398,7 +1399,9 @@ int ast_bind_lookup_ident(const char *name);
  * which hides every enumeration constant of that spelling declared further
  * out. With a mark (ast_bind_scope_mark()), only the declarations bound at
  * or after it count: those newer than a point of the build. */
-int ast_bind_declares_function(const char *name);
+/* Whether the name is an open block's own function declaration that hides an
+ * object: one of an outer block, or `outer`, a symbol the caller found. */
+int ast_bind_function_hides_object(const char *name, int outer);
 int ast_bind_declares_ident(const char *name, int mark);
 /* Census only (DCC_BIND_STATS): what the bind knows of the declarator the real
  * replay is about to install, as AST_BIND_CENSUS_* bits (0: no bound record). */

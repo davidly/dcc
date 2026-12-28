@@ -6845,6 +6845,14 @@ int mir_is_active(void)
     return mir.active;
 }
 
+int mir_set_active(int active)
+{
+    int was_active = mir.active;
+
+    mir.active = active;
+    return was_active;
+}
+
 
 /* A block's scalar takes over the object, and with it the home, of a closed
  * sibling's variable of the same name (mir_find_object). An enclosing variable
@@ -13482,7 +13490,8 @@ static void mir_decl_id_shadow_end(struct MirDeclIdShadow *shadow)
         const struct MirInsn *legacy = &shadow->insns[i];
         const struct MirInsn *now = &mir.insns[i];
 
-        if (!shadow->flagged[i])
+        /* Unreachable code is blanked on one side before its aliases are. */
+        if (!shadow->flagged[i] || now->opcode == MIR_NOP)
             continue;
         if (strcmp(legacy->name, now->name) != 0 ||
             strcmp(legacy->base_name, now->base_name) != 0 ||

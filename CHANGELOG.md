@@ -19,7 +19,10 @@
   block's declaration work, as does a pointer to a tag that the block defines
   later. A struct inside the array bound of a member no longer overwrites that
   member.
-- `(k ? 0 : p)[1][2]` and `(*p++)[1].c` work for pointers to rows.
+- `(k ? 0 : p)[1][2]` and `(*p++)[1].c` work for pointers to rows, and
+  a conditional with another `void *` arm steps by one byte.
+- When two forms of a function cost the same, the choice now looks at what is
+  left after dccpeep has deleted its overwritten stores.
 
 ## Nested declarations and array rows typed when parsed (2026-12-28)
 

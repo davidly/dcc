@@ -366,6 +366,28 @@ a member's row (`&s.m[1]`). `a + 1` and `&a[1]` alone are right. Address
 constants have a parser of their own that knows no rows. Found reviewing the
 typed rows. Reproducer: [bug280.c](tests/known-bugs/bug280.c).
 
+## BUG-281
+
+A block's `extern int inc(int);` takes the name back from a function pointer of
+an outer block or of the function. Calls and statements that follow use the
+function, but the initializer of a later declaration (`int (*q)(int) = inc;`)
+still reads the pointer: initializers are parsed when the declaration is
+replayed, and the replay does not record the function. Found reviewing the
+block bindings. Reproducer: [bug281.c](tests/known-bugs/bug281.c).
+
+## BUG-282
+
+A storage class after the type (`int typedef T;`) is rejected, at file scope and
+in a block. Found reviewing the block bindings. Reproducer:
+[bug282.c](tests/known-bugs/bug282.c).
+
+## BUG-283
+
+A declaration that uses a struct defined inside `sizeof` in the initializer of an
+earlier one (`int x = sizeof(struct M { int a; }); struct M m;`) is rejected: the
+frame scan skips initializers, so it does not know the size. Found reviewing the
+block bindings. Reproducer: [bug283.c](tests/known-bugs/bug283.c).
+
 ## Tracking new bugs
 
 Use the [known-bug workflow](tests/known-bugs/README.md) to park a reproducer
@@ -386,3 +408,6 @@ the bug ID to its section and use `—` for an issue number that has yet to be a
 | [BUG-274](#bug-274) | — | compile error | A call to a prototyped function with more than 16 parameters stops with "MIR emission is required" |
 | [BUG-277](#bug-277) | — | wrong result | A pointer to a row stored in a static local, a member or an array element steps by elements |
 | [BUG-280](#bug-280) | — | wrong result | A global row pointer initialized in braces, through a cast or with a member's row steps by elements |
+| [BUG-281](#bug-281) | — | wrong result | An initializer after a block's `extern` function declaration still reads the pointer that it hides |
+| [BUG-282](#bug-282) | — | compile error | `typedef` after the type name is rejected |
+| [BUG-283](#bug-283) | — | compile error | A struct defined in `sizeof` in an initializer cannot be used by the next declaration |
