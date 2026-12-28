@@ -29,10 +29,6 @@ int mir_is_active(void);
 void mir_capture_stmt(const struct AstNode *stmt);
 void mir_begin_declaration(const struct AstNode *node);
 void mir_end_declaration(void);
-int mir_instruction_checkpoint(void);
-/* Discard instructions generated while probing support for a statement. */
-void mir_neutralize_probe_since(int checkpoint);
-void mir_neutralize_decl_probe_since(int checkpoint);
 void mir_set_initializer_target(struct Sym *symbol);
 void mir_set_vla_target(struct Sym *symbol);
 void mir_capture_initializer(const struct AstNode *expr);

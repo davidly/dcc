@@ -1412,8 +1412,8 @@ static void mir_filter_address_taken_scalar_objects(void)
 
 /* A block-local object stays with the variable it was found for while that
  * variable is in scope: block-scoped names are matched across objects (a
- * support probe numbers blocks apart from lowering), and an inner `t` must
- * not take the object of an enclosing `t` of the same type. */
+ * later block takes over the object of a closed sibling's), and an inner `t`
+ * must not take the object of an enclosing `t` of the same type. */
 static int mir_object_bound_elsewhere(int object, const char *name)
 {
     const char *bound = mir.objects[object].bound_name;
@@ -1440,9 +1440,9 @@ static void mir_bind_block_object(int object, const char *name)
 }
 
 /* A function-body local renamed by enter_block_decl_rename is name#b0#<n>; the
- * body is lexical block 0. The stem match below exists for nested blocks whose
- * probe numbering drifts, and a body-level local has no declaration span to
- * keep it apart from a same-named nested local, so it matches only exactly. */
+ * body is lexical block 0. The stem match below lets a nested block's variable
+ * take over a closed sibling's object; a body-level local has no declaration
+ * span to keep it apart from a same-named nested local, so it matches only exactly. */
 static int mir_is_body_block_name(const char *name)
 {
     const char *suffix = strstr(name, "#b");
@@ -1483,10 +1483,7 @@ static int mir_find_object(const char *name)
     for (object = 0; object < mir.block_binding_count; ++object)
         if (strcmp(mir.block_binding_names[object], name) == 0)
             return mir.block_binding_objects[object];
-    /* The support gate numbers blocks apart from lowering, so a probe of
-     * another block may have left an object under this very name: in a
-     * switch, case 1's `c#b3#0` can be the default case's `int c`.  Take
-     * a same-named object only if it has the declared type. */
+    /* Take a same-named object only if it has the declared type. */
     for (object = 0; object < mir.object_count; ++object)
         if (strcmp(mir.objects[object].name, name) == 0 &&
             !mir_object_bound_elsewhere(object, name) &&
@@ -6849,11 +6846,11 @@ int mir_is_active(void)
 }
 
 
-/* Support probes can intern a scalar before preceding sibling scopes have
- * reserved their frame bytes. Keep harmless historical homes, but never let
- * such a stale home overlap either the symbol location or the MIR home of
- * an object still in lexical scope at real replay. */
-static void mir_repair_overlapping_probe_home(const struct Sym *symbol)
+/* A block's scalar takes over the object, and with it the home, of a closed
+ * sibling's variable of the same name (mir_find_object). An enclosing variable
+ * of that name that no statement has used yet matches the same object: give
+ * the object the inner variable's own bytes then. */
+static void mir_repair_overlapping_home(const struct Sym *symbol)
 {
     int object;
     int local;
@@ -6899,7 +6896,7 @@ static void mir_repair_overlapping_probe_home(const struct Sym *symbol)
              other->offset < offset + size) ||
             (offset < other_offset + other_size &&
              other_offset < offset + size)) {
-            bind_stat("M11.probe_home");
+            bind_stat("M11.shared_home");
             mir.objects[object].offset = symbol->offset;
             return;
         }
@@ -6916,7 +6913,7 @@ static void mir_repair_overlapping_probe_home(const struct Sym *symbol)
             continue;
         if (offset < mir.declared_offsets[local] + mir.declared_sizes[local] &&
             mir.declared_offsets[local] < offset + size) {
-            bind_stat("M11.probe_home");
+            bind_stat("M11.shared_home");
             mir.objects[object].offset = symbol->offset;
             return;
         }
@@ -6995,10 +6992,8 @@ void mir_note_declared_symbol(struct Sym *symbol)
     mir.declared_proto_variadic[i] = symbol->proto_variadic;
     memcpy(mir.declared_proto_types[i], symbol->proto_types,
            sizeof(mir.declared_proto_types[i]));
-    /* Block replay can number the declaration differently from its support
-     * probe. Publish its type first so object lookup can match that probe's
-     * source name, then reject a home overlapping an enclosing live local. */
-    mir_repair_overlapping_probe_home(symbol);
+    /* The type is published first: the object lookup compares it. */
+    mir_repair_overlapping_home(symbol);
 }
 
 void mir_note_narrowed_for_counter(void)
@@ -7399,147 +7394,18 @@ void mir_end_declaration(void)
             mir.declaration_scope_ends[i] += captured_count;
 }
 
-int mir_instruction_checkpoint(void)
-{
-    return mir.active ? mir.count : 0;
-}
-
-void mir_neutralize_probe_since(int checkpoint)
-{
-    int instruction;
-    int changed = 0;
-
-    if (!mir.active || checkpoint < 0 || checkpoint > mir.count)
-        return;
-    for (instruction = checkpoint; instruction < mir.count; ++instruction) {
-        if (mir.insns[instruction].opcode != MIR_NOP)
-            changed = 1;
-        mir.insns[instruction].opcode = MIR_NOP;
-    }
-    if (changed)
-        bind_stat("P3.neutralize_since");
-    mir_invalidate_use_cache();
-}
-
-void mir_neutralize_decl_probe_since(int checkpoint)
-{
-    int i;
-
-    if (!mir.active || checkpoint < 0 || checkpoint >= mir.count)
-        return;
-    if (!opt_debug) {
-        for (i = checkpoint; i < mir.count; ++i) {
-            const struct MirInsn *insn = &mir.insns[i];
-
-            if (insn->opcode == MIR_CALL || insn->opcode == MIR_CALL_AGGREGATE)
-                break;
-            if (insn->opcode == MIR_COMPOUND_ADDRESS)
-                break;
-            /* A struct initializer copies from its source expression, so a
-             * probe whose source writes memory, as `*p++` does to p, must not
-             * run again at function entry. */
-            if (insn->opcode == MIR_COPY_AGGREGATE) {
-                int effect;
-
-                for (effect = checkpoint; effect < i; ++effect)
-                    if (mir.insns[effect].opcode == MIR_STORE ||
-                        mir.insns[effect].opcode == MIR_STORE_INDIRECT)
-                        break;
-                if (effect < i)
-                    break;
-            }
-            /* Replay can identify a scalar probe by its promoted object even
-             * if the block number changed. Without one, remove a probe whose
-             * initializer writes memory, such as `volatile long t = s++`. */
-            if (insn->opcode == MIR_STORE && (insn->memory_flags & 128) != 0 &&
-                insn->object < 0 && insn->label >= checkpoint) {
-                int effect;
-
-                for (effect = insn->label; effect < i; ++effect)
-                    if (mir.insns[effect].opcode == MIR_STORE ||
-                        mir.insns[effect].opcode == MIR_STORE_INDIRECT)
-                        break;
-                if (effect < i)
-                    break;
-            }
-        }
-        if (i == mir.count) {
-            bind_stat("P3.decl_preserved");
-            return;
-        }
-    }
-    bind_stat("P3.decl_neutralized");
-    mir_neutralize_probe_since(checkpoint);
-}
-
 void mir_set_initializer_target(struct Sym *symbol)
 {
-    int i;
     if (mir.active) {
-        if (mir.declaration_active) {
-            int target_object = mir_find_object(symbol->name);
-
-            for (i = 0; i < mir.count; ++i) {
-                struct MirInsn *prior = &mir.insns[i];
-                if (prior->opcode == MIR_STORE &&
-                    (prior->memory_flags & 128) != 0 &&
-                    (strcmp(prior->name, symbol->name) == 0 ||
-                     (target_object >= 0 &&
-                      prior->object == target_object))) {
-                    int first = prior->label;
-                    int j;
-                    if (first < 0 || first > i)
-                        first = i;
-                    for (j = first; j <= i; ++j)
-                        mir.insns[j].opcode = MIR_NOP;
-                }
-            }
-        }
         mir.initializer_target = symbol;
         mir.initializer_capture_start = mir.count;
     }
 }
 
-/* A support probe numbers its blocks independently of the replay, so the
- * same VLA can carry another block suffix. If its hidden slots also differ
- * from the replayed declaration's, the probe's entry-time allocation would
- * overlap unrelated frame slots. */
-static int mir_stale_vla_probe(const struct MirInsn *probe,
-                               const struct Sym *symbol)
-{
-    const char *probe_end = strstr(probe->name, "#b");
-    const char *symbol_end = strstr(symbol->name, "#b");
-
-    return probe_end != NULL && symbol_end != NULL &&
-           !mir_is_body_block_name(probe->name) &&
-           !mir_is_body_block_name(symbol->name) &&
-           probe_end - probe->name == symbol_end - symbol->name &&
-           strncmp(probe->name, symbol->name, probe_end - probe->name) == 0 &&
-           (probe->immediate != symbol->offset ||
-            probe->secondary_offset != symbol->vla_size_offset);
-}
-
 void mir_set_vla_target(struct Sym *symbol)
 {
-    if (mir.active) {
-        int i;
-        if (mir.declaration_active)
-            for (i = 0; i < mir.count; ++i) {
-                struct MirInsn *prior = &mir.insns[i];
-                if (prior->opcode == MIR_VLA_ALLOC &&
-                    (prior->memory_flags & 128) != 0 &&
-                    (strcmp(prior->name, symbol->name) == 0 ||
-                     mir_stale_vla_probe(prior, symbol))) {
-                    int first = prior->label;
-                    int j;
-                    if (first < 0 || first > i)
-                        first = i;
-                    for (j = first; j <= i; ++j)
-                        mir.insns[j].opcode = MIR_NOP;
-                }
-            }
+    if (mir.active)
         mir.vla_target = symbol;
-    }
 }
 
 void mir_capture_vla_save(int offset)
@@ -7907,6 +7773,14 @@ void mir_end_compound_literal(struct Sym *symbol)
     mir_invalidate_use_cache();
 }
 
+/* Marks the initializer of a function-body declaration and where it starts.
+ * Only the recorded forms of the exact kernels still look at the mark. */
+static void mir_mark_body_initializer(struct MirInsn *store, int start)
+{
+    store->memory_flags |= 128;
+    store->label = start;
+}
+
 void mir_capture_initializer(const struct AstNode *expr)
 {
     struct MirInsn *store;
@@ -7970,10 +7844,8 @@ void mir_capture_initializer(const struct AstNode *expr)
         store->secondary_offset = target->vla_size_offset;
         store->memory_size = target->elem_size;
         mir_copy_name(store->name, target->name);
-        if (!mir.declaration_active) {
-            store->memory_flags |= 128;
-            store->label = mir.vla_capture_start;
-        }
+        if (!mir.declaration_active)
+            mir_mark_body_initializer(store, mir.vla_capture_start);
         return;
     }
     if (mir.initializer_target == NULL)
@@ -7987,10 +7859,8 @@ void mir_capture_initializer(const struct AstNode *expr)
     store->type = mir.initializer_target->type;
     mir_copy_name(store->name, mir.initializer_target->name);
     store->object = mir_get_object(mir.initializer_target, store->name);
-    if (!mir.declaration_active) {
-        store->memory_flags |= 128;
-        store->label = mir.initializer_capture_start;
-    }
+    if (!mir.declaration_active)
+        mir_mark_body_initializer(store, mir.initializer_capture_start);
     mir.initializer_target = NULL;
 }
 
@@ -13693,9 +13563,8 @@ void mir_resolve_deferred_metadata(void)
          * (uint8_t) parameter retroactively truncated an earlier, still-
          * live-in-this-loop uint16_t argument load to a byte. */
         if (mir_declared_type_is_unstable(insn->name)) {
-            /* A block local whose name a support probe declared with
-             * another block's type (mir_find_object) still has the right
-             * object. */
+            /* A block local's name can have been declared with two types;
+             * the object it was bound to is still the right one. */
             if (strstr(insn->name, "#b") == NULL)
                 continue;
             if (insn->object >= 0 && insn->object < mir.object_count)
