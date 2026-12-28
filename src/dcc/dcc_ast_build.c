@@ -1258,6 +1258,7 @@ static struct AstNode *ast_row_split(struct AstArena *ar, struct AstNode *p,
     base = ast_row_split(ar, p->a, step);
     other = p->b;
     if (base == NULL && p->op == '+') {
+        *step = NULL;
         base = ast_row_split(ar, p->b, step);
         other = p->a;
     }
@@ -1324,6 +1325,13 @@ static struct AstNode *p_postfix_tail(struct AstArena *ar, struct AstNode *n)
                 lex_restore(&end);
             }
             expect(']');
+            if (m->a->kind == AST_INT_LIT &&
+                ast_row_stride(m->b) > type_size(m->b->row_type)) {
+                struct AstNode *index = m->a; /* `1[a]` is the row a[1] */
+
+                m->a = m->b;
+                m->b = index;
+            }
             n = ast_row_subscript(ar, m->a, m->b);
             if (n == NULL) {
                 ast_note_height(m);

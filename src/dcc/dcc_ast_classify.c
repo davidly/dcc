@@ -308,7 +308,7 @@ int ast_node_is_const(const struct AstNode *n)
  * member tails are intentionally left to each caller. */
 /* An element of a one-dimensional row produced by a pointer-to-array
  * expression other than a bare name (`f()[i][j]`, `(*(q + 1))[j]`). */
-static int ast_index_row_elem_type(const struct AstNode *n, int *out_elem)
+int ast_index_row_elem_type(const struct AstNode *n, int *out_elem)
 {
     int ptr_type;
     int no_deref;
@@ -2537,29 +2537,31 @@ int ast_pointer_cmp_supported(const struct AstNode *n)
     return ast_pointer_cmp_operand_ok(n->a) && ast_pointer_cmp_operand_ok(n->b);
 }
 
-/* The bytes one step of pointer n crosses; 0 when they are unknown. */
-static int ast_pointer_step(const struct AstNode *n, int type, int no_deref)
-{
-    if (ast_row_stride(n) > 0)
-        return ast_row_stride(n);
-    return no_deref ? 0 : type_index_elem_size(type);
-}
-
 int ast_pointer_diff_supported(const struct AstNode *n)
 {
     int lhs_type;
     int rhs_type;
     int lhs_no_deref;
     int rhs_no_deref;
+    int lhs_step;
+    int rhs_step;
 
     if (n == NULL || n->kind != AST_BINARY || n->op != '-')
         return 0;
     if (!ast_pointer_expr_type(n->a, &lhs_type, &lhs_no_deref) ||
         !ast_pointer_expr_type(n->b, &rhs_type, &rhs_no_deref))
         return 0;
-    return ast_pointer_step(n->a, lhs_type, lhs_no_deref) >= 1 &&
-           ast_pointer_step(n->a, lhs_type, lhs_no_deref) ==
-               ast_pointer_step(n->b, rhs_type, rhs_no_deref);
+    lhs_step = ast_row_stride(n->a);
+    rhs_step = ast_row_stride(n->b);
+    if (lhs_step > 0 && rhs_step > 0)
+        return lhs_step == rhs_step;
+    /* The row of a pointer stored in a member, an array or a static is not
+     * known. Such a pointer steps by elements everywhere (BUG-277). */
+    if ((lhs_no_deref && lhs_step != type_index_elem_size(lhs_type)) ||
+        (rhs_no_deref && rhs_step != type_index_elem_size(rhs_type)))
+        return 0;
+    return type_index_elem_size(lhs_type) >= 1 &&
+           type_index_elem_size(lhs_type) == type_index_elem_size(rhs_type);
 }
 
 int ast_long_cmp_supported(const struct AstNode *n)

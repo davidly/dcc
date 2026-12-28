@@ -909,7 +909,8 @@ int ast_index_lvalue_elem_type(const struct AstNode *n, int *out_type)
         ast_index_pointer_expr_elem_type(n, &elem) ||
         ast_index_reversed_pointer_expr_elem_type(n, &elem) ||
         ast_index_pointer_array_elem_type(n, &elem) ||
-        ast_index_member_pointer_elem_type(n, &elem)) {
+        ast_index_member_pointer_elem_type(n, &elem) ||
+        ast_index_row_elem_type(n, &elem)) {
         *out_type = elem;
         return 1;
     }

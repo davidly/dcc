@@ -84,6 +84,7 @@ int ast_index_member_array_nd_collect(const struct AstNode *n,
 int ast_index_2d_array_elem_type(const struct AstNode *n, int *out_type);
 int ast_index_addressable_addr(const struct AstNode *n);
 int ast_index_pointer_expr_elem_type(const struct AstNode *n, int *out_type);
+int ast_index_row_elem_type(const struct AstNode *n, int *out_elem);
 int ast_index_reversed_pointer_expr_elem_type(const struct AstNode *n, int *out_type);
 int ast_index_pointer_array_elem_type(const struct AstNode *n, int *out_type);
 int ast_index_member_pointer_elem_type(const struct AstNode *n, int *out_type);

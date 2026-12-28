@@ -520,7 +520,8 @@ static int ast_assign_supported_uncached(const struct AstNode *n)
                 return (type_size(elem) == 1 || type_size(elem) == 2) &&
                        ast_int_elem_assign_rhs_ok(n);
             }
-            if (ast_index_pointer_expr_elem_type(n->a, &elem)) {
+            if (ast_index_pointer_expr_elem_type(n->a, &elem) ||
+                ast_index_row_elem_type(n->a, &elem)) {
                 if (n->op != '=')
                     return 0;
                 if (type_ptr_depth(elem) > 0)

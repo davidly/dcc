@@ -3381,8 +3381,8 @@ static int mir_lower_lvalue_address(const struct AstNode *node)
         }
         insn->type = type_add_ptr(element_type);
         insn->immediate = mir_index_stride(node);
-        if (node->a != NULL &&
-            (node->a->kind == AST_CALL || node->a->kind == AST_UNARY) &&
+        if (node->a != NULL && node->a->kind != AST_IDENT &&
+            node->a->kind != AST_MEMBER && node->a->kind != AST_INDEX &&
             ast_row_stride(node->a) > type_size(node->a->row_type))
             insn->memory_flags |= MIR_MEMORY_FLAG_ROW_STRIDE;
         if (array_symbol != NULL &&

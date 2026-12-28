@@ -568,6 +568,9 @@ static int parse_global_grouped_symbol_address(char *label, int labelsz)
     return 1;
 }
 
+/* The bytes of a row while a pointer known to point to rows is initialized. */
+static int g_init_row_bytes;
+
 int parse_global_init_atom(long *val, char *label, int labelsz)
 {
     int sign;
@@ -721,6 +724,8 @@ int parse_global_init_atom(long *val, char *label, int labelsz)
                     if (!ls->is_array && type_ptr_depth(element_type) > 0)
                         element_type = type_decay_ptr(element_type);
                     element_size = type_size(element_type);
+                    if (g_init_row_bytes > 0 && (ls->dim_count > 1 || !ls->is_array))
+                        element_size = g_init_row_bytes;
                     if (element_size <= 0)
                         element_size = 1;
                 }
@@ -1990,8 +1995,11 @@ void parse_global_init_list(struct Sym *s)
                     s->init_used = 4;
                 }
             } else {
+                if (type_ptr_depth(s->type) > 0 && s->dim_count > 0)
+                    g_init_row_bytes = sym_pointer_array_index_elem_size(s, s->type, 0);
                 k = parse_global_init_atom(&v, s->init_labels[0],
                                            sizeof(s->init_labels[0]));
+                g_init_row_bytes = 0;
                 if (k == 1) {
                     if (type_is_bool(s->type))
                         v = v ? 1 : 0;
