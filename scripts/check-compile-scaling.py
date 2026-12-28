@@ -26,6 +26,12 @@ def workloads():
                       (statement + '\n') * count + 'return s; }\n')
                      for count in (base, 2 * base, 4 * base)]
 
+    # Many named values of one block reach the regional register plan.
+    yield 'locals', [(count, 'int probe(int n) { int s = 0; {\n' +
+                      ''.join(f'int v{i} = n * {i + 2} + 1;\n' for i in range(count)) +
+                      ''.join(f's += v{i};\n' for i in range(count)) + '}\nreturn s; }\n')
+                     for count in (30, 60, 120)]
+
     # Each group recomputes a nested indexed address for several field stores.
     # Updating the index array between groups prevents reuse across groups.
     yield 'indexcse', [(count, 'struct Cell { char a,b,c,d; };\n'

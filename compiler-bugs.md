@@ -373,8 +373,8 @@ function as a value (`p = inc;`, `(*inc)(1)`) is rejected, because MIR names
 both alike. So is every use when it hides a pointer of an outer block, or an
 object there with a function of the printf family. Two cases are silently wrong:
 the initializer of a later declaration (`int (*q)(int) = inc;`) reads the
-object, and a `long` or `float` result is cut to 16 bits when the function hides
-an object of an outer block. Found reviewing the block bindings. Reproducer:
+object, and a `long`, `float` or struct result is wrong when the function hides
+an object of an outer block (a `long` is cut to 16 bits). Found reviewing the block bindings. Reproducer:
 [bug281.c](tests/known-bugs/bug281.c).
 
 ## BUG-282

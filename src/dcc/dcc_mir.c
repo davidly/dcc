@@ -18074,9 +18074,50 @@ static int mir_regional_add_segment(int value, int region)
     return index;
 }
 
+/* How many values with each base color are live at an instruction or defined
+ * by it: all of them, and those that are no candidates. */
+struct MirRegionalUse {
+    int all[MIR_COLOR_COUNT];
+    int fixed[MIR_COLOR_COUNT];
+};
+
+/* Counted once per plan, so that a segment reads its instructions and not
+ * every value at each of them. NULL when memory runs out. */
+static struct MirRegionalUse *mir_count_regional_uses(const unsigned char *candidate)
+{
+    size_t words = MIR_LIVE_ROW_WORDS(mir.next_value);
+    struct MirRegionalUse *uses =
+        (struct MirRegionalUse *)calloc((size_t)mir.count + 1, sizeof(*uses));
+    int i;
+
+    for (i = 0; uses != NULL && i < mir.count; ++i) {
+        const MirLiveWord *in = MIR_LIVE_ROW(mir.live_in, i);
+        const MirLiveWord *out = MIR_LIVE_ROW(mir.live_out, i);
+        int dst = mir.insns[i].dst;
+        size_t word;
+
+        for (word = 0; word < words; ++word) {
+            MirLiveWord live = in[word] | out[word];
+            int value = (int)word * 64;
+
+            if (dst >= 0 && (size_t)dst / 64 == word)
+                live |= MIR_LIVE_MASK(dst);
+            for (; live != 0; live >>= 1, ++value) {
+                int color = (live & 1) != 0 ? mir_regional_base_colors[value] : -1;
+
+                if (color < 0)
+                    continue;
+                ++uses[i].all[color];
+                uses[i].fixed[color] += !candidate[value];
+            }
+        }
+    }
+    return uses;
+}
+
 static int mir_regional_available_colors(
     int value, int first, int last,
-    const unsigned char *candidate)
+    const struct MirRegionalUse *uses, const unsigned char *candidate)
 {
     const struct MirInsn *definition = mir_definition(value);
     int wide = definition != NULL &&
@@ -18087,33 +18128,25 @@ static int mir_regional_available_colors(
         : (1 << MIR_COLOR_HL) |
           (1 << MIR_COLOR_DE) |
           (1 << MIR_COLOR_BC);
-    int instruction;
+    int own = candidate != NULL && candidate[value] ? -1 : mir_regional_base_colors[value];
+    int color;
 
-    for (instruction = first; instruction <= last; ++instruction) {
+    for (color = 0; color < MIR_COLOR_COUNT; ++color) {
+        int taken = 0;
         int other;
+        int i;
 
-        for (other = 0; other < mir.next_value; ++other) {
-            int color;
+        for (other = 0; other < MIR_COLOR_COUNT; ++other)
+            if (mir_color_shares_slot(color, other))
+                taken |= 1 << other;
+        for (i = first; i <= last && (available & taken) != 0; ++i) {
+            int count = candidate != NULL ? uses[i].fixed[color] : uses[i].all[color];
 
-            if (other == value ||
-                (candidate != NULL && candidate[other]) ||
-                (!MIR_LIVE_TEST(mir.live_in, instruction, other) &&
-                 !MIR_LIVE_TEST(mir.live_out, instruction, other) &&
-                 mir.insns[instruction].dst != other))
-                continue;
-            color = mir_regional_base_colors[other];
-            if (color < 0)
-                continue;
-            {
-                int candidate_color;
-
-                for (candidate_color = 0;
-                     candidate_color < MIR_COLOR_COUNT;
-                     ++candidate_color)
-                    if ((available & (1 << candidate_color)) != 0 &&
-                        mir_color_shares_slot(color, candidate_color))
-                        available &= ~(1 << candidate_color);
-            }
+            if (count > 1 || (count == 1 &&
+                              !(color == own && (MIR_LIVE_TEST(mir.live_in, i, value) ||
+                                                 MIR_LIVE_TEST(mir.live_out, i, value) ||
+                                                 mir.insns[i].dst == value))))
+                available &= ~taken;
         }
     }
     return available;
@@ -18558,6 +18591,7 @@ static int mir_regional_prepare_wide_base(
  */
 int mir_begin_regional_home_plan(void)
 {
+    struct MirRegionalUse *uses;
     unsigned char *candidate;
     unsigned char *excluded;
     int has_wide = 0;
@@ -18725,6 +18759,13 @@ int mir_begin_regional_home_plan(void)
                 mir_regional_add_segment(value, region);
         }
     }
+    uses = mir_count_regional_uses(candidate);
+    if (uses == NULL) {
+        free(excluded);
+        free(candidate);
+        mir_end_regional_home_plan();
+        return 0;
+    }
     for (value = 0;
          value < mir.regional_segment_count; ++value) {
         struct MirRegionalSegment *segment =
@@ -18740,12 +18781,13 @@ int mir_begin_regional_home_plan(void)
         segment->available_colors =
             mir_regional_available_colors(
                 segment->value, color_first,
-                color_last, NULL);
+                color_last, uses, NULL);
         segment->allocatable_colors =
             mir_regional_available_colors(
                 segment->value, color_first,
-                color_last, candidate);
+                color_last, uses, candidate);
     }
+    free(uses);
     mir_allocate_regional_colors(candidate);
     mir_allocate_regional_spill_slots(candidate);
     for (value = 0; value < mir.next_value; ++value)
