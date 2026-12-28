@@ -614,4 +614,4 @@ crx02 re-review of f5136b68 (cr-crx02): VERDICT BLOCKING on ONE item D1 (debug n
 - NEXT (a), multidimensional rows, is unchanged (A2.base_unresolved 83653, M5.array_subscript; BUG-273).
 - User decision pending: dccpeep drops a volatile read right after a store of the same value; the fix changes the rows tcharbit and tstarand.
 - When a row is re-recorded, set `GATE_BASE=R` for gate-auto.py and for prove.py, whose gate step reads it too.
-
+- Slow compile, not started: one function with 100+ address-taken arrays (compiler-bugs.md, Performance follow-up, has a generator).

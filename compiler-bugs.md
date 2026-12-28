@@ -187,6 +187,28 @@ and both strict regression suites passed with no performance regressions.
 
 ## Performance follow-up
 
+### Slow compile of a function with many address-taken arrays
+
+The time dcc takes for one function grows much faster than the number of local
+arrays whose address is passed on: 0.06 s for 50 arrays, 0.34 s for 100 and
+3.2 s for 200 (2026-12-28), almost ten times for the last doubling. The output
+is correct. The cause is not known yet; profile dcc first. This prints a test
+program for `n` arrays:
+
+```sh
+python3 - 200 > slow.c <<'EOF'
+import sys
+n = int(sys.argv[1])
+print('void f(int *p) { *p += 1; }\nint main(void)\n{')
+for i in range(n): print(f'    int a{i}[2];')
+for i in range(n): print(f'    a{i}[0] = {i}; f(a{i});')
+print('    return ' + ' + '.join(f'a{i}[0]' for i in range(n)) + ';\n}')
+EOF
+time ./dcc slow.c -o slow.mac
+```
+
+### Regional emitter on `a1`
+
 The 2026-11-26 measurement for `a1` showed that forcing the regional
 emitter produced correct output and used roughly six times the default cycle
 count. The default also produced smaller executables in both peephole modes.
