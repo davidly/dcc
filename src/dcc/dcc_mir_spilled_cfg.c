@@ -16237,6 +16237,7 @@ static int mir_choose_iy_register_slot(int *accesses_out)
     int *accesses;
     unsigned char *valid;
     unsigned char *has_phi;
+    unsigned char *computed;
     int best_slot = -1;
     int best_accesses = 0;
     int value;
@@ -16251,7 +16252,10 @@ static int mir_choose_iy_register_slot(int *accesses_out)
         (size_t)mir_backend_slot_pool_count);
     has_phi = (unsigned char *)calloc(
         (size_t)mir_backend_slot_pool_count, 1);
-    if (accesses == NULL || valid == NULL || has_phi == NULL)
+    computed = (unsigned char *)calloc(
+        (size_t)mir_backend_slot_pool_count, 1);
+    if (accesses == NULL || valid == NULL || has_phi == NULL ||
+        computed == NULL)
         fatal("out of memory selecting MIR IY register home");
     memset(valid, 1, (size_t)mir_backend_slot_pool_count);
     for (value = 0; value < mir.next_value; ++value) {
@@ -16274,9 +16278,18 @@ static int mir_choose_iy_register_slot(int *accesses_out)
             continue;
         }
         accesses[slot] += mir_value_use_count(value) + 1;
-        if (definition->opcode == MIR_PHI)
+        if (definition->opcode == MIR_PHI) {
+            int use = mir_next_use(value, -1);
+
             has_phi[slot] = 1;
+            if (use >= 0 && mir.insns[use].opcode == MIR_BRANCH_FALSE)
+                computed[slot] = 1;
+        } else if (definition->opcode != MIR_CONST)
+            computed[slot] = 1;
     }
+    /* Merges of constants that no branch reads are cheaper in HL. */
+    for (slot = 0; slot < mir_backend_slot_pool_count; ++slot)
+        valid[slot] &= computed[slot];
     for (slot = 0; slot < mir_backend_slot_pool_count; ++slot) {
         if (valid[slot] && has_phi[slot] &&
             mir_iy_slot_phi_dominates_all_returns(slot) &&
@@ -16304,6 +16317,7 @@ static int mir_choose_iy_register_slot(int *accesses_out)
             }
         }
     }
+    free(computed);
     free(has_phi);
     free(valid);
     free(accesses);

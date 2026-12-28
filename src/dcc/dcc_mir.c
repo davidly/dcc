@@ -12037,20 +12037,6 @@ static long mir_repaired_operand_constant(const struct MirInsn *constant,
     return (long)bits;
 }
 
-static int mir_byte_update_has_test(int value,int depth)
-{
-    int i;
-    if (depth>8) return 0;
-    for (i=mir_next_use(value,-1);i>=0;i=mir_next_use(value,i)) {
-        const struct MirInsn *u=&mir.insns[i];
-        if (u->opcode==MIR_BRANCH_FALSE ||
-            (u->opcode==MIR_BINARY && is_cmp_op((int)u->immediate))) return 1;
-        if (u->opcode==MIR_UNARY && (u->immediate==0 || u->immediate=='!') &&
-            mir_byte_update_has_test(u->dst,depth+1)) return 1;
-    }
-    return 0;
-}
-
 static int mir_fold_repaired_integer_binary(struct MirInsn *insn)
 {
     struct MirInsn *left;
@@ -12070,8 +12056,7 @@ static int mir_fold_repaired_integer_binary(struct MirInsn *insn)
         return 0;
     left = mir_mutable_definition(left_value);
     right = mir_mutable_definition(right_value);
-    if (byte_update && right!=NULL && right->opcode==MIR_CONST && right->immediate==1 &&
-        mir_byte_update_has_test(insn->dst,0))
+    if (byte_update && right!=NULL && right->opcode==MIR_CONST && right->immediate==1)
         operand_type=TYPE_INT | TYPE_UNSIGNED;
     else byte_update=0;
     if (left == NULL || right == NULL ||
@@ -20559,6 +20544,17 @@ int mir_fold_implicit_conversions(void)
     return mir_scan_implicit_conversions(1);
 }
 
+/* A step that may stand between the left operand of a wide add and the
+ * widening of its right operand: storing the left operand, or loading the
+ * right one from memory. */
+static int mir_wide_add_operand_step(const struct MirInsn *insn)
+{
+    return insn->opcode == MIR_NOP || insn->opcode == MIR_CONST ||
+           insn->opcode == MIR_ADDRESS || insn->opcode == MIR_INDEX_ADDRESS ||
+           insn->opcode == MIR_LOAD_INDIRECT || insn->opcode == MIR_LOAD ||
+           insn->opcode == MIR_STORE;
+}
+
 /* Fold a 16 -> 32-bit widening into the 32-bit add it feeds. The widening
  * is the right operand of the add and the only instruction between it and
  * the single-use computed left operand (a binary operation or a call). That
@@ -20598,7 +20594,7 @@ int mir_fold_wide_add_extensions(void)
             continue;
         conversion = mir_implicit_conversion_site(i, 1);
         if (conversion < 0 ||
-            type_size(mir_definition(mir.insns[conversion].src1)->type) != 2)
+            type_size(mir_definition(mir.insns[conversion].src1)->type) > 2)
             continue;
         left = mir_definition(consumer->src1);
         if (left == NULL ||
@@ -20606,7 +20602,8 @@ int mir_fold_wide_add_extensions(void)
             mir_value_use_count(consumer->src1) != 1)
             continue;
         for (previous = conversion - 1;
-             previous >= 0 && mir.insns[previous].opcode == MIR_NOP;
+             previous >= 0 && &mir.insns[previous] != left &&
+             mir_wide_add_operand_step(&mir.insns[previous]);
              --previous)
             ;
         for (next = conversion + 1;
