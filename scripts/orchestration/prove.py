@@ -17,7 +17,7 @@ always redone); a new commit changes the sha, so nothing stale is reused. Steps,
             LEAK, host errors and a non-RG exit always fail.
   fuzz      (with --fuzz) fuzzsplit.py <wt> <task> <windows>; every window's tally line (`BLK1 200 programs: ok 160, ...`) must
             match prove-parent-tallies.json (next to this script: per window the programs and, per label, the allowed
-            [min, max]; BLK1 ok 162-164 + 0-1 INVALID / 35-37 limit-only, BLK2 172-174 ok / 26-28 limit-only, FLT 118 ok / 2 INVALID,
+            [min, max]; BLK1 ok 171-173 + 0-1 INVALID / 27-29 limit-only, BLK2 182-184 ok / 16-18 limit-only, FLT 118 ok / 2 INVALID,
             FRONT 34 ok); an unknown label (WRONG, MISMATCH, ...) or a count outside its range fails
   perf      `git diff <base>...HEAD -- tests/perf_baselines.csv` has no removed/changed (`-`) line; the appended rows are listed
   deadcode  (with --deadcode) deadcode.sh <wt> count <= 103
@@ -189,8 +189,8 @@ def selftest():
     got = parse_tallies(out)
     check('tally parse', got, {'BLK1': {'programs': 200, 'INVALID': 1, 'limit-only': 39, 'ok': 160},
                                'FRONT': {'programs': 34, 'ok': 34}})
-    with open(TALLIES) as handle:
-        parent = json.load(handle)
+    parent = {'BLK1': {'programs': 200, 'counts': {'ok': [160, 162], 'INVALID': [0, 1], 'limit-only': [37, 39]}},
+              'FRONT': {'programs': 34, 'counts': {'ok': [34, 34]}}, 'FLT': {'programs': 120, 'counts': {}}}
     check('tally ok', compare_tallies(got, parent, ['BLK1', 'FRONT']), [])
     bad = {'BLK1': {'programs': 200, 'ok': 158, 'limit-only': 39, 'WRONG': 3}}
     check('tally bad', len(compare_tallies(bad, parent, ['BLK1'])), 3)

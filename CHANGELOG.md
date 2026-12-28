@@ -1,5 +1,30 @@
 # Changelog
 
+## Stores and addresses typed when lowered (2026-12-28)
+
+- A block local or a label may have the name of a struct member (BUG-194), an
+  unnamed struct declared in a nested block may have a member named like a
+  typedef, and so may a function-pointer parameter.
+- `T a[] = {w}, w = 5;` in a nested block reads the outer `w` in the first
+  initializer.
+- `*(i++, p)`, `(k ? p->v : la)[i]` with a nested-block array, and assigning a
+  returned struct to a nested-block struct work.
+- Stores, addresses, arrays and structs take their type from their declaration
+  when the intermediate code is made, not from a later repair.
+- More generated code reads and writes `(ix+d)` directly: struct members,
+  bit-fields and the high byte of a word. Stored words stay in HL when the next
+  operation uses them.
+- dcc marks functions that return a word, so dccpeep knows DE is free there.
+- `p = (i = 0, b)` with an array `b` is accepted.
+- A local function pointer hides a function of the same name. An inline
+  function was still expanded in its place.
+- dccpeep removed frame stores that a pointer could still read, when the
+  address was taken later in a loop, and repeated stores to `volatile` locals.
+  Keeping them costs `tfconv` 96 cycles and 128 bytes, `tvolopt` 38 cycles and
+  `tpowwide` 0.6% of its cycles; the old numbers came from the missing stores.
+- dccpeep turned `ld de,2` and `add hl,de` into `inc hl` although D was read
+  later, which gave a wrong address or sum.
+
 ## Hidden names typed from their own declarations (2026-12-28)
 
 - A `for` variable that hides an outer name is now always read by its own

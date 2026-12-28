@@ -2,6 +2,14 @@
 
 ## Open bugs
 
+### Volatile frame objects reloaded after a store
+
+dccpeep still removes a read of a `volatile` local, or of a `volatile` member
+of a local, that directly follows a store of the same value
+(`pass_remove_ix_store_reload_a` and `pass_remove_ix_store_reload_hl`). All
+stores and all other reads are kept. Keeping these reads too makes `tcharbit`
+28 cycles and 128 bytes and `tstarand` 15 cycles worse.
+
 ### Macro rescanning through another macro's argument
 
 A self-referential macro can expand again when it reaches the rescan through
@@ -160,6 +168,17 @@ remaining case needs suppression to survive argument substitution.
 | Known-bug reproducers (BUG-209) | A for-init pointer did not hide a function-level struct local after an earlier statement and was rejected (DCC-E0602) | [tbug209.c](tests/tbug209.c) |
 | Known-bug reproducers (BUG-210) | At function level, a use before a later same-named local read that local | [tbug210.c](tests/tbug210.c) |
 | Known-bug reproducers (BUG-213) | `v >>= (y, y)` on a signed byte with an unsigned word count was a logical shift | [tbug213.c](tests/tbug213.c) |
+| Known-bug reproducers (BUG-194), AST-binding fuzzing (S4fx02, S4fx06) | A block local or label spelled like a struct member was taken for it: "MIR emission is required" or a wrong result | [tmembnam.c](tests/tmembnam.c), [tbug194.c](tests/tbug194.c) |
+| AST-binding fuzzing (S4fx05) | In `T a[] = {w}, w = 5;` in a nested block the first initializer read the later `w` | [tdeclvis.c](tests/tdeclvis.c) |
+| AST-binding fuzzing (S4fx03) | An unnamed struct in a nested block whose member is named like a typedef, and arrays of unnamed structs, were rejected | [tanonblk.c](tests/tanonblk.c) |
+| AST-binding fuzzing (S4fx04) | A function-pointer parameter named like a typedef was rejected, also in the result type of a function that returns a function pointer | [tprmtyp.c](tests/tprmtyp.c) |
+| Found fixing S4fx03 | `*(i++, p)` and other pointer uses of a comma expression were rejected, also `p = (i = 0, b)` with an array `b` | [tcommapt.c](tests/tcommapt.c) |
+| Found typing stores | A struct returned by a call and assigned to a struct of a nested block was rejected | [tstrcall.c](tests/tstrcall.c) |
+| AST-binding fuzzing (s4ex11) | `(k ? p->v : la)[i]` with an array `la` of a nested block read the wrong element | [tcondarr.c](tests/tcondarr.c) |
+| Testing the volatile slots | A local function pointer named like a function was ignored: a `static inline` function was expanded instead of the call through the pointer, and struct results were rejected | [tfphide.c](tests/tfphide.c) |
+| Hunt review of the typed stores | dccpeep removed a frame store that a pointer still read when the address was formed later in a loop or the read was a block copy, and all but the last of several stores to a `volatile` local, and merged two reads of one | [tframeal.c](tests/tframeal.c), [test_dccpeep_dead_stores.py](scripts/tests/test_dccpeep_dead_stores.py) |
+| Aliasing fuzzing of the typed stores | dccpeep replaced `ld de,1..3` and `add hl,de` by `inc hl` although D or E was read later | [test_dccpeep_word_return.py](scripts/tests/test_dccpeep_word_return.py) |
+| Sanitizers on the typed stores | The type lookups of an argument read past the prototype table for a function with more than 16 parameters | the sanitizer sweep |
 | Hunt review of the declared types | dccpeep folded the sign extension of a constant word although the A register it set was still read, so the high half of a later `long` sum was wrong | [tpeepsxt.c](tests/tpeepsxt.c) |
 
 For BUG-096 through BUG-099, all reported seeds passed seven compiler
@@ -262,24 +281,6 @@ garbage. The same declarations at function scope are correct. Reproducer:
     int32_t (*pv)[4] = &v4;
     (*pv)[3] = 9;
     printf("%d\n", (*pv)[3] + v4[2]);   /* wrong value */
-}
-```
-
-## BUG-194
-
-A function that declares a `struct T` in a nested block and a local with the
-spelling of one of its fields (`struct T { int m; int n; } t; int m = k + 1;`)
-and then reads `t.m` or `p->m` is valid C but fails with `dcc: fatal: MIR
-emission is required`. The legacy M1 range rewrite renames the local `m` and
-the field operand together, so the member access no longer names a field.
-Removing the field rename from M1 (S4a) is expected to fix it. Found
-reviewing S2e2. Reproducer: [bug194.c](tests/known-bugs/bug194.c).
-
-```c
-{
-    struct T { int32_t m; int32_t n; } t;
-    int32_t m = k + 1;
-    t.m = m;                 /* fatal: MIR emission is required */
 }
 ```
 
@@ -417,6 +418,42 @@ for (enum { Q = 1 } B = Q; B < n; ++B)
     r += B;                  /* B reads as 6 */
 ```
 
+## BUG-272
+
+A function declared in a nested block (`{ extern int f(int); r = f(2); }`)
+does not hide a local object of the same name, so the call is rejected with
+DCC-E0808: block scopes hold no entry for function declarations. Found
+reviewing the typed stores. Reproducer: [bug272.c](tests/known-bugs/bug272.c).
+
+## BUG-273
+
+A row of a two-dimensional array as the right operand of a comma expression
+(`(i = 1, m[i])[2]`) is rejected with DCC-E1002; the type of a comma expression
+has no row geometry. A one-dimensional array works. Found reviewing the typed
+stores. Reproducer: [bug273.c](tests/known-bugs/bug273.c).
+
+## BUG-274
+
+A call to a prototyped function with more than 16 parameters stops with "MIR
+emission is required", because a prototype keeps the types of 16. C99 asks for
+127. Found by the sanitizer sweep of the typed stores. Reproducer:
+[bug274.c](tests/known-bugs/bug274.c).
+
+## BUG-275
+
+A function pointer declared in a nested block without a typedef has no type
+until its declaration is replayed. With `float (*q)(int) = e;`, `q(k) * 4` is
+computed as `int` and is wrong, and so is `sizeof(*q(1))` for a `char *` result. Assigning a struct it returns
+(`struct P (*q)(int) = mp; struct P x; x = q(k);`) stops with "MIR emission is
+required". Both work with a typedef or at function level. Found reviewing the
+typed stores. Reproducer: [bug275.c](tests/known-bugs/bug275.c).
+
+## BUG-276
+
+A `static inline` function that calls its function-pointer parameter
+(`return k(n) + 1;`) stops with "MIR emission is required". Found reviewing the
+typed stores. Reproducer: [bug276.c](tests/known-bugs/bug276.c).
+
 ## Tracking new bugs
 
 Use the [known-bug workflow](tests/known-bugs/README.md) to park a reproducer
@@ -433,7 +470,6 @@ the bug ID to its section and use `—` for an issue number that has yet to be a
 | [BUG-170](#bug-170) | — | wrong result | The dereference of a multi-dimensional array member is not its first row |
 | [BUG-176](#bug-176) | — | compile error | A parenthesised pointer sum over a pointer-to-array local in a nested block is rejected |
 | [BUG-177](#bug-177) | — | wrong result | A pointer-to-array local declared in a nested block indexes the wrong storage |
-| [BUG-194](#bug-194) | — | compile error | A nested-block struct field named like a local (`t.m` with a local `int m`) fails with "MIR emission is required" on valid C |
 | [BUG-195](#bug-195) | — | compile error | A `static` with an initializer after a nested block that declares a `static` struct is rejected with DCC-E0905 |
 | [BUG-197](#bug-197) | — | wrong result | A local array read through a pointer local of a nested block is stored as bytes while the pointer reads words |
 | [BUG-198](#bug-198) | — | compile error | A local declared through a typedef of a pointer-to-array type is rejected (nested block or function scope) |
@@ -443,3 +479,8 @@ the bug ID to its section and use `—` for an issue number that has yet to be a
 | [BUG-206](#bug-206) | — | compile error | In a `switch`, a case block's initialised `static` followed by a later case block's `static` array is rejected with DCC-E0906 |
 | [BUG-207](#bug-207) | — | compile error | A nested-block declaration whose name has 32 or more characters is rejected with DCC-E0201 at its first use |
 | [BUG-208](#bug-208) | — | wrong result | A for-init object declared together with an enum definition does not hide a file-scope enumerator of the same name in the loop |
+| [BUG-272](#bug-272) | — | compile error | A function declared in a nested block does not hide a local object of the same name; the call is rejected with DCC-E0808 |
+| [BUG-273](#bug-273) | — | compile error | A row of a two-dimensional array as the right operand of a comma expression cannot be indexed (DCC-E1002) |
+| [BUG-274](#bug-274) | — | compile error | A call to a prototyped function with more than 16 parameters stops with "MIR emission is required" |
+| [BUG-275](#bug-275) | — | wrong result | A `float` result of a function pointer declared in a nested block without a typedef is taken for an `int`; a struct result cannot be assigned |
+| [BUG-276](#bug-276) | — | compile error | A `static inline` function that calls its function-pointer parameter stops with "MIR emission is required" |
