@@ -27,7 +27,7 @@ static int ast_preincdec_pointer_type(const struct AstNode *n, int *out_type);
 
 /* The declaration that types an identifier. A name without a record keeps the
  * symbol its spelling finds. */
-static struct Sym *ast_type_symbol(const struct AstNode *n)
+struct Sym *ast_type_symbol(const struct AstNode *n)
 {
     struct Sym *symbol = ast_ident_symbol(n);
 

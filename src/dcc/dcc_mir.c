@@ -3141,7 +3141,7 @@ static int mir_pointer_arithmetic_stride(const struct AstNode *node)
             return field->elem_size;
     }
     if (node != NULL && node->kind == AST_IDENT) {
-        struct Sym *symbol = node->sym != NULL ? node->sym : find_sym(node->sval);
+        struct Sym *symbol = ast_type_symbol(node);
         if (symbol != NULL && symbol->is_array && symbol->elem_size > 0)
             return symbol->elem_size;
     }
