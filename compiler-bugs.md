@@ -166,6 +166,8 @@ remaining case needs suppression to survive argument substitution.
 | Found binding names by declaration (BUG-288) | In a nested block, a local with a name of 32 characters or more was `undeclared`, two nested locals with a name of 61 were one variable, sibling statics with a name of 55 shared their storage, and a static with a name of 50 could not hide another | [tlongnam.c](tests/tlongnam.c) |
 | Found binding names by declaration (BUG-289) | A parameter or local named `stdin`, `stdout` or `stderr` was read as the stream's constant | [tbug289.c](tests/tbug289.c) |
 | Found binding names by declaration (BUG-290) | An enumerator declared at the top of a function did not hide a file-scope object of the same name, and one declared in a block did not hide it after a declaration whose initializer named the enumerator | [tbug290.c](tests/tbug290.c) |
+| Found binding names by declaration (BUG-291) | dccpeep dropped the load of a local when it turned a compare with a small constant into a byte test, though a later statement read the register | [tbug291.c](tests/tbug291.c) |
+| Found binding names by declaration | The size of a member of an anonymous struct in a nested block could not name a local (DCC-E1002) | [tanonsz.c](tests/tanonsz.c) |
 | Known-bug reproducer (BUG-201) | A block enumerator did not hide a parameter or object of the same name in the initializers of a nested block | [tbug201.c](tests/tbug201.c) |
 | Known-bug reproducers (BUG-196) | A for-init union or struct that hides an outer struct of another type was rejected (DCC-E0509) in its condition and step | [tbug196.c](tests/tbug196.c) |
 | Known-bug reproducers (BUG-205) | A for-init pointer that hides a function-scope `static` read the wrong object | [tbug205.c](tests/tbug205.c) |
@@ -381,6 +383,20 @@ wrong text. The kernel for `run` of tests/pint.c leaves out the message for a ba
 opcode. Each matcher has to compare the literals. Found testing BUG-285.
 Reproducer: [bug286.c](tests/known-bugs/bug286.c).
 
+## BUG-292
+
+An enumeration defined inside a `sizeof` operand, in a function that has nested
+blocks too, stops the compiler with "function has more locals than its frame
+scan counted". Found reviewing BUG-290.
+Reproducer: [bug292.c](tests/known-bugs/bug292.c).
+
+## BUG-293
+
+The bound of a variable-length array may name an outer object of the array's own
+name (`int s = n; { int s[s]; }`). The array gets the wrong size when the outer
+object is a local, and is rejected (DCC-E1002) when it is a global. Found
+reviewing BUG-290. Reproducer: [bug293.c](tests/known-bugs/bug293.c).
+
 ## Tracking new bugs
 
 Use the [known-bug workflow](tests/known-bugs/README.md) to park a reproducer
@@ -404,3 +420,5 @@ the bug ID to its section and use `—` for an issue number that has yet to be a
 | [BUG-283](#bug-283) | — | compile error | A struct defined in `sizeof` in an initializer cannot be used by the next declaration |
 | [BUG-284](#bug-284) | — | wrong result | The difference of row pointers whose left side is a cast is counted in elements |
 | [BUG-286](#bug-286) | — | wrong result | A function that matches an exact kernel can print another of its string literals |
+| [BUG-292](#bug-292) | — | compile error | An enumeration defined in a `sizeof` operand can stop the compiler with an internal error |
+| [BUG-293](#bug-293) | — | wrong result | A variable-length array whose bound names an outer object of its own name gets the wrong size |

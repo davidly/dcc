@@ -1,5 +1,18 @@
 # Changelog
 
+## Names found by declaration (2026-12-29)
+
+- A local or a parameter named `stdin`, `stdout` or `stderr` is that object. It
+  was read as the constant of the stream (BUG-289).
+- An enumerator hides an object of the same name when it is declared at the top
+  of a function, and in the initializers of a nested block (BUG-201, BUG-290).
+- A name of 32 characters or more works in a nested block, and two long names
+  that differ only at the end are two variables (BUG-207, BUG-288).
+- dccpeep no longer drops the load of a local that is read again after a compare
+  with a small constant (BUG-291).
+- A block object is found by its declaration in every stage of the compiler, no
+  longer by its spelling.
+
 ## printf conversions in matched functions (2026-12-29)
 
 - `%x`, `%X` and `%o` print a number in every function. In a function that dcc
