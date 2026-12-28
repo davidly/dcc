@@ -1278,6 +1278,7 @@ struct AstBoundDecl {
     int for_init;               /* declared by a for-init, never a slice declaration */
     int visible;                /* an object declarator a lookup at bind time finds */
     int barrier;                /* stands for a span the bind gave up on; no id */
+    const struct AstNode *barrier_decl; /* the barrier's AST_DECL, NULL if unknown */
     int legacy_barrier;         /* declared by a span that used to be a barrier: an
                                  * ordinary record to the id lookup, still a barrier to
                                  * ast_bind_declares_ident, as the span was before it
@@ -1414,14 +1415,15 @@ int ast_bind_replay_census(void);
  * published (its alias is noted after the publish, so the replay cursor
  * already points at the next record); 0 when that install published nothing. */
 int ast_bind_static_census(void);
-/* Marks that a span of the current block could not be bound (see the audit). */
-void ast_bind_barrier(void);
+/* Marks that a span of the current block could not be bound (see the audit).
+ * decl is its AST_DECL, or NULL if any name may be declared there. */
+void ast_bind_barrier(const struct AstNode *decl);
 /* A span that defines enum or named struct/union tags and was bound anyway:
  * pre is ast_bind_scope_mark() from before its bind. Commit puts the barrier
  * below the span's records and marks them legacy_barrier; abandon drops them
  * and leaves the barrier the span had before it could be bound. */
-void ast_bind_span_commit(int pre);
-void ast_bind_span_abandon(int pre);
+void ast_bind_span_commit(int pre, const struct AstNode *decl);
+void ast_bind_span_abandon(int pre, const struct AstNode *decl);
 /* A digest of the tag, field and enum tables, for the check that a skipped
  * tag body changed none of them (DCC_BIND_AUDIT=1). */
 unsigned long ast_bind_tables_digest(void);

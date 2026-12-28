@@ -3116,6 +3116,14 @@ void scan_static_local_decl_after_type(int base)
     expect(';');
 }
 
+/* The frame is reserved from the sizing scan, so a pass that placed more
+ * locals than the scan counted would write below the stack pointer. */
+static void check_frame_size(void)
+{
+    if (g_frame.local_size > current_local_bytes && g_diag_error_count == 0)
+        fatal("internal: function has more locals than its frame scan counted");
+}
+
 void scan_function_body(void)
 {
     int brace;
@@ -3921,6 +3929,7 @@ void parse_function_or_global(int base_type)
                     g_buffering_epoch++;
                     begin_function_mir(name, current_local_bytes);
                     process_compound();
+                    check_frame_size();
                     check_undefined_user_labels();
                     finish_function_mir(0);
                     g_inline_body_buffering--;
@@ -3935,6 +3944,7 @@ void parse_function_or_global(int base_type)
                     begin_function_mir(name, current_local_bytes);
                     g_mrun_is_main = 0;
                     process_compound();
+                    check_frame_size();
                     check_undefined_user_labels();
                     finish_function_mir(strcmp(name, "main") == 0 &&
                                            (type & 15) == TYPE_INT &&

@@ -816,6 +816,9 @@ static int block_holds(const struct S3Row *rr, int a, int b)
     return 0;
 }
 
+static const char s_tagblock[] = "tagblock";
+static const char s_array[] = "array";
+
 static const char *barrier_class_scan(const struct S3Row *rr)
 {
     if (rr == NULL)
@@ -827,9 +830,9 @@ static const char *barrier_class_scan(const struct S3Row *rr)
     if (rr->flags & F_PTRDIM)
         return "rowptr";
     if (rr->flags & F_ARRAY)
-        return "array";
+        return s_array;
     if (block_holds(rr, K_TAG, K_ENUM))
-        return "tagblock";
+        return s_tagblock;
     if (block_holds(rr, K_ASSERT, K_ASSERT))
         return "static_assert";
     return NULL;
@@ -847,6 +850,17 @@ static const char *barrier_class(const struct S3Row *rr)
         w->bar_ok = 1;
     }
     return w->bar;
+}
+
+/* The live symbol a barrier leaves to the name-keyed path. A tag or enumerator
+ * in the block says nothing about a data pointer, whose pointee type the member
+ * and subscript lowering needs; every other barrier holds. */
+static int barrier_holds(const struct S3Row *rr, const struct Sym *live)
+{
+    const char *bar = barrier_class(rr);
+
+    return bar != NULL &&
+           ((bar != s_tagblock && bar != s_array) || live == NULL || type_ptr_depth(live->type) == 0);
 }
 
 /* Called as the AST build resolves an identifier: sym is the live symbol,
@@ -1062,10 +1076,10 @@ void s3p1_ident_use(struct AstNode *n, const struct AstArena *ar)
     if (n->rec > s_nrow || strcmp(s_row[n->rec - 1].name, n->sval) != 0)
         return;
     rr = &s_row[n->rec - 1];
-    if (rr->kind == K_ENUM || rr->redecl || barrier_class(rr) != NULL)
+    if (rr->kind == K_ENUM || rr->redecl)
         return;
     live = live_sym(rr);
-    if (live != NULL && !type_is_struct_object(live->type))
+    if (live != NULL && !barrier_holds(rr, live) && !type_is_struct_object(live->type))
         n->sym = live;
 }
 
@@ -1084,7 +1098,8 @@ struct Sym *s3p1_ident_sym(const struct AstNode *n, struct Sym *old)
     if (n->rec > s_nrow || s_incomplete || strcmp(s_row[n->rec - 1].name, n->sval) != 0)
         return old;
     rr = &s_row[n->rec - 1];
-    if (barrier_class(rr) != NULL)
+    live = live_sym(rr);
+    if (barrier_holds(rr, live))
         return old;
     if (rr->kind == K_BLOCKFN)
         return sym_in(old, globals, MAX_SYMS) ? old : NULL;
@@ -1092,7 +1107,6 @@ struct Sym *s3p1_ident_sym(const struct AstNode *n, struct Sym *old)
         return NULL;
     if (rr->redecl)
         return sym_in(old, globals, MAX_SYMS) ? old : NULL;
-    live = live_sym(rr);
     if (live != NULL)
         return live;
     return sym_in(old, globals, MAX_SYMS) ? old : NULL;

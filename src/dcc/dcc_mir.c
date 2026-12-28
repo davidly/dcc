@@ -5071,6 +5071,18 @@ static int mir_lower_expr_impl(const struct AstNode *node)
                 right_pointer_type = definition->type;
             }
         }
+        if (node->op == '-') {
+            int left_bound = ast_bound_pointer_type(node->a);
+            int right_bound = ast_bound_pointer_type(node->b);
+
+            /* A difference is an integer, scaled by neither operand. */
+            if ((left_is_pointer || left_bound != 0) &&
+                (right_is_pointer || right_bound != 0)) {
+                if (!left_is_pointer)
+                    left_pointer_type = left_bound;
+                left_is_pointer = right_is_pointer = 1;
+            }
+        }
         if ((node->op == '+' || node->op == '-') && node->a != NULL &&
             left_is_pointer && !right_is_pointer) {
             int stride = mir_pointer_arithmetic_stride(node->a);
@@ -5237,6 +5249,8 @@ static int mir_lower_expr_impl(const struct AstNode *node)
              mir_difference_operand_deferred(node->b));
         if (node->op == '-' && left_is_pointer && right_is_pointer) {
             int stride = mir_pointer_arithmetic_stride(node->a);
+            if (stride <= 1)
+                stride = type_index_elem_size(left_pointer_type);
             mir.has_pointer_difference = 1;
             if (stride > 1) {
                 int divisor = mir_new_value();

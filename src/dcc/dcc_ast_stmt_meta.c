@@ -374,9 +374,12 @@ static void replay_restore(struct ReplaySave *r)
     ast_parser_state_restore(r->parser);
 }
 
+/* The final pass may accept a statement the scan rejects, because it binds
+ * the block locals the scan only records; their storage is kept for it. */
 static void ast_scan_rejected_stmt(const struct AstNode *n)
 {
     struct ReplaySave save;
+    int local_size;
 
     replay_save(&save);
     scan_mode = 1;
@@ -384,7 +387,9 @@ static void ast_scan_rejected_stmt(const struct AstNode *n)
     g_s3p1_replay++;
     ast_scan_decls_only(n);
     g_s3p1_replay--;
+    local_size = g_frame.local_size;
     replay_restore(&save);
+    g_frame.local_size = local_size;
 }
 
 /* Build and size one nested statement without producing target code. */

@@ -1,5 +1,26 @@
 # Changelog
 
+## Nested-block pointers and for-init variables (2026-12-28)
+
+- Pointers, arrays and members declared in a nested block now take their type
+  from the declaration where dcc used to guess. This fixes wrong results for
+  `(q - la) + 1` and `(k + 0)[b.v]`, and `(*pp)->l` is no longer rejected.
+- A plain integer declared in a `for` header that hides a struct, array,
+  pointer, `float`, wider integer or integer of another sign is read as itself,
+  not as the hidden object. Still wrong: `const` and `volatile` variables,
+  `int32_t` arithmetic over a hidden `int8_t`, and `sizeof` of a variable that
+  hides a narrower signed integer.
+- A statement the frame scan rejects but the final pass compiles keeps storage
+  for its locals; spills could overwrite them.
+- `*(t[1] + k)` and `(*(t + 1))[k]` on a two-dimensional array work at function
+  scope.
+- Compound literals nested 128 or more deep stop with an error that says so.
+- Four repairs that the binding census showed unused are gone.
+
+One cell was re-recorded: `tviewfb` with dccpeep, 12,868 to 12,887 cycles. The
+old count relied on a spill sharing the slot of a local, so dccpeep dropped the
+local's store.
+
 ## Frame-slot value reuse and exact flag effects (2026-12-26)
 
 - dccpeep tracks the values in registers and `(ix+d)` slots across each

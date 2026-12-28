@@ -526,7 +526,8 @@ static int bind_id_kind(const struct AstBoundDecl *rec)
  * declarators, barriers for spans the bind gave up on), so the first record of
  * the spelling is the declaration the identifier names, slice or not: an
  * excluded one must not let an outer slice declaration answer, and a barrier
- * means the nesting is not fully known. With old_barriers, a record of a span
+ * stops the lookup of a name its span may declare. With old_barriers, a barrier
+ * stops every name, and a record of a span
  * that used to be a barrier answers as the barrier did, for the consumers
  * that must see the nesting as it was before such spans were bound. */
 static const struct AstBoundDecl *bind_innermost(const char *name, int mark, int old_barriers)
@@ -538,8 +539,14 @@ static const struct AstBoundDecl *bind_innermost(const char *name, int mark, int
     for (i = s_overlay_n - 1; i >= mark; --i) {
         const struct AstBoundDecl *rec = s_overlay[i];
 
-        if (rec->barrier || (old_barriers && rec->legacy_barrier))
+        if (old_barriers && (rec->barrier || rec->legacy_barrier))
             return NULL;
+        if (rec->barrier) {
+            if (rec->barrier_decl == NULL ||
+                ast_decl_unbound_may_declare(rec->barrier_decl, name))
+                return NULL;
+            continue;
+        }
         if (!strcmp(rec->r.source_name, name))
             return rec;
     }
@@ -1033,8 +1040,8 @@ struct AstBoundDecl *ast_bind_record_new(int declarator, const struct LocalDeclR
 }
 
 /* A span the bind gave up on declares names it could not resolve: until the
- * block closes no identifier may be tied to an outer declaration. */
-void ast_bind_barrier(void)
+ * block closes none of them may be tied to an outer declaration. */
+void ast_bind_barrier(const struct AstNode *decl)
 {
     struct AstBoundDecl *rec = (struct AstBoundDecl *)calloc(1, sizeof(*rec));
 
@@ -1043,17 +1050,18 @@ void ast_bind_barrier(void)
     rec->all = s_all;
     s_all = rec;
     rec->barrier = 1;
+    rec->barrier_decl = decl;
     bind_overlay_push(rec);
 }
 
 /* The span bound at overlay index pre onward declares what a barrier there
  * used to hide: the barrier goes below its records, and they keep answering
  * as the barrier did to what asks about the nesting rather than for an id. */
-void ast_bind_span_commit(int pre)
+void ast_bind_span_commit(int pre, const struct AstNode *decl)
 {
     int i;
 
-    ast_bind_barrier();
+    ast_bind_barrier(decl);
     for (i = s_overlay_n - 1; i > pre; --i) {
         struct AstBoundDecl *rec = s_overlay[i - 1];
 
@@ -1066,10 +1074,10 @@ void ast_bind_span_commit(int pre)
 
 /* The records stay on the function's lists, as those of any span the bind
  * gave up on, but nothing looks them up. */
-void ast_bind_span_abandon(int pre)
+void ast_bind_span_abandon(int pre, const struct AstNode *decl)
 {
     ast_bind_scope_release(pre);
-    ast_bind_barrier();
+    ast_bind_barrier(decl);
 }
 
 unsigned long ast_bind_tables_digest(void)

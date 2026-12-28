@@ -179,6 +179,38 @@ static int ast_sizeof_result_type(const struct AstNode *n)
     return TYPE_INT | TYPE_UNSIGNED;
 }
 
+/* The pointer type of an array or pointer local that the build still leaves to
+ * its name, or of that plus or minus an integer, read from its bound
+ * declaration; 0 for any other operand. */
+int ast_bound_pointer_type(const struct AstNode *n)
+{
+    const struct AstBoundDecl *bound;
+
+    if (n->kind != AST_BINARY && (n->kind != AST_IDENT || n->sym != NULL))
+        return 0;
+    bound = ast_bind_decl(n->decl_id);
+    if (bound == NULL || bound->view.dim_count > 1)
+        return 0;
+    if (bound->view.is_array || bound->view.is_vla)
+        return type_add_ptr(bound->view.type);
+    return type_ptr_depth(bound->view.type) > 0 ? bound->view.type : 0;
+}
+
+/* The bound pointer a new sum or difference steps, 0 if none. The node keeps it
+ * because a walk of the operands at every level would be cubic in a chain. */
+static int ast_stepped_decl_id(const struct AstNode *n)
+{
+    int left = ast_bound_pointer_type(n->a);
+
+    if (n->op == '+')
+        return left != 0 ? n->a->decl_id
+             : ast_bound_pointer_type(n->b) != 0 ? n->b->decl_id : 0;
+    if (n->op != '-' || left == 0 || ast_bound_pointer_type(n->b) != 0 ||
+        type_ptr_depth(ast_expr_type_for_sizeof(n->b)) > 0)
+        return 0;
+    return n->a->decl_id;
+}
+
 int ast_expr_type_for_sizeof(const struct AstNode *n)
 {
     struct Sym *s;
@@ -305,9 +337,10 @@ int ast_expr_type_for_sizeof(const struct AstNode *n)
         rhs_pointer = type_ptr_depth(rt) > 0 ||
                       ast_expr_is_array_decay(n->b) ||
                       ast_expr_is_array_row(n->b);
+        if (n->op == '-' && (lhs_pointer || ast_bound_pointer_type(n->a) != 0) &&
+            (rhs_pointer || ast_bound_pointer_type(n->b) != 0))
+            return TYPE_INT;
         if ((n->op == '+' || n->op == '-') && lhs_pointer) {
-            if (n->op == '-' && rhs_pointer)
-                return TYPE_INT;
             if (ast_expr_is_array_decay(n->a) || ast_expr_is_array_row(n->a))
                 return type_add_ptr(lt);
             return type_ptr_depth(lt) > 0 ? lt : type_add_ptr(lt);
@@ -800,6 +833,28 @@ static struct AstNode *ast_build_va_builtin(struct AstArena *ar, int kind,
     return n;
 }
 
+/* Whether an outer object that an integer for-init variable hides would give
+ * the variable's uses the wrong lowering. An integer does if just one of the two
+ * is _Bool, if it is narrower and unsigned, or if it promotes to another type
+ * and is wider or differs in sign. */
+static int ast_outer_misstates(const struct Sym *outer, const struct Sym *view)
+{
+    int from = promote_int_type(outer->type);
+    int to = promote_int_type(view->type);
+    int size = type_size(outer->type);
+    int view_size = type_size(view->type);
+
+    if (outer->storage == SC_FUNC)
+        return 0;
+    if (outer->is_array || type_ptr_depth(outer->type) > 0 ||
+        type_is_float(outer->type) || type_is_struct_object(outer->type) ||
+        type_is_bool(outer->type) != type_is_bool(view->type))
+        return 1;
+    if ((outer->type & TYPE_UNSIGNED) != 0 && size < view_size)
+        return 1;
+    return from != to && (size > view_size || ((from ^ to) & TYPE_UNSIGNED) != 0);
+}
+
 static struct AstNode *p_primary(struct AstArena *ar)
 {
     struct AstNode *n;
@@ -932,6 +987,11 @@ static struct AstNode *p_primary(struct AstArena *ar)
         ast_row_bind_ident(n, n->sym);
         if (ast_bind_building(ar)) {
             n->decl_id = ast_bind_lookup_ident(n->sval, n->sym);
+            if (n->decl_id != 0 && n->sym != NULL && n->hidden_sym == NULL &&
+                ast_outer_misstates(n->sym, &ast_bind_decl(n->decl_id)->view)) {
+                n->hidden_sym = n->sym;
+                n->sym = NULL;
+            }
             n->hides_enum = n->sym == NULL && find_enum_const(n->sval) >= 0 &&
                             ast_bind_declares_ident(n->sval, 0);
             /* A declarator of a span that used to be a barrier, named like an
@@ -1115,12 +1175,17 @@ static int ast_reverse_subscript(struct AstNode *index, int lvalue)
     if (!ast_pointer_expr_type(right, &pointer_type, &no_deref)) {
         /* A pointer declared in a pending nested block has no type yet, and
          * a store through it is only lowered with the pointer as the base. */
-        if (right->kind != AST_IDENT ||
-            !(ast_block_decl_is_array(right->sval) ||
-              ((lvalue || ast_integer_by_form(left)) &&
-               ast_block_decl_hides(right->sval))))
+        if (right->kind == AST_MEMBER) {
+            if (!ast_expr_is_array_decay(right) &&
+                type_ptr_depth(ast_expr_type_for_sizeof(right)) == 0)
+                return 0;
+        } else if (right->kind != AST_IDENT ||
+                   !(ast_block_decl_is_array(right->sval) ||
+                     ((lvalue || ast_integer_by_form(left)) &&
+                      ast_block_decl_hides(right->sval))))
             return 0;
-        bind_stat("A4.reverse_pending");
+        else
+            bind_stat("A4.reverse_pending");
     } else if (!lvalue && left->kind == AST_INT_LIT &&
                !type_is_struct_object(type_decay_ptr(pointer_type)) &&
                type_size(type_decay_ptr(pointer_type)) <= 2) {
@@ -1131,6 +1196,27 @@ static int ast_reverse_subscript(struct AstNode *index, int lvalue)
     index->a = right;
     index->b = left;
     return 1;
+}
+
+/* `*(row + i)` is `row[i]` (C11 6.5.2.1p2): built that way, a step within a
+ * multidimensional array takes the subscript's row type. NULL unless sum adds
+ * to a named array, or a row of one; a member's rows already lower as sums. */
+static struct AstNode *ast_row_step_index(struct AstArena *ar, const struct AstNode *sum)
+{
+    const struct AstNode *root;
+    struct AstNode *element;
+
+    if (sum->kind != AST_BINARY || sum->op != '+' || !ast_row_is_object(sum->a))
+        return NULL;
+    ast_index_root_and_count(sum->a, &root);
+    if (root == NULL || root->kind != AST_IDENT)
+        return NULL;
+    element = ast_new(ar, AST_INDEX);
+    element->a = sum->a;
+    element->b = sum->b;
+    ast_note_height(element);
+    ast_row_bind_deref(element);
+    return element;
 }
 
 static struct AstNode *p_postfix_tail(struct AstArena *ar, struct AstNode *n)
@@ -1157,6 +1243,14 @@ static struct AstNode *p_postfix_tail(struct AstArena *ar, struct AstNode *n)
                     zero_index->b = ast_int_lit(ar, 0, TYPE_INT);
                     ast_row_bind_deref(zero_index);
                     n = zero_index;
+                    base_type = ast_expr_type_for_sizeof(n);
+                }
+            }
+            if (n != NULL && n->kind == AST_UNARY && n->op == '*' && ast_row_is_object(n)) {
+                struct AstNode *row = ast_row_step_index(ar, n->a);
+
+                if (row != NULL) {
+                    n = row;
                     base_type = ast_expr_type_for_sizeof(n);
                 }
             }
@@ -1337,6 +1431,12 @@ static struct AstNode *p_unary_operand(struct AstArena *ar)
                 return operand->a;
             }
         }
+        if (k == '*' && operand->kind == AST_BINARY && operand->a->kind == AST_INDEX) {
+            struct AstNode *element = ast_row_step_index(ar, operand);
+
+            if (element != NULL)
+                return element;
+        }
         unary = ast_unary(ar, k, operand, 0);
         unary->type = ast_expr_type_for_sizeof(unary);
         if (k == '*')
@@ -1494,6 +1594,7 @@ static struct AstNode *p_binary(struct AstArena *ar, int min_level)
             int right_type;
             lhs = ast_binary(ar, AST_BINARY, k, lhs, rhs, 0);
             lhs->peek_type = peek;
+            lhs->decl_id = ast_stepped_decl_id(lhs);
             lhs->type = ast_expr_type_for_sizeof(lhs);
             left_type = ast_promoted_operand_type(lhs->a);
             right_type = ast_promoted_operand_type(lhs->b);
@@ -2198,6 +2299,8 @@ static struct AstNode *ast_build_decl_span(struct AstArena *ar)
     int previous_was_tag = 0;
     int tag_state = 0;
     int previous_was_open_paren = 0;
+    int tag_has_members = 0;
+    int in_members = 0;
     int identifier_candidate = 0;
     char identifier[sizeof(g_lex.tok.text)];
     char prev_id[DECL_SPAN_NAME_LEN];
@@ -2266,24 +2369,31 @@ static struct AstNode *ast_build_decl_span(struct AstArena *ar)
         if (identifier_candidate)
             strcpy(identifier, g_lex.tok.text);
         previous_was_tag = kind == TOK_STRUCT || kind == TOK_UNION || kind == TOK_ENUM;
-        if (previous_was_tag)
+        if (previous_was_tag) {
             tag_state = 1;
+            tag_has_members = kind != TOK_ENUM;
+        }
         else if (tag_state == 1 && kind == TOK_ID)
             tag_state = 2;
         else {
-            if (tag_state != 0 && kind == '{')
+            if (tag_state != 0 && kind == '{') {
                 sp->defines_tag = 1;
+                if (depth == 0)
+                    in_members = tag_has_members;
+            } else if (depth == 0)
+                in_members = 0;
             tag_state = 0;
         }
         /* Name facts: an identifier is touched when it is written or has its
          * address taken anywhere in the span, and declared when it sits in
-         * declarator position (followed by = ; , [ ) near depth zero). */
+         * declarator position (followed by = ; , [ ) near depth zero), which a
+         * struct or union member is not. */
         if (prev_kind == TOK_ID) {
             if (kind == TOK_INC || kind == TOK_DEC || kind == '=' ||
                 tok_is_compound_assign(kind))
                 decl_span_add_name(sp->touched, &sp->touched_count,
                                    &sp->names_overflow, prev_id);
-            if (depth <= 1 && (kind == '=' || kind == ';' || kind == ',' ||
+            if (depth <= 1 && !in_members && (kind == '=' || kind == ';' || kind == ',' ||
                                kind == '[' || kind == ')'))
                 decl_span_add_name(sp->declared, &sp->declared_count,
                                    &sp->names_overflow, prev_id);
@@ -3095,7 +3205,7 @@ static void ast_decl_span_bind(struct AstArena *ar, const struct AstNode *n, int
     if (!ast_bind_building(ar))
         return;
     if (!ast_decl_span_seek_any(n, &save)) {
-        ast_bind_barrier();
+        ast_bind_barrier(NULL);
         return;
     }
     sp = (struct DeclSpan *)n->aux;
@@ -3108,7 +3218,7 @@ static void ast_decl_span_bind(struct AstArena *ar, const struct AstNode *n, int
     if (g_lex.tok.kind == TOK_STATIC_ASSERT || g_lex.tok.kind == TOK_TYPEDEF ||
         (sp->defines_tag && cause != NULL)) {
         sp->bind_state = 2;
-        ast_bind_barrier();
+        ast_bind_barrier(n);
         bind_stat("S2c1.bind_skipped_span");
         ast_decl_span_restore(&save);
         return;
@@ -3197,12 +3307,12 @@ static void ast_decl_span_bind(struct AstArena *ar, const struct AstNode *n, int
     sp->bind_state = ok ? 1 : 2;
     if (tag_pre >= 0) {
         if (ok) {
-            ast_bind_span_commit(tag_pre);
+            ast_bind_span_commit(tag_pre, n);
             bind_stat(enum_span ? "S2e8.span_bound_enum" : "S2e8.span_bound_struct");
         } else
-            ast_bind_span_abandon(tag_pre);
+            ast_bind_span_abandon(tag_pre, n);
     } else if (!ok)
-        ast_bind_barrier();
+        ast_bind_barrier(n);
     bind_stat(ok ? "S2c1.bind_spans" : "S2c1.bind_gave_up");
     ast_decl_span_restore(&save);
 }

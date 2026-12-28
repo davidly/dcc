@@ -130,7 +130,8 @@ struct AstNode {
     int str_index;          /* string-literal / label-name table index     */
     int bound_global;       /* synthesized inline IDENT keeps callee binding */
     struct Sym *hidden_sym; /* IDENT: outer symbol hidden by a deferred declaration */
-    int decl_id;            /* IDENT: id of the bound declaration it names, 0 if none */
+    int decl_id;            /* IDENT: id of the bound declaration it names, 0 if none; */
+                            /* AST_BINARY: of the bound pointer it steps, if any */
     int hides_enum;         /* IDENT: names a nested declaration, not the enum constant of its spelling */
     struct Sym *sym;        /* resolved symbol for IDENT/DECL/CALL/GOTO     */
     char *sval;             /* identifier / string / member-name text       */
@@ -323,6 +324,7 @@ int ast_sizeof_expr_value(const struct AstNode *n);
 /* As above, for an operand lowered before its nested-block locals were
  * replayed: first re-derives the stale parse-time types of its subtree. */
 int ast_sizeof_expr_value_replayed(const struct AstNode *n);
+int ast_bound_pointer_type(const struct AstNode *n);
 struct FieldDef *ast_unique_field_by_name(const char *name);
 int ast_index_composite_elem_type(const struct AstNode *n, int *out_elem);
 int ast_pointer_expr_type(const struct AstNode *n, int *out_type,

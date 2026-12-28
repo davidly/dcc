@@ -22,25 +22,6 @@ MAX(f(1), MAX(2, 3)) /* expected 11, dcc produces 12 */
 Direct self-reference is covered by [tmacrec.c](tests/tmacrec.c). The
 remaining case needs suppression to survive argument substitution.
 
-### A for-init declaration hides an outer pointer
-
-When a `for` initializer declares a byte variable with the same name as an
-outer pointer, dcc checks assignments against the pointer type and reports
-DCC-E0920.
-
-```c
-#include <stdint.h>
-
-static int16_t *p;
-
-void f(void)
-{
-    for (uint8_t p = 1; p < 2; ++p) {
-        p = 2;
-    }
-}
-```
-
 ## Clang-oracle regressions
 
 | Finding | Fix | Regression |
@@ -168,6 +149,10 @@ void f(void)
 | Found probing function-local anonymous structs (BUG-214) | A valid program with well over a hundred functions (tests/tanonmax.c has 180) that each declare one function-local anonymous `struct`/`union` stopped with `dcc: fatal: too many structs`: every pass over a function (the scan before code generation and the real parse) created its own struct-table entry for each such definition, so every one cost two or more of the 256 entries and none was ever reused. Each pass still parses the body exactly as before, but when the entry just made has the same members as the one an earlier pass made for the same source position it is folded into that one, so a definition costs one entry. `-g`/`-gline` output loses the dead duplicate `;@dcc-struct`/`;@dcc-field` records and renumbers the struct ids, nothing else | [tanonmax.c](tests/tanonmax.c), [tlocanon.c](tests/tlocanon.c), [tlocansz.c](tests/tlocansz.c) |
 | Found probing narrowing windows (BUG-270) | A local `int` array or scalar was narrowed to an unsigned byte although a wide value reached it through a write the narrowing scan never sees, so the byte store truncated it (`int e; e = 300; { int a[10]; a[0] = e; ... }`). The scan reads only the text from the declaration to the end of the block, so a dependency assigned before that window, in an enclosing scope or the same scope, was taken as trusted. A local dependency now declines the narrowing when its name is mentioned between its own declaration and the window, and a `static` or other non-local dependency declines unless it is an unsigned byte, which bounds every write by type. Corpus output is unchanged | [tnarwin1.c](tests/tnarwin1.c), [tnarwin2.c](tests/tnarwin2.c), [tnarwin3.c](tests/tnarwin3.c) |
 | Found probing narrowing windows (BUG-271) | The same blind spot for a write that lies after the window but runs before it: inside an enclosing loop (the read guarded on the first pass), through a backward `goto`, or for a `static` that keeps the previous call's value (`gt1` returned 45 instead of 301). When the window sits in a nested block of the dependency's block, any mention of the dependency, or of a macro that could name it, in the rest of that block now declines the narrowing, so a later write is no longer hidden. Corpus output is unchanged | [tnarwin2.c](tests/tnarwin2.c) |
+| Census of the binding guesses | Reach a member through a pointer declared in a nested block (`(*pp)->l`) when the block declares a tag with a field of that name; it was rejected | [ttagmem.c](tests/ttagmem.c) |
+| Census of the binding guesses | In a nested block, scale a pointer difference used in a sum (`(q - la) + 1`), take a member array on the right of a subscript (`(k + 0)[b.v]`), and do not take a member name for a declaration when an enumerator has the same name. At function scope, step within a row of a two-dimensional array (`*(t[1] + k)`, `(*(t + 1))[k]`) | [tblkpar.c](tests/tblkpar.c) |
+| Census of the binding guesses | Give a for-init integer that hides a struct, array, pointer, `float`, wider integer or integer of another sign its own type; it was read as the hidden object, or rejected (DCC-E0920 for an assignment over a pointer) | [tforhid.c](tests/tforhid.c) |
+| Performance check of the frame-scan fix | Keep frame storage for the locals of a statement that only the final pass accepts; expression spills shared their slots and overwrote them | [tscanfrm.c](tests/tscanfrm.c) |
 
 For BUG-096 through BUG-099, all reported seeds passed seven compiler
 configurations. The wider campaigns found zero mismatches across 602 seeds,
