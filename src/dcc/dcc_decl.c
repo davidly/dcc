@@ -630,6 +630,8 @@ static void parse_auto_init_array_level(struct Sym *s, const struct InitArray *a
          * innermost subarray still open, not a new subarray of this level. */
         if (!designated && g_lex.tok.kind == '{')
             child_level = init_array_brace_level(a, level, np[0]);
+        if (!chained)
+            child_level = init_array_string_level(a, child_level, np[0]);
         first = np[0];
         if (first > maxn && maxn < limit && initialized == NULL) {
             initialized = xmalloc((size_t)(limit - start));
@@ -1386,6 +1388,20 @@ int init_array_brace_level(const struct InitArray *a, int level, int pos)
     return a->dim_count;
 }
 
+/* Dimension whose element the item at the lexer opens at innermost element POS:
+ * LEVEL, unless it is a string literal at the start of an innermost row of
+ * characters. That fills the row, also where the braces around it are left out
+ * (`char a[2][2][4] = { "ab", "cd" }`, C99 6.7.8p14/p20). */
+int init_array_string_level(const struct InitArray *a, int level, int pos)
+{
+    if (g_lex.tok.kind == TOK_STR && a->dim_count > 1 &&
+        (a->elem_type & 15) == TYPE_CHAR && type_ptr_depth(a->elem_type) == 0 &&
+        !(a->elem_type & TYPE_STRUCT) && a->dims[a->dim_count - 1] > 0 &&
+        pos % a->dims[a->dim_count - 1] == 0)
+        return a->dim_count - 1;
+    return level;
+}
+
 /* Parses a chain of subscript designators such as `[1][2]`, starting at
  * dimension *LEVEL of A, and leaves *LEVEL at the first dimension the chain
  * does not name.  Returns the offset of the designated subobject in innermost
@@ -1487,6 +1503,7 @@ void parse_auto_array_initializer_level(struct Sym *s, int elem_type, int *np, i
     int start;
     int limit;
     int maxn;
+    struct InitArray arr;
     unsigned char *initialized = NULL;
 
     if (!accept('{')) {
@@ -1497,26 +1514,22 @@ void parse_auto_array_initializer_level(struct Sym *s, int elem_type, int *np, i
     start = np[0];
     limit = start + sym_array_elems_from_level(s, level);
     maxn = np[0];
+    init_array_from_sym(&arr, s);
 
     while (g_lex.tok.kind != TOK_EOF && g_lex.tok.kind != '}') {
         int first;
         int child_level = level + 1;
 
         if (g_lex.tok.kind == '[') {
-            struct InitArray arr;
-
             child_level = level;
-            init_array_from_sym(&arr, s);
             np[0] = start + init_array_designators(&arr, &child_level);
             expect('=');
         } else if (g_lex.tok.kind == '{') {
-            struct InitArray arr;
-
             /* After brace-elided items a brace opens the next element of the
              * innermost subarray still open. */
-            init_array_from_sym(&arr, s);
             child_level = init_array_brace_level(&arr, level, np[0]);
         }
+        child_level = init_array_string_level(&arr, child_level, np[0]);
         first = np[0];
         if (first > maxn && maxn < limit && initialized == NULL) {
             initialized = xmalloc((size_t)(limit - start));

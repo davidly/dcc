@@ -16,6 +16,8 @@
   scalars as one struct, unless a file-scope or `static` array had its length
   written (BUG-164, BUG-301). A table written for the old reading needs a pair
   of braces around each row.
+- A string fills the innermost row of a `char` array of three or more dimensions,
+  also without braces around the row (BUG-303).
 - `sizeof` in a declaration or a type name keeps the declared width of the object it measures (BUG-296).
 - A block object is found by its declaration in every stage of the compiler, no
   longer by its spelling.

@@ -1767,9 +1767,11 @@ void parse_global_scalar_array_init_level(struct Sym *s, int *np, int level)
     int limit;
     int had_brace;
     int high_water;
+    struct InitArray arr;
 
     start = np[0];
     high_water = start;
+    init_array_from_sym(&arr, s);
     limit = start + sym_array_elems_from_level(s, level);
     had_brace = accept('{');
 
@@ -1823,23 +1825,19 @@ void parse_global_scalar_array_init_level(struct Sym *s, int *np, int level)
         int child_level = level + 1;
         if (g_lex.tok.kind == '[') {
             int target;
-            struct InitArray arr;
 
             child_level = level;
-            init_array_from_sym(&arr, s);
             target = start + init_array_designators(&arr, &child_level);
             expect('=');
             if (target > high_water)
                 parse_global_scalar_array_zero_to(s, &high_water, target);
             *np = target;
         } else if (g_lex.tok.kind == '{') {
-            struct InitArray arr;
-
             /* After brace-elided items a brace opens the next element of the
              * innermost subarray still open. */
-            init_array_from_sym(&arr, s);
             child_level = init_array_brace_level(&arr, level, *np);
         }
+        child_level = init_array_string_level(&arr, child_level, *np);
         /* A sized subarray is full: one more element inside these braces is
          * excess (C99 6.7.8p19/20 bounds every brace group by its extent).
          * Report each surplus element as the automatic-array initializer
@@ -1887,6 +1885,7 @@ void parse_global_init_list(struct Sym *s)
     char *lit;
     int is_wide;
     int litlen;
+    struct InitArray arr;
 
     if (!accept('='))
         return;
@@ -2024,25 +2023,22 @@ void parse_global_init_list(struct Sym *s)
      * (C99 6.7.8p19/20).  Omitted-extent arrays (array_len == 0) infer their
      * size from the initializer below, so they stay unbounded here. */
     elems = (s->is_array && s->array_len > 0) ? sym_array_total_elems(s) : 0;
+    init_array_from_sym(&arr, s);
     while (g_lex.tok.kind != TOK_EOF && g_lex.tok.kind != '}') {
         int child_level = 1;
         if (g_lex.tok.kind == '[') {
             int target;
-            struct InitArray arr;
 
             child_level = 0;
-            init_array_from_sym(&arr, s);
             target = init_array_designators(&arr, &child_level);
             expect('=');
             if (target > maxn)
                 parse_global_scalar_array_zero_to(s, &maxn, target);
             n = target;
         } else if (g_lex.tok.kind == '{') {
-            struct InitArray arr;
-
-            init_array_from_sym(&arr, s);
             child_level = init_array_brace_level(&arr, 0, n);
         }
+        child_level = init_array_string_level(&arr, child_level, n);
         if (elems > 0 && n >= elems) {
             error_here("too many initializer elements");
             skip_excess_initializer_element();
