@@ -1,0 +1,39 @@
+; H is needed only where the branch falls through
+_sink:
+	ld l,(ix-3)
+	ld h,0
+	ld a,l
+	cp 4
+	jp c, L1
+	push hl
+	call _f
+	pop bc
+L1:
+	ld hl,1
+	ret
+; the target reads H
+_target_reads:
+	ld l,(ix-3)
+	ld h,0
+	ld a,l
+	cp 4
+	jp c, L2
+	push hl
+	call _f
+	pop bc
+	ld hl,1
+L2:
+	ret
+; the compare reads H
+_compare_reads:
+	ld l,(ix-3)
+	ld h,0
+	ld a,l
+	cp h
+	jp nc, L3
+	push hl
+	call _f
+	pop bc
+L3:
+	ld hl,1
+	ret

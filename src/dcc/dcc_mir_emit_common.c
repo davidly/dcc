@@ -4121,6 +4121,9 @@ static int mir_emit_homed_immediate_flags(MirStream *out,
         operation=operation=='>'?TOK_GE:'<';
     }
     if (operation!='<' && operation!=TOK_GE && operation!=TOK_EQ && operation!=TOK_NE) return 0;
+    /* A byte value needs only its low byte, signed or not. */
+    if ((operation=='<' || operation==TOK_GE) && bound>0 && bound<=255 && !reverse &&
+        mir_value_has_unsigned_byte_range(compare->src1,0)) partitioned=1;
     if (direct_parameter || mir_homed_immediate_compare_load_offset(compare,&offset)) {
         if(direct_parameter) offset=parameter_offset;
         snprintf(low,sizeof(low),"(ix%+d)",offset);
@@ -4209,7 +4212,13 @@ static int mir_emit_homed_byte_compare(MirStream *out,const struct MirInsn *c,in
 {
     int values[2],i,offset,op=(int)c->immediate;
     char operands[2][32];
-    if(!mir_homed_direct_forms || type_size(c->secondary_offset)!=2 ||
+    const struct MirInsn *bound=mir_definition(c->src2);
+    /* A byte below a constant is as cheap in every form, so the plain homed
+     * code competes with the spilled code on equal terms. */
+    int constant=(op=='<' || op==TOK_GE) && bound!=NULL &&
+        bound->opcode==MIR_CONST && bound->immediate>0 &&
+        !type_is_float(c->secondary_offset) && !type_ptr_depth(c->secondary_offset);
+    if((!mir_homed_direct_forms && !constant) || type_size(c->secondary_offset)!=2 ||
        (!mir_compare_is_signed_byte_equality(c) &&
         (!mir_value_has_unsigned_byte_range(c->src1,0) ||
          !mir_value_has_unsigned_byte_range(c->src2,0))))

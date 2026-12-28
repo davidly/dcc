@@ -796,6 +796,53 @@ int pass_elim_dead_register_loads(void)
 }
 
 /*
+ * ld h,0 / ld a,l / cp N / jp cc,L: when the target does not read H, only the
+ * path that falls through needs the zero, so load it after the branch. Every
+ * match is found before the first edit; the windows cannot overlap.
+ */
+int pass_sink_zero_h_below_byte_branch(void)
+{
+    unsigned char *found = peep_new_edit_mask();
+    int changed = 0;
+    int i, k;
+
+    for (i = 0; i + 3 < nlines; ++i) {
+        const PeepFlowLine *flow;
+
+        if (!eq(i, "ld h,0") || !eq(i + 1, "ld a,l") ||
+            strncmp(lines[i + 2], "cp ", 3) != 0 ||
+            (peep_line_info(i + 2)->effects.reads & PEEP_REG_H) ||
+            (strncmp(lines[i + 3], "jp c,", 5) != 0 &&
+             strncmp(lines[i + 3], "jp nc,", 6) != 0) ||
+            (flow = peep_flow_line(i + 3)) == NULL ||
+            flow->successor_count != 2)
+            continue;
+        found[i] = 1;
+        for (k = 0; k < 2; ++k)
+            if (flow->successors[k] != i + 4) {
+                const PeepFlowLine *target =
+                    peep_flow_line(flow->successors[k]);
+
+                if (target == NULL || (target->live_in & PEEP_REG_H))
+                    found[i] = 0;
+            }
+        changed |= found[i];
+    }
+    for (i = 0; changed && i + 3 < nlines; ++i)
+        if (found[i]) {
+            char text[3][160];
+
+            for (k = 0; k < 3; ++k)
+                snprintf(text[k], sizeof(text[k]), "%s", lines[i + 1 + k]);
+            for (k = 0; k < 3; ++k)
+                replace1(i + k, text[k]);
+            replace1_tagged(i + 3, "ld h,0", "sink_zero_h");
+        }
+    free(found);
+    return changed;
+}
+
+/*
  * Is line `i` a return-value materialization instruction that may legitimately
  * sit between the dead cleanup pops and the framed epilogue?  Such gap fillers
  * (`ld hl,N`, `ld l,(ix-2)`, `ld h,(ix-1)`, ...) must be provably harmless to

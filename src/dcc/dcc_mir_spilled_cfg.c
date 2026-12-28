@@ -27515,10 +27515,28 @@ static int mir_fused_compare_is_byte_induction(int index)
         mir_value_is_byte_induction(compare->src1);
 }
 
+/* A value that fits an unsigned byte compares with a byte constant by its low
+ * byte alone: signed and unsigned order agree there. */
+static int mir_fused_compare_is_byte_range(int index)
+{
+    const struct MirInsn *compare = &mir.insns[index];
+    const struct MirInsn *right = mir_definition(compare->src2);
+
+    return (compare->immediate == '<' || compare->immediate == TOK_GE) &&
+        type_size(compare->secondary_offset) == 2 &&
+        !type_is_float(compare->secondary_offset) &&
+        !type_ptr_depth(compare->secondary_offset) &&
+        right != NULL && right->opcode == MIR_CONST &&
+        right->immediate > 0 && right->immediate <= 255 &&
+        mir_value_has_unsigned_byte_range(compare->src1, 0);
+}
+
 static int mir_fused_compare_uses_byte_immediate(int index)
 {
     return mir_fused_compare_is_signed_byte_constant(index) ||
-           mir_fused_compare_is_aligned_bound(index) || mir_fused_compare_is_byte_induction(index);
+           mir_fused_compare_is_aligned_bound(index) ||
+           mir_fused_compare_is_byte_induction(index) ||
+           mir_fused_compare_is_byte_range(index);
 }
 
 static int mir_emit_fused_comparison_branch(MirStream *out, const int *labels,
@@ -27559,7 +27577,8 @@ static int mir_emit_fused_comparison_branch(MirStream *out, const int *labels,
         return mir_emit_conditional_branch_with_phi_copies(out,labels,true_condition,
             compare_index+1+negate,target,branch->label);
     }
-    if (mir_fused_compare_is_byte_induction(compare_index)) {
+    if (mir_fused_compare_is_byte_induction(compare_index) ||
+        mir_fused_compare_is_byte_range(compare_index)) {
         mir_stream_printf(out,"\tld a,l\n\tcp %ld\n",right->immediate);
         true_condition=operation==TOK_EQ?"z":operation==TOK_NE?"nz":operation=='<'?"c":"nc";
         return mir_emit_conditional_branch_with_phi_copies(out,labels,true_condition,

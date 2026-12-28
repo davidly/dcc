@@ -1,0 +1,38 @@
+; H is needed only where the branch falls through
+_sink:
+	ld l,(ix-3)
+	ld a,l
+	cp 4
+	jr c,L1 ; peep: jp_to_jr
+	ld h,0 ; peep: sink_zero_h
+	push hl
+	call _f
+	pop bc
+L1:
+	ld hl,1
+	ret
+; the target reads H
+_target_reads:
+	ld l,(ix-3)
+	ld h,0
+	ld a,l
+	cp 4
+	ret c ; peep: cond_jp_to_cond_ret
+	push hl
+	call _f
+	pop bc
+	ld hl,1
+	ret
+; the compare reads H
+_compare_reads:
+	ld l,(ix-3)
+	ld h,0
+	ld a,l
+	cp h
+	jr nc,L3 ; peep: jp_to_jr
+	push hl
+	call _f
+	pop bc
+L3:
+	ld hl,1
+	ret
