@@ -370,6 +370,7 @@ void mir_reserve_alias(int index)
     MIR_GROW_COLUMN(mir.alias_source_names);
     MIR_GROW_COLUMN(mir.alias_internal_names);
     MIR_GROW_COLUMN(mir.alias_declaration_indices);
+    MIR_GROW_COLUMN(mir.alias_starts);
     MIR_GROW_COLUMN(mir.alias_census);
     mir.alias_capacity = column_capacity_after(capacity, index);
 }
@@ -477,10 +478,12 @@ void mir_free_function_tables(void)
     free(mir.alias_source_names);
     free(mir.alias_internal_names);
     free(mir.alias_declaration_indices);
+    free(mir.alias_starts);
     free(mir.alias_census);
     mir.alias_source_names = NULL;
     mir.alias_internal_names = NULL;
     mir.alias_declaration_indices = NULL;
+    mir.alias_starts = NULL;
     mir.alias_census = NULL;
     mir.alias_capacity = 0;
     free(mir.block_binding_names);
@@ -7199,6 +7202,8 @@ void mir_note_declared_alias(const char *source_name, struct Sym *symbol)
     mir_copy_name(mir.alias_internal_names[mir.alias_count], symbol->name);
     mir.alias_declaration_indices[mir.alias_count] =
         mir.declaration_active ? mir.declaration_active_index : -1;
+    mir.alias_starts[mir.alias_count] =
+        mir.declaration_active ? mir.count - mir.declaration_capture_start : 0;
     ++mir.alias_count;
     if (strstr(symbol->name, "#__sl") != NULL)
         mir_link_static_alias(source_name, symbol->name);
@@ -13207,6 +13212,9 @@ static void mir_rewrite_aliases(struct MirInsn *insns, int count)
             scope_label = mir.declaration_scope_labels[declaration];
             if (first < 0 || first >= mir.count)
                 continue;
+            /* `a = w, w = 5`: the initializers before the declarator still
+             * name the outer object. */
+            first += mir.alias_starts[i];
             if (scope_label >= 0) {
                 int scope_end = mir_find_label(scope_label);
                 if (scope_end < first)

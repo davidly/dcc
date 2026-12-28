@@ -408,6 +408,7 @@ struct MirFunction {
     char (*alias_source_names)[64];
     char (*alias_internal_names)[64];
     int *alias_declaration_indices;
+    int *alias_starts;          /* instructions its declaration captured before it */
     int *alias_census;          /* DCC_BIND_STATS only: kind and flags of the alias */
     int alias_count;
     int alias_capacity;

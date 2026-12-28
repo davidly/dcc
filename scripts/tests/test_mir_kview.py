@@ -183,8 +183,9 @@ class KernelViewTests(unittest.TestCase):
         members = set(re.findall(r"\b((?:declared|alias)_\w+)", re.sub(r"/\*.*?\*/", "", body, flags=re.S)))
         source = (ROOT / "src/dcc/dcc_mir_kview.c").read_text()
         tables = set(re.findall(r"\bKV[CS]\(((?:declared|alias)_\w+),", source))
-        # capacities are allocation sizes; alias_census exists only under DCC_BIND_STATS
-        self.assertEqual(members - {"declared_capacity", "alias_capacity", "alias_census"}, tables)
+        # capacities are allocation sizes; alias_census exists only under DCC_BIND_STATS,
+        # and alias_starts is spent by the alias rewrite, before any kernel runs
+        self.assertEqual(members - {"declared_capacity", "alias_capacity", "alias_starts", "alias_census"}, tables)
 
     def test_digest_covers_the_options_the_kernels_read(self):
         self.assertNotEqual(self.digests(POINTERS)["sum"], self.digests(POINTERS, ("-fstack-check",))["sum"])
