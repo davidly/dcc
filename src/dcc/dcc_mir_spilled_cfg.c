@@ -16640,6 +16640,15 @@ static int mir_value_uses_iy_parameter_home(int value)
            offset == mir_register_iy_offset;
 }
 
+static int mir_unstored_long_constant(int value)
+{
+    const struct MirInsn *definition = mir_definition(value);
+
+    return definition != NULL && definition->opcode == MIR_CONST &&
+           type_size(definition->type) == 4 &&
+           mir_wide_constant_is_rematerializable(value);
+}
+
 static int mir_emit_virtual_slot_load(MirStream *out, int value)
 {
     int offset;
@@ -16777,7 +16786,9 @@ void mir_emit_virtual_load(MirStream *out, int value)
         mir_stream_puts("\tpush iy\n\tpop hl\n", out);
         return;
     }
-    if (mir_scalar_constant_is_rematerializable(value)) {
+    /* A long constant that is never stored gives a word use its low half. */
+    if (mir_scalar_constant_is_rematerializable(value) ||
+        mir_unstored_long_constant(value)) {
         mir_stream_printf(out, "\tld hl,%ld\n", definition->immediate & 0xffffL);
         return;
     }
@@ -16992,6 +17003,10 @@ static int mir_emit_virtual_load_de(MirStream *out, int value)
     const char *base;
     int offset;
 
+    if (mir_unstored_long_constant(value)) {
+        mir_stream_printf(out, "\tld de,%ld\n", definition->immediate & 0xffffL);
+        return 1;
+    }
     if (definition != NULL && type_size(definition->type) == 2 &&
         mir_scalar_constant_is_rematerializable(value) &&
         !mir_planned_stack_matches_consumer(value, mir_emit_instruction_index) &&
