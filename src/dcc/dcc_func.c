@@ -2674,13 +2674,16 @@ static int narrow_skip_declaration_statement(void)
  * speculatively parses the rest of the enclosing block, from the current
  * position, into an AST. A further local declaration in between (common -
  * neither the array nor the scalar being proven need be the last local in
- * the block) is lexically skipped rather than requiring ast_build_stmt to
- * handle it (declarations are parsed by this file, not the AST builder).
+ * the block) only has its names and types noted rather than requiring
+ * ast_build_stmt to handle it (declarations are parsed by this file, not the
+ * AST builder). `name`, of type `base`, is the declarator being proven.
  * A typedef, or any other construct ast_build_stmt itself declines, still
  * aborts the whole speculative parse (returns NULL) rather than guessing. */
-static struct AstNode *narrow_build_speculative_scope(struct AstArena *ar)
+static struct AstNode *narrow_build_rest_of_block(struct AstArena *ar, const char *name, int base,
+                                                  int is_array)
 {
     struct AstNode *seq;
+    LexState lex;
 
     /* The caller's current position may be mid-declaration - e.g. proving
      * the FIRST name in `register int i, j;` or `int a[200], b[200];`
@@ -2695,16 +2698,22 @@ static struct AstNode *narrow_build_speculative_scope(struct AstArena *ar)
      * declarator except the last in a comma-separated declaration silently
      * failed to narrow at all (returned NULL here, so the caller always
      * saw "not safe to narrow" regardless of the actual proof). */
+    lex = lex_save();
     if (!narrow_skip_declaration_statement())
         return NULL;
+    lex_restore(&lex);
+    ast_lookahead_siblings(ar, name, base, is_array);
 
     seq = ast_new(ar, AST_COMPOUND);
-    for (;;) {
+    while (g_lex.tok.kind != '}' && g_lex.tok.kind != TOK_EOF) {
         struct AstNode *stmt;
-        if (g_lex.tok.kind == '}' || g_lex.tok.kind == TOK_EOF)
-            return seq;
+
         if (starts_type() && g_lex.tok.kind != TOK_TYPEDEF) {
+            lex = lex_save();
             if (!narrow_skip_declaration_statement())
+                return NULL;
+            lex_restore(&lex);
+            if (!ast_lookahead_decl(ar))
                 return NULL;
             continue;
         }
@@ -2713,6 +2722,20 @@ static struct AstNode *narrow_build_speculative_scope(struct AstArena *ar)
             return NULL;
         ast_list_push(ar, seq, stmt);
     }
+    return seq;
+}
+
+static struct AstNode *narrow_build_speculative_scope(struct AstArena *ar, const char *name,
+                                                      int base, int is_array)
+{
+    int mark = ast_lookahead_decls_begin();
+    struct AstNode *seq;
+
+    g_s3p1_narrow++;
+    seq = narrow_build_rest_of_block(ar, name, base, is_array);
+    g_s3p1_narrow--;
+    ast_lookahead_decls_end(mark);
+    return seq;
 }
 
 /*
@@ -2894,9 +2917,7 @@ int try_narrow_local_int_array(const char *name, int type, int arrlen, int total
      * reference to one can misresolve and trip a false-positive diagnostic;
      * asm_suppress_depth marks the parse as inert so dcc_error_at drops it. */
     asm_suppress_depth++;
-    g_s3p1_narrow++;
-    seq = narrow_build_speculative_scope(&narrow_scratch_arena);
-    g_s3p1_narrow--;
+    seq = narrow_build_speculative_scope(&narrow_scratch_arena, name, type, 1);
     asm_suppress_depth--;
     win.end = g_lex.tok_start_pos;
     result = (seq != NULL) ? narrow_array_is_byte_safe(seq, name, &win) : 0;
@@ -2990,9 +3011,7 @@ int try_narrow_register_scalar(const char *name, int type, int is_register,
     win.start = g_lex.tok_start_pos;
 
     asm_suppress_depth++;
-    g_s3p1_narrow++;
-    seq = narrow_build_speculative_scope(&narrow_scalar_scratch_arena);
-    g_s3p1_narrow--;
+    seq = narrow_build_speculative_scope(&narrow_scalar_scratch_arena, name, type, 0);
     asm_suppress_depth--;
     win.end = g_lex.tok_start_pos;
     result = (seq != NULL) ? narrow_scalar_is_byte_safe(seq, name, &win) : 0;
@@ -3038,9 +3057,7 @@ int try_narrow_for_counter(const char *name, int type, int arrlen, int total_ele
     _sp = spec_parse_save();
 
     asm_suppress_depth++;
-    g_s3p1_narrow++;
-    seq = narrow_build_speculative_scope(&narrow_for_scratch_arena);
-    g_s3p1_narrow--;
+    seq = narrow_build_speculative_scope(&narrow_for_scratch_arena, name, type, 0);
     asm_suppress_depth--;
     result = (seq != NULL) ? narrow_for_counter_is_byte_safe(seq, name, (type & TYPE_UNSIGNED) != 0) : 0;
 

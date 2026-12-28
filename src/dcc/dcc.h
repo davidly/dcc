@@ -1036,7 +1036,6 @@ void check_undefined_user_labels(void);
 int parse_enum_const_value(void);
 int expected_arg_type(struct Sym *fn, int arg_index, int *ptype);
 int paren_starts_cast(void);
-int peek_simple_unary_type(void);
 
 /* ---- decl ---- */
 int parse_float_init_literal(unsigned long *bits);

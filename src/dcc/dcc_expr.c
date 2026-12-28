@@ -6,7 +6,7 @@
  * Parses sizeof operands and named/abstract function-pointer/array declarators,
  * preserves nested callable return and argument signatures, sizes
  * omitted-dimension arrays from their brace initializers, tracks user
- * labels, and supplies type lookahead and callable/aggregate type queries.
+ * labels, and supplies callable/aggregate type queries.
  *
  * @par Key entry points
  * parse_sizeof_expr_operand(), sizeof_parse_type_operand(),
@@ -14,7 +14,7 @@
  * parse_abstract_funcptr_declarator(), parse_funcptr_prototype_suffix(),
  * parse_array_declarator_dims(), initializer_array_extent(),
  * compound_literal_open_dimension(),
- * peek_simple_unary_type(), and define_user_label().
+ * and define_user_label().
  *
  * @par Boundary
  * dcc_ast_build.c owns general expression grammar and dcc_types.c owns the
@@ -1172,163 +1172,4 @@ int paren_starts_cast(void)
     lex_restore(&_ls);
 
     return r;
-}
-
-int peek_simple_unary_type(void)
-{
-    LexState _ls;
-    int save_long_suffix;
-    int save_unsigned_suffix;
-    int t;
-    struct Sym *s;
-
-    _ls = lex_save();
-    save_long_suffix = g_tok_long_suffix;
-    save_unsigned_suffix = g_tok_unsigned_suffix;
-
-    t = TYPE_INT;
-
-    if (g_lex.tok.kind == '(') {
-        next_token();
-        if (starts_type()) {
-            t = parse_type();
-            if (g_lex.tok.kind == ')') {
-                lex_restore(&_ls);
-                g_tok_long_suffix = save_long_suffix; g_tok_unsigned_suffix = save_unsigned_suffix;
-                return promote_int_type(t);
-            }
-        } else {
-            /*
-             * Parenthesized expression (not a cast): peek the type of its
-             * first operand so a compound RHS such as (fa * fb) or (la + lb)
-             * is predicted as float / long instead of defaulting to int.
-             * This keeps type lookahead from predicting 16-bit arithmetic
-             * for x + (fa * fb) when the operands are float or long.
-             * The recursion is bounded by paren nesting and only
-             * refines the lookahead; it returns the inner operand's promoted
-             * type.
-             */
-            static int peek_depth;
-            int inner = TYPE_INT;
-
-            /* Each level saves a LexState (about 1.8 KB), so a deep
-             * nest would exhaust a 1 MB host stack well before the
-             * expression nesting limit; deeper parentheses only lose the
-             * type prediction. */
-            if (peek_depth < 64) {
-                ++peek_depth;
-                inner = peek_simple_unary_type();
-                --peek_depth;
-            }
-            lex_restore(&_ls);
-            g_tok_long_suffix = save_long_suffix; g_tok_unsigned_suffix = save_unsigned_suffix;
-            return inner;
-        }
-    } else if (g_lex.tok.kind == TOK_FLOATLIT) {
-        t = TYPE_FLOAT;
-    } else if (g_lex.tok.kind == TOK_NUM) {
-        if (g_lex.tok.val > 0xffffL || g_lex.tok.val < -32768L || g_tok_long_suffix)
-            t = TYPE_LONG;
-        else
-            t = TYPE_INT;
-        if (g_tok_unsigned_suffix)
-            t |= TYPE_UNSIGNED;
-    } else if (g_lex.tok.kind == TOK_CHARLIT) {
-        t = TYPE_INT;
-    } else if (g_lex.tok.kind == TOK_ID) {
-        s = find_sym(g_lex.tok.text);
-        if (s) {
-            int is_arr;
-            int tt;
-            t = s->type;
-
-            /* For lookahead purposes, recognize calls through function
-             * pointers and function-pointer arrays as returning int.
-             * Without this, an expression like:
-             *
-             *     tab[0](30) + tab[1](40)
-             *
-             * is misclassified as integer + pointer before the RHS is
-             * generated, so gen_add() applies pointer scaling to the left
-             * call result.  This compiler only tracks int-returning
-             * function pointers today, which matches the supported
-             * declarator forms. */
-            tt = t;
-            is_arr = s->is_array;
-            next_token();
-            {
-                int nsubs;
-                int dim_count;
-                int base_type;
-                nsubs = 0;
-                dim_count = s->dim_count;
-                base_type = s->type;
-
-                for (;;) {
-                    if (g_lex.tok.kind == '[') {
-                        skip_balanced_bracket('[', ']');
-                        nsubs++;
-
-                        if (is_arr) {
-                            /* A real array subscript consumes one array dimension.
-                             * If dimensions remain, the result is still an array
-                             * expression that decays to a pointer in value context;
-                             * otherwise it is the scalar element type. */
-                            if (dim_count > 0 && nsubs < dim_count)
-                                tt = type_add_ptr(base_type);
-                            else
-                                tt = base_type;
-                            if (dim_count <= 0 || nsubs >= dim_count)
-                                is_arr = 0;
-                            continue;
-                        } else if (dim_count > 0 && type_ptr_depth(base_type) > 0) {
-                            /* Pointer-to-array declarators need one more subscript
-                             * than their stored array-dimension count to reach the
-                             * scalar element. */
-                            if (nsubs <= dim_count)
-                                tt = type_add_ptr(type_decay_ptr(base_type));
-                            else
-                                tt = type_decay_ptr(base_type);
-                            continue;
-                        } else {
-                            tt = type_decay_ptr(tt);
-                            continue;
-                        }
-                    }
-
-                    if (g_lex.tok.kind == '.' || g_lex.tok.kind == TOK_ARROW) {
-                        struct FieldDef *fd;
-                        int sid;
-
-                        next_token();
-                        if (g_lex.tok.kind != TOK_ID)
-                            break;
-
-                        sid = base_struct_id_from_type(tt);
-                        fd = find_field_def(sid, g_lex.tok.text);
-                        if (!fd)
-                            break;
-
-                        tt = fd->is_array ? fd->elem_type : fd->type;
-                        is_arr = fd->is_array;
-                        dim_count = fd->dim_count;
-                        base_type = fd->elem_type;
-                        nsubs = 0;
-                        next_token();
-                        continue;
-                    }
-
-                    break;
-                }
-            }
-            t = tt;
-            if (g_lex.tok.kind == '(' && type_ptr_depth(tt) > 0)
-                t = TYPE_INT;
-        }
-    }
-
-    lex_restore(&_ls);
-    g_tok_long_suffix = save_long_suffix;
-    g_tok_unsigned_suffix = save_unsigned_suffix;
-    return promote_int_type(t);
 }

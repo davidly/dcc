@@ -2176,7 +2176,6 @@ static struct AstNode *mir_clone_inline_expr(struct AstArena *arena,
             global_bound_name(dst->sym, qualified, sizeof(qualified)))
             dst->sval = ast_arena_strdup(arena, qualified);
     }
-    dst->peek_type = src->peek_type;
     dst->operand_type = src->operand_type;
     dst->line = src->line;
     dst->file = src->file;

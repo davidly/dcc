@@ -147,9 +147,6 @@ struct AstNode {
 
     void *aux;              /* AST_DECL: opaque lexer-span snapshot          */
 
-    int peek_type;          /* AST_BINARY: peek_simple_unary_type() of the   */
-                            /* rhs, captured at build time so the walker     */
-                            /* computes the arithmetic common-type choice    */
     int operand_type;       /* AST_BINARY: effective common/left computation */
                             /* type; distinct from int comparison result      */
     int deferred_types;     /* AST_BINARY, AST_COND: an operand's type was unknown at  */
@@ -308,6 +305,12 @@ int ast_expr_yields_bool01(const struct AstNode *n);
  * node's result type is needed before/without running its codegen (e.g.
  * deciding whether a multiply subexpression is float-valued for fusion). */
 int ast_expr_type_for_sizeof(const struct AstNode *n);
+
+/* ---- names of the declarations a narrowing look-ahead walks past ---- */
+int ast_lookahead_decls_begin(void);
+void ast_lookahead_decls_end(int mark);
+int ast_lookahead_decl(struct AstArena *ar);
+void ast_lookahead_siblings(struct AstArena *ar, const char *name, int base, int is_array);
 struct Sym *ast_ident_symbol(const struct AstNode *n);
 /* The enum_const_values index an identifier names, -1 when it names none or a
  * nested declaration hides the constant. */

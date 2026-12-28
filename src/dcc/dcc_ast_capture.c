@@ -500,7 +500,6 @@ static struct AstNode *clone_inline_expr(struct AstArena *ar, struct Sym *fn,
         dst->sval = ast_arena_memdup(ar, src->sval, (int)src->uval);
     else
         dst->sval = ast_arena_strdup(ar, src->sval);
-    dst->peek_type = src->peek_type;
     dst->line = src->line;
     ast_row_copy(dst, src);
 

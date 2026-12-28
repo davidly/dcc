@@ -130,7 +130,6 @@ struct AstNode *ast_new(struct AstArena *ar, int kind)
     n->list_len = 0;
     n->list_cap = 0;
     n->aux = NULL;
-    n->peek_type = 0;
     n->deferred_types = 0;
     file = g_lex.tok.file[0] ? g_lex.tok.file : (input_name ? input_name : "<input>");
     file_len = strlen(file) + 1;
@@ -154,7 +153,7 @@ struct AstNode *ast_new(struct AstArena *ar, int kind)
 
 /* `rec` lives in the tail padding: the node does not grow (LP64 hosts). */
 #ifdef __LP64__
-_Static_assert(sizeof(struct AstNode) == 216, "AstNode must stay 216 bytes");
+_Static_assert(sizeof(struct AstNode) == 208, "AstNode must stay 208 bytes");
 #endif
 
 /* Store the geometry in the node's narrow fields. An array with an unknown
