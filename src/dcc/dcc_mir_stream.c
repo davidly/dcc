@@ -117,6 +117,29 @@ int mir_stream_puts(const char *s, MirStream *stream)
     return 0;
 }
 
+int mir_stream_ends_with(const MirStream *stream, const char *text)
+{
+    size_t n = strlen(text);
+
+    return stream->position == stream->length && stream->length >= n &&
+           memcmp(stream->data + stream->length - n, text, n) == 0;
+}
+
+int mir_stream_take_back(MirStream *stream, const char *text)
+{
+    if (!mir_stream_ends_with(stream, text))
+        return 0;
+    stream->length -= strlen(text);
+    stream->position = stream->length;
+    return 1;
+}
+
+void mir_stream_pop_hl(MirStream *stream)
+{
+    if (!mir_stream_take_back(stream, "\tpush hl\n"))
+        mir_stream_puts("\tpop hl\n", stream);
+}
+
 int mir_stream_putc(int c, MirStream *stream)
 {
     mir_stream_grow_for_write(stream, 1);

@@ -29,6 +29,12 @@ int mir_stream_printf(MirStream *stream, const char *format, ...);
 int mir_stream_vprintf(MirStream *stream, const char *format, va_list args);
 int mir_stream_puts(const char *s, MirStream *stream);
 int mir_stream_putc(int c, MirStream *stream);
+/* Emit "pop hl", or take back a "push hl" that is the last line written. */
+void mir_stream_pop_hl(MirStream *stream);
+/* Whether `text` is the last thing written. */
+int mir_stream_ends_with(const MirStream *stream, const char *text);
+/* Take `text` back when it is the last thing written; 0 otherwise. */
+int mir_stream_take_back(MirStream *stream, const char *text);
 
 char *mir_stream_gets(char *buf, int size, MirStream *stream);
 int mir_stream_getc(MirStream *stream);

@@ -21753,7 +21753,7 @@ static int mir_fold_word_endpoint_comparisons(void)
 
 static int mir_fold_identical_integer_comparisons(void)
 {
-    int i,changed=0;
+    int i,use,changed=0;
     for(i=0;i<mir.count;++i) {
         struct MirInsn *d=&mir.insns[i];int budget=64;
         if(d->opcode!=MIR_BINARY || (d->immediate!=TOK_EQ && d->immediate!=TOK_NE) ||
@@ -21761,6 +21761,15 @@ static int mir_fold_identical_integer_comparisons(void)
            type_ptr_depth(d->secondary_offset) || !mir_equal_integer_values(d->src1,d->src2,&budget)) continue;
         d->opcode=MIR_CONST;d->immediate=d->immediate==TOK_EQ;
         d->src1=d->src2=-1;d->secondary_offset=0;mir_invalidate_use_cache();++changed;
+        /* 0 and 1 are the same value in every word type. */
+        for(use=mir_next_use(d->dst,-1);use>=0;use=mir_next_use(d->dst,use)) {
+            struct MirInsn *cast=&mir.insns[use];
+            if(cast->opcode==MIR_UNARY && cast->immediate==0 && type_size(cast->type)==2 &&
+               !type_is_float(cast->type) && !type_ptr_depth(cast->type)) {
+                cast->opcode=MIR_CONST;cast->immediate=d->immediate;cast->src1=-1;
+                mir_invalidate_use_cache();use=-1;
+            }
+        }
     }
     return changed;
 }

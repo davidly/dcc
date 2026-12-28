@@ -16995,6 +16995,21 @@ static int mir_value_loads_from_iy(int value)
             !mir_value_has_direct_named_home(value));
 }
 
+/* HL was stored to the frame home of `value` and then replaced by IY. */
+static int mir_value_was_stored_before_iy_load(MirStream *out, int value)
+{
+    char text[96];
+    const char *base;
+    int offset;
+
+    if (!mir_value_word_frame_location(value, &base, &offset))
+        return 0;
+    snprintf(text, sizeof(text),
+             "\tld (%s%+d),l\n\tld (%s%+d),h\n\tpush iy\n\tpop hl\n",
+             base, offset, base, offset + 1);
+    return mir_stream_ends_with(out, text);
+}
+
 /* Load a word straight into DE, leaving HL untouched. A binary operator's
  * right operand otherwise costs push hl / load HL / ex de,hl / pop hl. */
 static int mir_emit_virtual_load_de(MirStream *out, int value)
@@ -17013,6 +17028,14 @@ static int mir_emit_virtual_load_de(MirStream *out, int value)
         mir_forwarded_hl_value != value && mir_forwarded_de_value != value &&
         mir_forwarded_stack_value != value) {
         mir_stream_printf(out, "\tld de,%ld\n", definition->immediate & 0xffffL);
+        return 1;
+    }
+    if (definition != NULL && type_size(definition->type) == 2 &&
+        mir_value_loads_from_iy(value) &&
+        !mir_planned_stack_matches_consumer(value, mir_emit_instruction_index) &&
+        mir_forwarded_hl_value != value && mir_forwarded_de_value != value &&
+        mir_forwarded_stack_value != value) {
+        mir_stream_puts("\tpush iy\n\tpop de\n", out);
         return 1;
     }
     if (!mir_value_word_frame_location(value, &base, &offset))
@@ -17996,7 +18019,10 @@ static void mir_emit_virtual_store(MirStream *out, int value)
         mir.backend_slots[value] == mir_register_iy_slot) {
         if (!mir_register_iy_frame_shift)
             fatal("MIR IY slot store without register frame");
-        mir_stream_puts("\tpush hl\n\tpop iy\n", out);
+        /* No forward is recorded here, so nothing reads HL afterwards. */
+        mir_stream_puts(
+            mir_stream_take_back(out, "\tpush iy\n\tpop hl\n\tinc hl\n")
+                ? "\tinc iy\n" : "\tpush hl\n\tpop iy\n", out);
         return;
     }
     offset = mir_virtual_offset(value);
@@ -37309,6 +37335,9 @@ static int mir_emit_spilled_scalar_cfg_candidate(MirStream *out)
             break;
             }
         case MIR_FLOAT_CONST:
+            if (!mir_value_has_use(insn->dst) ||
+                mir_value_only_used_by_dead_stores(insn->dst))
+                break;
             if (insn->dst >= 0 &&
                 mir.backend_slots != NULL &&
                 mir.backend_slots[insn->dst] >= 0) {
@@ -37500,7 +37529,7 @@ static int mir_emit_spilled_scalar_cfg_candidate(MirStream *out)
                 else
                     mir_stream_printf(out, "\tld e,(ix%+d)\n\tld d,(ix%+d)\n",
                             stride_offset, stride_offset + 1);
-                mir_stream_puts("\tpop hl\n", out);
+                mir_stream_pop_hl(out);
                 mir_emit_runtime_call(out, "__mulu");
                 if (insn->secondary_offset == 2)
                     mir_stream_puts("\tadd hl,hl\n", out);
@@ -37535,7 +37564,7 @@ static int mir_emit_spilled_scalar_cfg_candidate(MirStream *out)
                     /* The planned base is now in HL. */
                 } else if (mir_forwarded_stack_value == insn->src1 &&
                            mir_forwarded_stack_target_instruction == i) {
-                    mir_stream_puts("\tpop hl\n", out);
+                    mir_stream_pop_hl(out);
                     mir_forwarded_stack_value = -1;
                     mir_forwarded_stack_instruction = -1;
                     mir_forwarded_stack_target_instruction = -1;
@@ -38042,7 +38071,7 @@ static int mir_emit_spilled_scalar_cfg_candidate(MirStream *out)
                         ++mir_spilled_cfg_indirect_store_address_forwarding_count;
                     } else if (mir_forwarded_stack_value == insn->src1 &&
                                mir_forwarded_stack_target_instruction == i) {
-                        mir_stream_puts("\tpop hl\n", out);
+                        mir_stream_pop_hl(out);
                         mir_forwarded_stack_value = -1;
                         mir_forwarded_stack_instruction = -1;
                         mir_forwarded_stack_target_instruction = -1;
@@ -38468,7 +38497,7 @@ static int mir_emit_spilled_scalar_cfg_candidate(MirStream *out)
                 if (!mir_consume_planned_stack(out, insn->src1, i, "hl")) {
                     if (mir_forwarded_stack_value == insn->src1 &&
                         mir_forwarded_stack_target_instruction == i) {
-                        mir_stream_puts("\tpop hl\n", out);
+                        mir_stream_pop_hl(out);
                         mir_forwarded_stack_value = -1;
                         mir_forwarded_stack_target_instruction = -1;
                     } else {
@@ -39006,7 +39035,7 @@ static int mir_emit_spilled_scalar_cfg_candidate(MirStream *out)
                      * below need the lhs in HL; nothing was emitted
                      * between the push and this consumer, so pop it here
                      * instead of falling back to the generic dance. */
-                    mir_stream_puts("\tpop hl\n", out);
+                    mir_stream_pop_hl(out);
                     mir_forwarded_stack_value = -1;
                     mir_forwarded_stack_instruction = -1;
                     mir_forwarded_stack_target_instruction = -1;
@@ -39099,7 +39128,7 @@ static int mir_emit_spilled_scalar_cfg_candidate(MirStream *out)
                         mir_definition(insn->src2);
 
                     if (stack_forwarded_right)
-                        mir_stream_puts("\tpop hl\n", out);
+                        mir_stream_pop_hl(out);
                     else if (zero_lhs_right != NULL &&
                              zero_lhs_right->opcode == MIR_CONST)
                         mir_stream_printf(out, "\tld hl,%ld\n",
@@ -39116,7 +39145,7 @@ static int mir_emit_spilled_scalar_cfg_candidate(MirStream *out)
                      * and the right operand already pushed: pop it into
                      * HL and treat the constant as the DE-side operand so
                      * the `ld de,N` / `inc hl` immediate forms apply. */
-                    mir_stream_puts("\tpop hl\n", out);
+                    mir_stream_pop_hl(out);
                     mir_forwarded_stack_value = -1;
                     mir_forwarded_stack_instruction = -1;
                     mir_forwarded_stack_target_instruction = -1;
@@ -39134,7 +39163,7 @@ static int mir_emit_spilled_scalar_cfg_candidate(MirStream *out)
                 if (pointer_difference_shift > 0) {
                     mir_spilled_cfg_used_pointer_difference_shift = 1;
                     if (stack_forwarded_left) {
-                        mir_stream_puts("\tpop hl\n", out);
+                        mir_stream_pop_hl(out);
                         mir_forwarded_stack_value = -1;
                         mir_forwarded_stack_instruction = -1;
                         mir_forwarded_stack_target_instruction = -1;
@@ -39186,7 +39215,7 @@ static int mir_emit_spilled_scalar_cfg_candidate(MirStream *out)
                         } else {
                             mir_emit_virtual_store(out, division_value);
                         }
-                        mir_stream_puts("\tpop hl\n", out);
+                        mir_stream_pop_hl(out);
                         mir_emit_instruction_index = saved_instruction;
                         mir_emit_virtual_store(out, modulo_value);
                     } else {
@@ -39201,7 +39230,7 @@ static int mir_emit_spilled_scalar_cfg_candidate(MirStream *out)
                         } else {
                             mir_emit_virtual_store(out, modulo_value);
                         }
-                        mir_stream_puts("\tpop hl\n", out);
+                        mir_stream_pop_hl(out);
                         if (insn->word_divmod_partner != 0)
                             mir_emit_instruction_index = saved_instruction;
                         mir_emit_virtual_store(out, division_value);
@@ -39345,7 +39374,7 @@ static int mir_emit_spilled_scalar_cfg_candidate(MirStream *out)
                      * the handoff here before their compact epilogue. */
                     if (stack_forwarded_left &&
                         mir_virtual_iy_frame_bytes == 0) {
-                        mir_stream_puts("\tpop hl\n", out);
+                        mir_stream_pop_hl(out);
                         stack_forwarded_left = 0;
                     }
                     if (planned_stack_forwarded_left) {
@@ -39427,11 +39456,13 @@ static int mir_emit_spilled_scalar_cfg_candidate(MirStream *out)
                                 constant->immediate & 0xffffL);
                 } else if (!stack_forwarded_left &&
                            !planned_stack_forwarded_left &&
-                           !mir_value_loads_from_iy(insn->src1) &&
+                           !(mir_value_loads_from_iy(insn->src1) &&
+                             mir_value_was_stored_before_iy_load(
+                                 out, insn->src2)) &&
                            mir_emit_virtual_load_de(out, insn->src2)) {
-                    /* HL still holds the left operand. An IY-homed left
-                     * keeps the push/ex/pop form, which dccpeep folds with
-                     * a just-stored right operand still in HL. */
+                    /* HL still holds the left operand. A right operand that
+                     * was just stored keeps the push/ex/pop form, which
+                     * dccpeep folds with the copy that was in HL. */
                 } else {
                     /* Item T15: when stack_forwarded_left, the left
                      * operand was already pushed at its definition site
@@ -39454,7 +39485,7 @@ static int mir_emit_spilled_scalar_cfg_candidate(MirStream *out)
                                 out, insn->src1, i, "hl"))
                             mir_planned_stack_invalid = 1;
                     } else {
-                        mir_stream_puts("\tpop hl\n", out);
+                        mir_stream_pop_hl(out);
                     }
                 }
                 if (stack_forwarded_left || stack_forwarded_right) {
@@ -40219,7 +40250,7 @@ static int mir_emit_spilled_scalar_cfg_candidate(MirStream *out)
                     insn->secondary_offset);
                 mir_stream_printf(out, "\tld (ix%+ld),l\n\tld (ix%+ld),h\n",
                     insn->immediate, insn->immediate + 1);
-                mir_stream_puts("\tpop hl\n", out);
+                mir_stream_pop_hl(out);
                 if (insn->secondary_offset == 4) {
                 mir_stream_puts("\tpush hl\n\tld a,(hl)\n\tinc hl\n"
                       "\tld h,(hl)\n\tld l,a\n\tex (sp),hl\n"
