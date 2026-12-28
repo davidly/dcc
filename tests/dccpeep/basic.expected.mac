@@ -1,4 +1,6 @@
 ; dcc stage-1d output
+_basic:
+;@dcc.return-word
 	inc hl ; peep: ld_de1_to_inc
 	ret
 	end

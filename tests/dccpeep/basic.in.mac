@@ -1,4 +1,6 @@
 ; dcc stage-1d output
+_basic:
+;@dcc.return-word
 ld de,1
 add hl,de
 ret

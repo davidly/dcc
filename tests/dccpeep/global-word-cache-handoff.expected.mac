@@ -1,6 +1,7 @@
 	cseg
 
 _cache_handoff:
+;@dcc.return-word
 	ld hl,(FIRST)
 	ld c,l ; peep: global_word_cache_store
 	ld b,h

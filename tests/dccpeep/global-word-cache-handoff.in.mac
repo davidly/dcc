@@ -1,6 +1,7 @@
 cseg
 
 _cache_handoff:
+;@dcc.return-word
 ld hl,(FIRST)
 push hl
 ld hl,1

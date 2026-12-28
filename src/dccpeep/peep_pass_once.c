@@ -1268,7 +1268,33 @@ static int try_ix_de_load_reorder_at(int i)
     return 0;
 }
 
-static int try_small_positive_offset_at(int i)
+/* Whether DE's value at line `i` is never read. Most reads and writes are in
+ * the same straight-line code, so the flow analysis is only needed past it. */
+static int de_is_dead_from(int i)
+{
+    unsigned live = PEEP_REG_D | PEEP_REG_E;
+    int j;
+
+    for (j = i; j < nlines; ++j) {
+        const PeepLineInfo *info = peep_line_info(j);
+
+        if (info == NULL)
+            break;
+        if (info->kind == PEEP_LINE_COMMENT || info->kind == PEEP_LINE_BLANK)
+            continue;
+        if (info->kind != PEEP_LINE_INSTRUCTION || info->effects.unknown ||
+            info->effects.control_flow)
+            break;
+        if (info->effects.reads & live)
+            return 0;
+        live &= ~info->effects.writes;
+        if (live == 0)
+            return 1;
+    }
+    return peep_values_dead_after(j - 1, live, 0);
+}
+
+static int try_byte_unit_update_at(int i)
 {
     /* The MIR marker states that this low-byte operation replaced an update
      * which materialized 1 in DE only for the generic 16-bit operation. */
@@ -1282,31 +1308,40 @@ static int try_small_positive_offset_at(int i)
         return 1;
     }
 
-    /* Small positive address offsets.  16-bit INC HL does not affect flags.
-     * Only use where the next instruction is not a conditional branch. */
-    if (eq(i, "ld de,1") && eq(i + 1, "add hl,de") &&
-        i + 2 < nlines && strncmp(lines[i + 2], "jp ", 3) != 0) {
-        replace1_tagged(i, "inc hl", "ld_de1_to_inc");
-        delete_n(i + 1, 1);
-        return 1;
-    }
-
-    if (eq(i, "ld de,2") && eq(i + 1, "add hl,de") &&
-        i + 2 < nlines && strncmp(lines[i + 2], "jp ", 3) != 0) {
-        replace1_tagged(i, "inc hl", "ld_de2_to_inc");
-        replace1(i + 1, "inc hl");
-        return 1;
-    }
-
-    if (eq(i, "ld de,3") && eq(i + 1, "add hl,de") &&
-        i + 2 < nlines && strncmp(lines[i + 2], "jp ", 3) != 0) {
-        replace1_tagged(i, "inc hl", "ld_de3_to_inc");
-        replace1(i + 1, "inc hl");
-        insert_line(i + 2, "inc hl");
-        return 1;
-    }
-
     return 0;
+}
+
+/* Small positive address offsets: `ld de,1..3 / add hl,de` becomes INC HL
+ * where DE is dead and, as INC HL sets no flags, no conditional branch
+ * follows. DE is dead after each match, so removing one load of DE cannot
+ * make it live for another: one analysis serves all, edited last to first. */
+static int small_positive_offsets(void)
+{
+    static unsigned char steps[MAX_LINES];
+    int count = nlines, changed = 0, i, k;
+
+    for (i = 0; i < count; ++i) {
+        steps[i] = 0;
+        if (strncmp(lines[i], "ld de,", 6) != 0 || i + 2 >= count || !eq(i + 1, "add hl,de"))
+            continue;
+        k = eq(i, "ld de,1") ? 1 : eq(i, "ld de,2") ? 2 : eq(i, "ld de,3") ? 3 : 0;
+        if (k && strncmp(lines[i + 2], "jp ", 3) != 0 && de_is_dead_from(i + 2))
+            steps[i] = (unsigned char)k;
+    }
+    for (i = count - 1; i >= 0; --i) {
+        if (!steps[i])
+            continue;
+        replace1_tagged(i, "inc hl", steps[i] == 1 ? "ld_de1_to_inc" :
+                        steps[i] == 2 ? "ld_de2_to_inc" : "ld_de3_to_inc");
+        if (steps[i] == 1)
+            delete_n(i + 1, 1);
+        else
+            replace1(i + 1, "inc hl");
+        if (steps[i] == 3)
+            insert_line(i + 2, "inc hl");
+        changed = 1;
+    }
+    return changed;
 }
 
 static int subtract_one_transfer_is_safe(int i, unsigned flags)
@@ -1928,7 +1963,7 @@ int pass_once(void)
     char v[128];
     char out[256];
 
-    changed = 0;
+    changed = small_positive_offsets();
 
     for (i = 0; i < nlines; i++) {
         if (try_byte_return_switch_spill_at(i)) {
@@ -2101,7 +2136,7 @@ int pass_once(void)
             continue;
         }
 
-        if (try_small_positive_offset_at(i)) {
+        if (try_byte_unit_update_at(i)) {
             changed = 1;
             if (i > 0) i--;
             continue;

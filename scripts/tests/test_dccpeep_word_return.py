@@ -53,6 +53,11 @@ class WordReturnTests(unittest.TestCase):
         text = self.optimize(self.HIGH.replace('ix-1', 'ix+4'))
         self.assertNotIn('ld (ix+4),h', text)
 
+    def test_a_small_offset_keeps_d_for_a_later_byte_add(self):
+        body = 'ld hl,(_word)\nld de,2\nadd hl,de\nld e,(ix-1)\nadd hl,de\nld (_word),hl'
+        self.assertIn('ld de,2', self.optimize(body))
+        self.assertNotIn('ld de,2', self.optimize(body.replace('ld e,(ix-1)', 'ld e,(ix-1)\nld d,0')))
+
 
 if __name__ == '__main__':
     unittest.main()

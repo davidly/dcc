@@ -1,6 +1,7 @@
 ; dcc stage-1d output
 ;@dcc-func-begin "_test" "test"
 _test:
+;@dcc.return-word
 ;@dcc-line "test.c" 1
 ;@dcc-loc "_test" "value" -2 hl 0
 	inc hl ; peep: ld_de1_to_inc
