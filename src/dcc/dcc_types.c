@@ -621,10 +621,39 @@ static void tag_typedef_restore(const TagTypedefState *t)
     memcpy(g_typedef_proto_types, t->proto_types, sizeof(t->proto_types));
 }
 
+/* The body of tag SID was parsed again, because a bound in it named a local that
+ * the earlier pass did not know. Its members from FRESH on replace those of the
+ * earlier pass from OLD on: a lookup finds the first entry, and the members
+ * after FRESH do not outlive a parse that only binds the declaration. */
+static void replace_tag_fields(int sid, int old, int fresh)
+{
+    int first = old;
+    int shared = 0;
+    int i;
+
+    for (i = fresh; i < nfield_defs; ++i) {
+        if (field_defs[i].parent_struct_id != sid) {
+            shared = 1; /* the body defines another tag */
+            continue;
+        }
+        while (old < fresh && field_defs[old].parent_struct_id != sid)
+            ++old;
+        if (old == fresh || strcmp(field_defs[old].name, field_defs[i].name) != 0)
+            return;
+        field_defs[old++] = field_defs[i];
+    }
+    struct_defs[sid - 1].first_field = first;
+    if (!shared)
+        nfield_defs = fresh;
+}
+
 static void parse_tag_definition(int sid)
 {
     struct StructDef *tag = &struct_defs[sid - 1];
     int diagnostics_before = g_diag_error_count;
+    int old_field = tag->first_field;
+    int fresh_field = nfield_defs;
+    int again;
     TagTypedefState typedef_state;
     if (tag->is_complete && tag->scope_depth > 0 &&
         !tag->definition_had_errors &&
@@ -648,10 +677,14 @@ static void parse_tag_definition(int sid)
             return;
         lex_restore(&saved);
     }
+    again = tag->is_complete && tag->definition_generation == g_src_generation &&
+            tag->definition_pos == g_lex.tok_start_pos;
     tag->definition_pos = g_lex.tok_start_pos;
     tag->definition_generation = g_src_generation;
     tag_typedef_save(&typedef_state);
     parse_struct_definition(sid);
+    if (again)
+        replace_tag_fields(sid, old_field, fresh_field);
     tag_typedef_restore(&typedef_state);
     tag->definition_had_errors = g_diag_error_count != diagnostics_before;
     tag->is_complete = 1;

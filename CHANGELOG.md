@@ -24,6 +24,7 @@
 - `sizeof` in a declaration or a type name keeps the declared width of the object it measures (BUG-296).
 - `sizeof` in a constant expression of a nested block measures the innermost
   object of the name (BUG-304).
+- A struct member whose bound measures a local has its full size (BUG-305).
 - A block object is found by its declaration in every stage of the compiler, no
   longer by its spelling.
 
