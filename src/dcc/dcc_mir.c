@@ -3308,6 +3308,9 @@ static int mir_lower_lvalue_address(const struct AstNode *node)
                        mir_ident_metadata_symbol(node->b) == NULL)
                 /* As below: a nested-block pointer is retyped by repair. */
                 insn->deferred_operand_types = 1;
+            else if (base_definition != NULL && node->row_ndims == 0 &&
+                     type_ptr_depth(base_definition->type) > 0)
+                element_type = type_decay_ptr(base_definition->type);
             insn->type = type_add_ptr(element_type);
             insn->immediate = base_definition != NULL &&
                               type_ptr_depth(base_definition->type) > 0
@@ -5234,9 +5237,20 @@ static int mir_lower_expr_impl(const struct AstNode *node)
                 if (typed_stride > stride)
                     stride = typed_stride;
             }
-            if (stride > 1 && offset_definition != NULL &&
-                type_is_long(offset_definition->type))
-                left = mir_lower_conversion(left, TYPE_INT);
+            if (offset_definition != NULL &&
+                type_is_long(offset_definition->type)) {
+                if (stride > 1)
+                    left = mir_lower_conversion(left, TYPE_INT);
+                else {
+                    int offset = left;
+
+                    left = right;
+                    right = offset;
+                    left_is_pointer = 1;
+                    right_is_pointer = 0;
+                    left_pointer_type = right_pointer_type;
+                }
+            }
             if (stride > 1) {
                 int scale = mir_new_value();
                 int scaled = mir_new_value();
@@ -13835,6 +13849,11 @@ void mir_resolve_deferred_metadata(void)
         is_shift = insn->immediate == TOK_SHL || insn->immediate == TOK_SHR;
         left = mir_mutable_definition(insn->src1);
         right = mir_mutable_definition(insn->src2);
+        /* An address plus a long offset uses the offset's low word. */
+        if ((insn->immediate == '+' || insn->immediate == '-') &&
+            type_ptr_depth(insn->type) > 0 && left != NULL && right != NULL &&
+            type_ptr_depth(left->type) > 0 && type_is_long(right->type))
+            continue;
         /* A block-local offset can acquire its long type during replay.
          * Preserve the address-width multiply before any binary widening. */
         if (insn->pointer_offset_scale && left != NULL && type_is_long(left->type)) {
