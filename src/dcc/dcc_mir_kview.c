@@ -436,11 +436,6 @@ static void mir_kview_digest(struct MirKViewDigest *digest,
                       insn->opcode == MIR_BINARY))
                 mir_kview_mix_type(digest, types,
                                    (int)mir_kview_get(insn, field));
-            else if (insn->opcode == MIR_CALL &&
-                     field->offset == offsetof(struct MirInsn, memory_flags))
-                mir_kview_mix(digest, insn->memory_flags &
-                                      ~(MIR_CALL_FLAG_FORMAT_HEX |
-                                        MIR_CALL_FLAG_FORMAT_OCTAL));
             else
                 mir_kview_mix(digest, mir_kview_get(insn, field));
         }

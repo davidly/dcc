@@ -1002,14 +1002,11 @@ static struct AstNode *p_primary(struct AstArena *ar)
         if (ast_bind_building(ar) &&
             ast_bind_function_hides_object(n->sval, n->sym != NULL &&
                                                     n->sym->storage != SC_FUNC)) {
+            /* MIR names both alike, so it would take the outer block's object. */
+            if (n->sym != NULL && n->sym->storage == SC_FUNC)
+                error_here("unsupported block function that hides an object of an outer block");
             n->sym = find_global(n->sval);  /* `extern int f(int);` hides a local f */
             n->bound_global = n->sym != NULL;
-            if (n->bound_global) {
-                char qualified[24];
-
-                if (global_bound_name(n->sym, qualified, sizeof(qualified)))
-                    n->sval = ast_arena_strdup(ar, qualified);
-            }
         }
         if (n->sym != NULL && !n->bound_global && ast_block_decl_hides(n->sval)) {
             bind_stat("A1.hidden_sym");

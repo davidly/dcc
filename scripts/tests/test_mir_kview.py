@@ -187,15 +187,17 @@ class KernelViewTests(unittest.TestCase):
         # and alias_starts is spent by the alias rewrite, before any kernel runs
         self.assertEqual(members - {"declared_capacity", "alias_capacity", "alias_starts", "alias_census"}, tables)
 
-    def test_one_record_serves_every_stack_check_and_format_option(self):
+    def test_one_record_serves_every_stack_check_and_line_option_but_not_every_format(self):
         # The kernels emit the check themselves, and the option only renames the printf that is called.
         printing = POINTERS.replace("    return sum(&q);", '    printf("%d\\n", sum(&q));\n    return 0;')
         printing = "#include <stdio.h>\n" + printing
         plain = self.digests(printing)
-        for flags in (("-fstack-check", "-ffloatio", "-flongio"), ("-gline",),
-                      ("-fhexio", "-foctio"), ("-fno-hexio",)):
+        for flags in (("-fstack-check", "-ffloatio", "-flongio"), ("-gline",)):
             with self.subTest(flags):
                 self.assertEqual(plain, self.digests(printing, flags))
+        # %x and %o need a call that installs their conversion, which a kernel written for %d does not make.
+        for conversion in "xo":
+            self.assertNotEqual(plain, self.digests(printing.replace("%d", "%" + conversion)))
 
     def test_generator_gives_the_dumped_name_in_both_renderings(self):
         name = "a b%c\xe9"  # a space, a percent sign and a byte of 128 or more

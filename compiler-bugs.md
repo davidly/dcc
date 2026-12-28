@@ -368,12 +368,13 @@ typed rows. Reproducer: [bug280.c](tests/known-bugs/bug280.c).
 
 ## BUG-281
 
-A block's `extern int inc(int);` takes the name back from a function pointer of
-an outer block or of the function. Calls and statements that follow use the
-function, but the initializer of a later declaration (`int (*q)(int) = inc;`)
-still reads the pointer: initializers are parsed when the declaration is
-replayed, and the replay does not record the function. Found reviewing the
-block bindings. Reproducer: [bug281.c](tests/known-bugs/bug281.c).
+A block's `extern int inc(int);` that takes the name back from an object of an
+outer block is rejected where the function is used, and the initializer of a
+later declaration (`int (*q)(int) = inc;`) silently reads the object. MIR names
+both alike. Hiding an object of the function's own block works in statements
+(tbug272), but not for a function pointer that was called, or in an
+initializer. Found reviewing the block bindings. Reproducer:
+[bug281.c](tests/known-bugs/bug281.c).
 
 ## BUG-282
 
@@ -387,6 +388,21 @@ A declaration that uses a struct defined inside `sizeof` in the initializer of a
 earlier one (`int x = sizeof(struct M { int a; }); struct M m;`) is rejected: the
 frame scan skips initializers, so it does not know the size. Found reviewing the
 block bindings. Reproducer: [bug283.c](tests/known-bugs/bug283.c).
+
+## BUG-284
+
+The difference of two row pointers is counted in elements when the left one is a
+cast (`(int16_t (*)[5])v - p`). Found reviewing the block bindings. Reproducer:
+[bug284.c](tests/known-bugs/bug284.c).
+
+## BUG-285
+
+Some exact kernels accept a function whose `printf` format has `%x` or `%o`
+but do not install that conversion, so the program prints a literal `x` or `o`.
+A program written like tests/tsparse.c with another format hits
+it, and so do small ones such as `printf("%s %o\n", msg, f(9))`. A guard would have to discard the text and the external names of a
+kernel after it was accepted. Found reviewing the kernel views. Reproducer:
+[bug285.c](tests/known-bugs/bug285.c).
 
 ## Tracking new bugs
 
@@ -408,6 +424,8 @@ the bug ID to its section and use `—` for an issue number that has yet to be a
 | [BUG-274](#bug-274) | — | compile error | A call to a prototyped function with more than 16 parameters stops with "MIR emission is required" |
 | [BUG-277](#bug-277) | — | wrong result | A pointer to a row stored in a static local, a member or an array element steps by elements |
 | [BUG-280](#bug-280) | — | wrong result | A global row pointer initialized in braces, through a cast or with a member's row steps by elements |
-| [BUG-281](#bug-281) | — | wrong result | An initializer after a block's `extern` function declaration still reads the pointer that it hides |
+| [BUG-281](#bug-281) | — | wrong result | A block's `extern` function cannot hide an outer block's object, and a later initializer still reads the object |
 | [BUG-282](#bug-282) | — | compile error | `typedef` after the type name is rejected |
 | [BUG-283](#bug-283) | — | compile error | A struct defined in `sizeof` in an initializer cannot be used by the next declaration |
+| [BUG-284](#bug-284) | — | wrong result | The difference of row pointers whose left side is a cast is counted in elements |
+| [BUG-285](#bug-285) | — | wrong result | A function that matches an exact kernel can print a literal `x` or `o` for `%x` or `%o` |

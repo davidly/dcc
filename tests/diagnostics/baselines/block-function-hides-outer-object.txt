@@ -1,0 +1,4 @@
+<source>:15: error DCC-E1002: unsupported block function that hides an object of an outer block near 'inc'
+                r = inc(3);
+                    ^
+dcc: 1 error(s)
