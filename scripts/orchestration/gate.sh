@@ -5,10 +5,10 @@
 # Full logs: <repo>/build/gate/<stage>.log ; history: <repo>/build/gate/history.txt
 #   fast: build, unit tests, diagnostics, known-bugs, diff --check, perf-rows (no existing perf row
 #         may change or be removed vs the merge-base with $GATE_BASE), optional strict focus apps
-#   full: fast + strict runall --mode full --extended (stack-check, then --no-stack-check)
+#   full: fast + MIR host tests + strict runall --mode full --extended (stack-check, then --no-stack-check)
 # runall is "heavy": it takes /tmp/dcc-heavy.lock so only ONE heavy job runs machine-wide
 # (runall and fuzz each use every core). Waiting for the lock counts toward a stage's seconds.
-# Not covered here (run by hand when the batch says so): MIR host tests, ASan/UBSan build,
+# Not covered here (run by hand when the batch says so): MIR host tests with ASan/UBSan,
 # debug-host ctest, DCC_MIR_CACHE_VERIFY, raw-output gate RG.
 # Exit 0 only if every stage passed.
 REPO=$(readlink -f "${1:?usage: gate.sh <repo> <fast|full> [focus-apps]}") || exit 2
@@ -60,6 +60,9 @@ if [ -n "$FOCUS" ]; then
   run focus heavy "env $STRICT python3 scripts/runall.py --apps $FOCUS --mode full --timeout 30 --failures-only"
 fi
 if [ "$TIER" = full ]; then
+  run mir-host light "cmake -S src/dcc -B build/mir-host -DCMAKE_BUILD_TYPE=Debug -DDCC_BUILD_MIR_TESTS=ON \
+    -DDCC_RUNTIME_OUTPUT_DIRECTORY='$REPO/build/mir-host/bin' &&
+    cmake --build build/mir-host --parallel $JOBS && ctest --test-dir build/mir-host -C Debug --output-on-failure"
   run runall-stack heavy "env $STRICT python3 scripts/runall.py --mode full --extended --timeout 30 --failures-only"
   run runall-nostack heavy "env $STRICT python3 scripts/runall.py --mode full --extended --no-stack-check --timeout 30 --failures-only"
 fi

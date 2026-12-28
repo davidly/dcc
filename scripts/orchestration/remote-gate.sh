@@ -59,6 +59,9 @@ run diagnostics "python3 scripts/run-diagnostics.py --jobs $JOBS"
 run known-bugs "python3 scripts/run-known-bugs.py"
 [ -n "$FOCUS" ] && run focus "env $STRICT python3 scripts/runall.py --apps $FOCUS --mode full --timeout 30 --failures-only"
 if [ "$TIER" = full ]; then
+  run mir-host "cmake -S src/dcc -B build/mir-host -DCMAKE_BUILD_TYPE=Debug -DDCC_BUILD_MIR_TESTS=ON \
+    -DDCC_RUNTIME_OUTPUT_DIRECTORY='$PWD/build/mir-host/bin' &&
+    cmake --build build/mir-host --parallel $JOBS && ctest --test-dir build/mir-host -C Debug --output-on-failure"
   run runall-stack "env $STRICT python3 scripts/runall.py --mode full --extended --timeout 30 --failures-only"
   run runall-nostack "env $STRICT python3 scripts/runall.py --mode full --extended --no-stack-check --timeout 30 --failures-only"
 fi

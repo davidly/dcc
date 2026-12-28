@@ -18,6 +18,7 @@ Metrics, over the counter keys the baseline tree knows (keys added later count n
                   A* keys count every expression rebuild, so event totals overstate applications; "apps" (compiles
                   touched) is the steadier measure and is reported too.
   repair-free     compiles (corpus file x configuration) in which none of those counters fired: fully bound at build.
+The BOOKKEEPING counters are left out of all of these and are listed in a section of their own.
 """
 
 import argparse
@@ -36,6 +37,11 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, HERE)
 import fuzzsplit as fz  # noqa: E402
+
+
+# Counters of work that repairs nothing: M1.alias_noted fills the alias list the exact kernels hash, and
+# M1.alias_rewrite replaces the `#d<id>` placeholder of an already bound declaration by its internal name.
+BOOKKEEPING = ('M1.alias_noted', 'M1.alias_rewrite')
 
 
 def load_bind_stats():
@@ -100,9 +106,10 @@ def analyze(raws, order):
     for per_app in base['per_cell'].values():
         for stats in per_app.values():
             keys.update(k for k, c in stats.items() if c > 0)
-    out = {'baseline': order[0], 'labels': {}, 'keys': len(keys), 'corpus': corpus}
+    out = {'baseline': order[0], 'labels': {}, 'keys': len(keys - set(BOOKKEEPING)), 'corpus': corpus}
     for label in order:
-        events, apps, free = flatten(raws[label], keys)
+        events, apps, free = flatten(raws[label], keys - set(BOOKKEEPING))
+        kept_events, kept_apps, _ = flatten(raws[label], set(BOOKKEEPING))
         fams = defaultdict(lambda: {'events': 0, 'apps': 0})
         for key in events:
             fams[family(key)]['events'] += events[key]
@@ -113,6 +120,7 @@ def analyze(raws, order):
             'events': sum(events.values()), 'apps': sum(apps.values()), 'by_key': dict(events), 'apps_by_key': dict(apps),
             'by_family': dict(fams), 'free': {g: list(v) for g, v in free.items()},
             'free_total': total_free, 'compiles': total, 'failures': len(raws[label].get('failures', [])),
+            'bookkeeping': {key: [kept_events[key], kept_apps[key]] for key in BOOKKEEPING},
             'rev': raws[label].get('rev'), 'subject': raws[label].get('subject', ''),
         }
     return out
@@ -207,6 +215,10 @@ def render(result, order):
         lines.append('| `%s` | %d | %d | %s | %d |' % (
             key, events, was, '%+.0f%%' % pct(events, was) if was else 'new', now['apps_by_key'].get(key, 0)))
     lines.append('')
+    lines += ['## Bookkeeping (not repairs, in none of the numbers above): events / compiles touched', '', header, rule]
+    for key in BOOKKEEPING:
+        lines.append('| `%s` | %s |' % (key, ' | '.join('%d / %d' % tuple(labels[l]['bookkeeping'][key]) for l in order)))
+    lines.append('')
     lines += ['## How to read this', '',
               '* The numbers count late-binding repairs that still fire after parsing (`scripts/bind-stats.py`, DCC_BIND_STATS), '
               'not source constructs. The share the AST build now handles is the fall in repair events and in compiles touched.',
@@ -243,8 +255,9 @@ def selftest():
     def raw(per_app, keys, failures=0):
         return {'rev': 'x', 'subject': 's', 'keys': keys, 'failures': ['f'] * failures, 'compiles': len(per_app),
                 'per_cell': {'tests|default': per_app}}
-    base = raw({'a.c': {'A1.x': 10, 'M1.y': 4}, 'b.c': {'A1.x': 6}, 'c.c': {'D.z': 2}}, ['A1.x', 'M1.y', 'D.z'])
-    now = raw({'a.c': {'A1.x': 2, 'N9.new': 50}, 'b.c': {}, 'c.c': {'D.z': 2}, 'only-now.c': {'A1.x': 99}},
+    base = raw({'a.c': {'A1.x': 10, 'M1.y': 4}, 'b.c': {'A1.x': 6, 'M1.alias_noted': 5}, 'c.c': {'D.z': 2}},
+               ['A1.x', 'M1.y', 'M1.alias_noted', 'D.z'])
+    now = raw({'a.c': {'A1.x': 2, 'N9.new': 50}, 'b.c': {'M1.alias_noted': 7}, 'c.c': {'D.z': 2}, 'only-now.c': {'A1.x': 99}},
               ['A1.x', 'M1.y', 'D.z', 'N9.new'])
     result = analyze({'base': base, 'now': now}, ['base', 'now'])
     assert result['corpus']['common'] == 3 and result['corpus']['excluded'] == {'base': 0, 'now': 1}, result['corpus']
@@ -256,12 +269,14 @@ def selftest():
     assert moved['zero events now'] == 1 and moved['down 50-90%'] == 1 and moved['within 10%'] == 1, moved
     assert sum(moved.values()) == 3, moved
     text = render(result, ['base', 'now'])
+    assert b['bookkeeping']['M1.alias_noted'] == [5, 1] and n['bookkeeping']['M1.alias_noted'] == [7, 1], n['bookkeeping']
+    assert result['keys'] == 3 and '| `M1.alias_noted` | 5 / 1 | 7 / 1 |' in text, text
     assert '**82% fewer**' in text and '33.3% now' in text, text
     with tempfile.TemporaryDirectory() as tmp:
         path = os.path.join(tmp, 'raw-base.json')
         with open(path, 'w') as handle:
             json.dump(base, handle)
-        assert json.load(open(path))['keys'] == ['A1.x', 'M1.y', 'D.z']
+        assert json.load(open(path))['keys'] == base['keys']
     print('selftest: ok')
     return 0
 
