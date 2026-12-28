@@ -605,8 +605,9 @@ int pass_narrow_bc_loop_bound_to_reg_c(void)
  * immediately before a loop's own top label (a single "ld (ix+O),l"
  * right before the label - the same shape pass_word_loop_var_to_reg_bc
  * looks for, just one instruction instead of a pair), referenced
- * elsewhere in the function only via one of four whitelisted shapes -
- * loaded into l or a, or stored back from l or a - is kept in register C
+ * elsewhere in the function only via one of six whitelisted shapes - loaded
+ * into l or a, stored back from l or a, or stepped by inc or dec - is kept in
+ * register C
  * for the function's entire body instead of round-tripping through its
  * frame slot on every use, under the exact same conditions as that pass
  * (a real loop, possibly with more than one back-edge; never has its
@@ -635,6 +636,7 @@ int pass_byte_loop_var_to_reg_c(void)
     int backedge_line;
     char label[128];
     char pat_l[32], pat_a[32], pat_stl[32], pat_sta[32];
+    char pat_inc[32], pat_dec[32];
     int bad;
     int bc_used_elsewhere;
 
@@ -720,6 +722,8 @@ int pass_byte_loop_var_to_reg_c(void)
         sprintf(pat_a,   "ld a,(ix%d)", off);
         sprintf(pat_stl, "ld (ix%d),l", off);
         sprintf(pat_sta, "ld (ix%d),a", off);
+        sprintf(pat_inc, "inc (ix%d)", off);
+        sprintf(pat_dec, "dec (ix%d)", off);
 
         bad = 0;
         for (j = func_start; j < func_end; j++) {
@@ -731,7 +735,8 @@ int pass_byte_loop_var_to_reg_c(void)
             if (strstr(t, off_txt) == NULL)
                 continue;
             if (strcmp(t, pat_l) == 0 || strcmp(t, pat_a) == 0 ||
-                strcmp(t, pat_stl) == 0 || strcmp(t, pat_sta) == 0)
+                strcmp(t, pat_stl) == 0 || strcmp(t, pat_sta) == 0 ||
+                strcmp(t, pat_inc) == 0 || strcmp(t, pat_dec) == 0)
                 continue;
             bad = 1;
             break;
@@ -780,6 +785,12 @@ int pass_byte_loop_var_to_reg_c(void)
                 changed = 1;
             } else if (strcmp(t, pat_sta) == 0) {
                 replace1_tagged(j, "ld c,a", "byte_loop_var_c");
+                changed = 1;
+            } else if (strcmp(t, pat_inc) == 0) {
+                replace1_tagged(j, "inc c", "byte_loop_var_c");
+                changed = 1;
+            } else if (strcmp(t, pat_dec) == 0) {
+                replace1_tagged(j, "dec c", "byte_loop_var_c");
                 changed = 1;
             }
         }

@@ -3140,6 +3140,25 @@ static int mir_emit_homed_byte_unit(MirStream *out,const struct MirInsn *insn)
     return 1;
 }
 
+/* Whether adding or subtracting `bits` by inc or dec steps beats a register
+ * add: only HL adds in one byte, the other pairs exchange with it first. */
+static int mir_homed_direct_steps_beat_add(unsigned int bits, int dst_color)
+{
+    unsigned int steps = bits <= 3u ? bits : 0x10000u - bits;
+
+    return steps == 1u || (steps <= 3u && dst_color != MIR_COLOR_HL);
+}
+
+/* Whether insn adds or subtracts the constant `value` by such steps. */
+static int mir_homed_direct_steps_use(const struct MirInsn *insn, int value,
+                                      unsigned int bits)
+{
+    return ((insn->immediate == '+' && insn->src1 != insn->src2) ||
+            (insn->immediate == '-' && insn->src1 != value)) &&
+           mir_homed_direct_steps_beat_add(bits,
+                                           mir_homed_direct_color(insn->dst));
+}
+
 /* A constant whose every use is a direct binary is never read from its
  * home, so its MIR_CONST need not load one. The home stays reserved for the
  * constant's live range, which lets an add borrow it as the addend pair.
@@ -3148,22 +3167,32 @@ int mir_homed_direct_binary_only_constant(int value)
 {
     unsigned int bits;
     int instruction;
-    int uses = 0;
+    int steps_only;
+    int unseen;
 
     if (mir_regional_home_plan_is_active() ||
-        !mir_homed_direct_constant(value, &bits) ||
-        mir_homed_direct_color(value) < 0)
+        !mir_homed_direct_constant(value, &bits))
         return 0;
-    for (instruction = 0; instruction < mir.count; ++instruction) {
+    /* Only inc and dec steps do without a home in HL, DE or BC. */
+    steps_only = mir_homed_direct_color(value) < 0;
+    if (steps_only && !mir_homed_direct_steps_beat_add(bits, -1))
+        return 0;
+    unseen = mir_value_use_count(value);
+    if (unseen == 0)
+        return 0;
+    for (instruction = (int)(mir_definition(value) - mir.insns) + 1;
+         instruction < mir.count && unseen > 0; ++instruction) {
         const struct MirInsn *insn = &mir.insns[instruction];
 
         if (insn->src1 != value && insn->src2 != value)
             continue;
-        if (!mir_homed_direct_binary_shape(insn) && !mir_homed_byte_unit_shape(insn))
+        if (!mir_homed_byte_unit_shape(insn) &&
+            (!mir_homed_direct_binary_shape(insn) ||
+             (steps_only && !mir_homed_direct_steps_use(insn, value, bits))))
             return 0;
-        ++uses;
+        unseen -= (insn->src1 == value) + (insn->src2 == value);
     }
-    return uses > 0;
+    return unseen == 0;
 }
 
 static int mir_homed_direct_binary_plan(const struct MirInsn *insn,
@@ -3186,9 +3215,12 @@ static int mir_homed_direct_binary_plan(const struct MirInsn *insn,
     plan->right_color =
         right_constant ? -1 : mir_homed_direct_color(insn->src2);
     additive = plan->operation == '+' || plan->operation == '-';
-    /* A materialized add constant is an ordinary register operand; an
-     * unmaterialized one is an immediate that may borrow its own home. */
-    if (left_constant && additive) {
+    /* A materialized add constant is an ordinary register operand unless a few
+     * steps are cheaper; an unmaterialized one is an immediate that may borrow
+     * its own home. */
+    if (left_constant && additive &&
+        (plan->operation != '+' ||
+         !mir_homed_direct_steps_beat_add(plan->left_bits, plan->dst_color))) {
         if (!mir_homed_direct_binary_only_constant(insn->src1)) {
             plan->left_color = mir_homed_direct_color(insn->src1);
             if (plan->left_color < 0)
@@ -3197,7 +3229,8 @@ static int mir_homed_direct_binary_plan(const struct MirInsn *insn,
             plan->constant_color = mir_homed_direct_color(insn->src1);
         }
     }
-    if (right_constant && additive) {
+    if (right_constant && additive &&
+        !mir_homed_direct_steps_beat_add(plan->right_bits, plan->dst_color)) {
         if (!mir_homed_direct_binary_only_constant(insn->src2)) {
             plan->right_color = mir_homed_direct_color(insn->src2);
             if (plan->right_color < 0)

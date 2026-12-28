@@ -856,7 +856,7 @@ static void forward_byte_through_a(FrameFunction *function)
         if (middle <= LOC_A || middle >= REGISTER_COUNT ||
             operand_location(&second->left) != LOC_A ||
             operand_location(&second->right) != middle ||
-            !peep_registers_dead_after(line + 1, 1u << middle))
+            !peep_values_dead_after(line + 1, 1u << middle, 0))
             continue;
         strip_peep_comment_copy(clean, lines[line]);
         source = strchr(clean, ',');

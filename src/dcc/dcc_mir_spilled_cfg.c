@@ -202,6 +202,7 @@ static int mir_pointer_value_has_single_safe_named_home_use(int value);
 static void mir_emit_hl_offset_from_ix(MirStream *out, int offset);
 static int mir_narrow_store_preserves_hl_value(int instruction);
 static int mir_phi_copies_are_empty(int predecessor, int successor);
+static int mir_byte_phi_steps_in_place(int index, int *home_offset);
 struct MirLowByteIndexLoop;
 static int mir_match_low_byte_index_loop(
     int instruction, struct MirLowByteIndexLoop *plan);
@@ -15894,6 +15895,8 @@ static int mir_prepare_backend_slots(void)
                                         mir_value_only_used_by_dead_stores(value) ||
                                         mir_value_only_used_by_dead_unary(value)))
                     continue;
+                if (mir_byte_phi_steps_in_place(i, NULL))
+                    continue;
                 if (mir_prepushed_phi_source_edge(value, i) >= 0)
                     continue;
                 if (!force_slot &&
@@ -27511,6 +27514,75 @@ static int mir_emit_frame_signed_compare_branch(MirStream *out,
     return 1;
 }
 
+/* A counter that lives in its own unsigned byte is ordered against a constant
+ * there, starting from the compare or from the promotion only it reads.
+ * Returns the last instruction covered, or -1 to decline. */
+static int mir_emit_byte_home_compare_branch(MirStream *out, const int *labels,
+                                             int index)
+{
+    const struct MirInsn *left = &mir.insns[index];
+    const struct MirInsn *compare;
+    const struct MirInsn *right;
+    int operation;
+    int storage;
+    int offset;
+    int target;
+    int skip;
+    long bound;
+
+    if (opt_debug)
+        return -1;
+    if (left->opcode == MIR_UNARY) {
+        int promoted = left->dst;
+
+        if (left->immediate != 0 || type_size(left->type) != 2 ||
+            type_ptr_depth(left->type) != 0 || type_is_float(left->type) ||
+            mir_value_use_count(promoted) != 1)
+            return -1;
+        do
+            ++index;
+        while (index < mir.count && (mir.insns[index].opcode == MIR_NOP ||
+                                     mir.insns[index].opcode == MIR_CONST));
+        if (index >= mir.count || mir.insns[index].src1 != promoted)
+            return -1;
+    }
+    compare = &mir.insns[index];
+    if (compare->opcode != MIR_BINARY || type_size(compare->secondary_offset) > 2)
+        return -1;
+    skip = mir_binary_is_fusable_comparison(index);
+    if (skip <= 0)
+        return -1;
+    left = mir_definition(left->src1);
+    right = mir_definition(compare->src2);
+    if (left == NULL || left->opcode != MIR_PHI ||
+        left->type != (TYPE_CHAR | TYPE_UNSIGNED) ||
+        right == NULL || right->opcode != MIR_CONST ||
+        mir_value_use_count(right->dst) != 1 ||
+        !mir_phi_uses_scalar_object_home(left->dst) ||
+        !mir_direct_named_home_location(left, &storage, &offset) ||
+        offset < -128 || offset > 127 || mir.insns[index + skip].label < 0 ||
+        mir.insns[index + skip].label >= mir.next_label)
+        return -1;
+    operation = skip > 1 ? mir_negate_comparison_operator((int)compare->immediate)
+                         : (int)compare->immediate;
+    bound = right->immediate;
+    if (operation == '>' || operation == TOK_LE) {
+        operation = operation == '>' ? TOK_GE : '<';
+        ++bound;
+    }
+    target = mir_find_label(mir.insns[index + skip].label);
+    if (target < 0 || bound < 0 || bound > 255 ||
+        (operation != '<' && operation != TOK_GE))
+        return -1;
+    mir_stream_printf(out, "\tld a,(ix%+d)\n\tcp %ld\n", offset, bound);
+    if (!mir_emit_conditional_branch_with_phi_copies(
+            out, labels, operation == '<' ? "c" : "nc", index + skip, target,
+            mir.insns[index + skip].label))
+        fatal("invalid byte home comparison branch");
+    ++mir_fuse_report_fused_count;
+    return index + skip;
+}
+
 static int mir_unsigned_byte_origin(int value)
 {
     int depth;
@@ -28567,6 +28639,32 @@ static const char *mir_wide_runtime_helper(const struct MirInsn *insn)
     return NULL;
 }
 
+/* Compares DE:HL with a signed constant and returns the condition that is true
+ * when the relation holds, or NULL, with nothing emitted, when INT32_MAX makes
+ * it constant. '>' and '<=' become '>=' and '<' of the next value. The sign bits
+ * are flipped for an unsigned subtract, whose flip clears the carry; against
+ * zero the sign bit alone decides. */
+static const char *mir_emit_wide_signed_const_flags(MirStream *out, int op, long c)
+{
+    unsigned long bound = (unsigned long)c & 0xffffffffUL;
+    int less = op == '<' || op == TOK_LE;
+
+    if (op == '>' || op == TOK_LE) {
+        if (bound == 0x7fffffffUL)
+            return NULL;
+        bound = (bound + 1UL) & 0xffffffffUL;
+    }
+    if (bound == 0) {
+        mir_stream_puts("\tbit 7,d\n", out);
+        return less ? "nz" : "z";
+    }
+    bound ^= 0x80000000UL;
+    mir_stream_puts("\tld a,d\n\txor 80h\n\tld d,a\n", out);
+    mir_stream_printf(out, "\tld bc,%lu\n\tsbc hl,bc\n\tex de,hl\n", bound & 0xffffUL);
+    mir_stream_printf(out, "\tld bc,%lu\n\tsbc hl,bc\n", bound >> 16);
+    return less ? "c" : "nc";
+}
+
 /* Item T395/follow-on (mir-text-size-plan.md): direct port of the legacy
  * AST backend's emit_signed_long_const_cmp_ast (dcc_ast_capture.c) into
  * the MIR value-materializing wide-comparison path. Legacy never calls
@@ -28580,38 +28678,40 @@ static const char *mir_wide_runtime_helper(const struct MirInsn *insn)
  * value (not the constant) before calling this. */
 static int mir_emit_wide_signed_const_compare(MirStream *out, int op, long c)
 {
-    unsigned long threshold = (unsigned long)c & 0xffffffffUL;
-    unsigned long biased;
-    unsigned int lo;
-    unsigned int hi;
+    const char *condition = mir_emit_wide_signed_const_flags(out, op, c);
     int true_label;
     int end_label;
-    int true_on_carry;
 
-    if (op == '>' || op == TOK_LE) {
-        if (threshold == 0x7fffffffUL) {
-            mir_stream_puts(op == '>' ? "\tld hl,0\n" : "\tld hl,1\n", out);
-            return 1;
-        }
-        threshold = (threshold + 1UL) & 0xffffffffUL;
+    if (condition == NULL) {
+        mir_stream_puts(op == '>' ? "\tld hl,0\n" : "\tld hl,1\n", out);
+        return 1;
     }
-    biased = (threshold ^ 0x80000000UL) & 0xffffffffUL;
-    lo = (unsigned int)(biased & 0xffffUL);
-    hi = (unsigned int)((biased >> 16) & 0xffffUL);
-    true_on_carry = (op == '<' || op == TOK_LE);
     true_label = new_label();
     end_label = new_label();
-
-    mir_stream_puts("\tld a,d\n\txor 80h\n\tld d,a\n", out);
-    mir_stream_printf(out, "\tld bc,%u\n", lo);
-    mir_stream_puts("\tor a\n\tsbc hl,bc\n\tex de,hl\n", out);
-    mir_stream_printf(out, "\tld bc,%u\n", hi);
-    mir_stream_puts("\tsbc hl,bc\n", out);
-    mir_stream_printf(out, true_on_carry ? "\tjp c, L%d\n" : "\tjp nc, L%d\n",
-            true_label);
+    mir_stream_printf(out, "\tjp %s, L%d\n", condition, true_label);
     mir_stream_printf(out, "\tld hl,0\n\tjp L%d\nL%d:\n\tld hl,1\nL%d:\n",
             end_label, true_label, end_label);
     return 1;
+}
+
+/* The same comparison as the condition of the branch that follows it, with no
+ * 0/1 value in between. Returns 0 to decline a constant answer, -1 on an
+ * emission failure. */
+static int mir_emit_wide_signed_const_branch(MirStream *out, const int *labels,
+                                             int compare_index, int negate)
+{
+    const struct MirInsn *compare = &mir.insns[compare_index];
+    const struct MirInsn *branch = &mir.insns[compare_index + 1 + negate];
+    int operation = negate ? mir_negate_comparison_operator((int)compare->immediate)
+                           : (int)compare->immediate;
+    const char *condition = mir_emit_wide_signed_const_flags(
+        out, operation, mir_definition(compare->src2)->immediate);
+
+    if (condition == NULL)
+        return 0;
+    return mir_emit_conditional_branch_with_phi_copies(
+               out, labels, condition, compare_index + 1 + negate,
+               mir_find_label(branch->label), branch->label) ? 1 : -1;
 }
 
 /* Item T395/follow-on: identifies whether mir_emit_wide_operation will
@@ -32339,6 +32439,69 @@ static int mir_emit_spilled_phi_copy_group(
     return 1;
 }
 
+/* The number of inc (positive) or dec steps, at most two, that add or
+ * subtract `constant` as insn does, or 0. */
+static int mir_binary_small_step(const struct MirInsn *insn, long constant)
+{
+    int step = (int)(((constant & 0xffffL) ^ 0x8000L) - 0x8000L);
+
+    if (insn->immediate == '-')
+        step = -step;
+    else if (insn->immediate != '+')
+        return 0;
+    return step >= -2 && step <= 2 ? step : 0;
+}
+
+/* A byte counter stepped at the end of its loop: the back edge would copy the
+ * result straight into the phi's one-byte home, so step that home in place.
+ * No other copy of the edge may still need the old value. */
+static int mir_byte_phi_steps_in_place(int index, int *home_offset)
+{
+    int sources[MAX_FLOW];
+    int destinations[MAX_FLOW];
+    const struct MirInsn *insn = &mir.insns[index];
+    const struct MirInsn *phi;
+    int storage;
+    int offset;
+    int edge;
+    int count;
+    int copy;
+    int uses = 1;
+    int found = 0;
+
+    if (insn->opcode != MIR_BINARY || !mir_binary_is_byte_unit_update(insn))
+        return 0;
+    phi = mir_definition(insn->src1);
+    if (phi == NULL || phi->opcode != MIR_PHI || type_size(phi->type) != 1 ||
+        (phi->src1 != insn->dst && phi->src2 != insn->dst) ||
+        !mir_phi_uses_scalar_object_home(phi->dst) ||
+        !mir_direct_named_home_location(phi, &storage, &offset) ||
+        offset < -128 || offset > 127)
+        return 0;
+    /* A dead store of the result emits nothing. */
+    for (edge = index + 1; edge < mir.count; ++edge) {
+        if (mir.insns[edge].opcode == MIR_STORE &&
+            mir.insns[edge].src1 == insn->dst && mir_store_is_dead(edge))
+            ++uses;
+        else if (mir.insns[edge].opcode != MIR_NOP)
+            break;
+    }
+    if (edge >= mir.count || mir.insns[edge].opcode != MIR_JUMP ||
+        mir_value_use_count(insn->dst) != uses)
+        return 0;
+    count = mir_collect_phi_copies_for_edge(
+        edge, mir_find_label(mir.insns[edge].label), sources, destinations);
+    for (copy = 0; copy < count; ++copy) {
+        if (sources[copy] == phi->dst)
+            return 0;
+        if (sources[copy] == insn->dst && destinations[copy] == phi->dst)
+            found = 1;
+    }
+    if (found && home_offset != NULL)
+        *home_offset = offset;
+    return found;
+}
+
 static int mir_emit_spilled_phi_copies(MirStream *out, int predecessor,
                                        int successor)
 {
@@ -32346,9 +32509,21 @@ static int mir_emit_spilled_phi_copies(MirStream *out, int predecessor,
     int destinations[MAX_FLOW];
     int copy_count = mir_collect_phi_copies_for_edge(predecessor, successor,
                                                       sources, destinations);
+    int copy;
 
     if (copy_count < 0)
         return 0;
+    for (copy = 0; copy < copy_count; ++copy) {
+        const struct MirInsn *source = mir_definition(sources[copy]);
+
+        if (source != NULL &&
+            mir_byte_phi_steps_in_place((int)(source - mir.insns), NULL)) {
+            --copy_count;
+            sources[copy] = sources[copy_count];
+            destinations[copy] = destinations[copy_count];
+            break;
+        }
+    }
     if (copy_count == 1 &&
         mir_emit_boolean_phi_branch_edge(
             out, sources[0], destinations[0]))
@@ -37725,7 +37900,12 @@ static int mir_emit_spilled_scalar_cfg_candidate(MirStream *out)
         case MIR_UNARY:
             {
             struct MirNestedWideAdd nested_add;
+            int byte_compare = mir_emit_byte_home_compare_branch(out, labels, i);
 
+            if (byte_compare >= 0) {
+                i = byte_compare;
+                continue;
+            }
             if (mir_match_nested_wide_add(i, &nested_add)) {
                 const struct MirInsn *source =
                     mir_definition(nested_add.narrow_source);
@@ -37935,9 +38115,14 @@ static int mir_emit_spilled_scalar_cfg_candidate(MirStream *out)
                 break;
             if (mir_binary_is_fusable_comparison(i) > 0) {
                 int fuse_skip = mir_binary_is_fusable_comparison(i);
-                int fused = mir_emit_frame_signed_compare_branch(
-                    out, labels, i, fuse_skip - 1);
+                int fused = mir_emit_byte_home_compare_branch(out, labels, i);
 
+                if (fused >= 0) {
+                    i = fused;
+                    continue;
+                }
+                fused = mir_emit_frame_signed_compare_branch(
+                    out, labels, i, fuse_skip - 1);
                 if (fused < 0)
                     goto done;
                 if (fused > 0) {
@@ -38054,6 +38239,16 @@ static int mir_emit_spilled_scalar_cfg_candidate(MirStream *out)
                 mir_emit_wide_named_increment(
                     out, wide_selfstore_offset);
                 break;
+            }
+            {
+                int home_offset;
+
+                if (mir_byte_phi_steps_in_place(i, &home_offset)) {
+                    mir_stream_printf(out, "\t%s (ix%+d)\n",
+                                      insn->immediate == '+' ? "inc" : "dec",
+                                      home_offset);
+                    break;
+                }
             }
             if (mir_binary_is_narrow_phi_adjust(
                     i, &narrow_phi_source, NULL) &&
@@ -38370,6 +38565,23 @@ static int mir_emit_spilled_scalar_cfg_candidate(MirStream *out)
                 if (!stack_forwarded_right && !signed_const_relational_fastpath &&
                     !repeated_forwarded_operand)
                     mir_emit_virtual_load_wide(out, insn->src2);
+                if (fuse_skip > 0 && !stack_forwarded_right &&
+                    mir_wide_operation_is_signed_const_relational(insn)) {
+                    int fused = mir_emit_wide_signed_const_branch(out, labels, i, fuse_skip - 1);
+
+                    if (fused < 0)
+                        goto done;
+                    if (fused > 0) {
+                        if (stack_forwarded_left) {
+                            mir_forwarded_word_add_value = -1;
+                            mir_forwarded_wide_stack_value = -1;
+                            mir_forwarded_wide_stack_consumer = -1;
+                        }
+                        ++mir_fuse_report_fused_count;
+                        i += fuse_skip;
+                        continue;
+                    }
+                }
                 if (!stack_forwarded_right && mir_wide_operation_is_integer_immediate(insn))
                     mir_emit_wide_integer_immediate(out, insn, fuse_skip > 0);
                 else if (!mir_emit_wide_operation(out, operation_insn))
@@ -38457,7 +38669,7 @@ static int mir_emit_spilled_scalar_cfg_candidate(MirStream *out)
                  * path) need to know this to skip DE's own runtime
                  * xor-128 flip and only flip HL's sign bit. */
                 int de_holds_biased_constant = 0;
-                int small_positive_increment = 0;
+                int small_step = 0;
                 const struct MirInsn *swapped_left_constant = NULL;
                 int byte_unit_update =
                     mir_binary_is_byte_unit_update(insn);
@@ -38760,12 +38972,9 @@ static int mir_emit_spilled_scalar_cfg_candidate(MirStream *out)
                 if (fused_zero_lhs) {
                     /* EQ/NE is symmetric and HL already holds src2. */
                 } else if (swapped_left_constant != NULL) {
-                    if (insn->immediate == '+' &&
-                        (swapped_left_constant->immediate == 1 ||
-                         swapped_left_constant->immediate == 2))
-                        small_positive_increment =
-                            (int)swapped_left_constant->immediate;
-                    else
+                    small_step = mir_binary_small_step(
+                        insn, swapped_left_constant->immediate);
+                    if (small_step == 0)
                         mir_stream_printf(out, "\tld de,%ld\n",
                                 swapped_left_constant->immediate & 0xffffL);
                 } else if (stack_forwarded_right) {
@@ -38871,12 +39080,10 @@ static int mir_emit_spilled_scalar_cfg_candidate(MirStream *out)
                            mir_binary_only_constant(insn->src2)) {
                     const struct MirInsn *constant =
                         mir_definition(insn->src2);
-                    if (insn->immediate == '+' &&
-                        (constant->immediate == 1 ||
-                         constant->immediate == 2))
-                        small_positive_increment =
-                            (int)constant->immediate;
-                    else
+
+                    small_step = mir_binary_small_step(
+                        insn, constant->immediate);
+                    if (small_step == 0)
                         mir_stream_printf(out, "\tld de,%ld\n",
                                 constant->immediate & 0xffffL);
                 } else if (!stack_forwarded_left &&
@@ -38962,10 +39169,13 @@ static int mir_emit_spilled_scalar_cfg_candidate(MirStream *out)
                 } else if (materialized_zero_equality) {
                     mir_emit_zero_equality(
                         out, (int)insn->immediate);
-                } else if (small_positive_increment != 0) {
-                    mir_stream_puts("\tinc hl\n", out);
-                    if (small_positive_increment == 2)
-                        mir_stream_puts("\tinc hl\n", out);
+                } else if (small_step != 0) {
+                    const char *step = small_step > 0 ? "\tinc hl\n"
+                                                      : "\tdec hl\n";
+
+                    mir_stream_puts(step, out);
+                    if (small_step == 2 || small_step == -2)
+                        mir_stream_puts(step, out);
                 } else if (!mir_emit_scalar_operation(out, insn))
                     goto done;
                 mir_emit_byte_arithmetic_result(out, insn,

@@ -1,0 +1,16 @@
+up < 12
+up <= 17
+up wrap 1522
+up 255 12512
+up <= 254 1262
+down > 17
+down >= 17
+down wrap 4
+down 255 1267
+signed up 0
+signed down -1
+previous 212
+pair 60
+nested 85
+-1 -1 255 257
+2 1 1

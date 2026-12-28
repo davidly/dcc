@@ -349,6 +349,8 @@ const PeepFlowLine *peep_flow_line(int line);
 const PeepBasicBlock *peep_basic_block(int block);
 int peep_basic_block_count(void);
 int peep_registers_dead_after(int line, unsigned registers);
+/* The same, knowing which registers a call or a void return ends. */
+int peep_values_dead_after(int line, unsigned registers, unsigned flags);
 /* True when lines [start,end) call a subroutine local to the function. */
 int peep_function_has_local_calls(int start, int end);
 int peep_flags_dead_after(int line, unsigned flags);

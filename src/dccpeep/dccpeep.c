@@ -2881,7 +2881,7 @@ static int peep_call_uses_stack_args_only(const char *s)
  * Shared liveness deliberately treats opaque calls as reading every register.
  * Refine that proof for cache rewrites using the existing call ABI classifier,
  * following every CFG successor and preserving explicit register reads. */
-static int cache_values_dead_after(int line, unsigned registers, unsigned flags)
+int peep_values_dead_after(int line, unsigned registers, unsigned flags)
 {
     unsigned *visited;
     unsigned *waiting;
@@ -3527,8 +3527,7 @@ static int parse_carry_branch(const char *s, char *mnemonic, char *cond, char *l
  * Only fires when the immediately following line is a bare NC/C branch -
  * the shape this codegen always produces to test the sign it just computed
  * - and only when H, L, D, and E are all provably dead afterward
- * (peep_registers_dead_after, the same CFG-based liveness peep_flags_dead_
- * after already relies on): the replacement's rotate only reproduces the
+ * (peep_values_dead_after): the replacement's rotate only reproduces the
  * flag, not HL/DE's post-SBC contents, unlike the original.
  */
 static int pass_fold_signed_cmp_via_bytes(void)
@@ -3560,7 +3559,7 @@ static int pass_fold_signed_cmp_via_bytes(void)
             continue;
         if (!parse_carry_branch(lines[branch_at], mnemonic, cond, target))
             continue;
-        if (!peep_registers_dead_after(branch_at, regs))
+        if (!peep_values_dead_after(branch_at, regs, 0))
             continue;
         /* The original SBC HL,DE also sets Z (and S, P/V) meaningfully -
          * confirmed as a real miscompile via tests/forint.c, where a "<="
@@ -6307,9 +6306,9 @@ static int pass_cache_global_word_field_reload(void)
                 if (noc == 0) {
                     /* The next BC reference may read a value already live
                      * when this segment began. */
-                    if (!cache_values_dead_after(j + 2, PEEP_REG_BC, 0))
+                    if (!peep_values_dead_after(j + 2, PEEP_REG_BC, 0))
                         continue;
-                } else if (!cache_values_dead_after(
+                } else if (!peep_values_dead_after(
                                j + 2, PEEP_REG_DE, PEEP_FLAG_C)) {
                     continue;
                 }
@@ -9283,7 +9282,7 @@ static int parse_mutable_iy_increment(int line, int offset, int func_start,
         !peep_parse_inc_ix_byte(lines[line + 4], &stored_offset) ||
         stored_offset != offset + 1 ||
         !jump_target_any(lines[line + 3], target) ||
-        !cache_values_dead_after(line + 4, PEEP_REG_A, 0))
+        !peep_values_dead_after(line + 4, PEEP_REG_A, 0))
         return 0;
     sprintf(highbuf, "jr nc,%s", target);
     if (!eq(line + 3, highbuf)) {
@@ -11401,8 +11400,7 @@ static int pass_ix_const_store_when_hl_dead(void)
             immediate > 65535 ||
             !peep_parse_st_ix_pair(
                 lines[i + 1], lines[i + 2], &store_offset) ||
-            !peep_registers_dead_after(
-                i + 2, PEEP_REG_H | PEEP_REG_L))
+            !peep_values_dead_after(i + 2, PEEP_REG_HL, 0))
             continue;
         /* The immediate overwrites HL and the stores consume it
          * locally. No rewrite needs the incoming HL, so a single
