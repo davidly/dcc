@@ -107,7 +107,8 @@ void process_compound(void)
                     mir_capture_stmt(n);
                     ast_process_stmt_metadata(n);
                     dead = ast_stmt_exits(n);
-                }
+                } else if (ast_stmt_has_decl(n))
+                    ast_check_dead_stmt(n);
                 ast_sizeof_reset_stmt();
                 ast_arena_reset(&g_ast_arena);
             } else {

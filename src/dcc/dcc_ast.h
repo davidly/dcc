@@ -476,6 +476,8 @@ int ast_expr_supported(const struct AstNode *n);
 int ast_const_float_fold(const struct AstNode *n, float *out);
 int ast_stmt_supported(const struct AstNode *n);
 int ast_stmt_has_reentry_label(const struct AstNode *n);
+int ast_stmt_has_decl(const struct AstNode *n);
+void ast_check_dead_stmt(const struct AstNode *n);
 int ast_stmt_exits(const struct AstNode *n);
 int ast_last_statement_exits(void);
 

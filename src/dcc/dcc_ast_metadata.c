@@ -464,9 +464,12 @@ void ast_process_stmt_metadata(const struct AstNode *node)
         for (i = 0; i < body->list_len; ++i) {
             if (dead && !ast_stmt_has_reentry_label(body->list[i])) {
                 /* MIR still contains this subtree. Replay its declarations
-                 * and scopes without executing their initializers. */
+                 * and scopes without executing their initializers. Nothing
+                 * else judges them, so their errors are reported. */
                 ++asm_suppress_depth;
+                ++g_dead_replay_depth;
                 ast_process_stmt_metadata(body->list[i]);
+                --g_dead_replay_depth;
                 --asm_suppress_depth;
                 continue;
             }

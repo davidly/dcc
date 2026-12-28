@@ -141,6 +141,7 @@ int g_parse_type_was_enum;
 char pending_asm_buf[8192];
 int  pending_asm_len;
 int  asm_suppress_depth;
+int g_dead_replay_depth;
 int  g_diag_error_count;
 char g_current_compiling_func[64];
 /* Where that function's body starts, for whole-function diagnostics. */

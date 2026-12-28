@@ -24,6 +24,7 @@ void mir_begin_function(const char *name, const char *assembly_name,
 						int sink_purpose, int has_vla,
 						int local_bytes, int implicit_zero_return);
 int mir_is_active(void);
+int mir_set_active(int active);         /* returns the old state */
 
 /* Statements, declarations, and initializer events. */
 void mir_capture_stmt(const struct AstNode *stmt);

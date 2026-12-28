@@ -1,0 +1,7 @@
+<source>:6: error DCC-E0201: use of undeclared identifier 'first'
+            int y = first;
+                    ^
+<source>:15: error DCC-E0201: use of undeclared identifier 'second'
+                int z = second;
+                        ^
+dcc: 2 error(s)

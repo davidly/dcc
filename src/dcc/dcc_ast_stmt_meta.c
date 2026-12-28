@@ -706,7 +706,7 @@ static const char *ast_unsupported_statement_message(const struct AstNode *n)
 
 /* Whether n declares anything: its block locals are not yet in the symbol
  * table, so its identifiers cannot be checked for declaration. */
-static int ast_stmt_has_decl(const struct AstNode *n)
+int ast_stmt_has_decl(const struct AstNode *n)
 {
     int i;
 
@@ -721,6 +721,34 @@ static int ast_stmt_has_decl(const struct AstNode *n)
         if (ast_stmt_has_decl(n->list[i]))
             return 1;
     return 0;
+}
+
+/* Reports the errors of the declarations in a statement nothing enters, which
+ * is not captured: only a replay judges them. It leaves nothing else behind. */
+void ast_check_dead_stmt(const struct AstNode *n)
+{
+    struct ParserState *state = ast_parser_state_save();
+    int errors_before = errors;
+    int saved_strings = nstrings;
+    int saved_enums = nenum_consts;
+    int saved_debug = opt_debug;
+    int saved_debug_lines = opt_debug_lines;
+    int was_active = mir_set_active(0);
+    int found;
+
+    opt_debug = opt_debug_lines = 0;
+    ++asm_suppress_depth;
+    ++g_dead_replay_depth;
+    ast_process_stmt_metadata(n);
+    --g_dead_replay_depth;
+    mir_set_active(was_active);
+    opt_debug = saved_debug;
+    opt_debug_lines = saved_debug_lines;
+    nenum_consts = saved_enums;
+    nstrings = saved_strings;
+    found = errors - errors_before;
+    ast_parser_state_restore(state);
+    errors += found;
 }
 
 int ast_process_statement(void)

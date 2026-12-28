@@ -1209,9 +1209,9 @@ class BindIdTests(unittest.TestCase):
                     self.assertEqual(got["published"], ids, flags)
                     self.assertEqual(got["unpublished_at_function_end"], 0, flags)
 
-    def test_dead_statement_without_label_stays_unpublished(self):
+    def test_dead_statement_without_label_is_published_by_its_error_check(self):
         got = self.counters(DEAD_NO_LABEL)
-        self.assertEqual(got, {"ids": 2, "published": 0, "unpublished_at_function_end": 2})
+        self.assertEqual(got, {"ids": 2, "published": 2, "unpublished_at_function_end": 0})
 
     def test_gate_probe_does_not_publish(self):
         got = self.counters(PROBE_FRAME)

@@ -507,8 +507,9 @@ void dcc_error_at(const char *file, int line, long ofs, const char *msg, const c
      * speculative re-parse of a function body before its own locals are
      * declared for this pass) - never for a diagnostic a user should see, so
      * a type/syntax complaint raised while it's set is a false positive of
-     * the speculative context, not a real error in the program. */
-    if (asm_suppress_depth > 0)
+     * the speculative context, not a real error in the program. Dead block
+     * statements are the exception: their replay is the only check they get. */
+    if (asm_suppress_depth > g_dead_replay_depth)
         return;
 
     fn = file && file[0] ? file : (input_name ? input_name : "<input>");
