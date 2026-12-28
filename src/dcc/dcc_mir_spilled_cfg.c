@@ -36366,6 +36366,7 @@ static int mir_emit_spilled_scalar_cfg_candidate(MirStream *out)
      * on first actual use) when return_count > 1, so a function with a
      * single return - the common case - emits byte-for-byte identical
      * code to before this change. */
+    mir.debug_param_shift = 0;
     for (i = 0; i < mir.count; ++i)
         if (mir.insns[i].opcode == MIR_RETURN)
             ++return_count;

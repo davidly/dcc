@@ -993,9 +993,8 @@ void mir_emit_debug_locations(MirStream *out, int point, int allow_registers)
             (object >= 0 && !mir.debug_object_fully_promoted[object]);
         if (stable_frame) {
             offset = mir.declared_offsets[declaration];
-            if (mir.declared_storage[declaration] == SC_PARAM &&
-                mir_home_uses_iy())
-                offset += 2;
+            if (mir.declared_storage[declaration] == SC_PARAM)
+                offset += mir.debug_param_shift;
             if (mir.declared_storage[declaration] == SC_PARAM || offset >= 0 ||
                 -offset <= mir_effective_local_bytes())
                 mir_debug_emit_location(out, declaration, "frame", offset);

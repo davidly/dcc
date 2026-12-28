@@ -1,5 +1,10 @@
 # Changelog
 
+## Debugger parameter locations (2026-12-28)
+
+- With `-gline`, the debugger showed the wrong value for many parameters: their
+  location counted a saved IY that the function never pushed.
+
 ## Nested-block pointers and for-init variables (2026-12-28)
 
 - Pointers, arrays and members declared in a nested block now take their type

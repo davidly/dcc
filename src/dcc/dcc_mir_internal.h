@@ -362,6 +362,7 @@ struct MirFunction {
     int *debug_object_in;
     int *debug_object_out;
     int debug_object_state_count;
+    int debug_param_shift;      /* bytes the emitted prologue pushes between the parameters and IX */
     struct MirDebugDecl *debug_decls;
     int debug_decl_count;
     unsigned char debug_object_fully_promoted[256];

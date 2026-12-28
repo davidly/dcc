@@ -2807,6 +2807,7 @@ int mir_try_emit_homed_scalar_cfg(MirStream *out)
      * `jp` to it instead of duplicating ix/iy restore + ret. */
     last_insn_is_return =
         mir.count > 0 && mir.insns[mir.count - 1].opcode == MIR_RETURN;
+    mir.debug_param_shift = uses_iy ? 2 : 0;
     if (frameless) {
         if (opt_stack_check)
             mir_emit_runtime_call(out, "__stchk");
