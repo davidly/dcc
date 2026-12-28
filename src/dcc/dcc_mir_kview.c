@@ -382,7 +382,6 @@ static void mir_kview_digest(struct MirKViewDigest *digest,
     mir_kview_mix(digest, mir.next_value);
     mir_kview_mix(digest, mir.object_count);
     mir_kview_mix(digest, opt_debug);
-    mir_kview_mix(digest, opt_debug_lines);
     for (k = 0; k < KV_COUNT(mir_kview_function_fields); ++k) {
         const struct MirKViewScalar *scalar = &mir_kview_function_fields[k];
         long value = mir_kview_read((const char *)&mir + scalar->offset,
@@ -427,8 +426,7 @@ static void mir_kview_digest(struct MirKViewDigest *digest,
             const struct MirKViewField *field = &mir_kview_fields[k];
 
             if (field->offset == offsetof(struct MirInsn, base_name) &&
-                (insn->opcode == MIR_CALL ||
-                 insn->opcode == MIR_CALL_AGGREGATE))
+                insn->opcode == MIR_CALL)
                 continue;
             if (field->kind == KV_TEXT)
                 mir_kview_mix_text(digest,
@@ -438,6 +436,11 @@ static void mir_kview_digest(struct MirKViewDigest *digest,
                       insn->opcode == MIR_BINARY))
                 mir_kview_mix_type(digest, types,
                                    (int)mir_kview_get(insn, field));
+            else if (insn->opcode == MIR_CALL &&
+                     field->offset == offsetof(struct MirInsn, memory_flags))
+                mir_kview_mix(digest, insn->memory_flags &
+                                      ~(MIR_CALL_FLAG_FORMAT_HEX |
+                                        MIR_CALL_FLAG_FORMAT_OCTAL));
             else
                 mir_kview_mix(digest, mir_kview_get(insn, field));
         }
