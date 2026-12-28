@@ -437,6 +437,9 @@ struct AsmName {
 };
 
 struct TypeDef {
+    long pos;               /* source position of its declaration */
+    int gen;                /* and the source generation of that position */
+    int maybe_hidden;       /* an object of the same name was declared since */
     char name[64];
     int type;
     int bank_is_const;
@@ -941,6 +944,9 @@ int parse_typed_enum_const_expr(void);
 long parse_typed_const_long_expr(void);
 void parse_static_assert_decl(void);
 int starts_type(void);
+int find_type_name(const char *name);
+void note_typedef_hider(const char *name);
+long ast_block_decl_pos(const char *name);
 
 /* ---- symbols ---- */
 struct Sym *find_local(const char *name);
@@ -1383,10 +1389,8 @@ int ast_bound_hider(const struct AstBoundDecl *head, const char *name, int *kind
  * built, when that declaration is in the identity-keyed slice (a nested-block
  * or for-init integer scalar, data pointer, array, VLA, folded-constant,
  * volatile-scalar, float, struct/union or volatile struct/union local, or a
- * nested-block static, see bind_id_eligible); 0 otherwise.
- * `visible` is the symbol the build froze for the identifier: a record other
- * than an integer scalar that hides one is not stamped. */
-int ast_bind_lookup_ident(const char *name, const struct Sym *visible);
+ * nested-block static, see bind_id_eligible); 0 otherwise. */
+int ast_bind_lookup_ident(const char *name);
 /* Whether the innermost declaration of `name` visible while a statement is
  * built is an open block's or a for-init's own declaration (of any kind),
  * which hides every enumeration constant of that spelling declared further

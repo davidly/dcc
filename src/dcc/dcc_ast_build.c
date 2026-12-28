@@ -117,6 +117,8 @@ static int ast_block_enum_floor;
 static int ast_block_decl_hides(const char *name);
 static int ast_block_decl_is_array(const char *name);
 static int ast_block_decl_value_type(const char *name);
+struct DeclBinding;
+static const struct DeclBinding *ast_block_decl_find(const char *name);
 static int ast_expr_is_array_row(const struct AstNode *n);
 
 struct Sym *ast_ident_symbol(const struct AstNode *n)
@@ -843,34 +845,16 @@ static int ast_pending_ident_type(const struct AstNode *n, int binding)
 {
     const struct AstBoundDecl *bound = ast_bind_decl(n->decl_id);
 
-    if (bound == NULL)
+    if (bound == NULL) {
+        if (ast_block_decl_find(n->sval) == NULL && !n->hides_enum &&
+            find_enum_const(n->sval) >= 0)
+            return TYPE_INT;
         return binding ? 0 : ast_block_decl_value_type(n->sval);
+    }
     if (bound->view.is_vla)
         return ast_bound_pointer_type(n);
     return bound->view.is_array || type_is_struct_object(bound->view.type)
         ? 0 : bound->view.type;
-}
-
-/* Whether an outer object that an integer for-init variable hides would give
- * the variable's uses the wrong lowering. An integer does if just one of the two
- * is _Bool, if it is narrower and unsigned, or if it promotes to another type
- * and is wider or differs in sign. */
-static int ast_outer_misstates(const struct Sym *outer, const struct Sym *view)
-{
-    int from = promote_int_type(outer->type);
-    int to = promote_int_type(view->type);
-    int size = type_size(outer->type);
-    int view_size = type_size(view->type);
-
-    if (outer->storage == SC_FUNC)
-        return 0;
-    if (outer->is_array || type_ptr_depth(outer->type) > 0 ||
-        type_is_float(outer->type) || type_is_struct_object(outer->type) ||
-        type_is_bool(outer->type) != type_is_bool(view->type))
-        return 1;
-    if ((outer->type & TYPE_UNSIGNED) != 0 && size < view_size)
-        return 1;
-    return from != to && (size > view_size || ((from ^ to) & TYPE_UNSIGNED) != 0);
 }
 
 static struct AstNode *p_primary(struct AstArena *ar)
@@ -1004,9 +988,8 @@ static struct AstNode *p_primary(struct AstArena *ar)
             note_outer_use(n->sym, g_lex.tok_start_pos);
         ast_row_bind_ident(n, n->sym);
         if (ast_bind_building(ar)) {
-            n->decl_id = ast_bind_lookup_ident(n->sval, n->sym);
-            if (n->decl_id != 0 && n->sym != NULL && n->hidden_sym == NULL &&
-                ast_outer_misstates(n->sym, &ast_bind_decl(n->decl_id)->view)) {
+            n->decl_id = ast_bind_lookup_ident(n->sval);
+            if (n->decl_id != 0 && n->sym != NULL) {
                 n->hidden_sym = n->sym;
                 n->sym = NULL;
             }
@@ -1026,7 +1009,7 @@ static struct AstNode *p_primary(struct AstArena *ar)
             n->rec = s3p1_ident_rec(n->sval, g_lex.tok_start_pos);
             s3p1_ident_use(n, ar);
         }
-        if (n->sym == NULL && !n->hides_enum)
+        if (n->sym == NULL)
             n->type = ast_pending_ident_type(n, ast_bind_building(ar));
         if (g_s3p1_verify)
             s3p1_use(g_lex.tok.text, g_lex.tok_start_pos, n->sym, n->hidden_sym,
@@ -1152,14 +1135,7 @@ static int ast_integer_by_form(const struct AstNode *n)
             bind_stat("A4.by_form_hidden");
             return 0;
         }
-        /* Not hidden by a pending block declaration and not yet in the
-         * symbol table: a C99 for-init declaration, whose pointer type
-         * would make the subscript meaningless. */
-        if (symbol == NULL) {
-            bind_stat("A4.by_form_unresolved");
-            return 1;
-        }
-        return symbol->storage != SC_FUNC && !symbol->is_array &&
+        return symbol != NULL && symbol->storage != SC_FUNC && !symbol->is_array &&
                !symbol->is_const_value && symbol->type != 0 &&
                type_ptr_depth(symbol->type) == 0 &&
                !type_is_struct_object(symbol->type) &&
@@ -1196,20 +1172,24 @@ static int ast_reverse_subscript(struct AstNode *index, int lvalue)
     if (ast_pointer_expr_type(left, &pointer_type, &no_deref))
         return 0;
     if (!ast_pointer_expr_type(right, &pointer_type, &no_deref)) {
-        /* A pointer declared in a pending nested block has no type yet, and
-         * a store through it is only lowered with the pointer as the base. */
+        /* A name of a pending nested block has no symbol, and a store through
+         * it is only lowered with the pointer as the base. */
         if (right->kind == AST_MEMBER) {
             if (!ast_expr_is_array_decay(right) &&
                 type_ptr_depth(ast_expr_type_for_sizeof(right)) == 0)
                 return 0;
-        } else if (right->kind != AST_IDENT ||
-                   right->type != 0 ||
-                   !(ast_block_decl_is_array(right->sval) ||
-                     ((lvalue || ast_integer_by_form(left)) &&
-                      ast_block_decl_hides(right->sval))))
+        } else if (right->kind != AST_IDENT) {
             return 0;
-        else
+        } else if (right->type != 0) {
+            if (type_ptr_depth(right->type) == 0)
+                return 0;
+        } else if (!(ast_block_decl_is_array(right->sval) ||
+                     ((lvalue || ast_integer_by_form(left)) &&
+                      ast_block_decl_hides(right->sval)))) {
+            return 0;
+        } else {
             bind_stat("A4.reverse_pending");
+        }
     } else if (!lvalue && left->kind == AST_INT_LIT &&
                !type_is_struct_object(type_decay_ptr(pointer_type)) &&
                type_size(type_decay_ptr(pointer_type)) <= 2) {
@@ -2071,6 +2051,8 @@ static struct AstNode *ast_build_default_stmt(struct AstArena *ar)
  * statement so snippet fast-path shapes still defer. */
 static struct AstNode *ast_build_decl_span(struct AstArena *ar);
 
+static int ast_block_decl_count;
+static void ast_block_decl_push(const struct AstNode *decl);
 static void ast_decl_span_bind_tags(const struct AstNode *n);
 static void ast_decl_span_bind_names(const struct AstNode *n, int functions);
 static void ast_decl_span_bind(struct AstArena *ar, const struct AstNode *n, int scope_mark,
@@ -2096,6 +2078,7 @@ static struct AstNode *ast_build_for_stmt_scoped(struct AstArena *ar)
         init = ast_build_decl_span(ar);
         if (init == NULL)
             return NULL;
+        ast_block_decl_push(init);
         ast_decl_span_bind_tags(init);
         ast_decl_span_bind_names(init, 0);
         ast_decl_span_bind(ar, init, ast_bind_scope_mark(), 1);
@@ -2151,6 +2134,7 @@ static struct AstNode *ast_build_for_stmt(struct AstArena *ar)
     int enum_scope = enum_scope_base;
     int enum_floor = ast_block_enum_floor;
     int bind_mark = ast_bind_scope_mark();
+    int decl_base = ast_block_decl_count;
     long open_pos = g_lex.tok_start_pos;
 
     /* Enumerators the init declares fold to their values as the statement is
@@ -2164,6 +2148,7 @@ static struct AstNode *ast_build_for_stmt(struct AstArena *ar)
         s3p1_span(open_pos, g_lex.tok_start_pos);
     leave_tag_scope();
     ast_bind_scope_release(bind_mark);
+    ast_block_decl_count = decl_base;
     nenum_consts = enum_base;
     enum_scope_base = enum_scope;
     ast_block_enum_floor = enum_floor;
@@ -2218,6 +2203,7 @@ static struct AstNode *ast_build_switch_stmt(struct AstArena *ar)
 struct DeclBinding {
     const char *name;
     struct DeclBinding *next;
+    long pos;           /* source position of the declarator's name */
     int is_array;
     int value_type;     /* type of a use as a value (an array decays), 0 if unknown */
 };
@@ -2245,11 +2231,6 @@ struct DeclSpan {
      * NAME and counter_init its value; otherwise counter_name[0] == 0. */
     char counter_name[DECL_SPAN_NAME_LEN];
     long counter_init;
-    /* `[register|const] <scalar type> NAME [= init];` with one declarator:
-     * simple_type is the declared scalar type, else 0.  Volatile, pointer,
-     * array, and multi-declarator spans record 0. */
-    int simple_type;
-    char simple_name[DECL_SPAN_NAME_LEN];
     /* The declarators bound at build time and how the bind ended (0 not
      * attempted, 1 bound, 2 gave up). */
     struct AstBoundDecl *bound;
@@ -2304,8 +2285,6 @@ static struct AstNode *ast_build_decl_span(struct AstArena *ar)
     int depth;
     int prev_kind;
     int counter_step;
-    int simple_step;
-    int simple_type;
     int is_typedef;
     int in_initializer = 0;
     int parenthesized_declarator = 0;
@@ -2317,6 +2296,7 @@ static struct AstNode *ast_build_decl_span(struct AstArena *ar)
     int in_members = 0;
     int identifier_candidate = 0;
     char identifier[sizeof(g_lex.tok.text)];
+    long identifier_pos = 0;
     char prev_id[DECL_SPAN_NAME_LEN];
 
     sp = (struct DeclSpan *)ast_arena_alloc(ar, sizeof(struct DeclSpan));
@@ -2333,15 +2313,11 @@ static struct AstNode *ast_build_decl_span(struct AstArena *ar)
     sp->bindings = NULL;
     sp->counter_name[0] = 0;
     sp->counter_init = 0;
-    sp->simple_type = 0;
-    sp->simple_name[0] = 0;
     sp->bound = NULL;
     sp->bind_state = 0;
     prev_kind = 0;
     prev_id[0] = 0;
     counter_step = 0;
-    simple_step = 0;
-    simple_type = 0;
     is_typedef = g_lex.tok.kind == TOK_TYPEDEF || g_lex.tok.kind == TOK_STATIC_ASSERT;
 
     depth = 0;
@@ -2359,8 +2335,10 @@ static struct AstNode *ast_build_decl_span(struct AstArena *ar)
             struct DeclBinding *binding = ast_arena_alloc(ar, sizeof(*binding));
 
             binding->name = ast_arena_strdup(ar, identifier);
+            binding->pos = identifier_pos;
             binding->is_array = depth == 0 && kind == '[';
             binding->value_type = 0;
+            note_typedef_hider(identifier);
             binding->next = sp->bindings;
             sp->bindings = binding;
             recorded_declarator = 1;
@@ -2380,9 +2358,12 @@ static struct AstNode *ast_build_decl_span(struct AstArena *ar)
         }
         identifier_candidate = !is_typedef && !in_initializer && !recorded_declarator &&
             kind == TOK_ID && !previous_was_tag &&
+            prev_kind != 0 &&   /* the first token is a specifier, even in `T;` */
             (depth == 0 || (depth == 1 && parenthesized_declarator));
-        if (identifier_candidate)
+        if (identifier_candidate) {
             strcpy(identifier, g_lex.tok.text);
+            identifier_pos = g_lex.tok_start_pos;
+        }
         previous_was_tag = kind == TOK_STRUCT || kind == TOK_UNION || kind == TOK_ENUM;
         if (previous_was_tag) {
             tag_state = 1;
@@ -2452,63 +2433,6 @@ static struct AstNode *ast_build_decl_span(struct AstArena *ar)
         }
         if (counter_step < 0)
             sp->counter_name[0] = 0;
-        /* Simple scalar declaration `[register|const] T NAME [= init];`. */
-        switch (simple_step) {
-        case 0:
-            if (kind == TOK_REGISTER || kind == TOK_CONST)
-                break;
-            if (kind == TOK_INT) {
-                simple_type = TYPE_INT;
-                simple_step = 2;
-            } else if (kind == TOK_UNSIGNED) {
-                simple_type = TYPE_INT | TYPE_UNSIGNED;
-                simple_step = 1;
-            } else if (kind == TOK_ID) {
-                int td = find_typedef(g_lex.tok.text);
-                if (td >= 0 && !typedefs[td].is_volatile &&
-                    typedefs[td].array_len == 0 && !typedefs[td].is_func &&
-                    typedefs[td].dim_count == 0 &&
-                    type_ptr_depth(typedefs[td].type) == 0 &&
-                    !type_is_struct_object(typedefs[td].type)) {
-                    simple_type = typedefs[td].type;
-                    simple_step = 2;
-                } else
-                    simple_step = -1;
-            } else
-                simple_step = -1;
-            break;
-        case 1:
-            if (kind == TOK_INT)
-                break;
-            /* fall through: `unsigned NAME` */
-        case 2:
-            if (kind == TOK_CONST)
-                break;
-            if (kind == TOK_ID && strlen(g_lex.tok.text) < DECL_SPAN_NAME_LEN) {
-                strcpy(sp->simple_name, g_lex.tok.text);
-                simple_step = 3;
-            } else
-                simple_step = -1;
-            break;
-        case 3:
-            if (kind == ';' && depth == 0)
-                simple_step = 4;
-            else if (kind == '=')
-                simple_step = 5;
-            else
-                simple_step = -1;
-            break;
-        case 5:
-            if (kind == ',' && depth == 0)
-                simple_step = -1;
-            else if (kind == ';' && depth == 0)
-                simple_step = 4;
-            break;
-        default:
-            break;
-        }
-        if (simple_step < 0)
-            sp->simple_name[0] = 0;
         prev_kind = kind;
         /* C99/C11 6.8.5p3 permits only object declarations with storage class
          * auto or register in a for-init declaration.  dcc treats auto/register
@@ -2535,26 +2459,10 @@ static struct AstNode *ast_build_decl_span(struct AstArena *ar)
         next_token();
     }
 
-    if (simple_step == 4 && sp->simple_name[0] != 0)
-        sp->simple_type = simple_type;
-    else
-        sp->simple_name[0] = 0;
-
     n = ast_new(ar, AST_DECL);
     n->aux = sp;
     n->line = sp->tok_line;
     return n;
-}
-
-int ast_decl_span_simple_type(const struct AstNode *n, const char *name)
-{
-    const struct DeclSpan *sp;
-
-    if (n == NULL || n->kind != AST_DECL || (sp = n->aux) == NULL ||
-        sp->simple_type == 0 || strcmp(sp->simple_name, name) != 0)
-        return 0;
-    bind_stat("A8.simple_type_hit");
-    return sp->simple_type;
 }
 
 int ast_decl_span_touches_name(const struct AstNode *n, const char *name)
@@ -2784,7 +2692,6 @@ void ast_scan_decl_span(const struct AstNode *n)
  * constants leave scope with the block. A later block declaration of the
  * same name shadows the constant, so its references are left alone. */
 static const struct AstNode **ast_block_decls;
-static int ast_block_decl_count;
 static int ast_block_decl_capacity;
 static int ast_block_enum_floor = -1;
 static int ast_block_enum_decl_depth[MAX_ENUM_CONSTS];
@@ -2974,10 +2881,10 @@ static void ast_decl_span_note_type(const struct AstNode *n, const char *name, i
 /* Declares the functions a block declaration names (`int f(int), x;`) while
  * the AST is built, so the calls that follow in the block are typed by the
  * prototype, and records the types of the plain objects beside them. A for-init
- * or static declaration declares no function. Replay declares them again, finding the same symbols. Declarators
- * of the plain `name(` form and functions returning a pointer to function
- * (`T (*name(params))(...)`) are walked; other objects and parenthesised
- * declarators are skipped over. */
+ * or static declaration declares no function. Replay declares them again,
+ * finding the same symbols. Declarators of the plain `name(` form and functions
+ * returning a pointer to function (`T (*name(params))(...)`) are walked; other
+ * objects and parenthesised declarators are skipped over. */
 static void ast_decl_span_bind_names(const struct AstNode *n, int functions)
 {
     struct DeclSpanSave save;
@@ -3405,6 +3312,24 @@ static const struct DeclBinding *ast_block_decl_binding(const char *name)
     return binding;
 }
 
+/* The source position of the innermost pending declaration of `name` that
+ * precedes the current token, or -1. The specifiers of a declaration come before
+ * the name it declares, so `T T;` still finds the typedef. */
+long ast_block_decl_pos(const char *name)
+{
+    int i;
+
+    for (i = ast_block_decl_count - 1; i >= 0; --i) {
+        const struct DeclSpan *span = ast_block_decls[i]->aux;
+        const struct DeclBinding *binding;
+
+        for (binding = span->bindings; binding != NULL; binding = binding->next)
+            if (binding->pos < g_lex.tok_start_pos && strcmp(binding->name, name) == 0)
+                return binding->pos;
+    }
+    return -1;
+}
+
 static int ast_block_decl_hides(const char *name)
 {
     return ast_block_decl_binding(name) != NULL;
@@ -3421,11 +3346,13 @@ static int ast_block_decl_is_array(const char *name)
 }
 
 static void ast_decl_span_add_binding(struct AstArena *ar, struct DeclSpan *sp,
-                                      const char *name, int type, int is_array)
+                                      const char *name, long pos, int type, int is_array)
 {
     struct DeclBinding *binding = ast_arena_alloc(ar, sizeof(*binding));
 
     binding->name = name;
+    binding->pos = pos;
+    note_typedef_hider(name);
     binding->is_array = is_array;
     binding->value_type = is_array ? type_add_ptr(type) : type;
     binding->next = sp->bindings;
@@ -3455,7 +3382,8 @@ void ast_lookahead_siblings(struct AstArena *ar, const char *name, int base, int
 
     memset(sp, 0, sizeof(*sp));
     decl->aux = sp;
-    ast_decl_span_add_binding(ar, sp, name, base, is_array);
+    /* The lexer is just past `name`. */
+    ast_decl_span_add_binding(ar, sp, name, g_lex.tok_start_pos - 1, base, is_array);
     while (g_lex.tok.kind != TOK_EOF && !(depth == 0 && g_lex.tok.kind == ';')) {
         if (depth == 0 && accept(',')) {
             int type = base;
@@ -3464,14 +3392,15 @@ void ast_lookahead_siblings(struct AstArena *ar, const char *name, int base, int
                 type = type_add_ptr(type);
             if (g_lex.tok.kind == TOK_ID) {
                 char *sibling = cur_text(ar);
+                long pos = g_lex.tok_start_pos;
 
                 next_token();
-                ast_decl_span_add_binding(ar, sp, sibling, type, g_lex.tok.kind == '[');
+                ast_decl_span_add_binding(ar, sp, sibling, pos, type, g_lex.tok.kind == '[');
             }
             continue;
         }
-        depth += (g_lex.tok.kind == '(' || g_lex.tok.kind == '[') -
-                 (g_lex.tok.kind == ')' || g_lex.tok.kind == ']');
+        depth += (g_lex.tok.kind == '(' || g_lex.tok.kind == '[' || g_lex.tok.kind == '{') -
+                 (g_lex.tok.kind == ')' || g_lex.tok.kind == ']' || g_lex.tok.kind == '}');
         next_token();
     }
     next_token();

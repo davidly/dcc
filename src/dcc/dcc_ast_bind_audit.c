@@ -37,16 +37,6 @@
  * overlay with find_local, which only sees the visible records; function
  * declarators, pruned declarators and give-up barriers ride along invisible.
  * DCC_BIND_AUDIT=1 also checks the identity pass against the legacy M1 pass.
- * The guard withholds the id of a record that hides a symbol the build still
- * sees (a function-scope static or a parameter hidden by a for-init pointer,
- * say) unless it is an integer scalar: the frozen symbol would give its type,
- * opcode or volatility to the local's slot, so a pointer, array, variable-length
- * array, folded constant, volatile, float, struct or union local keeps the
- * name-keyed path (S2e5.guard_visible.* counts the volatile, const and float
- * ones, S2e6.guard_visible.* the struct and volatile struct ones). A static
- * that hid a visible symbol would be withheld too (it is no integer scalar);
- * none did over the S2e7 census and hunts, the hidden symbol not being the
- * one the build froze for the identifier.
  * Function pointers, row pointers, pointee-volatile pointers and volatile arrays
  * are not stamped at all. A struct or union value is stamped by the flags of its
  * record only (never the tag, field list or size); one declared together with
@@ -82,7 +72,7 @@
  * constant is marked AstNode::hides_enum when the innermost visible record of
  * the spelling is a nested declaration of any kind (ast_bind_declares_ident()),
  * so no later pass reads the constant for it; that test sees the innermost
- * record whatever its kind, the pointer rule above only withholds the id.
+ * record whatever its kind.
  * The loop-header object merges (MIR_OBJECT_MERGE, S4a0) are stamped the same
  * way: mir_emit_object_merges() asks ast_bound_hider() for the innermost open
  * bound declaration of the merged object's spelling (the records of the open
@@ -553,30 +543,12 @@ static const struct AstBoundDecl *bind_innermost(const char *name, int mark, int
     return NULL;
 }
 
-int ast_bind_lookup_ident(const char *name, const struct Sym *visible)
+int ast_bind_lookup_ident(const char *name)
 {
     const struct AstBoundDecl *rec = bind_innermost(name, 0, 0);
 
     if (rec == NULL)
         return 0;
-    /* A pointer that hides a symbol the build still sees (a function-scope
-     * static, say) keeps the name-keyed path: the frozen symbol would give
-     * opcode and type of the hidden one to the pointer's slot. */
-    if (visible != NULL && !bind_slice_eligible(rec)) {
-        if (bind_stats_enabled()) {
-            if (bind_volatile_eligible(rec))
-                bind_stat("S2e5.guard_visible.volatile");
-            else if (bind_const_eligible(rec))
-                bind_stat("S2e5.guard_visible.const");
-            else if (bind_float_eligible(rec))
-                bind_stat("S2e5.guard_visible.float");
-            else if (bind_struct_eligible(rec))
-                bind_stat("S2e6.guard_visible.struct");
-            else if (bind_volatile_struct_eligible(rec))
-                bind_stat("S2e6.guard_visible.vstruct");
-        }
-        return 0;
-    }
     return bind_id_eligible(rec) ? rec->decl_id : 0;
 }
 

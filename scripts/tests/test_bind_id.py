@@ -1040,8 +1040,8 @@ int f(int argc)
 int main(int argc, char **argv) { return f(argc); }
 """
 
-# Hidden-outer shapes: the build still sees the hidden symbol, so the
-# record is withheld (guard) and M1 names it.
+# Hidden-outer shapes: the build binds the inner declaration, so its record
+# is stamped and M1 has nothing to rename.
 VCF_GUARD = """\
 int sink;
 int gv = 7;
@@ -1358,15 +1358,14 @@ class BindIdTests(unittest.TestCase):
                     audited = compile_source(source, flags, audit=True)
                     self.assertEqual(audited.mac, old.mac, flags)
 
-    def test_pointer_hiding_a_visible_symbol_stays_name_keyed(self):
-        # The build still sees the hidden static, so the frozen symbol would
-        # give its type to the pointer's slot: no identity, M1 renames it.
+    def test_pointer_hiding_a_visible_symbol_is_stamped(self):
+        # The hidden static must not give its type to the pointer's slot.
         for flags in FLAGS:
             done = compile_source(POINTER_STATIC_HIDE, flags, audit=True)
             self.assertEqual(done.returncode, 0, done.stderr)
             self.assertNotIn("identity pass and M1", done.stderr)
-            self.assertEqual(counter(done, "S2e3.id_insns_ptr"), 1, flags)   # the nested block only
-            self.assertGreater(counter(done, "S2e3.id_ptr_decls"), 0, flags)
+            self.assertGreater(counter(done, "S2e3.id_insns_ptr"), 1, flags)
+            self.assertEqual(counter(done, "M1.rewrite.pointer"), 0, flags)
 
     def test_excluded_pointer_families_stay_name_keyed(self):
         for flags in FLAGS:
@@ -1551,13 +1550,12 @@ class ArrayVlaIdentity(unittest.TestCase):
             self.assertGreater(counter(done, "M1.rewrite.array") +
                                counter(done, "M1.rewrite.vla"), 0, flags)
 
-    def test_sizeof_of_a_symbol_name_stays_name_keyed(self):
-        # The whole-VLA and index-root `sizeof` forms carry the frozen
-        # symbol's spelling, so a hiding inner declaration renames them.
+    def test_sizeof_names_the_vla_only_where_it_is_not_hidden(self):
+        # The for-init array hides the VLA: its sizes are constants.
         done = self.audited(ARRAY_SYMNAME, ())
-        self.assertGreater(counter(done, "S2e4.vlasize_symname"), 0)
-        self.assertGreater(counter(done, "S2e4.vlasize_root_symname"), 0)
-        self.assertGreater(counter(done, "M1.rewrite_note.vlasize_symname.array"), 0)
+        self.assertEqual(counter(done, "S2e4.vlasize_symname"), 1)
+        self.assertEqual(counter(done, "S2e4.vlasize_root_symname"), 2)
+        self.assertEqual(counter(done, "M1.rewrite_note.vlasize_symname.array"), 0)
 
     def test_excluded_families_stay_name_keyed(self):
         for flags in FLAGS:
@@ -1651,16 +1649,13 @@ class VolatileConstFloatIdentity(unittest.TestCase):
                         "M1.rewrite.volatile.funcptr"):
                 self.assertGreater(counter(done, key), 0, (key, flags))
 
-    def test_visible_symbol_guard_withholds_the_record(self):
-        for flags in FLAGS:
-            done = self.audited(VCF_GUARD, flags)
-            for kind in self.KINDS:
-                self.assertGreater(counter(done, "S2e5.guard_visible." + kind), 0, (kind, flags))
-                self.assertGreater(counter(done, "M1.rewrite." + kind), 0, (kind, flags))
-            self.assertGreater(self.stamped(done), 0, flags)
-        done = self.audited(VCF_VOLATILE_FOR, ())
-        self.assertGreater(counter(done, "S2e5.guard_visible.volatile"), 0)
-        self.assertGreater(counter(done, "S2e5.id_insns_volatile"), 0)
+    def test_object_hiding_a_visible_symbol_is_stamped(self):
+        for source in (VCF_GUARD, VCF_VOLATILE_FOR):
+            for flags in FLAGS:
+                done = self.audited(source, flags)
+                for kind in self.KINDS:
+                    self.assertEqual(counter(done, "M1.rewrite." + kind), 0, (kind, flags))
+                self.assertGreater(self.stamped(done), 0, flags)
 
     def test_unreachable_declarations_keep_their_names_in_the_reports(self):
         # A pruned NOP keeps the replaced instruction's name and the MIR
@@ -1972,8 +1967,7 @@ class StructIdentity(unittest.TestCase):
                                      counter(done, "S2c2.id_insns"), flags)
 
     def test_stamped_struct_sites_leave_no_m1_rewrite(self):
-        # `guard` keeps the struct hiding a symbol the build sees on M1 by design.
-        for name in ("basic", "enum_param", "for_init", "flow", "unreachable"):
+        for name in ("basic", "enum_param", "for_init", "guard", "flow", "unreachable"):
             with self.subTest(name):
                 done = self.audited(dict(STRUCT_PROGRAMS)[name])
                 for site in self.STRUCT_SITES:
@@ -2024,16 +2018,17 @@ class StructIdentity(unittest.TestCase):
                         "M1.rewrite.array", "M1.rewrite.array.struct", "M1.rewrite.pointer.pointee_volatile"):
                 self.assertEqual(counter(done, key), counter(old, key), key)
 
-    def test_visible_symbol_guard_withholds_the_record(self):
+    def test_struct_hiding_a_visible_symbol_is_stamped(self):
         for flags in FLAGS:
             done = self.audited(STRUCT_GUARD, flags)
-            self.assertGreater(counter(done, "S2e6.guard_visible.struct"), 0, flags)
-            self.assertGreater(counter(done, "M1.rewrite.struct"), 0, flags)
+            self.assertGreater(counter(done, "S2e6.id_insns_struct"), 0, flags)
+            self.assertEqual(counter(done, "M1.rewrite.struct"), 0, flags)
         done = self.audited(STRUCT_DECLS + "int main(void)\n{\n    int r = 0;\n"
                             "    volatile struct P vs;\n    vs.x = 1;\n"
                             "    for (volatile struct P vs = { 1, 2 }; vs.x < 3; vs.x++) r += vs.y;\n"
                             "    return r + vs.x;\n}\n")
-        self.assertGreater(counter(done, "S2e6.guard_visible.vstruct"), 0)
+        self.assertGreater(counter(done, "S2e6.id_insns_vstruct"), 0)
+        self.assertEqual(counter(done, "M1.rewrite.struct"), 0)
 
     def test_census_partitions_the_struct_population(self):
         for name in ("basic", "tags", "residue", "guard", "for_init", "volatile"):

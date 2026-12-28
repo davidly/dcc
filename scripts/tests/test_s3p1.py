@@ -140,7 +140,7 @@ class ScanPositionRecordTests(unittest.TestCase):
                 self.assertEqual(checked.mac, plain.mac)
 
 
-REPLAYED_ANON = (
+HIDING_ANON = (
     "int f(int n)\n{\n    int acc = 0;\n    {\n        enum { a = 1 };\n"
     "        for (long a = 0; a < n; a++) { struct { char w; } an8; acc += (int)sizeof(an8); }\n"
     "    }\n%s    return acc;\n}\n\n"
@@ -193,39 +193,7 @@ class RowOverflowTests(unittest.TestCase):
         self.assertFalse([k for k in counters if k.startswith("FAIL")])
 
 
-class RecordOnlyWalkLeavesNoTraceTests(unittest.TestCase):
-    """The expected values were taken from the compiler before the record-only
-    walk existed (dfc5696d): the walk must not change what is emitted."""
-
-    def compile_text(self, name, source, flags=()):
-        with tempfile.TemporaryDirectory(dir=str(ROOT / "build")) as work:
-            path = Path(work) / name
-            path.write_text(source)
-            return compile_source(path, False, flags=flags)
-
-    def test_anonymous_struct_in_a_rejected_statement_keeps_its_debug_number(self):
-        for flags in (("-g",), ("-gline",)):
-            with self.subTest(flags=flags):
-                done = self.compile_text("anon.c", REPLAYED_ANON % "", flags)
-                self.assertEqual(done.returncode, 0, done.stderr)
-                records = [line for line in done.mac.splitlines() if ";@dcc-struct" in line]
-                self.assertEqual(records, [';@dcc-struct 1 1 0 "__anon_1"'])
-
-    def test_diagnostic_names_the_anonymous_struct_the_parent_numbered(self):
-        done = self.compile_text("anondiag.c", REPLAYED_ANON % "    { struct  long z; } an9;\n")
-        self.assertEqual(done.returncode, 1)
-        self.assertIn("variable 'z' has incomplete type 'struct __anon_10'", done.stderr)
-        self.assertNotIn("__anon_11", done.stderr)
-        self.assertEqual(done.stderr.count("error DCC-"), 8)
-
-    def test_failed_compile_does_not_emit_the_statics_of_a_rejected_statement(self):
-        done = self.compile_text("statics.c", TWO_FUNCTIONS_WITH_STATICS)
-        self.assertEqual(done.returncode, 1)
-        self.assertIn("\tdw 7\n", done.mac)
-        self.assertNotIn("\tdw 3\n", done.mac)
-
-
-REJECTED_WITH_STATIC = (
+HIDING_WITH_STATIC = (
     "extern int puts(const char *);\n"
     "static int sg = 4;\n"
     "int f(int n)\n{\n    int acc = 0;\n    puts(\"first-string\");\n    sg = n;\n"
@@ -235,34 +203,55 @@ REJECTED_WITH_STATIC = (
     "int main(void)\n{\n    return f(2);\n}\n")
 
 
-class RecordOnlyWalkRestoresTheTablesTests(unittest.TestCase):
-    """Expected fragments taken from dfc5696d: a string, a mangled name or a
-    global the walk adds or rewrites must not outlive it."""
+class HiddenEnumeratorLeavesNoTraceTests(unittest.TestCase):
+    """A loop variable that hides an enumerator changes nothing in the output,
+    not even the order or numbering of strings, statics and debug records."""
 
-    compile_text = RecordOnlyWalkLeavesNoTraceTests.compile_text
+    def compile_text(self, name, source, flags=()):
+        with tempfile.TemporaryDirectory(dir=str(ROOT / "build")) as work:
+            path = Path(work) / name
+            path.write_text(source)
+            return compile_source(path, False, flags=flags)
 
-    def test_string_of_a_rejected_static_keeps_the_pool_order(self):
-        done = self.compile_text("pool.c", REJECTED_WITH_STATIC %
-                                 "            static const char *sp = \"static-pool-string\";\n"
-                                 "            acc += sp[0];\n", ())
-        self.assertEqual(done.returncode, 0, done.stderr)
-        self.assertIn("\tld hl,S0\n", done.mac)
-        self.assertIn("S0:\n\tdb 102,105,114,115,116,45,115,116,114,105,110,103,0\nS1:\n",
-                      done.mac)
+    def assert_hiding_changes_nothing(self, source, flags=(), returncode=0):
+        self.assertIn("enum { a = 1 }", source)
+        with tempfile.TemporaryDirectory(dir=str(ROOT / "build")) as work:
+            path = Path(work) / "hide.c"
+            path.write_text(source)
+            hidden = compile_source(path, False, flags=flags)
+            path.write_text(source.replace("enum { a = 1 }", "enum { b = 1 }"))
+            plain = compile_source(path, False, flags=flags)
+        self.assertEqual(hidden.returncode, returncode, hidden.stderr)
+        self.assertEqual(hidden.stderr, plain.stderr)
+        self.assertEqual(hidden.mac, plain.mac)
+        return hidden
 
-    def test_mangled_names_do_not_shift_after_a_rejected_static(self):
-        done = self.compile_text("mangle.c", REJECTED_WITH_STATIC %
-                                 "            static int *pi = &sg;\n"
-                                 "            acc += *pi;\n", ())
-        self.assertEqual(done.returncode, 0, done.stderr)
-        self.assertIn("\tld (_Z0002),hl\n", done.mac)
-        self.assertNotIn("_Z0001", done.mac)
-        self.assertIn("_Z0002:\n\tdw 4\n", done.mac)
+    def test_anonymous_struct_keeps_its_debug_number(self):
+        for flags in (("-g",), ("-gline",)):
+            with self.subTest(flags=flags):
+                done = self.assert_hiding_changes_nothing(HIDING_ANON % "", flags)
+                self.assertEqual(done.mac.count(";@dcc-struct"), 1)
 
-    def test_a_static_the_replay_redeclares_keeps_its_initializer(self):
-        # The replayed block statics reuse the backing names of the statics of
-        # the same block, so the record-only walk rewrites initializers that
-        # already hold data (expected data from the compiler before S3p1b).
+    def test_diagnostic_names_the_same_anonymous_struct(self):
+        done = self.assert_hiding_changes_nothing(
+            HIDING_ANON % "    { struct  long z; } an9;\n", returncode=1)
+        self.assertIn("variable 'z' has incomplete type 'struct __anon_", done.stderr)
+
+    def test_strings_and_mangled_names_keep_their_order(self):
+        for body in ("            static const char *sp = \"static-pool-string\";\n"
+                     "            acc += sp[0];\n",
+                     "            static int *pi = &sg;\n            acc += *pi;\n"):
+            with self.subTest(body):
+                self.assert_hiding_changes_nothing(HIDING_WITH_STATIC % body)
+
+    def test_failed_compile_does_not_emit_the_statics_of_a_rejected_statement(self):
+        done = self.compile_text("statics.c", TWO_FUNCTIONS_WITH_STATICS)
+        self.assertEqual(done.returncode, 1)
+        self.assertIn("\tdw 7\n", done.mac)
+        self.assertNotIn("\tdw 3\n", done.mac)
+
+    def test_block_statics_before_the_loop_keep_their_initializers(self):
+        # Expected data from the compiler before the record-only walk existed.
         source = ("int f(int n)\n{\n    int acc = 0;\n    {\n"
                   "        static int *p = (int[]){1, 2, 3};\n"
                   "        static int *r = (int[]){40, 50, 60, 70};\n"
@@ -276,11 +265,11 @@ class RecordOnlyWalkRestoresTheTablesTests(unittest.TestCase):
             path.write_text(source)
             done = compile_source(path, True)
         self.assertEqual(done.returncode, 0, done.stderr)
-        self.assertGreaterEqual(counter_map(done.counters).get("scan1.replayed_rejected", 0), 1)
         self.assertIn("_Z0004:\n" + "".join("\tdw %d\n" % i for i in range(1, 21)), done.mac)
         self.assertIn("_Z0007:\n\tdb 1\n\tdb 0\n\tdb 2\n\tdb 0\n\tdb 3\n\tdb 0\n", done.mac)
         self.assertIn("_Z0009:\n\tdb 40\n\tdb 0\n\tdb 50\n\tdb 0\n\tdb 60\n\tdb 0\n\tdb 70\n\tdb 0\n",
                       done.mac)
+
 
 
 if __name__ == "__main__":

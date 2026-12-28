@@ -153,6 +153,8 @@ remaining case needs suppression to survive argument substitution.
 | Census of the binding guesses | In a nested block, scale a pointer difference used in a sum (`(q - la) + 1`), take a member array on the right of a subscript (`(k + 0)[b.v]`), and do not take a member name for a declaration when an enumerator has the same name. At function scope, step within a row of a two-dimensional array (`*(t[1] + k)`, `(*(t + 1))[k]`) | [tblkpar.c](tests/tblkpar.c) |
 | Census of the binding guesses | Give a for-init integer that hides a struct, array, pointer, `float`, wider integer or integer of another sign its own type; it was read as the hidden object, or rejected (DCC-E0920 for an assignment over a pointer) | [tforhid.c](tests/tforhid.c) |
 | Performance check of the frame-scan fix | Keep frame storage for the locals of a statement that only the final pass accepts; expression spills shared their slots and overwrote them | [tscanfrm.c](tests/tscanfrm.c) |
+| Typing hidden names from their declarations | Read a `for` variable that is `const`, `volatile`, `float`, a struct, a pointer or an array, or an `int32_t` over a hidden `int8_t`, by its own type, and take `sizeof` of it. It was read as the hidden object, or rejected (DCC-E0602) | [tfortyp.c](tests/tfortyp.c) |
+| Typing hidden names from their declarations | Let an object or parameter hide a typedef name: `(T) + 1` was a cast, and `T *= 2;` was rejected (DCC-E1104) | [ttdhide.c](tests/ttdhide.c) |
 
 For BUG-096 through BUG-099, all reported seeds passed seven compiler
 configurations. The wider campaigns found zero mismatches across 602 seeds,

@@ -446,6 +446,9 @@ enum DeclResolveStatus decl_resolve_declarator(const struct DeclEnv *env,
         type = (type & ~15) | TYPE_CHAR | TYPE_UNSIGNED;
         r->narrow_kind = 2;
     } else if (!g_decl.is_extern && !g_decl.is_volatile &&
+               /* A renamed counter, of a nested block, stays an int: a byte
+                * makes most such loops slower. */
+               strcmp(r->name, r->source_name) == 0 &&
                env->narrow_for_counter(r->name, type, r->arrlen, r->total_elems)) {
         type = (type & ~15) | TYPE_CHAR | TYPE_UNSIGNED;
         r->narrowed_as_counter = 1;

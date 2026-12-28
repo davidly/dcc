@@ -343,7 +343,6 @@ struct Sym *ast_sizeof_whole_vla_sym(const struct AstNode *n);
 int ast_decl_span_touches_name(const struct AstNode *n, const char *name);
 int ast_decl_span_declares_name(const struct AstNode *n, const char *name);
 const char *ast_decl_span_int_counter(const struct AstNode *n, long *init);
-int ast_decl_span_simple_type(const struct AstNode *n, const char *name);
 
 /* sizeof signedness demotion (dcc_ast_sizeof.c).  Run on each full
  * expression just before MIR lowering; target_type is the type the root

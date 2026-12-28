@@ -1,5 +1,18 @@
 # Changelog
 
+## Hidden names typed from their own declarations (2026-12-28)
+
+- A `for` variable that hides an outer name is now always read by its own
+  declaration. That adds `const`, `volatile`, `float`, struct, pointer and array
+  variables, `int32_t` over a hidden `int8_t`, and `sizeof` to the cases fixed
+  in the previous entry.
+- An object or parameter can hide a typedef name. `(T) + 1` was compiled as a
+  cast, and `T *= 2;` was rejected.
+- Signed 32-bit comparisons with a constant branch directly on the flags; a
+  comparison with zero tests only the sign bit.
+- Byte loop counters kept in memory are stepped and compared in place, and
+  adding or subtracting 1 or 2 uses `inc` or `dec` more often.
+
 ## Debugger parameter locations (2026-12-28)
 
 - With `-gline`, the debugger showed the wrong value for many parameters: their

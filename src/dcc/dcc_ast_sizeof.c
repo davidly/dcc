@@ -102,31 +102,15 @@ static int sz_noted_decl_declares(const char *name)
 }
 
 /* Declared scalar type of an identifier whose declaration is a nested span
- * not yet replayed into the symbol table: known only when exactly one noted
- * span declares the name and does so as a simple scalar. */
+ * not yet replayed into the symbol table. A pointer may be a decayed array,
+ * which has another size, so it counts as unknown. */
 static int sz_deferred_ident_type(const struct AstNode *n)
 {
-    int i;
-    int type = 0;
-    int declarers = 0;
-
-    if (n == NULL || n->kind != AST_IDENT || n->sval == NULL || sz_noted_overflow)
+    if (n->kind != AST_IDENT)
         return 0;
-    if (n->sym != NULL && n->sym->is_view)
-        return n->sym->type;
-    for (i = 0; i < sz_noted_count; ++i) {
-        if (!ast_decl_span_declares_name(sz_noted_decls[i], n->sval))
-            continue;
-        if (++declarers > 1) {
-            bind_stat("A5.sz_deferred_declined");
-            return 0;
-        }
-        type = ast_decl_span_simple_type(sz_noted_decls[i], n->sval);
-    }
-    if (declarers == 1)
-        bind_stat(type != 0 ? "A5.sz_deferred_ident_type"
-                            : "A5.sz_deferred_declined");
-    return declarers == 1 ? type : 0;
+    if (n->sym != NULL)
+        return n->sym->is_view ? n->sym->type : 0;
+    return type_ptr_depth(n->type) > 0 || type_is_struct_object(n->type) ? 0 : n->type;
 }
 
 static int sz_name_address_taken(const char *name)
@@ -153,7 +137,7 @@ static int sz_sizeof_value(const struct AstNode *n, long *out)
             n->a->sval != NULL &&
             ast_ident_symbol(n->a) == NULL) {
             /* The operand's declaration span is not replayed yet, so only a
-             * noted simple scalar declaration has a trustworthy size. */
+             * scalar has a trustworthy size. */
             int type = sz_deferred_ident_type(n->a);
             if (type == 0)
                 return 0;

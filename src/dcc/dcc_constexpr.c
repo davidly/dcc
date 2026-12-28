@@ -240,5 +240,5 @@ int starts_type(void)
            g_lex.tok.kind == TOK_INLINE || g_lex.tok.kind == TOK_NORETURN ||
            g_lex.tok.kind == TOK_TYPEDEF || g_lex.tok.kind == TOK_STRUCT ||
            g_lex.tok.kind == TOK_UNION || g_lex.tok.kind == TOK_ENUM ||
-           (g_lex.tok.kind == TOK_ID && find_typedef(g_lex.tok.text) >= 0);
+           (g_lex.tok.kind == TOK_ID && find_type_name(g_lex.tok.text) >= 0);
 }

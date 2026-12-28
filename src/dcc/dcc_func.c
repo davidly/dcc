@@ -3700,6 +3700,7 @@ void parse_function_or_global(int base_type)
         int pointee_is_volatile;
         unsigned int volatile_mask;
 
+        g_frame.nlocals = 0;
         type = base_type;
         object_is_volatile = base_is_volatile;
         pointee_is_volatile = base_pointee_is_volatile;
@@ -4347,6 +4348,7 @@ void parse_translation_unit(void)
     next_token();
 
     while (g_lex.tok.kind != TOK_EOF) {
+        g_frame.nlocals = 0;    /* the parameters of the last prototype or function */
         if (g_lex.tok.kind == TOK_STATIC_ASSERT) {
             parse_static_assert_decl();
         } else if (g_lex.tok.kind == TOK_TYPEDEF) {

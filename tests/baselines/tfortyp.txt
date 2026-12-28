@@ -1,0 +1,17 @@
+const 52
+volatile 79
+float 21
+struct 280011
+pointer 67
+array 39
+long -23333
+outer 7
+sizeof 4
+sizeof 3
+sizeof 2
+byte 990
+byte -998
+byte 2832
+byte 310
+subscript 72
+outer 16

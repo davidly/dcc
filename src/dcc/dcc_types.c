@@ -1042,6 +1042,35 @@ int find_typedef(const char *name)
     return -1;
 }
 
+/* An object named like a typedef may hide it from now on (`name#suffix` is an
+ * object's internal name). */
+void note_typedef_hider(const char *name)
+{
+    size_t length = strcspn(name, "#");
+    int i;
+
+    for (i = ntypedefs - 1; i >= 0; --i)
+        if (!strncmp(typedefs[i].name, name, length) && typedefs[i].name[length] == 0) {
+            typedefs[i].maybe_hidden = 1;
+            return;
+        }
+}
+
+/* The typedef a name denotes here, or -1 when it is none or a later object
+ * declaration in scope, live or in a block still being built, hides it. */
+int find_type_name(const char *name)
+{
+    int i = find_typedef(name);
+    const struct Sym *local;
+    long pos;
+
+    if (i < 0 || !typedefs[i].maybe_hidden)
+        return i;
+    pos = typedefs[i].gen == g_src_generation ? typedefs[i].pos : -1;
+    local = find_local(name);
+    return (local != NULL && local->s3p1_pos > pos) || ast_block_decl_pos(name) > pos ? -1 : i;
+}
+
 void add_typedef_name_ex(const char *name, int type, int array_len, int is_func,
                          int is_volatile, int pointee_is_volatile)
 {
@@ -1057,6 +1086,8 @@ void add_typedef_name_ex(const char *name, int type, int array_len, int is_func,
         strncpy(typedefs[i].name, name, sizeof(typedefs[i].name) - 1);
     }
 
+    typedefs[i].pos = g_lex.tok_start_pos;
+    typedefs[i].gen = g_src_generation;
     typedefs[i].type = type;
     typedefs[i].is_volatile = is_volatile;
     typedefs[i].pointee_is_volatile = pointee_is_volatile;
@@ -1397,7 +1428,7 @@ int parse_base_type(void)
             continue;
         }
 
-        if (!saw_any && g_lex.tok.kind == TOK_ID && (td = find_typedef(g_lex.tok.text)) >= 0) {
+        if (!saw_any && g_lex.tok.kind == TOK_ID && (td = find_type_name(g_lex.tok.text)) >= 0) {
             t = typedefs[td].type;
             g_typedef_base_type = t;
             g_decl.bank_typedef_const = typedefs[td].bank_is_const;

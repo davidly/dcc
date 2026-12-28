@@ -3524,8 +3524,10 @@ static int mir_compound_rhs_deferred(const struct AstNode *rhs)
      * own mark. */
     if (rhs->deferred_types)
         return 1;
-    /* A closed block's local no longer resolves; its load is typed later. */
-    return rhs->kind == AST_IDENT && mir_ident_metadata_symbol(rhs) == NULL;
+    /* A closed block's local no longer resolves; unless the build typed it,
+     * its load is typed later. */
+    return rhs->kind == AST_IDENT && rhs->type == 0 &&
+           mir_ident_metadata_symbol(rhs) == NULL;
 }
 
 /* Whether a difference operand's pointer-ness waits on a nested-block local:
@@ -3550,7 +3552,7 @@ static int mir_pointer_chain_deferred(const struct AstNode *node, int depth)
         return 0;
     switch (node->kind) {
     case AST_IDENT:
-        return mir_ident_metadata_symbol(node) == NULL;
+        return node->type == 0 && mir_ident_metadata_symbol(node) == NULL;
     case AST_UNARY:
         if (node->op == '*' || node->op == '&' || node->op == TOK_INC ||
             node->op == TOK_DEC)
