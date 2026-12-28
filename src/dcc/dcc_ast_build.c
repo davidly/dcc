@@ -114,6 +114,7 @@ struct FieldDef *ast_member_field_for_sizeof(const struct AstNode *n)
 static int ast_index_root_and_count(const struct AstNode *n,
                                     const struct AstNode **root);
 static int ast_block_enum_value(const char *name, long *value);
+static int replayed_enum_value(long pos, long *value);
 static int ast_block_enum_floor;
 static int ast_block_decl_hides(const char *name);
 static int ast_block_decl_is_array(const char *name);
@@ -1009,7 +1010,8 @@ static struct AstNode *p_primary(struct AstArena *ar)
         {
             long enum_value;
 
-            if (ast_block_enum_value(g_lex.tok.text, &enum_value)) {
+            if (replayed_enum_value(g_lex.tok_start_pos, &enum_value) ||
+                ast_block_enum_value(g_lex.tok.text, &enum_value)) {
                 bind_stat("A10.block_enum_value");
                 if (g_s3p1_verify)
                     s3p1_use(g_lex.tok.text, g_lex.tok_start_pos, NULL, NULL,
@@ -2160,6 +2162,7 @@ static struct AstNode *ast_build_decl_span(struct AstArena *ar);
 static int ast_block_decl_count;
 static void ast_block_decl_push(const struct AstNode *decl);
 static void ast_decl_span_bind_tags(struct AstArena *ar, const struct AstNode *n);
+static void ast_decl_span_note_enum_uses(struct AstArena *ar, const struct AstNode *n);
 static void ast_decl_span_bind_names(const struct AstNode *n, int functions);
 static void ast_decl_span_bind(struct AstArena *ar, const struct AstNode *n, int scope_mark,
                                int for_init);
@@ -2186,6 +2189,7 @@ static struct AstNode *ast_build_for_stmt_scoped(struct AstArena *ar)
             return NULL;
         ast_block_decl_push(init);
         ast_decl_span_bind_tags(ar, init);
+        ast_decl_span_note_enum_uses(ar, init);
         ast_decl_span_bind_names(init, 0);
         ast_decl_span_bind(ar, init, ast_bind_scope_mark(), 1);
     } else {
@@ -2341,7 +2345,37 @@ struct DeclSpan {
      * attempted, 1 bound, 2 gave up). */
     struct AstBoundDecl *bound;
     int bind_state;
+    /* The names that are an enumerator hiding an object, in source order. The
+     * replay parses the initializers again without the scopes to tell. */
+    struct DeclEnumUse *enum_uses;
 };
+
+struct DeclEnumUse {
+    struct DeclEnumUse *next;
+    long pos;
+    long value;
+};
+
+/* The span being replayed and the last of its enum_uses that was asked for. */
+static const struct DeclSpan *s_replay_span;
+static const struct DeclEnumUse *s_replay_enum;
+
+static int replayed_enum_value(long pos, long *value)
+{
+    const struct DeclEnumUse *use = s_replay_enum;
+
+    if (s_replay_span == NULL)
+        return 0;
+    if (use == NULL || use->pos > pos)
+        use = s_replay_span->enum_uses;
+    while (use != NULL && use->pos < pos)
+        use = use->next;
+    if (use == NULL || use->pos != pos)
+        return 0;
+    s_replay_enum = use;
+    *value = use->value;
+    return 1;
+}
 
 static void decl_span_add_name(struct AstArena *ar, const char **names, int *count,
                                int *overflow, const char *text)
@@ -2417,6 +2451,7 @@ static struct AstNode *ast_build_decl_span(struct AstArena *ar)
     sp->counter_init = 0;
     sp->bound = NULL;
     sp->bind_state = 0;
+    sp->enum_uses = NULL;
     prev_kind = 0;
     prev_id[0] = 0;
     counter_step = 0;
@@ -2760,6 +2795,7 @@ void ast_replay_decl_span(const struct AstNode *n)
     struct DeclSpan *sp = (struct DeclSpan *)n->aux;
     LexState _ls = lex_save();
     struct AstBindCursor cursor;
+    const struct DeclSpan *outer_span = s_replay_span;
 
     if (!scan_mode)
         ast_bind_replay_enter(&cursor, sp->bound, sp->bind_state, sp->tok_line);
@@ -2769,6 +2805,8 @@ void ast_replay_decl_span(const struct AstNode *n)
     g_lex.tok_line = sp->tok_line;
     g_lex.tok = sp->tok;
 
+    s_replay_span = sp;
+    s_replay_enum = NULL;
     /* Drive the declaration through the declaration codegen.  Initializer
      * expressions are emitted via ast_capture_initializer_expr, which builds into the
      * isolated g_ast_init_arena and so never disturbs the shared g_ast_arena
@@ -2791,6 +2829,8 @@ void ast_replay_decl_span(const struct AstNode *n)
             parse_local_decl_after_type(t);
     }
 
+    s_replay_span = outer_span;
+    s_replay_enum = NULL;
     if (!scan_mode)
         ast_bind_replay_leave(&cursor);
     lex_restore(&_ls);
@@ -2988,10 +3028,12 @@ static void ast_decl_span_bind_tags(struct AstArena *ar, const struct AstNode *n
         next_token();
     }
     ast_decl_span_restore(&save);
-    for (i = first; i < nenum_consts; ++i) {
-        ast_block_enum_decl_depth[i] = ast_block_decl_count;
-        ast_block_enum_bind_mark[i] = ast_bind_scope_mark();
-    }
+}
+
+void ast_note_enum_const(int index)
+{
+    ast_block_enum_decl_depth[index] = ast_block_decl_count;
+    ast_block_enum_bind_mark[index] = ast_bind_scope_mark();
 }
 
 /* Records the type of a declarator that the walk below just named. An array of
@@ -3246,6 +3288,55 @@ static const char *ast_tag_span_cause(const struct AstNode *n)
     return NULL;
 }
 
+/* Whether a declarator of the span before `pos`, or the one there, is `name`. */
+static int decl_span_binds(const struct DeclSpan *sp, const char *name, long pos)
+{
+    const struct DeclBinding *binding;
+
+    for (binding = sp->bindings; binding != NULL; binding = binding->next)
+        if (binding->pos <= pos && strcmp(binding->name, name) == 0)
+            return 1;
+    return 0;
+}
+
+/* Records DeclSpan::enum_uses, once the enumerators of the span are known. */
+static void ast_decl_span_note_enum_uses(struct AstArena *ar, const struct AstNode *n)
+{
+    struct DeclSpan *sp = (struct DeclSpan *)n->aux;
+    struct DeclEnumUse **tail;
+    struct DeclSpanSave save;
+    int depth = 0;
+    int prev_kind = 0;
+    long value;
+
+    if (nenum_consts <= enum_file_count || !ast_decl_span_seek_any(n, &save))
+        return;
+    tail = &sp->enum_uses;
+    while (g_lex.tok.kind != TOK_EOF && (depth > 0 || g_lex.tok.kind != ';')) {
+        int kind = g_lex.tok.kind;
+
+        if (kind == '(' || kind == '[' || kind == '{')
+            ++depth;
+        else if (kind == ')' || kind == ']' || kind == '}')
+            --depth;
+        else if (kind == TOK_ID && prev_kind != '.' && prev_kind != TOK_ARROW &&
+                 ast_block_enum_value(g_lex.tok.text, &value) &&
+                 find_sym(g_lex.tok.text) != NULL &&
+                 !decl_span_binds(sp, g_lex.tok.text, g_lex.tok_start_pos)) {
+            struct DeclEnumUse *use = ast_arena_alloc(ar, sizeof(*use));
+
+            use->next = NULL;
+            use->pos = g_lex.tok_start_pos;
+            use->value = value;
+            *tail = use;
+            tail = &use->next;
+        }
+        prev_kind = kind;
+        next_token();
+    }
+    ast_decl_span_restore(&save);
+}
+
 /* Resolves the declarators of a block or for-init declaration once, at AST
  * build, and keeps the results on the span for the replay to publish under
  * their ids (dcc_ast_bind_audit.c). The parser state, the lexer and the
@@ -3393,22 +3484,38 @@ static void ast_decl_span_bind(struct AstArena *ar, const struct AstNode *n, int
     ast_decl_span_restore(&save);
 }
 
+/* 1 when constant `index` was declared at the top of the function, by a
+ * declaration that hides a file-scope object of the same name. The replay of a
+ * nested block has no record of an `extern` that hides the constant again, so
+ * the object is kept there. */
+static int ast_function_enum_hides_global(int index, const char *name)
+{
+    const struct Sym *global;
+
+    if (index < enum_file_count ||
+        (!g_bind_overlay_on && g_func_pass.scope_depth > 1) ||
+        find_local(name) != NULL)
+        return 0;
+    global = find_global(name);
+    return global != NULL && global->storage != SC_FUNC;
+}
+
 /* The value of a block enum constant `name` names here, if it does. */
 static int ast_block_enum_value(const char *name, long *value)
 {
-    int index;
+    int index = find_enum_const(name);
+    int in_block = ast_block_enum_floor >= 0 && index >= ast_block_enum_floor;
     int i;
 
-    if (ast_block_enum_floor < 0 ||
-        (index = find_enum_const(name)) < ast_block_enum_floor)
+    if (index < 0 || (!in_block && !ast_function_enum_hides_global(index, name)))
         return 0;
-    for (i = ast_block_enum_decl_depth[index]; i < ast_block_decl_count; ++i)
-        if (ast_decl_span_declares_name(ast_block_decls[i], name)) {
+    for (i = in_block ? ast_block_enum_decl_depth[index] : 0; i < ast_block_decl_count; ++i)
+        if (ast_decl_unbound_may_declare(ast_block_decls[i], name)) {
             bind_stat("A10.block_enum_shadowed");
             return 0;
         }
     *value = enum_const_values[index];
-    if (ast_bind_declares_ident(name, ast_block_enum_bind_mark[index])) {
+    if (ast_bind_declares_ident(name, in_block ? ast_block_enum_bind_mark[index] : 0)) {
         bind_stat("A10.block_enum_shadowed");
         return 0;
     }
@@ -3595,6 +3702,7 @@ static struct AstNode *ast_build_compound_stmt(struct AstArena *ar)
                 g_decl = saved_decl;
             } else {
                 ast_decl_span_bind_tags(ar, child);
+                ast_decl_span_note_enum_uses(ar, child);
                 ast_decl_span_bind_names(child, 1);
                 ast_decl_span_bind(ar, child, bind_mark, 0);
             }

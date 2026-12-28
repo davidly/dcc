@@ -164,6 +164,9 @@ remaining case needs suppression to survive argument substitution.
 | Typing hidden names from their declarations | Read a `for` variable that is `const`, `volatile`, `float`, a struct, a pointer or an array, or an `int32_t` over a hidden `int8_t`, by its own type, and take `sizeof` of it. It was read as the hidden object, or rejected (DCC-E0602) | [tfortyp.c](tests/tfortyp.c) |
 | Typing hidden names from their declarations | Let an object or parameter hide a typedef name: `(T) + 1` was a cast, and `T *= 2;` was rejected (DCC-E1104) | [ttdhide.c](tests/ttdhide.c) |
 | Found binding names by declaration (BUG-288) | In a nested block, a local with a name of 32 characters or more was `undeclared`, two nested locals with a name of 61 were one variable, sibling statics with a name of 55 shared their storage, and a static with a name of 50 could not hide another | [tlongnam.c](tests/tlongnam.c) |
+| Found binding names by declaration (BUG-289) | A parameter or local named `stdin`, `stdout` or `stderr` was read as the stream's constant | [tbug289.c](tests/tbug289.c) |
+| Found binding names by declaration (BUG-290) | An enumerator declared at the top of a function did not hide a file-scope object of the same name, and one declared in a block did not hide it after a declaration whose initializer named the enumerator | [tbug290.c](tests/tbug290.c) |
+| Known-bug reproducer (BUG-201) | A block enumerator did not hide a parameter or object of the same name in the initializers of a nested block | [tbug201.c](tests/tbug201.c) |
 | Known-bug reproducers (BUG-196) | A for-init union or struct that hides an outer struct of another type was rejected (DCC-E0509) in its condition and step | [tbug196.c](tests/tbug196.c) |
 | Known-bug reproducers (BUG-205) | A for-init pointer that hides a function-scope `static` read the wrong object | [tbug205.c](tests/tbug205.c) |
 | Known-bug reproducers (BUG-209) | A for-init pointer did not hide a function-level struct local after an earlier statement and was rejected (DCC-E0602) | [tbug209.c](tests/tbug209.c) |
@@ -313,37 +316,6 @@ enum { n = 3 };
 static int t(int n) { int a[n]; ... }   /* DCC-E0401 */
 ```
 
-## BUG-201
-
-An enumerator declared in a block does not hide a parameter of the same
-spelling in the declaration initializer of a nested block: `int y = m;` reads
-the parameter, while `y = m;` after the declaration reads the enumerator. The
-program prints 12 instead of 15. The same on the compiler before the
-BUG-191 fix. Found reviewing the enumeration-hiding fix.
-Reproducer: [bug201.c](tests/known-bugs/bug201.c).
-
-```c
-static unsigned f0(int m) {
-    { enum { m = 6 }; { int y = m; r += y; } }   /* y is 3, expected 6 */
-}
-```
-
-## BUG-207
-
-A declaration in a nested block whose name has 32 or more characters (an
-automatic or a `static`) is rejected with DCC-E0201 "use of undeclared
-identifier" at its first use; at function level or with 31 or fewer
-characters the same program compiles (C requires 63 significant characters).
-Found by the S2e7 name-length probes. Reproducer:
-[bug207.c](tests/known-bugs/bug207.c).
-
-```c
-{
-    int sssssssssssssssssssssssssssssss1 = 3;   /* 32 characters */
-    sssssssssssssssssssssssssssssss1 += n;      /* DCC-E0201 */
-}
-```
-
 ## BUG-274
 
 A call to a prototyped function with more than 16 parameters stops with "MIR
@@ -424,8 +396,6 @@ the bug ID to its section and use `—` for an issue number that has yet to be a
 | [BUG-165](#bug-165) | — | wrong result | In a local array of structs an initializer after a designated member (`[0][1].a = 1, 2`) starts the next struct |
 | [BUG-198](#bug-198) | — | compile error | A local declared through a typedef of a pointer-to-array type is rejected (nested block or function scope) |
 | [BUG-200](#bug-200) | — | compile error | A VLA bound naming a parameter or local that hides a file-scope enumeration constant is rejected with DCC-E0401 |
-| [BUG-201](#bug-201) | — | wrong result | A block enumerator does not hide a same-named parameter in the declaration initializer of a nested block |
-| [BUG-207](#bug-207) | — | compile error | A nested-block declaration whose name has 32 or more characters is rejected with DCC-E0201 at its first use |
 | [BUG-274](#bug-274) | — | compile error | A call to a prototyped function with more than 16 parameters stops with "MIR emission is required" |
 | [BUG-277](#bug-277) | — | wrong result | A pointer to a row stored in a static local, a member or an array element steps by elements |
 | [BUG-280](#bug-280) | — | wrong result | A global row pointer initialized in braces, through a cast or with a member's row steps by elements |

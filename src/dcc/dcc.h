@@ -1402,6 +1402,8 @@ const struct Sym *ast_bind_hidden_object(const char *name, const struct Sym *out
  * out. With a mark (ast_bind_scope_mark()), only the declarations bound at
  * or after it count: those newer than a point of the build. */
 int ast_bind_declares_ident(const char *name, int mark);
+/* Notes the scope of a new enumeration constant, for the lookups of a build. */
+void ast_note_enum_const(int index);
 /* The family of a declaration, for the counters of the identity pass. */
 #define AST_BIND_CENSUS_POINTER 8
 #define AST_BIND_CENSUS_ARRAY 16

@@ -1434,6 +1434,7 @@ int parse_base_type(void)
                         note_local_name_declared(ename);
                         dcc_copy_str(enum_const_names[nenum_consts], sizeof(enum_const_names[nenum_consts]), ename);
                         enum_const_values[nenum_consts] = cur_val;
+                        ast_note_enum_const(nenum_consts);
                         nenum_consts++;
                         s3p1_enum(ename, epos);
                     }
