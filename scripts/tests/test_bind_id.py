@@ -1295,21 +1295,20 @@ class BindIdTests(unittest.TestCase):
         self.assertEqual(counter(done, "M1.rewrite.volatile"), 0)
         self.assertGreater(counter(done, "S2e5.id_insns_volatile"), 0)
 
-    def test_excluded_declarations_carry_no_identity(self):
+    def test_formerly_excluded_declarations_carry_an_identity(self):
         done = compile_source(EXCLUDED_SHAPES, audit=True)
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertNotIn("internal error", done.stderr)
-        # Only the volatile, folded-constant and static locals carry an
-        # identity; the struct (declared with its own tag, a span the bind
-        # gives up on) stays name-keyed.
+        # Every local here carries an identity, the anonymous struct included.
         self.assertGreater(counter(done, "S2e5.id_insns_volatile"), 0)
         self.assertGreater(counter(done, "S2e7.id_insns_static"), 0)
         self.assertEqual(counter(done, "S2c2.id_insns"),
                          counter(done, "S2e5.id_insns_volatile") +
                          counter(done, "S2e5.id_insns_const") +
+                         counter(done, "S2e6.id_insns_struct") +
                          counter(done, "S2e7.id_insns_static"))
         self.assertEqual(counter(done, "M1.rewrite.static"), 0)
-        self.assertGreater(counter(done, "M1.rewrite.struct"), 0)
+        self.assertEqual(counter(done, "M1.rewrite.struct"), 0)
         self.assertEqual(counter(done, "S2c2.id_unpublished_live"), 0)
 
     def test_pointer_locals_carry_identity_and_agree_with_m1(self):
@@ -1541,14 +1540,14 @@ class ArrayVlaIdentity(unittest.TestCase):
                     self.assertEqual(new.mac, old.mac, flags)
                     self.assertEqual(self.diagnostics(new), self.diagnostics(old))
 
-    def test_field_name_collisions_stay_name_keyed(self):
-        # `a->a`, `a[i].a`: a member operand spelled like the hiding array is
-        # still matched by name; it is the S2e2x1 field-operand collision.
+    def test_field_names_are_never_matched_as_objects(self):
+        # `a->a`, `a[i].a`: the member is spelled like the hiding array, but a
+        # member access names a member, not the array.
         for flags in FLAGS:
             done = self.audited(ARRAY_FIELD_COLLISION, flags)
-            self.assertGreater(counter(done, "M1.rewrite_site.array.memberaddr.name"), 0, flags)
-            self.assertGreater(counter(done, "M1.rewrite.array") +
-                               counter(done, "M1.rewrite.vla"), 0, flags)
+            self.assertEqual(counter(done, "M1.rewrite_site.array.memberaddr.name"), 0, flags)
+            self.assertEqual(counter(done, "M1.rewrite.array") +
+                             counter(done, "M1.rewrite.vla"), 0, flags)
 
     def test_sizeof_names_the_vla_only_where_it_is_not_hidden(self):
         # The for-init array hides the VLA: its sizes are constants.
@@ -1576,7 +1575,7 @@ class ArrayVlaIdentity(unittest.TestCase):
             vla = sum(counter(done, "M1.rewrite.vla." + sub) for sub in ("plain", "rowstride"))
             self.assertEqual(counter(done, "M1.rewrite.array"), array)
             self.assertEqual(counter(done, "M1.rewrite.vla"), vla)
-            self.assertGreater(array + vla, 0)
+            self.assertEqual(array + vla > 0, source is ARRAY_EXCLUDED)
 
     def test_hidden_outer_loop_object_is_retargeted_by_declaration_id(self):
         done = self.audited(ARRAY_MERGE, ())
@@ -1678,7 +1677,7 @@ class VolatileConstFloatIdentity(unittest.TestCase):
             total = counter(done, "M1.rewrite.volatile")
             parts = sum(counter(done, "M1.rewrite.volatile." + sub)
                         for sub in ("data", "pointer", "struct", "funcptr", "row"))
-            self.assertGreater(total, 0)
+            self.assertEqual(total > 0, source is VCF_VOLATILE_EXCLUDED)
             self.assertEqual(total, parts)
 
     @unittest.skipUnless(PARENT.exists(), "build/dcc-parent not present")
@@ -2084,18 +2083,13 @@ class StructIdentity(unittest.TestCase):
                     self.assertIsNone(re.search(r"#d\d", new.stderr + new.stdout + new.mac), flags)
 
     @unittest.skipUnless(PARENT.exists(), "build/dcc-parent not present")
-    def test_field_name_collisions_and_the_bug194_fixture_keep_the_parents_output(self):
-        fixture = (ROOT / "tests" / "known-bugs" / "bug194.c").read_text()
-        for source in (STRUCT_FIELD, fixture):
-            for flags in FLAGS:
-                old = compile_source(source, flags, compiler=PARENT)
-                new = compile_source(source, flags, audit=True)
-                self.assertEqual(new.returncode, old.returncode, new.stderr)
-                self.assertEqual(new.mac, old.mac, flags)
-                self.assertEqual(self.diagnostics(new), self.diagnostics(old))
-        done = compile_source(fixture)
-        self.assertEqual(done.returncode, 1)
-        self.assertIn("dcc: fatal: MIR emission is required", done.stderr)
+    def test_field_name_collisions_keep_the_parents_output(self):
+        for flags in FLAGS:
+            old = compile_source(STRUCT_FIELD, flags, compiler=PARENT)
+            new = compile_source(STRUCT_FIELD, flags, audit=True)
+            self.assertEqual(new.returncode, old.returncode, new.stderr)
+            self.assertEqual(new.mac, old.mac, flags)
+            self.assertEqual(self.diagnostics(new), self.diagnostics(old))
 
     def test_unreachable_struct_stores_keep_their_names_in_the_reports(self):
         for flags in ((), ("-g",), ("-fno-narrow",)):
@@ -2366,9 +2360,9 @@ class StaticIdentity(unittest.TestCase):
 
     @unittest.skipUnless(PARENT.exists(), "build/dcc-parent not present")
     def test_known_bug_fixtures_keep_the_parents_output(self):
-        # BUG-194 (field name) and BUG-195/206 (rejected valid statics) fail or miscompile in the
-        # parent: the new compiler must not change one byte.
-        for name in ("bug194", "bug195", "bug206"):
+        # BUG-195/206 (rejected valid statics) fail or miscompile in the parent: the new compiler
+        # must not change one byte.
+        for name in ("bug195", "bug206"):
             source = (ROOT / "tests" / "known-bugs" / (name + ".c")).read_text()
             with self.subTest(name):
                 for flags in FLAGS:
@@ -2544,13 +2538,13 @@ class BarrierSpanIdentity(unittest.TestCase):
             self.assertEqual(counter(done, "S2c2.id_unpublished_live"), 0, flags)
             self.assertEqual(counter(done, "S2c2.double_publish"), 0, flags)
 
-    def test_anonymous_nested_and_tag_only_spans_keep_the_barrier(self):
+    def test_nested_and_tag_only_spans_keep_the_barrier_and_anonymous_ones_bind(self):
         done = self.audited(BARRIER_FALLBACKS)
-        self.assertGreaterEqual(counter(done, "S2e8.span_fallback.anon"), 2)
         self.assertGreaterEqual(counter(done, "S2e8.span_fallback.tag_only"), 2)
         self.assertGreaterEqual(counter(done, "S2e8.span_fallback.skip_failed"), 3)
         self.assertGreaterEqual(counter(done, "S2e8.span_fallback.nested"), 1)
-        self.assertEqual(counter(done, "S2e8.span_bound_struct") + counter(done, "S2e8.span_bound_enum"), 0)
+        self.assertEqual(counter(done, "S2e8.span_bound_struct"), 2)
+        self.assertEqual(counter(done, "S2e8.span_bound_enum"), 0)
         self.assertGreater(counter(done, "M1.rewrite.struct.flag_unbound"), 0)
 
     def test_objects_and_enumerators_hide_each_other_as_before(self):
@@ -2946,15 +2940,15 @@ class ObjectMergeIdentity(unittest.TestCase):
             self.assertEqual(counter(done, "OM.id_stamped"), 0, flags)
             self.assertEqual(objmerge_m1_sites(done), 0, flags)
 
-    def test_row_pointer_function_pointer_and_anonymous_struct_hiders_stay_on_m1(self):
+    def test_row_and_function_pointer_hiders_stay_on_m1_and_anonymous_structs_bind(self):
         done = self.audited(OBJMERGE_ROW_FUNCTION_POINTER)
         self.assertGreater(objmerge_ineligible(done), 0)
         self.assertGreater(objmerge_m1_sites(done), 0)
         self.assertEqual(counter(done, "OM.id_stamped"), 0)
         done = self.audited(OBJMERGE_ANONYMOUS_STRUCT)
-        self.assertGreater(counter(done, "OM.id_unbound"), 0)
-        self.assertGreater(objmerge_m1_sites(done), 0)
-        self.assertEqual(counter(done, "OM.id_stamped"), 0)
+        self.assertEqual(counter(done, "OM.id_unbound"), 0)
+        self.assertEqual(objmerge_m1_sites(done), 0)
+        self.assertGreater(counter(done, "OM.id_stamped"), 0)
 
     def test_a_hider_whose_block_alias_loses_its_marker_stays_on_m1(self):
         for length, stamped in ((61, True), (62, False)):
@@ -2972,7 +2966,7 @@ class ObjectMergeIdentity(unittest.TestCase):
                     names = {"N": objmerge_name(length)}
                     source = OBJMERGE_NESTED_BARRIER % dict(names, INNER=inner % names)
                     done = self.audited(source)
-                    self.assertGreater(counter(done, "OM.id_unbound"), 0)
+                    self.assertEqual(counter(done, "OM.id_unbound"), 0)
 
     def test_a_newer_pruned_or_invisible_declaration_is_the_hider_without_identity(self):
         for label, decl in OBJMERGE_PRUNED_DECLS:

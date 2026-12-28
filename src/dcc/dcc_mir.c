@@ -1739,6 +1739,17 @@ static int mir_try_lower_inline_call_expr(const struct AstNode *call,
 static int mir_try_lower_inline_call_stmt(const struct AstNode *call);
 
 
+/* The type the declaration of an identifier gives its object; 0 when the
+ * identifier is not bound yet. */
+static int mir_ident_declared_type(const struct AstNode *ident, const struct Sym *symbol)
+{
+    const struct AstBoundDecl *bound = ast_bind_decl(ident->decl_id);
+
+    if (bound != NULL)
+        return bound->view.type;
+    return symbol != NULL ? symbol->type : 0;
+}
+
 static const char *mir_ident_name(const struct AstNode *node)
 {
     const char *name;
@@ -3178,6 +3189,7 @@ static int mir_lower_lvalue_address(const struct AstNode *node)
     struct Sym *symbol;
     int base;
     int value;
+    int declared;
 
     if (node == NULL)
         return -1;
@@ -3192,7 +3204,8 @@ static int mir_lower_lvalue_address(const struct AstNode *node)
         value = mir_new_value();
         insn = mir_emit(MIR_ADDRESS);
         insn->dst = value;
-        insn->type = type_add_ptr(node->type);
+        declared = mir_ident_declared_type(node, symbol);
+        insn->type = type_add_ptr(declared != 0 ? declared : node->type);
         mir_copy_ident_name(insn->name, node, name);
         insn->object = mir_get_object(symbol, name);
     if (symbol != NULL && symbol->is_volatile)
@@ -3411,6 +3424,7 @@ static void mir_emit_ident_store(const struct AstNode *ident, int value)
     struct MirInsn *store;
     struct Sym *symbol;
     const char *name;
+    int declared;
 
     if (ident == NULL || ident->kind != AST_IDENT)
         return;
@@ -3422,6 +3436,11 @@ static void mir_emit_ident_store(const struct AstNode *ident, int value)
     mir_copy_ident_name(store->name, ident, name);
     store->inline_temp_id = mir_current_inline_temp_id(store->name);
     store->object = mir_get_object(symbol, name);
+    /* A compound literal's store may be narrower than its object. */
+    declared = mir_ident_declared_type(ident, symbol);
+    if (declared != 0 && !type_is_struct_object(declared) &&
+        strncmp(store->name, "#clit", 5) != 0)
+        store->type = declared;
 }
 
 static int mir_lvalue_type_of(const struct AstNode *node, int mode);
@@ -4852,6 +4871,15 @@ static int mir_lower_expr_impl(const struct AstNode *node)
             insn->immediate = enum_const_values[enum_index];
             return value;
         }
+        /* A block local that is not replayed yet is described by its bound
+         * declaration, with mir_view_usable()'s exception for a byte. */
+        if (metadata == NULL) {
+            const struct AstBoundDecl *bound = ast_bind_decl(node->decl_id);
+
+            if (bound != NULL && (bound->view.is_array || node->hidden_sym == NULL ||
+                                  type_size(bound->view.type) != 1))
+                metadata = &bound->view;
+        }
         value = mir_new_value();
         insn = mir_emit(metadata != NULL &&
                 ((metadata->is_array && !metadata->is_vla) ||
@@ -5440,6 +5468,14 @@ static int mir_lower_expr_impl(const struct AstNode *node)
                 struct Sym *destination_symbol =
                     node->a->sym != NULL && !node->a->sym->is_view
                     ? node->a->sym : find_sym(node->a->sval);
+                /* The object of a block local that is not replayed yet is
+                 * found by its name when the store is resolved. */
+                if (destination_symbol == NULL ||
+                    destination_symbol == node->a->hidden_sym) {
+                    value = mir_lower_expr(node->b);
+                    mir_emit_ident_store(node->a, value);
+                    return value;
+                }
                 value = mir_lower_aggregate_call_address(node->b,
                                                           destination_symbol);
                 if (value >= 0)

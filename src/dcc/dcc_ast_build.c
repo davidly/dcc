@@ -856,8 +856,9 @@ static int ast_pending_ident_type(const struct AstNode *n, int binding)
     }
     if (bound->view.is_vla)
         return ast_bound_pointer_type(n);
-    return bound->view.is_array || type_is_struct_object(bound->view.type)
-        ? 0 : bound->view.type;
+    if (bound->view.is_array)
+        return ast_bound_pointer_type(n);
+    return bound->view.type;
 }
 
 static struct AstNode *p_primary(struct AstArena *ar)

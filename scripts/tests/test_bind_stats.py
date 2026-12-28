@@ -16,7 +16,7 @@ bind_stats = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(bind_stats)
 
 DCC = ROOT / "dcc"
-SOURCE = "unsigned long g;\nvoid f(void) { g |= 4; }\nint main(void) { f(); return 0; }\n"
+SOURCE = "int g;\nvoid f(void) { { int a = 1; g = a + 1; } }\nint main(void) { f(); return 0; }\n"
 
 
 def compile_source(env_value):
@@ -108,7 +108,7 @@ class CompilerTests(unittest.TestCase):
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertIn("; BIND-STATS fn=f ", done.stderr)
         self.assertEqual(bind_stats.parse_stats(done.stderr).get(
-            "M2.retype_untyped"), 1)
+            "M1.alias_rewrite"), 1)
 
     def test_output_is_identical_with_and_without_stats(self):
         plain = compile_source(None)

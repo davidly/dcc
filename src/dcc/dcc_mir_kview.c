@@ -36,7 +36,8 @@
  * folded to 32 bits so a digest is the same on every host. Two independent
  * 64-bit streams (FNV-1a over the bytes, and a multiply-xorshift mix of the
  * words) make an accidental collision irrelevant. The digest is computed only
- * when name, count and next value already match a record.
+ * when name, count and next value already match a record. An override names a
+ * struct type by the same order of first use.
  *
  * @par Limits of a view
  * The spilled-kernel site sizes its tables from the lowered MIR, so a spilled
@@ -364,12 +365,13 @@ static void mir_kview_mix_columns(
     }
 }
 
-static void mir_kview_digest(struct MirKViewDigest *digest)
+/* `types` receives the structs numbered by first use. */
+static void mir_kview_digest(struct MirKViewDigest *digest,
+                             struct MirShapeTypes *types)
 {
-    struct MirShapeTypes types;
     int i, k;
 
-    memset(&types, 0, sizeof(types));
+    memset(types, 0, sizeof(*types));
     digest->first = 14695981039346656037ULL;
     digest->second = 0x6a09e667f3bcc908ULL;
     mir_kview_mix_text(digest, mir.name);
@@ -385,14 +387,14 @@ static void mir_kview_digest(struct MirKViewDigest *digest)
                                     scalar->kind);
 
         if (scalar->kind == KV_TYPE)
-            mir_kview_mix_type(digest, &types, (int)value);
+            mir_kview_mix_type(digest, types, (int)value);
         else
             mir_kview_mix(digest, value);
     }
-    mir_kview_mix_columns(digest, &types, mir_kview_declared_columns,
+    mir_kview_mix_columns(digest, types, mir_kview_declared_columns,
                           KV_COUNT(mir_kview_declared_columns),
                           mir.declared_count);
-    mir_kview_mix_columns(digest, &types, mir_kview_alias_columns,
+    mir_kview_mix_columns(digest, types, mir_kview_alias_columns,
                           KV_COUNT(mir_kview_alias_columns), mir.alias_count);
     for (i = 0; i < mir.next_call_id && i < mir.call_signature_capacity; ++i) {
         const struct MirCallSignature *call = &mir.call_signatures[i];
@@ -401,9 +403,9 @@ static void mir_kview_digest(struct MirKViewDigest *digest)
         mir_kview_mix(digest, call->has_proto);
         mir_kview_mix(digest, call->parameter_count);
         mir_kview_mix(digest, call->variadic);
-        mir_kview_mix_type(digest, &types, call->return_type);
+        mir_kview_mix_type(digest, types, call->return_type);
         for (k = 0; k < call->parameter_count && k < MAX_PROTO_PARAMS; ++k)
-            mir_kview_mix_type(digest, &types, call->parameter_types[k]);
+            mir_kview_mix_type(digest, types, call->parameter_types[k]);
     }
     for (i = 0; i < mir.object_count; ++i) {
         const struct MirObject *object = &mir.objects[i];
@@ -411,7 +413,7 @@ static void mir_kview_digest(struct MirKViewDigest *digest)
         mir_kview_mix_text(digest, object->name);
         mir_kview_mix_text(digest, object->bound_name);
         mir_kview_mix(digest, object->storage);
-        mir_kview_mix_type(digest, &types, object->type);
+        mir_kview_mix_type(digest, types, object->type);
         mir_kview_mix(digest, object->offset);
         mir_kview_mix(digest, object->entry_value);
         mir_kview_mix(digest, object->is_register);
@@ -428,12 +430,27 @@ static void mir_kview_digest(struct MirKViewDigest *digest)
             else if (field->kind == KV_TYPE ||
                      (field->kind == KV_SECONDARY &&
                       insn->opcode == MIR_BINARY))
-                mir_kview_mix_type(digest, &types,
+                mir_kview_mix_type(digest, types,
                                    (int)mir_kview_get(insn, field));
             else
                 mir_kview_mix(digest, mir_kview_get(insn, field));
         }
     }
+}
+
+/* The type a record stores with the number of its struct instead of the id,
+ * which depends on unrelated declarations. */
+static int mir_kview_type(int type, const struct MirShapeTypes *types)
+{
+    int id;
+
+    if (!(type & TYPE_STRUCT))
+        return type;
+    for (id = 1; id <= MAX_STRUCTS; ++id)
+        if (types->ids[id] != 0 && types->ids[id] == type >> STRUCT_SHIFT)
+            return (type & ((1 << STRUCT_SHIFT) - 1)) | (id << STRUCT_SHIFT);
+    fatal("corrupt kernel view record");
+    return 0;
 }
 
 static void mir_kview_hex(const struct MirKViewDigest *digest, char *text)
@@ -735,7 +752,8 @@ static void mir_kview_init(void)
 /* The record whose whole key equals the lowered MIR. `named` counts the
  * function's records at this site that did not match. */
 static const struct MirKView *mir_kview_find(
-    int site, struct MirKViewDigest *digest, int *named, int *digested)
+    int site, struct MirKViewDigest *digest, struct MirShapeTypes *types,
+    int *named, int *digested)
 {
     int k;
 
@@ -751,7 +769,7 @@ static const struct MirKView *mir_kview_find(
             record->next_value != mir.next_value)
             continue;
         if (!*digested) {
-            mir_kview_digest(digest);
+            mir_kview_digest(digest, types);
             *digested = 1;
         }
         if (record->digest.first == digest->first &&
@@ -800,6 +818,7 @@ int mir_kview_apply(struct MirKViewSaved *saved, int site)
 {
     const struct MirKView *record;
     struct MirKViewDigest digest;
+    struct MirShapeTypes types;
     struct MirInsn *view;
     int named, digested, covered = 0, k, i;
 
@@ -807,7 +826,7 @@ int mir_kview_apply(struct MirKViewSaved *saved, int site)
         mir_kview_init();
     if (mir_kview_table_count == 0 && !mir_kview_report)
         return 0;
-    record = mir_kview_find(site, &digest, &named, &digested);
+    record = mir_kview_find(site, &digest, &types, &named, &digested);
     if (record == NULL) {
         if (mir_kview_report) {
             fprintf(stderr, "kview: tried %s no record", mir.name);
@@ -815,7 +834,7 @@ int mir_kview_apply(struct MirKViewSaved *saved, int site)
                 char hex[33];
 
                 if (!digested)
-                    mir_kview_digest(&digest);
+                    mir_kview_digest(&digest, &types);
                 mir_kview_hex(&digest, hex);
                 fprintf(stderr,
                         " (%d record(s) of this function do not match:"
@@ -867,7 +886,10 @@ int mir_kview_apply(struct MirKViewSaved *saved, int site)
         if (field == NULL || override->insn < 0 ||
             override->insn >= record->d_count)
             fatal("corrupt kernel view record");
-        mir_kview_set(&view[override->insn], field, override->value,
+        mir_kview_set(&view[override->insn], field,
+                      field->kind == KV_TYPE
+                          ? mir_kview_type((int)override->value, &types)
+                          : override->value,
                       override->text);
     }
     if (mir_kview_exceeds(view, record->d_count, record->d_next_value)) {
@@ -900,8 +922,9 @@ void mir_kview_restore(const struct MirKViewSaved *saved)
     mir_invalidate_use_cache();
     if (mir_kview_report) {
         struct MirKViewDigest digest;
+        struct MirShapeTypes types;
 
-        mir_kview_digest(&digest);
+        mir_kview_digest(&digest, &types);
         if (digest.first != saved->digest[0] ||
             digest.second != saved->digest[1])
             fatal("the kernel view restore changed the MIR");
@@ -926,6 +949,7 @@ void mir_kview_dump(int site)
     static char function[2][sizeof(((struct MirFunction *)0)->name)];
     static int calls[2];
     struct MirKViewDigest digest;
+    struct MirShapeTypes types;
     char hex[33];
     FILE *file;
     int i, k;
@@ -941,13 +965,18 @@ void mir_kview_dump(int site)
     file = fopen(mir_kview_dump_path, "a");
     if (file == NULL)
         fatal("cannot open DCC_MIR_KVIEW_DUMP");
-    mir_kview_digest(&digest);
+    mir_kview_digest(&digest, &types);
     mir_kview_hex(&digest, hex);
     fprintf(file, "kview-dump 1\nfunction %s site %s call %d insns %d"
             " next_value %d next_label %d label_bound %d digest %s\n",
             mir.name, mir_kview_site_names[site], calls[site]++, mir.count,
             mir.next_value, mir.next_label,
             mir_kview_label_bound(mir.insns, mir.count), hex);
+    fputs("structs", file);
+    for (i = 1; i <= types.count; ++i)
+        fprintf(file, " %d", type_struct_id(
+            mir_kview_type(TYPE_STRUCT | (i << STRUCT_SHIFT), &types)));
+    fputc('\n', file);
     for (i = 0; i < mir.count; ++i) {
         fprintf(file, "i %d", i);
         for (k = 0; k < KV_FIELD_COUNT; ++k) {
