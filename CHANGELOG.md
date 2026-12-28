@@ -1,5 +1,26 @@
 # Changelog
 
+## Declarations read once, and byte compares (2026-12-29)
+
+- A byte compared with a constant from 0 to 255 is compared as a byte. Since
+  2026-12-28 `u8 < sizeof(arr) - 1` in a nested block was a 16-bit signed
+  compare: right, but slower and larger.
+- `int *s = va_arg(ap, int *);` in a loop body runs where it is declared, not at
+  the start of the function.
+- The initializer of an array that hides a volatile variable no longer
+  overwrites that variable (BUG-278).
+- A nested block may declare a function that hides a local object (BUG-272), and
+  a `static` with an initializer may follow a block that declares a `static`
+  struct or array (BUG-195, BUG-206).
+- A for-init variable declared together with an enum hides an enumerator of the
+  same name (BUG-208), and `*(v + i)` uses the inner element type when a
+  variable-length array hides another (BUG-279).
+- Tags and enumerators defined in a member, an array bound or a parameter of a
+  block's declaration work, as does a pointer to a tag that the block defines
+  later. A struct inside the array bound of a member no longer overwrites that
+  member.
+- `(k ? 0 : p)[1][2]` and `(*p++)[1].c` work for pointers to rows.
+
 ## Nested declarations and array rows typed when parsed (2026-12-28)
 
 - A function pointer declared in a nested block without a typedef calls with its

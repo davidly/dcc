@@ -183,6 +183,15 @@ remaining case needs suppression to survive argument substitution.
 | Known-bug reproducer (BUG-197) | A local array read through a pointer declared in a nested block was stored as bytes while the pointer read words | [tbug197.c](tests/tbug197.c) |
 | Known-bug reproducers (BUG-170, BUG-199, BUG-273, BUG-176) | Rows of multi-dimensional arrays: `*s.m`, `**rp`, `(*rp)[k]` after `rp++` and `&m[2] - &m[0]` gave a wrong value; `(k, m[1])[2]`, `(rp + 1)[0][1]` and differences of rows were rejected in some places | [tbug170.c](tests/tbug170.c), [tbug199.c](tests/tbug199.c), [tbug273.c](tests/tbug273.c), [tbug176.c](tests/tbug176.c), [trowstp.c](tests/trowstp.c) |
 | Known-bug reproducer (BUG-276) | A `static inline` function that calls its function-pointer parameter stopped with "MIR emission is required" | [tbug276.c](tests/tbug276.c), [tinlfpp.c](tests/tinlfpp.c) |
+| Known-bug reproducers (BUG-195, BUG-206) | A `static` with an initializer after a nested block or `case` that declares a `static` struct or array was rejected | [tbug195.c](tests/tbug195.c), [tbug206.c](tests/tbug206.c) |
+| Known-bug reproducer (BUG-208) | A for-init object declared together with an enum did not hide a file-scope enumerator of the same name | [tbug208.c](tests/tbug208.c) |
+| Known-bug reproducer (BUG-272) | A function declared in a nested block did not hide a local object of the same name | [tbug272.c](tests/tbug272.c) |
+| Known-bug reproducer (BUG-278) | The support check replayed declarations and left their stores behind: an array's initializer overwrote the volatile variable it hides | [tbug278.c](tests/tbug278.c) |
+| Known-bug reproducer (BUG-279) | `*(v + i)` of a VLA that hides a VLA of another element type scaled by the outer element | [tbug279.c](tests/tbug279.c) |
+| AST coverage S5a | `int *s = va_arg(ap, int *);` in a loop body ran at the start of the function | [tvaloop.c](tests/tvaloop.c) |
+| AST coverage S5a | A struct inside the array bound of a member overwrote that member, and a pointer to a tag that the same block defines later was rejected | [ttagbind.c](tests/ttagbind.c) |
+| AST coverage S5a | `(k ? 0 : p)[1][2]` and `(*p++)[1].c` of rows were rejected | [trowcond.c](tests/trowcond.c) |
+| Report on cba31f73 | `uint8_t < sizeof(arr) - 1` in a nested block became a 16-bit signed compare: right, but slower and larger | [tbytcmp.c](tests/tbytcmp.c) |
 | Review of the typed rows | A nested row pointer or array that hides one of another element type was read, stored or stepped with the outer type | [trowhid.c](tests/trowhid.c) |
 | Review of the typed rows | A global row pointer initialized with `a + 1` pointed to the next element, `(*p++)[0] = v` lost the step, and the rows of `(k ? p : q)[1]` and `(p += 2)[1]` had the wrong size | [trowtgt.c](tests/trowtgt.c) |
 | Review of the typed rows | A pointer plus a known 32-bit offset (`int32_t o = 2; *(p + o)`) read another address | [tlongofs.c](tests/tlongofs.c) |
@@ -270,21 +279,6 @@ correct. Reproducer: [bug165.c](tests/known-bugs/bug165.c).
 struct P u[2][2] = { [0][1].a = 1, 2, 3, 4 };   /* u[0][1] is {1, 0}, u[1][0] is {2, 3} */
 ```
 
-## BUG-195
-
-A `static` with an initializer declared in a block after a nested block that
-declares a `static` struct is valid C but is rejected with DCC-E0905
-"struct initializer list expected": the initializer is read as the struct's.
-Found by the S2e6 generated-program hunt. Reproducer:
-[bug195.c](tests/known-bugs/bug195.c).
-
-```c
-if (n) {
-    { static struct P q; q.x = n; }
-    static int z = 6;        /* DCC-E0905 */
-}
-```
-
 ## BUG-198
 
 A local declared through a typedef of a pointer-to-array type
@@ -331,23 +325,6 @@ static unsigned f0(int m) {
 }
 ```
 
-## BUG-206
-
-In a `switch`, a case block that declares a `static` with an initializer,
-followed by a later case block that declares a `static` array, is valid C but
-is rejected with DCC-E0906 "array initializer list expected": the first
-initializer is read as the array's. Related to BUG-195 (a struct instead of
-an array). Found by the S2e7 generated-program hunt. Reproducer:
-[bug206.c](tests/known-bugs/bug206.c).
-
-```c
-switch (k) {
-case 0: { static int g = 7; sink = g; }   /* DCC-E0906 */
-        break;
-default: { static int w[2]; sink += w[1]; }
-}
-```
-
 ## BUG-207
 
 A declaration in a nested block whose name has 32 or more characters (an
@@ -363,28 +340,6 @@ Found by the S2e7 name-length probes. Reproducer:
     sssssssssssssssssssssssssssssss1 += n;      /* DCC-E0201 */
 }
 ```
-
-## BUG-208
-
-An object declared in a for-init in the same declaration as an enum definition
-(`for (enum { Q = 1 } B = Q; B < n; ++B)`) does not hide a file-scope
-enumerator of the same name (`enum { B = 6 };`) in the loop's condition and body.
-The loop reads the enumerator, never runs, and the program prints `0 3` instead
-of `3 3`; without the enum in the declaration the same loop is correct. Found
-by the S2e8 enum-span probes. Reproducer: [bug208.c](tests/known-bugs/bug208.c).
-
-```c
-enum { B = 6 };
-for (enum { Q = 1 } B = Q; B < n; ++B)
-    r += B;                  /* B reads as 6 */
-```
-
-## BUG-272
-
-A function declared in a nested block (`{ extern int f(int); r = f(2); }`)
-does not hide a local object of the same name, so the call is rejected with
-DCC-E0808: block scopes hold no entry for function declarations. Found
-reviewing the typed stores. Reproducer: [bug272.c](tests/known-bugs/bug272.c).
 
 ## BUG-274
 
@@ -403,19 +358,13 @@ declarator. Members, static locals and arrays of pointers would have to record
 it. Found reviewing the typed rows. Reproducer:
 [bug277.c](tests/known-bugs/bug277.c).
 
-## BUG-278
+## BUG-280
 
-The initializer of an array in a nested block that hides a volatile variable of
-an outer block is also stored over that variable. It can reach the return
-address, and the program then fails. The support check replays the declaration
-and leaves its stores behind. Found reviewing the typed rows. Reproducer:
-[bug278.c](tests/known-bugs/bug278.c).
-
-## BUG-279
-
-A VLA that hides a VLA of another element type is read with the outer type
-through `*(v + i)`. Found reviewing the typed rows. Reproducer:
-[bug279.c](tests/known-bugs/bug279.c).
+A global pointer to rows (`int16_t (*p)[3]`) steps by elements when its
+initializer is in braces (`{ a + 1 }`), goes through a cast or is the address of
+a member's row (`&s.m[1]`). `a + 1` and `&a[1]` alone are right. Address
+constants have a parser of their own that knows no rows. Found reviewing the
+typed rows. Reproducer: [bug280.c](tests/known-bugs/bug280.c).
 
 ## Tracking new bugs
 
@@ -430,15 +379,10 @@ the bug ID to its section and use `—` for an issue number that has yet to be a
 | [BUG-163](#bug-163) | — | compile error | An initializer that follows a designated array-member element (`.m[1] = 3, 4`) is rejected |
 | [BUG-164](#bug-164) | — | wrong result | A sized local array of structs reads each brace group as one struct instead of one row |
 | [BUG-165](#bug-165) | — | wrong result | In a local array of structs an initializer after a designated member (`[0][1].a = 1, 2`) starts the next struct |
-| [BUG-195](#bug-195) | — | compile error | A `static` with an initializer after a nested block that declares a `static` struct is rejected with DCC-E0905 |
 | [BUG-198](#bug-198) | — | compile error | A local declared through a typedef of a pointer-to-array type is rejected (nested block or function scope) |
 | [BUG-200](#bug-200) | — | compile error | A VLA bound naming a parameter or local that hides a file-scope enumeration constant is rejected with DCC-E0401 |
 | [BUG-201](#bug-201) | — | wrong result | A block enumerator does not hide a same-named parameter in the declaration initializer of a nested block |
-| [BUG-206](#bug-206) | — | compile error | In a `switch`, a case block's initialised `static` followed by a later case block's `static` array is rejected with DCC-E0906 |
 | [BUG-207](#bug-207) | — | compile error | A nested-block declaration whose name has 32 or more characters is rejected with DCC-E0201 at its first use |
-| [BUG-208](#bug-208) | — | wrong result | A for-init object declared together with an enum definition does not hide a file-scope enumerator of the same name in the loop |
-| [BUG-272](#bug-272) | — | compile error | A function declared in a nested block does not hide a local object of the same name; the call is rejected with DCC-E0808 |
 | [BUG-274](#bug-274) | — | compile error | A call to a prototyped function with more than 16 parameters stops with "MIR emission is required" |
 | [BUG-277](#bug-277) | — | wrong result | A pointer to a row stored in a static local, a member or an array element steps by elements |
-| [BUG-278](#bug-278) | — | wrong result | The initializer of a nested array that hides a volatile variable is also stored over that variable and the return address |
-| [BUG-279](#bug-279) | — | wrong result | A VLA that hides a VLA of another element type is read with the outer type through `*(v + i)` |
+| [BUG-280](#bug-280) | — | wrong result | A global row pointer initialized in braces, through a cast or with a member's row steps by elements |
