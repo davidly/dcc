@@ -160,6 +160,7 @@ remaining case needs suppression to survive argument substitution.
 | Known-bug reproducers (BUG-209) | A for-init pointer did not hide a function-level struct local after an earlier statement and was rejected (DCC-E0602) | [tbug209.c](tests/tbug209.c) |
 | Known-bug reproducers (BUG-210) | At function level, a use before a later same-named local read that local | [tbug210.c](tests/tbug210.c) |
 | Known-bug reproducers (BUG-213) | `v >>= (y, y)` on a signed byte with an unsigned word count was a logical shift | [tbug213.c](tests/tbug213.c) |
+| Hunt review of the declared types | dccpeep folded the sign extension of a constant word although the A register it set was still read, so the high half of a later `long` sum was wrong | [tpeepsxt.c](tests/tpeepsxt.c) |
 
 For BUG-096 through BUG-099, all reported seeds passed seven compiler
 configurations. The wider campaigns found zero mismatches across 602 seeds,

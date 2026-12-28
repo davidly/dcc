@@ -710,24 +710,35 @@ static int ld_hl_const_high_bit_set(const char *s, int *bit15)
 int pass_fold_const_sign_extend(void)
 {
     int i;
-    int changed = 0;
+    int count = 0;
+    int changed;
     int bit15;
+    int *matches = (int *)malloc((size_t)(nlines + 1) * sizeof(*matches));
 
-    for (i = 0; i + 5 < nlines; ++i) {
-        if (!ld_hl_const_high_bit_set(lines[i], &bit15))
-            continue;
-        if (!eq(i + 1, "ld a,h") || !eq(i + 2, "rlca") ||
-            !eq(i + 3, "sbc a,a") || !eq(i + 4, "ld d,a") ||
-            !eq(i + 5, "ld e,a"))
-            continue;
+    if (matches == NULL) {
+        fprintf(stderr, "dccpeep: out of memory\n");
+        exit(1);
+    }
+    /* All matches are proved before the first edit. */
+    for (i = 0; i + 5 < nlines; ++i)
+        if (ld_hl_const_high_bit_set(lines[i], &bit15) &&
+            eq(i + 1, "ld a,h") && eq(i + 2, "rlca") &&
+            eq(i + 3, "sbc a,a") && eq(i + 4, "ld d,a") &&
+            eq(i + 5, "ld e,a") &&
+            peep_values_dead_after(i + 5, PEEP_REG_A, PEEP_FLAG_C | PEEP_FLAG_Z |
+                                                      PEEP_FLAG_S | PEEP_FLAG_PV))
+            matches[count++] = i;
 
-        /* Replace the 5-instruction extend with one immediate DE load. */
+    /* Replace each 5-instruction extend with one immediate DE load. */
+    changed = count > 0;
+    while (count > 0) {
+        i = matches[--count];
+        ld_hl_const_high_bit_set(lines[i], &bit15);
         delete_n(i + 1, 5);
         insert_line_tagged(i + 1, bit15 ? "ld de,65535" : "ld de,0",
                            "fold_const_sxt");
-        changed = 1;
     }
-
+    free(matches);
     return changed;
 }
 
