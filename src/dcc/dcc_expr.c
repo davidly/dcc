@@ -180,7 +180,7 @@ void parse_funcptr_prototype_suffix(void)
 
         if (g_lex.tok.kind == '(' && parse_abstract_funcptr_declarator(&type)) {
             direct_funcptr = g_funcptr_return_type != 0;
-        } else if (g_lex.tok.kind == TOK_ID && find_typedef(g_lex.tok.text) < 0)
+        } else if (g_lex.tok.kind == TOK_ID)   /* a name here hides a typedef */
             next_token();
         adjust_parameter_declarator(&type, &direct_funcptr);
 
@@ -356,6 +356,9 @@ int parse_funcptr_declarator(int *ptype, char *name, int namesz)
          * A function declaration whose return type is a pointer to function.
          * The (*name has already been consumed; tok is now '(' (the param list). */
         if (g_lex.tok.kind == '(') {
+            int declarator_locals = g_frame.nlocals;
+            int parameter_locals;
+
             next_token(); /* consume opening '(' of param list */
             parse_param_list();
             if (g_lex.tok.kind != ')') {
@@ -381,11 +384,16 @@ int parse_funcptr_declarator(int *ptype, char *name, int namesz)
                 g_decl.pointee_volatile_mask = save_decl_volatile_mask;
                 return 0;
             }
+            /* The parameters of name(...) are not in scope in the rest of
+             * the declarator, where their names may be typedefs again. */
+            parameter_locals = g_frame.nlocals;
+            g_frame.nlocals = declarator_locals;
             if (accept('(')) {
                 parse_funcptr_prototype_suffix();
             } else if (g_lex.tok.kind == '[') {
                 parse_pointer_array_suffixes(ptype[0]);
             }
+            g_frame.nlocals = parameter_locals;
             type = type_add_ptr(ptype[0]);
             ptype[0] = type;
             g_funcptr_is_funcret_decl = 1;
