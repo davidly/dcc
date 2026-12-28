@@ -478,41 +478,33 @@ static void skip_array_dim_balanced(int open, int close)
 
 static void skip_sizeof_array_dim_operand(void)
 {
-    int done;
-
-    if (g_lex.tok.kind == TOK_SIZEOF)
-        next_token();
-
     while (g_lex.tok.kind == TOK_SIZEOF || g_lex.tok.kind == '*' || g_lex.tok.kind == '&' ||
            g_lex.tok.kind == '+' || g_lex.tok.kind == '-' || g_lex.tok.kind == '!' ||
            g_lex.tok.kind == '~') {
-        if (g_lex.tok.kind == TOK_SIZEOF)
-            next_token();
-        else
-            next_token();
+        next_token();
     }
 
     if (g_lex.tok.kind == '(') {
         skip_array_dim_balanced('(', ')');
+        skip_array_dim_balanced('{', '}'); /* a compound literal */
+    } else if (g_lex.tok.kind == TOK_ID || g_lex.tok.kind == TOK_NUM ||
+               g_lex.tok.kind == TOK_CHARLIT || g_lex.tok.kind == TOK_STR ||
+               g_lex.tok.kind == TOK_WSTR) {
+        next_token();
+    } else {
         return;
     }
-
-    if (g_lex.tok.kind == TOK_ID || g_lex.tok.kind == TOK_NUM || g_lex.tok.kind == TOK_CHARLIT ||
-        g_lex.tok.kind == TOK_STR || g_lex.tok.kind == TOK_WSTR) {
-        next_token();
-        done = 0;
-        while (!done) {
-            if (g_lex.tok.kind == '[') {
-                skip_array_dim_balanced('[', ']');
-            } else if (g_lex.tok.kind == '(') {
-                skip_array_dim_balanced('(', ')');
-            } else if (g_lex.tok.kind == '.' || g_lex.tok.kind == TOK_ARROW) {
+    for (;;) {
+        if (g_lex.tok.kind == '[') {
+            skip_array_dim_balanced('[', ']');
+        } else if (g_lex.tok.kind == '(') {
+            skip_array_dim_balanced('(', ')');
+        } else if (g_lex.tok.kind == '.' || g_lex.tok.kind == TOK_ARROW) {
+            next_token();
+            if (g_lex.tok.kind == TOK_ID)
                 next_token();
-                if (g_lex.tok.kind == TOK_ID)
-                    next_token();
-            } else {
-                done = 1;
-            }
+        } else {
+            return;
         }
     }
 }
