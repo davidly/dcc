@@ -2898,13 +2898,6 @@ static struct {
 
 int g_bind_tag_skip;
 
-static int ast_lead_token(int kind)
-{
-    return kind == TOK_STATIC || kind == TOK_EXTERN || kind == TOK_CONST ||
-           kind == TOK_VOLATILE || kind == TOK_REGISTER || kind == TOK_AUTO ||
-           kind == TOK_INLINE;
-}
-
 static void ast_proof_note(long pos, int kind, int clean,
                            int type, int first, int count, int type_names,
                            const DeclState *after, int was_enum)

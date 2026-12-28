@@ -2519,12 +2519,6 @@ static int mir_cost_frame_operand(const char *text)
                ? (int)offset : -1000;
 }
 
-/* The frame byte a line stores a register or a constant to, or -1000. */
-static int mir_cost_frame_store(const char *text)
-{
-    return !strncmp(text, "ld (ix", 6) ? mir_cost_frame_operand(text + 3) : -1000;
-}
-
 /* Blanks, in the estimator's copy, each store to a frame byte that the same
  * straight run stores again without a read between: dccpeep deletes it, so it
  * must not count against a candidate that ties with another. Once the frame's
