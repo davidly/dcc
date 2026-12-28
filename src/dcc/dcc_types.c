@@ -1299,8 +1299,11 @@ int parse_base_type(void)
             } else if (g_lex.tok.kind == '{') {
                 s3p1_tag("", g_lex.tok_start_pos);
                 if (g_bind_tag_skip) {
-                    (void)ast_bind_skip_struct_body(NULL, is_union_kw);
-                    t = TYPE_INT;
+                    sid = ast_bind_skip_struct_body(NULL, is_union_kw);
+                    g_decl.is_volatile = struct_is_volatile;
+                    g_decl.pointee_is_volatile = struct_pointee_is_volatile;
+                    g_decl.pointee_volatile_mask = struct_volatile_mask;
+                    t = sid > 0 ? make_struct_type(sid) : TYPE_INT;
                     saw_any = 1;
                     saw_tag = 1;
                     continue;

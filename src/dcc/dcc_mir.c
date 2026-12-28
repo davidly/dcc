@@ -6790,17 +6790,6 @@ static void mir_repair_overlapping_probe_home(const struct Sym *symbol)
     }
 }
 
-/* A type that names a function-local anonymous struct/union. */
-static int mir_type_names_local_anon(int type)
-{
-    int sid;
-
-    if (!(type & TYPE_STRUCT))
-        return 0;
-    sid = type_struct_id(type);
-    return sid > 0 && sid <= nstruct_defs && struct_defs[sid - 1].local_anon;
-}
-
 void mir_note_declared_symbol(struct Sym *symbol)
 {
     int i;
@@ -6816,14 +6805,7 @@ void mir_note_declared_symbol(struct Sym *symbol)
         mir.debug_decl_names[i] = symbol->debug_name;
         ++mir.declared_count;
         mir.declared_type_unstable[i] = 0;
-    } else if (mir.declared_types[i] != symbol->type ||
-               mir_type_names_local_anon(symbol->type)) {
-        /* A re-declaration of a variable whose type names a function-local
-         * anonymous struct counts as a type change: while every pass of the
-         * function created its own copy of that struct, the replayed
-         * declaration always carried another struct id than the one first
-         * noted.  Conservative; delete when declared types come from bound
-         * types (Track T / S3p7). */
+    } else if (mir.declared_types[i] != symbol->type) {
         /* Most re-declarations of an existing name are the same variable
          * seen again (e.g. every AST_IDENT for it) and keep the same type,
          * so this rarely trips - but #itmpN inline-call-argument slots

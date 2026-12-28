@@ -2732,7 +2732,6 @@ struct AstBodyProof {
     int type_names;             /* base types the body parsed: they reset g_decl */
     DeclState after;            /* g_decl once they have, with the base type read */
     int was_enum;
-    char name[64];              /* empty: anonymous */
 };
 
 #define AST_BODY_PROOF_MAX 8
@@ -2754,8 +2753,8 @@ static int ast_lead_token(int kind)
            kind == TOK_INLINE;
 }
 
-static void ast_proof_note(long pos, int kind, const char *name, int plain,
-                           int clean, int type, int first, int count, int type_names,
+static void ast_proof_note(long pos, int kind, int plain, int clean,
+                           int type, int first, int count, int type_names,
                            const DeclState *after, int was_enum)
 {
     struct AstBodyProof *p;
@@ -2777,7 +2776,6 @@ static void ast_proof_note(long pos, int kind, const char *name, int plain,
     p->type_names = type_names;
     p->after = *after;
     p->was_enum = was_enum;
-    dcc_copy_str(p->name, sizeof(p->name), name);
 }
 
 /* Binds the tags and enum constants a block declaration defines. Replay does
@@ -2802,14 +2800,10 @@ static void ast_decl_span_bind_tags(const struct AstNode *n)
             g_lex.tok.kind == TOK_UNION) {
             LexState at = lex_save();
             int kw = g_lex.tok.kind;
-            char tname[64];
 
-            tname[0] = 0;
             next_token();
-            if (g_lex.tok.kind == TOK_ID) {
-                dcc_copy_str(tname, sizeof(tname), g_lex.tok.text);
+            if (g_lex.tok.kind == TOK_ID)
                 next_token();
-            }
             if (g_lex.tok.kind == '{') {
                 DeclState saved_decl = g_decl;
                 long body_pos = g_lex.tok_start_pos;
@@ -2826,7 +2820,7 @@ static void ast_decl_span_bind_tags(const struct AstNode *n)
                 was_enum = g_parse_type_was_enum;
                 g_decl = saved_decl;
                 ast_proof_note(body_pos, kw == TOK_ENUM ? 2 : kw == TOK_UNION,
-                               tname, depth == 0 && lead,
+                               depth == 0 && lead,
                                g_diag_error_count == diagnostics, base,
                                enum_first, nenum_consts - enum_first,
                                g_base_type_calls - calls - 1, &after, was_enum);
@@ -3034,7 +3028,8 @@ static int ast_skip_tag_body(const struct AstBodyProof *p)
     return ok;
 }
 
-/* The struct id the tags pass registered for the body at the current '{', or
+/* The struct id the tags pass registered for the body at the current '{' (of
+ * an unnamed struct or union if `name` is NULL, whose passes share one id), or
  * 0, and the body consumed either way (see g_bind_tag_skip). The entry is
  * found by definition position and checked against everything the proof and
  * the replay would otherwise establish; nothing is written. */
@@ -3043,7 +3038,7 @@ int ast_bind_skip_struct_body(const char *name, int is_union)
     const struct AstBodyProof *p = ast_proof_find();
     int sid = 0;
 
-    if (p != NULL && name != NULL && p->kind == (is_union ? 1 : 0) && p->plain &&
+    if (p != NULL && p->kind == (is_union ? 1 : 0) && p->plain &&
         p->clean && p->sid > 0 && p->sid <= nstruct_defs) {
         const struct StructDef *sd = &struct_defs[p->sid - 1];
         int hits = 0;
@@ -3056,8 +3051,8 @@ int ast_bind_skip_struct_body(const char *name, int is_union)
         if (hits == 1 && sd->definition_generation == g_src_generation &&
             sd->definition_pos == g_lex.tok_start_pos && sd->is_complete &&
             !sd->definition_had_errors && sd->is_union == is_union &&
-            sd->scope_depth == current_tag_scope_depth() &&
-            strcmp(sd->name, name) == 0)
+            (name == NULL ? sd->local_anon :
+             sd->scope_depth == current_tag_scope_depth() && strcmp(sd->name, name) == 0))
             sid = p->sid;
     }
     if (!ast_skip_tag_body(sid > 0 ? p : NULL))
@@ -3106,9 +3101,6 @@ static const char *ast_tag_span_cause(const struct AstNode *n)
         return "no_proof";
     if (s_proof.overflow)
         return "overflow";
-    for (i = 0; i < s_proof.n; ++i)
-        if (s_proof.e[i].kind != 2 && s_proof.e[i].name[0] == 0)
-            return "anon";
     for (i = 0; i < s_proof.n; ++i)
         if (!s_proof.e[i].clean)
             return "unclean";
