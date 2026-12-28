@@ -2327,6 +2327,9 @@ struct DeclSpan {
     int unsupported_for_storage;
     /* The declaration defines a struct, union or enum tag with a body. */
     int defines_tag;
+    /* A static assertion, a typedef or tags alone: hides no object. An
+     * enumerator is found before the object of its name (ast_block_enum_value). */
+    int no_object;
     struct Token tok;
     /* Name facts recorded while scanning, for range proofs that must know
      * whether a nested declaration can write or shadow a loop counter without
@@ -2443,6 +2446,7 @@ static struct AstNode *ast_build_decl_span(struct AstArena *ar)
     sp->tok_line = g_lex.tok_line;
     sp->unsupported_for_storage = 0;
     sp->defines_tag = 0;
+    sp->no_object = 0;
     sp->tok = g_lex.tok;
     sp->touched_count = 0;
     sp->declared_count = 0;
@@ -2644,7 +2648,7 @@ int ast_decl_unbound_may_declare(const struct AstNode *n, const char *name)
     const struct DeclSpan *sp;
 
     if (n == NULL || n->kind != AST_DECL || (sp = n->aux) == NULL ||
-        sp->bind_state != 2)
+        sp->bind_state != 2 || sp->no_object)
         return 0;
     if (sp->names_overflow) {
         bind_stat("A9.names_overflow_may_declare");
@@ -3382,6 +3386,8 @@ static void ast_decl_span_bind(struct AstArena *ar, const struct AstNode *n, int
     if (g_lex.tok.kind == TOK_STATIC_ASSERT || g_lex.tok.kind == TOK_TYPEDEF ||
         (sp->defines_tag && cause != NULL)) {
         sp->bind_state = 2;
+        sp->no_object = !sp->defines_tag || g_lex.tok.kind == TOK_STATIC_ASSERT ||
+                        (g_lex.tok.kind == TOK_TYPEDEF && ast_tag_span_cause(n) == NULL);
         ast_bind_barrier(n);
         bind_stat("S2c1.bind_skipped_span");
         ast_decl_span_restore(&save);
@@ -3417,6 +3423,7 @@ static void ast_decl_span_bind(struct AstArena *ar, const struct AstNode *n, int
     base = parse_base_type();
     if (tag_pre >= 0 && g_lex.tok.kind == ';') {
         ok = 0;
+        sp->no_object = !s_proof.failed;
         bind_stat("S2e8.span_fallback.tag_only");
     }
     if (ok && g_lex.tok.kind != ';') {
