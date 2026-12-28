@@ -1,0 +1,31 @@
+; a stack-checked function that saves IY still has its frame loads reused
+_saves_iy:
+;@dcc.frame-cacheable
+;@dcc.frame-objects
+	push ix
+	ld ix,0
+	add ix,sp
+	push iy
+	ld hl,-6
+	add hl,sp
+	ld sp,hl
+	extrn __stchk
+	call __stchk
+	ld l,(ix+4)
+	ld h,(ix+5)
+	ld e,(ix+6)
+	ld d,(ix+7)
+	add hl,de
+	ld (ix-6),l
+	ld (ix-5),h
+	push hl
+	call _f
+	pop bc
+	ld l,(ix-6)
+	ld h,(ix-5)
+	ld sp,ix
+	dec sp
+	dec sp
+	pop iy
+	pop ix
+	ret

@@ -290,7 +290,8 @@ static int prepare_function(FrameFunction *function)
         if (!strcmp(info->mnemonic, "add") && info->right.registers == PEEP_REG_SP) {
             if (!eq(line, "add hl,sp") || !eq(line + 1, "ld sp,hl") ||
                 !allocation_base_is_unused(line + 2, function->end,
-                                           line == prologue + 4))
+                                           line == prologue + 4 +
+                                               eq(prologue + 3, "push iy")))
                 return 0;
             continue;
         }
