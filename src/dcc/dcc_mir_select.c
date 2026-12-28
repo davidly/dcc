@@ -2506,6 +2506,67 @@ static void mir_cost_v1_instruction_cost(
     *bytes = 2;
 }
 
+/* The offset of the frame byte `(ix+n)` an operand starts with, or -1000. */
+static int mir_cost_frame_operand(const char *text)
+{
+    char *end;
+    long offset;
+
+    if (strncmp(text, "(ix", 3) != 0)
+        return -1000;
+    offset = strtol(text + 3, &end, 10);
+    return end != text + 3 && *end == ')' && offset >= -128 && offset <= 127
+               ? (int)offset : -1000;
+}
+
+/* The frame byte a line stores a register or a constant to, or -1000. */
+static int mir_cost_frame_store(const char *text)
+{
+    return !strncmp(text, "ld (ix", 6) ? mir_cost_frame_operand(text + 3) : -1000;
+}
+
+/* Blanks, in the estimator's copy, each store to a frame byte that the same
+ * straight run stores again without a read between: dccpeep deletes it, so it
+ * must not count against a candidate that ties with another. Once the frame's
+ * address is taken, a call or an access through a pair can read the byte. */
+static void mir_cost_drop_overwritten_stores(char **line, int count)
+{
+    int pending[256];
+    int escapes = 0;
+    int i;
+
+    for (i = 1; i < count && !escapes; ++i)
+        escapes = !strcmp(line[i - 1], "push ix") && !strncmp(line[i], "pop ", 4);
+    memset(pending, -1, sizeof(pending));
+    for (i = 0; i < count; ++i) {
+        const char *text = line[i];
+        const char *operand = strstr(text, "(ix");
+        size_t length = strlen(text);
+
+        if (length == 0 || text[0] == ';')
+            continue;
+        if (operand != NULL) {
+            int offset = mir_cost_frame_operand(operand);
+
+            if (offset == -1000)
+                memset(pending, -1, sizeof(pending));
+            else if (operand == text + 3 && !strncmp(text, "ld ", 3)) {
+                if (pending[offset + 128] >= 0)
+                    line[pending[offset + 128]] += strlen(line[pending[offset + 128]]);
+                pending[offset + 128] = i;
+            } else
+                pending[offset + 128] = -1;
+        } else if (text[length - 1] == ':' || text[0] == 'j' ||
+                   !strncmp(text, "djnz", 4) || !strncmp(text, "ret", 3) ||
+                   (escapes && (!strncmp(text, "call", 4) ||
+                                strstr(text, "(hl)") != NULL ||
+                                strstr(text, "(de)") != NULL ||
+                                strstr(text, "(bc)") != NULL ||
+                                !strcmp(text, "ldir") || !strcmp(text, "lddr"))))
+            memset(pending, -1, sizeof(pending));
+    }
+}
+
 /* Parses `stream` (an already-emitted MIR candidate's Z80 assembly
  * text) into real per-instruction nominal T-states, real opcode byte
  * lengths, and a runtime-helper surcharge, weighting each instruction's
@@ -2513,8 +2574,8 @@ static void mir_cost_v1_instruction_cost(
  * capped at MIR_COST_LOOP_DEPTH_CAP) and 0.5^skip_depth (forward
  * conditional branches) using the priors above. Code bytes are a
  * static size metric and are therefore summed unweighted. */
-static void mir_estimate_stream_cost(
-    MirStream *stream, struct MirCostComponents *out)
+static void mir_estimate_stream_cost_as(
+    MirStream *stream, struct MirCostComponents *out, int drop_overwritten)
 {
     char buffer[512];
     char **owned = NULL;
@@ -2583,6 +2644,8 @@ static void mir_estimate_stream_cost(
         ++count;
     }
     mir_stream_seek(stream, position, SEEK_SET);
+    if (drop_overwritten)
+        mir_cost_drop_overwritten_stores(trimmed, count);
 
     for (i = 0; i < count; ++i) {
         size_t length = strlen(trimmed[i]);
@@ -2804,6 +2867,12 @@ static void mir_estimate_stream_cost(
     out->score = out->tstates + out->helper_tstates + 0.25 * (double)out->bytes;
 }
 
+static void mir_estimate_stream_cost(
+    MirStream *stream, struct MirCostComponents *out)
+{
+    mir_estimate_stream_cost_as(stream, out, 0);
+}
+
 enum MirCostCandidateKind {
     MIR_COST_CANDIDATE_HOMED,
     MIR_COST_CANDIDATE_HOMED_LAZY,
@@ -2959,6 +3028,26 @@ static void mir_cost_restore_state(struct MirCostStateSnapshot *snapshot)
     free(snapshot->backend_slots);
 }
 
+/* The ranking score of a candidate whose text costs `machine`. */
+static double mir_cost_candidate_score(const struct MirCostCandidate *candidate,
+                                       const struct MirCostComponents *machine)
+{
+    return machine->tstates +
+        machine->helper_tstates +
+        0.50 * (double)machine->bytes +
+        0.50 * (double)machine->instructions +
+        4.00 * (double)candidate->frame_bytes +
+        24.00 * (double)candidate->spills +
+        3.00 * (double)(candidate->fixed_moves +
+                         candidate->operand_moves +
+                         candidate->phi_moves) +
+        1.00 * (double)machine->move_instructions +
+        4.00 * (double)machine->prologue_instructions +
+        8.00 * (double)machine->callee_save_instructions -
+        1.00 * (double)candidate->register_homes +
+        2.00 * (double)candidate->iy_homes;
+}
+
 static void mir_cost_measure_candidate(struct MirCostCandidate *candidate)
 {
     int value;
@@ -3011,21 +3100,7 @@ static void mir_cost_measure_candidate(struct MirCostCandidate *candidate)
     }
     candidate->hash = mir_stream_content_hash(candidate->stream);
     mir_estimate_stream_cost(candidate->stream, &candidate->machine);
-    candidate->score =
-        candidate->machine.tstates +
-        candidate->machine.helper_tstates +
-        0.50 * (double)candidate->machine.bytes +
-        0.50 * (double)candidate->machine.instructions +
-        4.00 * (double)candidate->frame_bytes +
-        24.00 * (double)candidate->spills +
-        3.00 * (double)(candidate->fixed_moves +
-                         candidate->operand_moves +
-                         candidate->phi_moves) +
-        1.00 * (double)candidate->machine.move_instructions +
-        4.00 * (double)candidate->machine.prologue_instructions +
-        8.00 * (double)candidate->machine.callee_save_instructions -
-        1.00 * (double)candidate->register_homes +
-        2.00 * (double)candidate->iy_homes;
+    candidate->score = mir_cost_candidate_score(candidate, &candidate->machine);
 }
 
 static void mir_cost_build_candidate(
@@ -3196,6 +3271,23 @@ static int mir_cost_candidate_is_better(
         return 1;
     if (candidate->score > best->score + 0.001)
         return 0;
+    /* A tie goes to the one that is cheaper once dccpeep has run. Applied to
+     * every comparison this made more programs worse than better: the other
+     * thresholds here are calibrated on the emitted text. */
+    if (candidate->hash != best->hash) {
+        struct MirCostComponents machine;
+        double candidate_score;
+        double best_score;
+
+        mir_estimate_stream_cost_as(candidate->stream, &machine, 1);
+        candidate_score = mir_cost_candidate_score(candidate, &machine);
+        mir_estimate_stream_cost_as(best->stream, &machine, 1);
+        best_score = mir_cost_candidate_score(best, &machine);
+        if (candidate_score < best_score - 0.001)
+            return 1;
+        if (candidate_score > best_score + 0.001)
+            return 0;
+    }
     if (candidate->machine.bytes != best->machine.bytes)
         return candidate->machine.bytes < best->machine.bytes;
     if (candidate->machine.instructions != best->machine.instructions)
