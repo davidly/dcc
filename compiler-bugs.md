@@ -169,6 +169,8 @@ remaining case needs suppression to survive argument substitution.
 | Found binding names by declaration (BUG-291) | dccpeep dropped the load of a local when it turned a compare with a small constant into a byte test, though a later statement read the register | [tbug291.c](tests/tbug291.c) |
 | Found binding names by declaration | The size of a member of an anonymous struct in a nested block could not name a local (DCC-E1002) | [tanonsz.c](tests/tanonsz.c) |
 | Found binding names by declaration (BUG-294) | A function declared in a block of a `static` function was taken for a static one, and its call did not assemble | [tblkext.c](tests/tblkext.c) |
+| Known-bug reproducer (BUG-164) | An automatic array of structs with written dimensions read each brace group as one struct instead of a row (`struct P w[2][2] = { {1, 2}, {3, 4} };`), and rejected a row of more scalars than one struct holds | [tbug164.c](tests/tbug164.c) |
+| Known-bug reproducer (BUG-301) | The same in an array of rows of structs whose length the initializer gives (`struct T x[][2] = { {1, 2}, {3, 4} };`), also at file scope and `static`: the array got half its rows | [tbug301.c](tests/tbug301.c) |
 | Found reviewing `sizeof` (BUG-296) | An `int` array or `register` scalar kept in bytes showed the narrowed size to a `sizeof` in a declaration, a type name or a constant expression (`int16_t a[3], b[sizeof a];`) | [tnarsz.c](tests/tnarsz.c) |
 | Known-bug reproducer (BUG-201) | A block enumerator did not hide a parameter or object of the same name in the initializers of a nested block | [tbug201.c](tests/tbug201.c) |
 | Known-bug reproducers (BUG-196) | A for-init union or struct that hides an outer struct of another type was rejected (DCC-E0509) in its condition and step | [tbug196.c](tests/tbug196.c) |
@@ -263,18 +265,6 @@ A brace around the member works. Reproducer: [bug163.c](tests/known-bugs/bug163.
 
 ```c
 struct T t = { .m[1] = 3, 4, .k = 9 };   /* m[2] is 4 */
-```
-
-## BUG-164
-
-In a function-scope non-static array of structs with a sized outer dimension,
-each brace group is read as one struct (dcc's flattened form for an omitted
-outer dimension) instead of one row (C99 6.7.8p20), so `{ {1, 2}, {3, 4} }`
-fills the wrong elements and `{ {1, 2, 3, 4}, {5, 6} }` is rejected. File-scope
-and static arrays follow C. Reproducer: [bug164.c](tests/known-bugs/bug164.c).
-
-```c
-struct P w[2][2] = { { 1, 2 }, { 3, 4 } };   /* fills w[0][0], w[0][1] */
 ```
 
 ## BUG-165
@@ -405,8 +395,7 @@ A function-scope array with an omitted length counts its initializer wrongly or
 is rejected when it is an automatic array of structs with a string and no inner
 braces (`{ "red", 1, "green", 2 }`), a `static` array of an array typedef, an
 array of function pointers, or an array of rows of wide strings. A repair has to
-keep the errors in a compound literal under `sizeof`, and has to count one brace
-group per row for a `static` array (BUG-301). Found settling `sizeof` at lowering.
+keep the errors in a compound literal under `sizeof`. Found settling `sizeof` at lowering.
 Reproducer: [bug295.c](tests/known-bugs/bug295.c).
 
 ## BUG-297
@@ -435,14 +424,6 @@ A constant expression takes no postfix operator after a parenthesized name in
 DCC-E1002 in a nested block). Macros that count elements are written this way. Found reviewing BUG-296.
 Reproducer: [bug300.c](tests/known-bugs/bug300.c).
 
-## BUG-301
-
-In `struct T x[][2] = { { 1, 2 }, { 3, 4 } };` at file scope or `static`, each
-brace group is a row. dcc reads it as one struct, so the array gets half its rows.
-With the length written out the result is right. BUG-164 is the automatic form.
-Found reviewing BUG-295.
-Reproducer: [bug301.c](tests/known-bugs/bug301.c).
-
 ## BUG-302
 
 A string in parentheses that initializes a character array in a `static` struct
@@ -461,7 +442,6 @@ the bug ID to its section and use `—` for an issue number that has yet to be a
 | --- | --- | --- | --- |
 | [BUG-162](#bug-162) | — | missing diagnostic | An omitted-extent file-scope array larger than the address space is not diagnosed |
 | [BUG-163](#bug-163) | — | compile error | An initializer that follows a designated array-member element (`.m[1] = 3, 4`) is rejected |
-| [BUG-164](#bug-164) | — | wrong result | A sized local array of structs reads each brace group as one struct instead of one row |
 | [BUG-165](#bug-165) | — | wrong result | In a local array of structs an initializer after a designated member (`[0][1].a = 1, 2`) starts the next struct |
 | [BUG-198](#bug-198) | — | compile error | A local declared through a typedef of a pointer-to-array type is rejected (nested block or function scope) |
 | [BUG-200](#bug-200) | — | compile error | A VLA bound naming a parameter or local that hides a file-scope enumeration constant is rejected with DCC-E0401 |
@@ -480,5 +460,4 @@ the bug ID to its section and use `—` for an issue number that has yet to be a
 | [BUG-298](#bug-298) | — | wrong result | `sizeof` of an inlined parameter gives the size of the argument |
 | [BUG-299](#bug-299) | — | wrong result | An inlined function reads the wrong element through a row-pointer parameter given a local array |
 | [BUG-300](#bug-300) | — | compile error | `sizeof((a)[0])` is rejected in a constant expression |
-| [BUG-301](#bug-301) | — | wrong result | An array of rows of structs with an omitted length reads each brace group as one struct |
 | [BUG-302](#bug-302) | — | compile error | A parenthesized string in a `static` initializer is rejected |

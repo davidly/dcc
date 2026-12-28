@@ -703,9 +703,9 @@ typedef struct SizedPair {
  * zero rows for static/global struct arrays, and 2-D cases were initially
  * skipped by the writeback path. */
 static const SizedPair G_PAIR_GRID[][2] = {
-    { 1, 10L }, { 2, 20L },
-    { 3, 30L }, { 4, 40L },
-    { 5, 50L }, { 6, 60L }
+    { { 1, 10L }, { 2, 20L } },
+    { { 3, 30L }, { 4, 40L } },
+    { { 5, 50L }, { 6, 60L } }
 };
 
 /* Union element arrays (a union whose first member is an int = one init atom).
@@ -1100,10 +1100,10 @@ static void test_size_inference(void)
  * brace-handling fixes.  Every value is re-derived from its index. */
 static void test_size_inference2(void)
 {
-    /* local 2-D struct array (flattened leaf form) */
+    /* local 2-D struct array */
     SizedPair lg[][2] = {
-        { 1, 11L }, { 2, 12L },
-        { 3, 13L }, { 4, 14L }
+        { { 1, 11L }, { 2, 12L } },
+        { { 3, 13L }, { 4, 14L } }
     };
     /* union element arrays: braceless and braced, local */
     IntLong lu[] = { 5, 6, 7 };          /* exp 3 */

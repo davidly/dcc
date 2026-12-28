@@ -561,13 +561,11 @@ static void parse_auto_init_array_level(struct Sym *s, const struct InitArray *a
     int leaf_size;
     int total;
     int had_brace;
-    int leaf_is_struct;
     int leaf_is_char;
     unsigned char *initialized = NULL;
 
     leaf_size = a->leaf_size;
-    leaf_is_struct = (a->elem_type & TYPE_STRUCT) && type_ptr_depth(a->elem_type) == 0;
-    leaf_is_char = !leaf_is_struct && (a->elem_type & 15) == TYPE_CHAR &&
+    leaf_is_char = !(a->elem_type & TYPE_STRUCT) && (a->elem_type & 15) == TYPE_CHAR &&
                    type_ptr_depth(a->elem_type) == 0;
 
     /* Total number of scalar leaves in the whole array member.  Every store /
@@ -653,9 +651,7 @@ static void parse_auto_init_array_level(struct Sym *s, const struct InitArray *a
         } else if ((g_lex.tok.kind == '{' ||
                     (leaf_is_char && g_lex.tok.kind == TOK_STR && a->dim_count > 1 &&
                      child_level == a->dim_count - 1)) &&
-                   child_level < a->dim_count &&
-                   !(a->flat_struct_braces && leaf_is_struct &&
-                     struct_array_brace_rank(a->elem_type) == 0)) {
+                   child_level < a->dim_count) {
             parse_auto_init_array_level(s, a, baseoff, np, child_level);
         } else {
             parse_auto_struct_array_leaf_initializer(s, baseoff + np[0] * leaf_size, a->elem_type);
@@ -1337,7 +1333,6 @@ void init_array_from_sym(struct InitArray *a, struct Sym *s)
     a->dim_count = s->dim_count;
     a->dims = s->dims;
     a->array_len = s->array_len;
-    a->flat_struct_braces = 1;
 }
 
 void init_array_from_field(struct InitArray *a, struct FieldDef *fd)
@@ -1348,7 +1343,6 @@ void init_array_from_field(struct InitArray *a, struct FieldDef *fd)
     a->dim_count = fd->dim_count;
     a->dims = fd->dims;
     a->array_len = fd->array_len;
-    a->flat_struct_braces = 0;
 }
 
 /* Number of innermost elements in one subarray that starts at dimension

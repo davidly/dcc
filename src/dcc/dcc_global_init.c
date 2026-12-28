@@ -1204,11 +1204,7 @@ static void parse_global_init_grid_level(struct Sym *s, const struct InitArray *
          * innermost subarray still open, not a new subarray of this level. */
         if (!designated && g_lex.tok.kind == '{')
             child_level = init_array_brace_level(a, level, np[0]);
-        /* A sized array reads every brace group as a row (C99 6.7.8p20); only
-         * an open outer dimension keeps dcc's flattened one-group-per-struct
-         * reading (tests/too.c). */
-        if (g_lex.tok.kind == '{' && child_level < a->dim_count && !chained &&
-            (a->dims[0] > 0 || struct_array_brace_rank(a->elem_type) > 0)) {
+        if (g_lex.tok.kind == '{' && child_level < a->dim_count && !chained) {
             parse_global_init_grid_level(s, a, baseoff, np, child_level);
         } else {
             parse_global_init_type_at(s, a->elem_type, a->leaf_size,

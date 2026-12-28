@@ -841,62 +841,6 @@ static void skip_initializer_item(void)
     }
 }
 
-/* Number of `{` that a brace group initializing one struct of LEAF_TYPE can
- * open before its first scalar: its own, plus the braces of its first member
- * (an array's dimensions, or another aggregate), recursively. */
-static int struct_leading_braces(int leaf_type)
-{
-    struct FieldDef *fd = NULL;
-    int sid;
-    int i;
-
-    if (!((leaf_type & TYPE_STRUCT) && type_ptr_depth(leaf_type) == 0))
-        return 0;
-    sid = type_struct_id(leaf_type);
-    if (sid <= 0 || sid > nstruct_defs)
-        return 1;
-    for (i = 0; i < nfield_defs; ++i) {
-        if (field_defs[i].parent_struct_id == sid && !field_defs[i].is_promoted) {
-            fd = &field_defs[i];
-            break;
-        }
-    }
-    if (fd == NULL)
-        return 1;
-    if (fd->is_array)
-        return 1 + fd->dim_count + struct_leading_braces(fd->elem_type);
-    return 1 + struct_leading_braces(fd->type);
-}
-
-/**
- * @brief Tells which part of an array of structs a brace group initializes.
- *
- * With the lexer on a `{`, counts the braces that open back to back and
- * subtracts those a single struct of LEAF_TYPE can open itself.  The rest are
- * dimensions of the array: 0 means the group holds the fields of one struct
- * (a flattened `{ {1,2}, {3,4} }` for `struct P w[2][2]`), a positive number
- * means it is a row of structs (`{ {{1,2},{3,4}}, ... }`).  The lexer is
- * restored.
- *
- * @param leaf_type Innermost element type of the array.
- * @return Number of array dimensions the group opens.
- */
-int struct_array_brace_rank(int leaf_type)
-{
-    LexState ls;
-    int opened = 0;
-    int own;
-
-    ls = lex_save();
-    while (g_lex.tok.kind == '{') {
-        ++opened;
-        next_token();
-    }
-    lex_restore(&ls);
-    own = struct_leading_braces(leaf_type);
-    return opened > own ? opened - own : 0;
-}
-
 /**
  * @brief Counts the outer elements an omitted-dimension array takes from its brace initializer.
  *
@@ -909,9 +853,7 @@ int struct_array_brace_rank(int leaf_type)
  * `int a[][2] = {1,2,3}` has two rows.  A string literal fills a whole row of
  * a character array with an inner dimension, and an unbraced item that is a
  * struct value of `elem_type` (see ast_skip_struct_value_element) fills one
- * struct element.  In an array of structs with inner dimensions a brace group
- * that holds the fields of one struct stands for one innermost struct (dcc's
- * flattened form, see struct_array_brace_rank).
+ * struct element.
  *
  * The lexer is restored before returning, so the scan and capture passes of the
  * declarator front end (dcc_declarator.c; and later a `(T[]){...}` compound
@@ -996,27 +938,19 @@ int initializer_array_extent(int elem_type, const int *dims, int dim_count)
                     pos += 1;
                 }
             } else if (g_lex.tok.kind == '{') {
-                long unit = stride[0];
+                long span = 0;
+                int c;
 
-                if (is_struct && (n == 1 || struct_array_brace_rank(elem_type) == 0))
-                    unit = atoms;
                 skip_initializer_item();
-                if (pos % unit == 0) {
-                    pos += unit;
-                } else {
-                    long span = 0;
-                    int c;
-
-                    /* A brace after brace-elided items opens the next element
-                     * of the innermost subarray still open (see
-                     * init_array_brace_level). */
-                    for (c = 1; c <= n && span == 0; ++c)
-                        if (pos % stride[c - 1] == 0)
-                            span = stride[c - 1];
-                    if (span == 0)
-                        span = is_struct ? type_brace_atoms_at(elem_type, (int)(pos % atoms)) : 1;
-                    pos += span;
-                }
+                /* A brace opens the next outer element or, after brace-elided
+                 * items, the next element of the innermost subarray still open
+                 * (see init_array_brace_level). */
+                for (c = 0; c < n && span == 0; ++c)
+                    if (pos % stride[c] == 0)
+                        span = stride[c];
+                if (span == 0)
+                    span = is_struct ? type_brace_atoms_at(elem_type, (int)(pos % atoms)) : 1;
+                pos += span;
             } else if (is_char && n > 1 && g_lex.tok.kind == TOK_STR) {
                 skip_initializer_item();
                 pos += pos % stride[0] == 0 ? stride[0] : 1;

@@ -11,6 +11,11 @@
 - dccpeep no longer drops the load of a local that is read again after a compare
   with a small constant (BUG-291).
 - A block of a `static` function may declare an external function (BUG-294).
+- In a multi-dimensional array of structs every brace group is a row, as in C:
+  `struct P w[][2] = { { 1, 2 }, { 3, 4 } };` has two rows. dcc read a group of
+  scalars as one struct, unless a file-scope or `static` array had its length
+  written (BUG-164, BUG-301). A table written for the old reading needs a pair
+  of braces around each row.
 - `sizeof` in a declaration or a type name keeps the declared width of the object it measures (BUG-296).
 - A block object is found by its declaration in every stage of the compiler, no
   longer by its spelling.

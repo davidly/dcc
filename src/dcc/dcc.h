@@ -1089,17 +1089,12 @@ struct InitArray {
     int dim_count;
     const int *dims;        /* dims[0] is 0 while a file-scope extent is open */
     int array_len;
-    /* A brace group that holds one struct's fields stands for one innermost
-     * struct even above the innermost dimension (dcc's flattened form for an
-     * array of structs declared as an object). */
-    int flat_struct_braces;
 };
 void init_array_from_sym(struct InitArray *a, struct Sym *s);
 void init_array_from_field(struct InitArray *a, struct FieldDef *fd);
 int init_array_elems_from_level(const struct InitArray *a, int level);
 int init_array_designators(const struct InitArray *a, int *level);
 int init_array_brace_level(const struct InitArray *a, int level, int pos);
-int struct_array_brace_rank(int leaf_type);
 int sym_array_total_elems(struct Sym *s);
 int field_array_elems_from_level(struct FieldDef *fd, int level);
 void parse_auto_array_scalar_initializer(struct Sym *s, int elem_type, int *np);
