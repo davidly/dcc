@@ -1094,21 +1094,10 @@ static int ast_integer_by_form(const struct AstNode *n)
     }
 }
 
-/* An lvalue subscript spelled with an integer before the pointer: a
- * literal, or an integer expression before a pointer that a pending
- * nested-block declaration has not yet given a type. */
+/* An lvalue subscript spelled with an integer literal before the pointer. */
 static int ast_lvalue_subscript_reversible(const struct AstNode *index)
 {
-    if (index->kind != AST_INDEX)
-        return 0;
-    if (index->a->kind == AST_INT_LIT)
-        return 1;
-    if (index->b->kind == AST_IDENT && ast_block_decl_hides(index->b->sval) &&
-        ast_integer_by_form(index->a)) {
-        bind_stat("A4.lvalue_reversible_pending");
-        return 1;
-    }
-    return 0;
+    return index->kind == AST_INDEX && index->a->kind == AST_INT_LIT;
 }
 
 /* Keep the compact read paths for the classic 1["x"] and 1[array]

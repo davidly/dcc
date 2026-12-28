@@ -3207,7 +3207,6 @@ static int mir_lower_lvalue_address(const struct AstNode *node)
         insn->type = type_add_ptr(node->type);
         insn->immediate = node->sym->offset;
         insn->memory_size = node->sym->size;
-        insn->memory_flags = 8;
         mir_copy_name(insn->name, node->sym->name);
         return value;
     }
@@ -7703,8 +7702,10 @@ void mir_set_init_expression_target(struct Sym *symbol, int offset, int type)
 
 void mir_begin_compound_literal(struct Sym *symbol)
 {
-    if (!mir.active || symbol == NULL || mir.compound_depth >= MAX_FLOW)
+    if (!mir.active || symbol == NULL)
         return;
+    if (mir.compound_depth >= MAX_FLOW)
+        fatal("compound literals nested too deeply");
     mir.has_compound_literal = 1;
     mir.compound_capture_starts[mir.compound_depth++] = mir.count;
 }
@@ -7769,7 +7770,6 @@ void mir_end_compound_literal(struct Sym *symbol)
         placeholder += captured_count;
     }
     mir.insns[placeholder] = address;
-    mir.insns[placeholder].memory_flags &= ~8;
     mir_invalidate_use_cache();
 }
 
@@ -13136,8 +13136,6 @@ static void mir_bind_census_deferrals(void)
             bind_stat("D.sizeof");
         else if (insn->opcode == MIR_MEMBER_ADDRESS)
             bind_stat("D.member_address");
-        else if (insn->opcode == MIR_COMPOUND_ADDRESS)
-            bind_stat("D.compound_address");
     }
 }
 
@@ -13507,7 +13505,6 @@ void mir_resolve_deferred_metadata(void)
 
     int i;
     int retry_resolved = 0;
-    int repaired_conditional;
     /* Same self-interleaved read/mutate hazard as
      * mir_value_number_global_field_loads (see its comment), found via
      * DCC_MIR_CACHE_VERIFY=1 on tests/tpromo.c: a mir_value_use_count
@@ -13997,14 +13994,6 @@ void mir_resolve_deferred_metadata(void)
     }
     BIND_PHASE_END("M1.object_rebind");
 
-    for (i = 0; i < mir.count; ++i)
-        if (mir.insns[i].opcode == MIR_COMPOUND_ADDRESS &&
-            (mir.insns[i].memory_flags & 8) != 0) {
-            mir.insns[i].opcode = MIR_OPAQUE;
-            mir.insns[i].immediate = AST_COMPOUND_LITERAL;
-            bind_stat("M10.compound_opaque");
-        }
-
     BIND_PHASE_BEGIN();
     for (i = 0; i < mir.count; ++i)
         if (mir.insns[i].opcode == MIR_VLA_SIZE &&
@@ -14243,18 +14232,6 @@ void mir_resolve_deferred_metadata(void)
     BIND_PHASE_BEGIN();
     mir_refresh_unprototyped_argument_types(1);
     BIND_PHASE_END("M6.refresh_args");
-    /* A ?: arm that reads a deferred member only now has its type. */
-    BIND_PHASE_BEGIN();
-    do {
-        repaired_conditional = 0;
-        for (i = 0; i < mir.count; ++i)
-            if (mir.insns[i].opcode == MIR_PHI &&
-                mir.insns[i].deferred_operand_types &&
-                mir.insns[i].src1 >= 0 && mir.insns[i].src2 >= 0 &&
-                mir_repair_deferred_conditional_phi(&mir.insns[i]))
-                repaired_conditional = 1;
-    } while (repaired_conditional);
-    BIND_PHASE_END("M6.conditional_phi");
     BIND_PHASE_BEGIN();
     {
         /* A comparison with a deferred member access was typed for an int
@@ -14329,21 +14306,6 @@ void mir_resolve_deferred_metadata(void)
         }
     }
     BIND_PHASE_END("M6.widening");
-
-    BIND_PHASE_BEGIN();
-    for (i = 0; i < mir.count; ++i)
-        if (mir.insns[i].opcode == MIR_INDEX_ADDRESS &&
-            mir.insns[i].src1 >= 0) {
-            struct MirInsn *base =
-                mir_mutable_definition(mir.insns[i].src1);
-            if (base != NULL && base->opcode == MIR_LOAD_INDIRECT &&
-                type_ptr_depth(base->type) > 0) {
-                int stride = type_index_elem_size(base->type);
-                if (stride > 0)
-                    mir.insns[i].immediate = stride;
-            }
-        }
-    BIND_PHASE_END("M5.index_indirect_stride");
 
     BIND_PHASE_BEGIN();
     for (i = 0; i < mir.count; ++i) {
