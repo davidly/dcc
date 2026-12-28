@@ -615,3 +615,30 @@ crx02 re-review of f5136b68 (cr-crx02): VERDICT BLOCKING on ONE item D1 (debug n
 - User decision pending: dccpeep drops a volatile read right after a store of the same value; the fix changes the rows tcharbit and tstarand.
 - When a row is re-recorded, set `GATE_BASE=R` for gate-auto.py and for prove.py, whose gate step reads it too.
 - Slow compile, not started: one function with 100+ address-taken arrays (compiler-bugs.md, Performance follow-up, has a generator).
+- 2026-12-28 S4h started: worktrees ~/dcc-wt/s4h (branch s4h) and s4h-base (2f1c8bfc), scratch ~/dcc-wt/scratch-s4h; waiting for CI run 52274900995.
+- 2026-12-28 CI for 2f1c8bfc: Ubuntu, Windows and macOS all green. Prototype: binding every nested declaration + resolving identifiers through AstBoundDecl fixes BUG-275/177 and cuts A2 by 98% locally; 4 programs to win back (tforsco, tgnarly kernels; tlocext2; tunary).
+2026-12-28 21:38 S4h: committed locally e4944130 (byte folds) and cba31f73 (bind every nested declaration; BUG-275, BUG-177 fixed). Next: Part 2 rows; kernel views for tforsco/tgnarly main after that.
+2026-12-28 21:44 S4h: committed locally BUG-197 fix and row steps as subscripts + scan binding (BUG-170,176,199,273; all 58 forms match clang). BUG-198 left recorded (typedef needs row geometry at 5 declaration sites). Next: census, M4/M5, then kernel views (tforsco/tgnarly main, tptrlhs Z0023, tvla deref-chain functions).
+2026-12-28 21:48 S4h: committed bd044274 typed member/element accesses: mini census M5.array_subscript 1298->0, M4.infer_pointee 729->6, M5.index_address 147->2. Next: A5, small M5/M4/M2 residues, then views.
+2026-12-28 21:54 S4h: committed 2009ef35 kernel views (139 records). Full suite 843 pass, 0 slower rows. Views need the dump options plain and '-fstack-check -ffloatio -flongio'; a parent that matched through a view needs the view's MIR (scratch dcc-kvb). Next: fuzz, BUG-276, docs, landing checks.
+2026-12-28 22:01 S4h: fuzz round 1 at 2009ef35 PASS (BLK1 BLK2 FLT FRONT, 554 programs on 3 hosts). BUG-276 fixed as its own commit b791cde6 (tbug276, tinlfpp). Next: docs, perf rows, report, landing checks.
+2026-12-28 22:03 S4h: docs + 11 perf rows committed c4caf4f0 (suite 845 pass, no old row changed). Adversarial review of b791cde6 running (own worktree scratch-s4h/review/cur); sanitizers on mint,bee started (scratch-s4h/san.log).
+2026-12-28 22:03 S4h: report drafted (reports/s4h.md); waiting for the review and the sanitizers, then scaling, gate/prove, census.
+2026-12-28 22:05 S4h: sanitizer sweep at c4caf4f0 finished on mint,bee: SAN PASS: 4280 compiles (1070 files x 4 modes), no sanitizer finding (124s)
+2026-12-28 22:06 S4h: sanitizers PASS (4280 compiles, 0 findings). Compile scaling same host before/after: no worse; nested decls 400 blocks 2.145s -> 0.289s (scratch-s4h/scale). prove.py + census started on c4caf4f0; review still running.
+2026-12-28 22:11 S4h: first prove run stopped at 'pre' (version 'unknown': the worktree's extended-tests copy had a broken .git pointer; fixed with git submodule update --init, old copy in scratch-s4h/ext-old). Restarted on c4caf4f0. Census done: events 801911 -> 547578, repair-free 1011 -> 1706 of 4261. Reviewer hit the usage limit, resumed 22:11.
+2026-12-28 22:16 S4h: gate at c4caf4f0 failed only in unit tests (3 modules pinned old internals). fa8f4d0e: sizeof names by declaration (M1 vlasize rewrites were new, now 0; code identical), tests updated; 669 unit tests pass. Now: last two M5 shapes (2[arr], byte pointer + masked load).
+2026-12-28 22:24 S4h: committed e51e5478 (pointer + long offset and 2[a] typed in lowering; code unchanged; tptrlof). 669 unit tests pass. Explicit narrowing of the offset was tried first and dropped: tvapinit 40072 -> 42857 cycles, tvaiyhom +27. Waiting for the review; then prove + census on the final commit.
+2026-12-28 22:33 S4h: prove PASS 7/7 at e51e5478 (rg diffs classified in the report). Sanitizers + census rerun running on e51e5478 (the census after prove had reused the old raw-now.json; old one kept as raw-c4caf4f0.json). Then scaling on a quiet machine, review verdict, land.
+2026-12-28 22:37 S4h: at e51e5478 sanitizers PASS (4284 compiles), census 801911 -> 542208 events, repair-free 1011 -> 1706; report updated. Left before landing: review verdict, compile scaling on a quiet machine.
+2026-12-28 22:54 S4h: review 1 at e51e5478 BLOCKING (5 findings; reproducers scratch-s4h/review/rp). Not landing; fixing now.
+2026-12-28 23:01 S4h: all 5 blocking findings of review 1 fixed (commits up to a63532e3; tests trowhid trowtgt tchninit tlongofs). BUG-277 (stored row pointers: large), 278 (probe stores left behind: S5a), 279 (VLA hides VLA) recorded. Next: suite+unit, second review, then full landing checks.
+2026-12-28 23:05 S4h: c6f3cfce keeps the lookup by spelling for names without a record (unit test test_s3p1 found it). Suite 850/0, 669 unit tests pass. Review 2 running; landing checks started on this commit.
+2026-12-28 23:17 S4h c6f3cfce: proof 7/7, sanitizers 4300/0, unit 669, census 542280 events / 1706 repair-free (40.0%), 145 changed -g programs run OK. Waiting for review 2, then scaling (quiet host).
+
+## CURRENT STATE / WHERE TO RESUME (2026-12-28, S4h ready to land; supersedes the S4g entry; the session resumes from THIS entry)
+- S4h: final code commit c6f3cfce. Report `reports/s4h.md`. Fixed: BUG-170, 176, 177, 197, 199, 273, 275, 276 and the bugs of two reviews. Recorded: BUG-277, 278, 279; BUG-198 stays.
+- Coverage (`reports/ast-coverage-s4h/`, 4261 compiles): repair events 801911 -> 542280, repair-free 1011 -> 1706 (40.0%).
+- Checks on c6f3cfce: proof 7/7, sanitizers, scaling, unit tests, review NON-BLOCKING ONLY. The push and CI come after this entry: check `git log origin/main` and the CI run.
+- NEXT (0): the small open findings of review 2 (report, "Review 2").
+- NEXT (1): S5a, prompt in `execute-s4h-s5a.md`: P1, P2, P3, A1, M1, M11, gap GL6, BUG-272, BUG-278.
