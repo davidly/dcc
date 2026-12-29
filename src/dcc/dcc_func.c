@@ -542,6 +542,30 @@ static int looks_like_boolean_leaf(void)
     return ok;
 }
 
+/* Whether a body may hold only what inline_return_expr_from_seq() folds:
+ * expressions, `if` and `return`. A declaration or a loop at any depth makes
+ * it decline, so such a body need not be parsed for it. */
+static int looks_like_return_sequence(void)
+{
+    LexState saved = lex_save();
+    int depth = 0;
+    int ok = 1;
+
+    do {
+        int kind = g_lex.tok.kind;
+
+        depth += (kind == '{') - (kind == '}');
+        if (kind == TOK_FOR || kind == TOK_WHILE || kind == TOK_DO ||
+            kind == TOK_SWITCH || kind == TOK_GOTO || kind == TOK_EOF)
+            ok = 0;
+        next_token();
+        if ((kind == '{' || kind == '}' || kind == ';') && depth > 0 && starts_type())
+            ok = 0;
+    } while (ok && depth > 0);
+    lex_restore(&saved);
+    return ok;
+}
+
 /* Tiny read-only byte predicates are useful to expose at the call site:
  * one byte dereference and pure arithmetic over byte parameters. The token
  * gate excludes declarations/calls before any speculative AST allocation. */
@@ -858,7 +882,8 @@ static void record_narrow_return_expr_if_simple(struct Sym *s)
     if (s == NULL || s->proto_nargs != 0 || s->proto_variadic || g_lex.tok.kind != '{')
         return;
     if ((s->type & 15) == TYPE_VOID || type_size(s->type) != 2 ||
-        type_is_bool(s->type) || type_is_struct_object(s->type))
+        type_is_bool(s->type) || type_is_struct_object(s->type) ||
+        !looks_like_return_sequence())
         return;
 
     _ls = lex_save();

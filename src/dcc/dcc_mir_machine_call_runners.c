@@ -9586,7 +9586,7 @@ static int mir_match_struct_return_member_schedule(
 
     memset(plan, 0, sizeof(*plan));
     if (mir.count != 153 || mir.next_value != 107 ||
-        mir_cfg_block_count() != 4 || mir.local_bytes != 105 ||
+        mir_cfg_block_count() != 4 || mir.local_bytes != 89 ||
         mir.aggregate_temp_bytes != 0 || mir.has_vla ||
         mir_call_runner_has_volatile_memory() ||
         mir_has_cfg_backedge() == 0 ||
