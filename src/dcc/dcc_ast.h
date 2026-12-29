@@ -129,7 +129,7 @@ struct AstNode {
     unsigned long uval;     /* float bits or other unsigned payload        */
     int str_index;          /* string-literal / label-name table index     */
     int bound_global;       /* synthesized inline IDENT keeps callee binding */
-    struct Sym *hidden_sym; /* IDENT: outer symbol hidden by a deferred declaration */
+    long decl_pos;          /* IDENT: position of the pending declaration it names, 0 if none */
     int decl_id;            /* IDENT: id of the bound declaration it names, 0 if none; */
                             /* AST_BINARY: of the bound pointer it steps, if any */
     int hides_enum;         /* IDENT: names a nested declaration, not the enum constant of its spelling */

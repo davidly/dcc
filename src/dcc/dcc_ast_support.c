@@ -71,7 +71,7 @@ struct Sym *ast_called_symbol(const struct AstNode *callee)
 
     if (callee->bound_global)
         return global;
-    if (callee->decl_id != 0 || callee->hidden_sym != NULL)     /* a nested declaration */
+    if (callee->decl_id != 0 || callee->decl_pos != 0)     /* a nested declaration */
         return NULL;
     return visible == NULL || visible == global || visible->storage == SC_FUNC ? global : NULL;
 }

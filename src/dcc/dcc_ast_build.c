@@ -133,11 +133,9 @@ struct Sym *ast_ident_symbol(const struct AstNode *n)
         return (struct Sym *)&bound->view;
     symbol = find_sym(n->sval);
 
-    /* A support probe or declaration replay can make the inner binding
-     * visible after the identifier was parsed. */
-    if (symbol != NULL && symbol == n->hidden_sym)
-        bind_stat("A1.ident_hidden");
-    return s3p1_ident_sym(n, symbol == n->hidden_sym ? NULL : symbol);
+    if (n->decl_pos != 0 && symbol != NULL && symbol->s3p1_pos != n->decl_pos)
+        symbol = NULL; /* its declaration is not replayed yet */
+    return s3p1_ident_sym(n, symbol);
 }
 
 int ast_ident_enum_index(const struct AstNode *n)
@@ -905,6 +903,7 @@ static int ast_hidden_name_is_ambiguous(const char *name, const struct Sym *hidd
 
 static struct AstNode *p_primary(struct AstArena *ar)
 {
+    const struct Sym *outer;
     struct AstNode *n;
 
     switch (g_lex.tok.kind) {
@@ -1025,8 +1024,8 @@ static struct AstNode *p_primary(struct AstArena *ar)
         n->sval = cur_text(ar);
         /* An object of an open block is named by its declaration. For any other
          * name, freeze the symbol selected while its lexical rename is still
-         * active. A tree that is only probed has no declaration ids: there a
-         * pending declaration of the block still hides the outer symbol. */
+         * active. A tree that is only probed has no declaration ids: there the
+         * name takes the position of the block's pending declaration. */
         if (ast_bind_building(ar))
             n->decl_id = ast_bind_lookup_ident(n->sval);
         if (n->decl_id == 0)
@@ -1043,11 +1042,15 @@ static struct AstNode *p_primary(struct AstArena *ar)
                 n->bound_global = n->sym != NULL;
             }
         }
-        if (n->sym != NULL && !n->bound_global && ast_block_decl_hides(n->sval) &&
-            !(g_bind_overlay_on && n->sym == ast_bind_overlay_find(n->sval))) {
-            bind_stat("A1.hidden_sym");
-            n->hidden_sym = n->sym;
-            n->sym = NULL;
+        outer = n->sym;
+        if (n->decl_id == 0 && !n->bound_global &&
+            !(g_bind_overlay_on && n->sym != NULL && n->sym == ast_bind_overlay_find(n->sval))) {
+            long pos = ast_block_decl_pos(n->sval);
+
+            if (pos >= 0) {
+                n->decl_pos = pos;
+                n->sym = NULL;
+            }
         }
         if (g_s3p1_pass == S3P1_GEN && n->sym != NULL)
             note_outer_use(n->sym, g_lex.tok_start_pos);
@@ -1068,7 +1071,7 @@ static struct AstNode *p_primary(struct AstArena *ar)
         if (n->decl_id != 0)
             ast_row_bind_ident(n, ast_ident_symbol(n));
         if (g_s3p1_verify)
-            s3p1_use(g_lex.tok.text, g_lex.tok_start_pos, n->sym, n->hidden_sym,
+            s3p1_use(g_lex.tok.text, g_lex.tok_start_pos, n->sym, outer,
                      ast_bind_building(ar), 0, n->decl_id);
         next_token();
         return n;

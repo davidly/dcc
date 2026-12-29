@@ -297,7 +297,7 @@ symbol at the point the source is parsed.
   lowering, or the function walker), re-resolving identifiers by name
   afterwards, or re-deriving a type a node should already carry.
 - A later pass may only read what the build bound. If the build cannot type or
-  bind a node, mark it unresolved (`deferred_types`, `hidden_sym`, or an
+  bind a node, mark it unresolved (`deferred_types`, `decl_pos`, or an
   unresolved-ident check) so the support gate *declines* it with a loud
   "MIR emission is required"-style error. Declining is correct; guessing and
   repairing later is not.
