@@ -226,7 +226,7 @@ remaining case needs suppression to survive argument substitution.
 | Reviewing BUG-374 (BUG-375) | A `register int` or an `int` array was narrowed to bytes although a write did not fit: the proof skipped writes in a `do`, a `switch`, after a label or inside an expression, kept what it knew of a name across loops and branches, and trusted the size of the other names | [tnarflow.c](tests/tnarflow.c), [tnaralia.c](tests/tnaralia.c) |
 | Reviewing BUG-374 (BUG-379) | A `register int` that takes the value of a block `extern` defined later in the file stopped the compiler with "function has more locals than its frame scan counted" | [tlateext.c](tests/tlateext.c) |
 | Reviewing BUG-374 (BUG-376) | An array kept in bytes lost a carry of `a[i]++` or of `a[i] += k` in an expression | [tnarelem.c](tests/tnarelem.c) |
-| Design of the type table (BUG-381) | The 256th struct of a program had size 0, because a type holds the struct number in eight bits | [too-many-structs.c](tests/diagnostics/too-many-structs.c) |
+| Design of the type table (BUG-381) | The 256th struct of a program had size 0, because a type holds the struct number in eight bits | [too-many-structs.c](tests/diagnostics/too-many-structs.c), [tstru255.c](tests/tstru255.c) |
 | AST-binding fuzzing (s4ex11) | `(k ? p->v : la)[i]` with an array `la` of a nested block read the wrong element | [tcondarr.c](tests/tcondarr.c) |
 | Testing the volatile slots | A local function pointer named like a function was ignored: a `static inline` function was expanded instead of the call through the pointer, and struct results were rejected | [tfphide.c](tests/tfphide.c) |
 | Hunt review of the typed stores | dccpeep removed a frame store that a pointer still read when the address was formed later in a loop or the read was a block copy, and all but the last of several stores to a `volatile` local, and merged two reads of one | [tframeal.c](tests/tframeal.c), [test_dccpeep_dead_stores.py](scripts/tests/test_dccpeep_dead_stores.py) |
@@ -690,6 +690,13 @@ loop enters it again after the last step, or a compound literal in the loop writ
 the counter or takes its address (`narrow_for_counter_is_byte_safe`). Found
 reviewing BUG-375. Reproducer: [bug380.c](tests/known-bugs/bug380.c).
 
+## BUG-382
+
+A parameter that is declared as an array of an array typedef, as in
+`typedef int A[3]; int f(A z[2])`, is taken for a pointer to a pointer, so
+`z[1][2]` loads a pointer out of the row. `A *z` and `int z[2][3]` are right.
+Found reviewing BUG-381. Reproducer: [bug382.c](tests/known-bugs/bug382.c).
+
 ## Tracking new bugs
 
 Use the [known-bug workflow](tests/known-bugs/README.md) to park a reproducer
@@ -752,3 +759,4 @@ the bug ID to its section and use `—` for an issue number that has yet to be a
 | [BUG-372](#bug-372) | — | wrong result | An inlined `if`/`return` chain does not convert its result |
 | [BUG-377](#bug-377) | — | wrong result | A `const` local takes the value of an enumerator that a variable hides |
 | [BUG-380](#bug-380) | — | wrong result | A loop counter is kept in a byte although a `goto` or a compound literal takes it over 255 |
+| [BUG-382](#bug-382) | — | wrong result | A parameter declared as an array of an array typedef is read as a pointer to a pointer |

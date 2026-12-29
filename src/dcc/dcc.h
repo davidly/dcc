@@ -75,7 +75,7 @@
 #define MAX_SWITCH_CASES 512
 #define MAX_ASM_NAMES 2048
 #define MAX_TYPEDEFS   512
-#define MAX_STRUCTS    255   /* a type holds the struct number in eight bits */
+#define MAX_STRUCTS    256   /* a type holds the struct number in eight bits, so the last is only a spare */
 #define MAX_FIELDS     2048
 #define MAX_IFSTACK    64
 #define MAX_USED_EXTRNS 512

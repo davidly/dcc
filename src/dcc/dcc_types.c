@@ -562,7 +562,9 @@ int add_struct_def(const char *name, int declares_tag, int anonymous)
                 return i + 1;
             }
 
-    if (nstruct_defs >= MAX_STRUCTS)
+    /* A local anonymous struct takes the spare entry while it is parsed again;
+     * merge_local_anon_struct() then finds its first entry. */
+    if (nstruct_defs >= MAX_STRUCTS - !(anonymous && tag_scope_depth() > 0))
         fatal("too many structs");
 
     id = ++nstruct_defs;
@@ -1441,6 +1443,8 @@ int parse_base_type(void)
                 parse_tag_definition(sid);
                 if (struct_defs[sid - 1].local_anon)
                     sid = merge_local_anon_struct(sid);
+                if (sid >= MAX_STRUCTS)
+                    fatal("too many structs");
                 g_decl.is_volatile = struct_is_volatile;
                 g_decl.pointee_is_volatile = struct_pointee_is_volatile;
                 g_decl.pointee_volatile_mask = struct_volatile_mask;

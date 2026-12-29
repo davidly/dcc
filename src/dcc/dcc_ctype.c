@@ -183,7 +183,6 @@ int ct_target(int t)
     return t > 0 && ctypes[t].kind != CT_BASE ? ctypes[t].target : 0;
 }
 
-
 /* What a parameter declared with the type has: arrays and functions become pointers. */
 int ct_parameter(int t)
 {
@@ -337,26 +336,6 @@ static int ct_read_declarator(int type)
     return ct_read_suffixes(type);
 }
 
-/* Is there a struct or enum body in a parameter list or a bound? */
-static int ct_has_body(void)
-{
-    LexState start = lex_save();
-    int depth = 0;
-    int found = 0;
-
-    while (g_lex.tok.kind != TOK_EOF && !found) {
-        int kind = g_lex.tok.kind;
-
-        if (depth == 0 && (kind == ',' || kind == ';' || kind == '=' || kind == '{' || kind == ')'))
-            break;
-        found = kind == '{';
-        depth += (kind == '(' || kind == '[') - (kind == ')' || kind == ']');
-        next_token();
-    }
-    lex_restore(&start);
-    return found;
-}
-
 /* The type of the declarator at the lexer over the type `base`; 0 if it is not
  * known. Changes nothing: the lexer and the parser's globals are put back. */
 int ct_declarator(int base)
@@ -375,16 +354,16 @@ int ct_declarator(int base)
     int structs = nstruct_defs;
     int fields = nfield_defs;
     int enums = nenum_consts;
-    struct StructDef *defs = NULL;
+    int anonymous = g_anon_struct_counter;
+    struct StructDef *defs;
     int type;
 
     if (base == 0)
         return 0;
-    /* The parser defines the struct again, under the same number. */
-    if (ct_has_body()) {
-        defs = (struct StructDef *)xmalloc(sizeof(struct_defs));
-        memcpy(defs, struct_defs, sizeof(struct_defs));
-    }
+    /* The parser mentions and defines the structs of a parameter list or a
+     * bound again, under the same numbers. */
+    defs = (struct StructDef *)xmalloc(sizeof(struct_defs));
+    memcpy(defs, struct_defs, sizeof(struct_defs));
     typedef_parse_save(&typedef_state);
     asm_suppress_depth++;
     type = ct_read_declarator(base);
@@ -400,13 +379,12 @@ int ct_declarator(int base)
     g_parse_type_was_enum = was_enum;
     g_diag_error_count = diagnostics;
     g_base_ctype = base_ctype;
-    if (defs != NULL) {
-        memcpy(struct_defs, defs, sizeof(struct_defs));
-        nstruct_defs = structs;
-        nfield_defs = fields;
-        nenum_consts = enums;
-        free(defs);
-    }
+    memcpy(struct_defs, defs, sizeof(struct_defs));
+    free(defs);
+    nstruct_defs = structs;
+    nfield_defs = fields;
+    nenum_consts = enums;
+    g_anon_struct_counter = anonymous;
     return type;
 }
 
