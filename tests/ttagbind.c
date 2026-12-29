@@ -31,7 +31,15 @@ static int16_t enums(int16_t n)
     { enum { X = sizeof(struct { char c[7]; }), Z } v = Z; r += v + X; }
     { const enum { W = (int16_t)sizeof(char) } w = W, *p = &w; r += *p; }
     { struct A { enum { P1, P2 } p; int16_t a[P2 + 1]; } a[P2 + 2], *p = a; p[1].a[1] = n; r += p[1].a[1]; }
+#ifdef DCC_HOST_VALIDATE_PRELUDE_H
+    /* GCC rejects enumerator definitions in a for initializer. */
+    {
+        enum loop_enum { Q = 1 };
+        for (enum loop_enum B = Q; (int16_t)B < n; ++B) r += B;
+    }
+#else
     for (enum { Q = 1 } B = Q; (int16_t)B < n; ++B) r += B;
+#endif
     { enum { Q = 1 } B = Q; r += B; }
     { enum { A = 1 } x = A; { enum { A = 2 } x = A; r += x; } r += x + A; }
     return r + B;
@@ -54,6 +62,11 @@ int main(void)
     printf("%d %d\n", mention(3), mention(40));
     printf("%d %d\n", bound(3), bound(40));
     printf("%d %d\n", enums(3), enums(6));
+#ifdef DCC_HOST_VALIDATE_PRELUDE_H
+    int first = calls(3);
+    printf("%d %d\n", first, calls(4));
+#else
     printf("%d %d\n", calls(3), calls(4));
+#endif
     return 0;
 }

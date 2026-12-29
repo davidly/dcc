@@ -12,7 +12,12 @@ static void members(void)
     t = (*p--)[1];
     printf("%d %d %d %d\n", m[0][1].c, m[1][0].b, t.c, (int)(p - m));
     (*(p += 1))[0] = t;
+#ifdef DCC_HOST_VALIDATE_PRELUDE_H
+    int value = (*p--)[0].c;
+    printf("%d %d %d\n", m[2][0].c, value, (&(*p++)[1])->c);
+#else
     printf("%d %d %d\n", m[2][0].c, (*p--)[0].c, (&(*p++)[1])->c);
+#endif
 
 }
 int16_t a[4][3] = { { 1, 2, 3 }, { 4, 5, 6 }, { 7, 8, 9 }, { 10, 11, 12 } };

@@ -12,8 +12,17 @@ int g(int n)
 {
     int r = 0;
 
+#ifdef DCC_HOST_VALIDATE_PRELUDE_H
+    /* GCC rejects enumerator definitions in a for initializer. */
+    {
+        enum loop_enum { Q = 1 };
+        for (enum loop_enum B = Q; B < n; ++B)
+            r += B;
+    }
+#else
     for (enum { Q = 1 } B = Q; B < n; ++B)
         r += B;
+#endif
     return r;
 }
 

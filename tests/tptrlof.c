@@ -29,7 +29,12 @@ int main(void)
     *(b + (u & 7)) = 77;
     *(q - (l - 4)) += 3;
     printf("%d %d %d\n", b[3], gb[4], *(gs + (l & 3)));
+#ifdef DCC_HOST_VALIDATE_PRELUDE_H
+    int value = *(p + (next(&l) & 7));
+    printf("%d %d\n", value, (int)l);
+#else
     printf("%d %d\n", *(p + (next(&l) & 7)), (int)l);
+#endif
     printf("%d %d\n", (int)(big >> 16), *(p + (big & 7)));
     printf("%d %d %d %ld\n", 2[w], 1[gb], 3[gs], (long)1[gl]);
     2[w] = -5;

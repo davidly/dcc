@@ -47,7 +47,12 @@ static int constant(void)
 int main(void)
 {
     printf("%d %ld\n", param(20), wide(70000L));
+#ifdef DCC_HOST_VALIDATE_PRELUDE_H
+    int first = nested(1);
+    printf("%d %d %d\n", loop(), first, nested(1));
+#else
     printf("%d %d %d\n", loop(), nested(1), nested(1));
+#endif
     printf("%d %d\n", pointer(), constant());
     fprintf(stdout, "out\n");
     fputs("still out\n", stdout);

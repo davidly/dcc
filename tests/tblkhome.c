@@ -30,7 +30,13 @@ static int vlas(int n)
 
 int main(void)
 {
+#ifdef DCC_HOST_VALIDATE_PRELUDE_H
+    int first = f(2);
+    int second = f(5);
+    printf("%d %d %d\n", first, second, g);
+#else
     printf("%d %d %d\n", f(2), f(5), g);
+#endif
     printf("%d %d\n", vlas(3), vlas(6));
     return 0;
 }

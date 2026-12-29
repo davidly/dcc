@@ -26,7 +26,12 @@ int main(void)
         item = item.a > 3 ? mk(1, 5) : other;
         printf("%d %d\n", item.a, item.b);
         item = (fp(2, 3), mk(8, 9));
+#ifdef DCC_HOST_VALIDATE_PRELUDE_H
+        other = item;
+        printf("%d %d %d\n", other.a, other.b, (item = mk(21, 22)).b);
+#else
         printf("%d %d %d\n", item.a, item.b, (item = mk(21, 22)).b);
+#endif
     }
     printf("%d %d %s\n", item.a, item.b, item.c);
     return 0;

@@ -25,7 +25,12 @@ int main(void)
     printf("%d %d %d %d\n", a[0][0], a[1][1], a[1][2], (int)(p - a));
     (*(p += 2))[i] = 8;
     (p -= 1)[1][2]++;
+#ifdef DCC_HOST_VALIDATE_PRELUDE_H
+    int row = (int)(p - a);
+    printf("%d %d %d %d\n", a[3][1], a[3][2], row, (p += 2)[0][1]);
+#else
     printf("%d %d %d %d\n", a[3][1], a[3][2], (int)(p - a), (p += 2)[0][1]);
+#endif
     (*lp++)[1] = 70000;
     (*lp++)[0] -= 5;
     printf("%ld %ld %d\n", (long)l[0][1], (long)l[1][0], (int)(lp - l));
