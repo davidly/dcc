@@ -2761,7 +2761,7 @@ void ast_decl_span_restore(const struct DeclSpanSave *save)
 }
 
 /* Can the declaration n, whose initializers are not built yet, write to name
- * or let its address out? An element read is what an array may be named for;
+ * or let its address out, or does it give name a first value over a byte? An element read is what an array may be named for;
  * with any operator that writes or takes an address, assume the worst. */
 int ast_decl_span_may_write(const struct AstNode *n, const char *name, int is_array)
 {
@@ -2771,6 +2771,7 @@ int ast_decl_span_may_write(const struct AstNode *n, const char *name, int is_ar
     int writes = 0;
     int bare = 0;
     int assigned = 0;
+    int declared = 0;
 
     if (!ast_decl_span_seek_any(n, &save))
         return n != NULL && n->kind == AST_DECL;
@@ -2787,6 +2788,10 @@ int ast_decl_span_may_write(const struct AstNode *n, const char *name, int is_ar
             writes = 1;
         if (depth == 0 && (k == '=' || k == ','))
             assigned = k == '=';
+        declared = (declared && k != ',') || (is_name && !assigned);
+        if (k == '=' && declared && decl_init_over_byte())
+            writes = 1;
+        declared = declared && !assigned;
         next_token();
         if (is_name) {
             named = 1;

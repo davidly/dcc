@@ -305,6 +305,7 @@ struct Sym {
     int offset;
     int size;
     int has_init;
+    int init_over_byte;         /* local: has an initializer not known to fit an unsigned byte */
     long init_value;
     int init_count;
     int init_used;   /* bytes covered by init_sizes[0..init_count); every entry-list writer keeps this in sync */
@@ -1226,6 +1227,8 @@ struct LocalDeclResult {
     int ptr_dims[MAX_ARRAY_DIMS];
     int vla_pending;            /* g_vla_pending */
     long s3p1_pos;              /* source position of the declarator name (S3p1) */
+    long end_pos;               /* source position after the declarator */
+    int init_over_byte;         /* as Sym.init_over_byte */
     struct VlaBoundSnapshot vla_bound;  /* g_vla_dim_* */
     struct FuncptrProtoSnapshot funcptr;    /* g_funcptr_* and g_typedef_*proto */
     int is_extern;              /* g_decl.is_extern/is_register/volatile*; decide_const_fold_local reads g_decl.is_const live */
@@ -1241,6 +1244,7 @@ struct LocalDeclResult {
 
 void decl_base_capture(struct DeclBase *base, int type);
 void decl_snapshot_globals(struct LocalDeclResult *r);
+int decl_init_over_byte(void);
 enum DeclResolveStatus decl_resolve_declarator(const struct DeclEnv *env,
                                                const struct DeclBase *base,
                                                enum DeclMode mode,

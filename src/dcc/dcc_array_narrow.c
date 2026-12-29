@@ -1076,7 +1076,9 @@ static int narrow_dep_has_unseen_write(const struct Sym *dep, const char *name, 
         return 0;
     if (dep->storage != SC_LOCAL)
         return 1;
-    if (dep->is_const_value || dep->decl_pos <= 0 || win == NULL || win->start <= dep->decl_pos)
+    if (dep->is_const_value)
+        return dep->const_value > 255;
+    if (dep->decl_pos <= 0 || win == NULL || win->start <= dep->decl_pos)
         return 0;
     if (narrow_scan_text(name, dep->decl_pos, win->start, &depth, 0, 0) != NARROW_TEXT_NONE)
         return 1;
@@ -1137,30 +1139,21 @@ static int narrow_is_byte_safe_impl(const struct AstNode *scope, const char *nam
         group_grew = 0;
         for (j = 0; j < n_deps; ++j) {
             int before;
+            int enum_index = find_enum_const(deps[j]);
             struct Sym *dep_sym;
-            /* A dependency whose own declaration already initialized it (e.g.
-             * `int32_t e = 123456L;`) has a write this forward-only
-             * speculative scan can never see - that initializer runs before
-             * the text this walk starts from. Trusting it anyway (the
-             * original behavior) is a vacuous proof: no write is ever found
-             * for it, so "every write checked out" is trivially true
-             * regardless of the name's real value (tests/tpromo32.c:
-             * `uint16_t u16; u16 = e;` inside a nested block wrongly
-             * approved u16 to narrow this way).
-             *
-             * This is deliberately narrower than "already declared before
-             * this scan" (find_local(deps[j]) != NULL): a dependency merely
-             * declared earlier in the SAME scope, with no initializer, whose
-             * actual assignments all come later - textually within this
-             * scan's own window - is completely visible and safe to trust,
-             * e.c's exact shape (`int x;` declared before array `a[]`, but
-             * assigned only via `x = 0;` and `x = 10*a[n-1]+x/n;` later,
-             * both well within a[]'s own scan window). Declining on mere
-             * prior declaration broke that case as a first attempt at fixing
-             * tpromo32's gap; has_init is the precise distinguishing fact. */
+
+            if (enum_index >= 0 &&
+                (enum_const_values[enum_index] < 0 || enum_const_values[enum_index] > 255))
+                return 0;
+            /* The walk starts after the declaration of a dependency that is
+             * already declared, so it never sees the initializer, and a
+             * vacuous proof would follow (tests/tpromo32.c: `int32_t e =
+             * 123456L;` and then `uint16_t u16; u16 = e;`). One without an
+             * initializer is safe to trust: its assignments all lie in this
+             * scan's own window (e.c: `int x;` before array `a[]`). */
             dep_sym = find_local(deps[j]);
             if (dep_sym != NULL && dep_sym->storage != SC_PARAM) {
-                if (dep_sym->has_init ||
+                if (dep_sym->init_over_byte ||
                     narrow_dep_has_unseen_write(dep_sym, deps[j], dep_is_array[j], win))
                     return 0;
             } else {

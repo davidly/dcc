@@ -383,8 +383,28 @@ static enum DeclResolveStatus decl_parse_static_declarator(const struct DeclBase
 
 /* Copy the parser globals the install reads. Runs at the end of resolve, the
  * point where the installers read them live. */
+/* Whether the declarator that ends at the lexer has an initializer other than a
+ * constant an unsigned byte holds. */
+int decl_init_over_byte(void)
+{
+    LexState lex;
+    int fits;
+
+    if (g_lex.tok.kind != '=')
+        return 0;
+    lex = lex_save();
+    next_token();
+    fits = g_lex.tok.kind == TOK_NUM && g_lex.tok.val >= 0 && g_lex.tok.val <= 255;
+    next_token();
+    fits = fits && (g_lex.tok.kind == ',' || g_lex.tok.kind == ';');
+    lex_restore(&lex);
+    return !fits;
+}
+
 void decl_snapshot_globals(struct LocalDeclResult *r)
 {
+    r->end_pos = g_lex.tok_start_pos;
+    r->init_over_byte = decl_init_over_byte();
     r->elem_stride = current_field_array_elem_size;
     r->dim_count = g_last_array_dim_count;
     memcpy(r->dims, g_last_array_dims, sizeof(r->dims));
@@ -635,7 +655,8 @@ struct Sym *decl_install_local(struct LocalDeclResult *r, enum DeclMode mode)
             s->is_register = r->is_register;
         s->is_narrowed_for_counter = r->narrowed_as_counter;
         r->freshly_allocated = 1;
-        s->decl_pos = g_lex.tok_start_pos;
+        s->decl_pos = r->end_pos;
+        s->init_over_byte = r->init_over_byte;
         s->s3p1_pos = r->s3p1_pos;
         if (r->arrlen > 0 || r->dim_count > 0) {
             int i;
@@ -732,6 +753,8 @@ void decl_fill_sym_view(struct Sym *s, const struct LocalDeclResult *r)
     s->type = r->type;
     s->size = r->bytes;
     s->storage = SC_LOCAL;
+    s->decl_pos = r->end_pos;
+    s->init_over_byte = r->init_over_byte;
     if (r->is_const_folded) {
         s->is_const_value = 1;
         s->const_value = r->const_value;
