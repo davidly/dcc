@@ -360,7 +360,8 @@ member or an array element steps by elements: after `sp++` it points to the next
 element instead of the next row. Initializing one with `a + 1`, and subtracting
 two of them, have the same fault. The size of the row is known only to the
 declarator. Members, static locals and arrays of pointers would have to record
-it. Found reviewing the typed rows. Reproducer:
+it. `p += k` with a 32-bit `k` compiles since BUG-358 and has the same fault. Step
+a local copy of the pointer instead. Found reviewing the typed rows. Reproducer:
 [bug277.c](tests/known-bugs/bug277.c).
 
 ## BUG-280
@@ -621,6 +622,24 @@ Fn *table[] = { f, g };`) stops with "expected ';'". With a typedef of the point
 
 Reproducer: [bug366.c](tests/known-bugs/bug366.c)
 
+## BUG-367
+
+A parameter that is an array of pointers to rows (`int16_t (*p[2])[3]`, or
+`row *p[]` and `row **p` with `typedef int16_t row[3];`) steps by a row instead
+of a pointer, so `p[1]` reads or writes the wrong place. `p[0]` and `*p` are
+right. The parameter would have to say that the row is behind its element, as in
+[BUG-277](#bug-277). Found testing the steps of row pointers. Reproducer:
+[bug367.c](tests/known-bugs/bug367.c).
+
+## BUG-368
+
+An ordinary pointer declared after a function pointer with a parameter of an
+array type name, in the same file-scope declaration (`int16_t (*f)(row *), *p;`
+with `typedef int16_t row[3];`), steps by a row. The parameter list replaces what
+the parser knows about the type of the declaration. Two declarations are right.
+Found testing the steps of row pointers. Reproducer:
+[bug368.c](tests/known-bugs/bug368.c).
+
 ## Tracking new bugs
 
 Use the [known-bug workflow](tests/known-bugs/README.md) to park a reproducer
@@ -675,3 +694,5 @@ the bug ID to its section and use `—` for an issue number that has yet to be a
 | [BUG-357](#bug-357) | — | compile error | An array of pointers to arrays before a variable-length array stops the compiler with an internal error |
 | [BUG-362](#bug-362) | — | compile error | A two-dimensional array of function pointers is rejected |
 | [BUG-366](#bug-366) | — | compile error | An array of pointers to a function type from a typedef is rejected |
+| [BUG-367](#bug-367) | — | wrong result | A parameter that is an array of pointers to rows steps by a row |
+| [BUG-368](#bug-368) | — | wrong result | A pointer declared after a function pointer with an array type parameter steps by a row |
