@@ -609,6 +609,7 @@ static int mir_capture_debug_text(const char *text)
 static void mir_object_transfer(const struct MirInsn *insn,
                                 const int *input, int *output);
 static int mir_find_object(const char *name);
+static int mir_declared_index(const char *name);
 
 int mir_capture_debug_location(const char *file, int line)
 {
@@ -1419,6 +1420,13 @@ static int mir_object_bound_elsewhere(int object, const char *name)
            find_local(bound) != NULL;
 }
 
+static void mir_add_block_binding(int object, const char *name)
+{
+    mir_reserve_block_binding(mir.block_binding_count);
+    mir_copy_name(mir.block_binding_names[mir.block_binding_count], name);
+    mir.block_binding_objects[mir.block_binding_count++] = object;
+}
+
 static void mir_bind_block_object(int object, const char *name)
 {
     int binding;
@@ -1431,9 +1439,7 @@ static void mir_bind_block_object(int object, const char *name)
             mir.block_binding_objects[binding] = object;
             return;
         }
-    mir_reserve_block_binding(mir.block_binding_count);
-    mir_copy_name(mir.block_binding_names[mir.block_binding_count], name);
-    mir.block_binding_objects[mir.block_binding_count++] = object;
+    mir_add_block_binding(object, name);
 }
 
 /* A function-body local renamed by enter_block_decl_rename is name#b0#<n>; the
@@ -1535,14 +1541,48 @@ static const struct MirDeclId *mir_renamed_declaration(const char *internal)
     return NULL;
 }
 
+static int mir_spans_overlap(int declaration, int other)
+{
+    return other < 0 || declaration < 0 ||
+           (mir.declaration_scope_ends[other] > mir.declaration_placeholders[declaration] &&
+            mir.declaration_placeholders[other] < mir.declaration_scope_ends[declaration]);
+}
+
+/* Whether the home of `object`, frame bytes of another variable, is in use by
+ * a third block variable during the life of the declaration `self`. */
+static int mir_home_taken(int object, const struct MirDeclId *self)
+{
+    int offset = mir.objects[object].offset;
+    int size = type_size(mir.objects[object].type);
+    int own = mir_declared_index(self->internal);
+    int i;
+
+    if (mir.objects[object].storage != SC_LOCAL ||
+        (own >= 0 && mir.declared_offsets[own] == offset))
+        return 0;
+    for (i = 0; i < mir_decl_id_capacity; ++i) {
+        const struct MirDeclId *other = &mir_decl_ids[i];
+        int declared;
+
+        if (!other->published || other == self || !other->renamed ||
+            (declared = mir_declared_index(other->internal)) < 0 ||
+            mir.declared_storage[declared] != SC_LOCAL ||
+            offset >= mir.declared_offsets[declared] + mir.declared_sizes[declared] ||
+            mir.declared_offsets[declared] >= offset + size)
+            continue;
+        if (mir_spans_overlap(self->declaration, other->declaration))
+            return 1;
+    }
+    return 0;
+}
+
 /* An object can be reused by disjoint declarations, but not by declarations
  * with overlapping lexical lifetimes. */
 static int mir_find_replayed_object(const char *name)
 {
     int object = mir_find_object(name);
     const struct MirDeclId *slot;
-    int first;
-    int last;
+    const struct MirDeclId *other;
     int binding;
 
     if (object < 0 || mir.objects[object].bound_name[0] == 0 ||
@@ -1554,17 +1594,20 @@ static int mir_find_replayed_object(const char *name)
     slot = mir_renamed_declaration(name);
     if (slot == NULL || slot->declaration < 0)
         return object;
-    first = mir.declaration_placeholders[slot->declaration];
-    last = mir.declaration_scope_ends[slot->declaration];
-    for (binding = 0; last >= 0 && binding < mir.block_binding_count; ++binding) {
+    for (binding = 0; mir.declaration_scope_ends[slot->declaration] >= 0 &&
+                      binding < mir.block_binding_count; ++binding) {
         if (mir.block_binding_objects[binding] != object)
             continue;
-        slot = mir_renamed_declaration(mir.block_binding_names[binding]);
-        if (slot != NULL && slot->declaration >= 0 &&
-            mir.declaration_scope_ends[slot->declaration] > first &&
-            mir.declaration_placeholders[slot->declaration] < last)
+        other = mir_renamed_declaration(mir.block_binding_names[binding]);
+        if (other != NULL && other->declaration >= 0 &&
+            mir_spans_overlap(slot->declaration, other->declaration))
             return -1;
     }
+    if (mir_home_taken(object, slot))
+        return -1;
+    /* The variable shares the object from now on: one nested in its block, or
+     * around it, may not. */
+    mir_add_block_binding(object, name);
     return object;
 }
 
