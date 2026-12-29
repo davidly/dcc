@@ -52,7 +52,7 @@
 - A member of a struct may measure the object that the declarator after it hides
   (BUG-342).
 - An enumerator of a `static inline` function may use the name that it hides (BUG-343).
-- An enumerator hides a type name of an outer scope (BUG-344).
+- An enumerator hides a type name of an outer scope (BUG-327, BUG-344).
 - An enumerator that hides an object of a block may be used in its own declaration
   (BUG-345).
 - A loop condition may test a local that hides a file-scope enumerator (BUG-346).

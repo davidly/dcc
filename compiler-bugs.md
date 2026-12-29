@@ -204,7 +204,7 @@ remaining case needs suppression to survive argument substitution.
 | Found testing hidden names (BUG-341) | A pointer set once to the address of a local whose name hides a global array (`char z[3]; int f(int z) { int *p = &z; return *p; }`) gave its own value for `*p` | [tbug341.c](tests/tbug341.c) |
 | Found testing hidden names (BUG-342) | In a block, a struct or union with a member that measures the name that its own declarator hides (`char z[3]; { struct T { char q[sizeof z]; } z; }`) got a wrong size, or was rejected | [tbug342.c](tests/tbug342.c) |
 | Found testing hidden names (BUG-343) | An enumerator of a `static inline` function got a wrong value when it measures the name that it hides (`enum { z = sizeof z }`), and was reported as a duplicate when it hides a file-scope enumerator | [tbug343.c](tests/tbug343.c) |
-| Found testing hidden names (BUG-344) | An enumerator did not hide a type name: with `typedef int x;`, `(x)-1` after `enum { x = 3 };` in a block was read as a cast | [tbug344.c](tests/tbug344.c) |
+| Found testing hidden names (BUG-327, BUG-344) | An enumerator did not hide a type name: with `typedef int x;`, `(x)-1` after `enum { x = 3 };` in a block was read as a cast | [tbug344.c](tests/tbug344.c) |
 | Found reviewing BUG-319 (BUG-345) | An enumerator that hides an object of a nested block was read as that object in the declaration that defines it (`{ int d = 1; { enum { d = 6 } c = d; } }`) | [tbug345.c](tests/tbug345.c) |
 | Found reviewing BUG-319 (BUG-346) | A loop condition on a local that hides a file-scope enumerator took the value of the enumerator: with `enum { b = 4 };`, `for (b = 0; b < 7; b++)` never ended | [tbug346.c](tests/tbug346.c) |
 | Found reviewing BUG-319 (BUG-347) | When a block, a block inside it and a block beside it each declare a variable of the same name and type, the first two shared one variable (`{ int c; c = 1; { int c; c = 6; } f(c); } { int c = 2; }`) | [tbug347.c](tests/tbug347.c) |
@@ -504,12 +504,6 @@ Three declarators with function pointers are rejected: a pointer to one
 typedef of the function pointer avoids the first and the last. Found fixing
 BUG-317. Reproducer: [bug325.c](tests/known-bugs/bug325.c).
 
-## BUG-327
-
-The name of a block enumerator that hides a typedef is still taken for the type
-in parentheses: `(D)` is rejected and `(D) + 1` is a cast. Found reviewing
-BUG-320. Reproducer: [bug327.c](tests/known-bugs/bug327.c).
-
 ## BUG-328
 
 In an inlined `static inline` function, `sizeof *&h` of a global array and
@@ -618,7 +612,6 @@ the bug ID to its section and use `—` for an issue number that has yet to be a
 | [BUG-323](#bug-323) | — | wrong result | A third pointer level is lost, which rejects `***q` or calls the wrong address |
 | [BUG-324](#bug-324) | — | compile error | A member through an assignment to an element or a dereference is rejected |
 | [BUG-325](#bug-325) | — | compile error | A pointer to a function pointer and two array forms of them cannot be declared without a typedef |
-| [BUG-327](#bug-327) | — | wrong result | In parentheses, a block enumerator that hides a typedef is taken for the type |
 | [BUG-328](#bug-328) | — | wrong result | `sizeof` of `*&` of a global array or of `*` of a row parameter in an inlined function gives the size of an element |
 | [BUG-329](#bug-329) | — | wrong result | `*` of a function pointer used as a value reads the code or is rejected |
 | [BUG-330](#bug-330) | — | wrong result | A call through a pointer to an array of function pointers has no prototype |
