@@ -609,6 +609,7 @@ static int mir_capture_debug_text(const char *text)
 static void mir_object_transfer(const struct MirInsn *insn,
                                 const int *input, int *output);
 static int mir_find_object(const char *name);
+static int mir_object_scope_overlaps(int object, const char *name);
 static int mir_declared_index(const char *name);
 
 int mir_capture_debug_location(const char *file, int line)
@@ -1505,7 +1506,8 @@ static int mir_find_object(const char *name)
             mir.objects[object].type == declared_type &&
             mir.objects[object].storage == declared_storage &&
             find_local(mir.objects[object].name) == NULL &&
-            !mir_object_bound_elsewhere(object, name)) {
+            !mir_object_bound_elsewhere(object, name) &&
+            !mir_object_scope_overlaps(object, name)) {
             return object;
         }
     }
@@ -1547,6 +1549,32 @@ static int mir_spans_overlap(int declaration, int other)
             mir.declaration_placeholders[other] < mir.declaration_scope_ends[declaration]);
 }
 
+/* An object can be reused by disjoint declarations, but not by declarations
+ * with overlapping lexical lifetimes: an outer variable may be looked up first
+ * when an inner one of its name has come and gone. */
+static int mir_object_scope_overlaps(int object, const char *name)
+{
+    const struct MirDeclId *slot = NULL;
+    const struct MirDeclId *other;
+    int binding;
+
+    for (binding = 0; binding < mir.block_binding_count; ++binding) {
+        if (mir.block_binding_objects[binding] != object)
+            continue;
+        if (slot == NULL) {
+            slot = mir_renamed_declaration(name);
+            if (slot == NULL || slot->declaration < 0 ||
+                mir.declaration_scope_ends[slot->declaration] < 0)
+                return 0;
+        }
+        other = mir_renamed_declaration(mir.block_binding_names[binding]);
+        if (other != NULL && other != slot && other->declaration >= 0 &&
+            mir_spans_overlap(slot->declaration, other->declaration))
+            return 1;
+    }
+    return 0;
+}
+
 /* Whether the home of `object`, frame bytes of another variable, is in use by
  * a third block variable during the life of the declaration `self`. */
 static int mir_home_taken(int object, const struct MirDeclId *self)
@@ -1575,13 +1603,11 @@ static int mir_home_taken(int object, const struct MirDeclId *self)
     return 0;
 }
 
-/* An object can be reused by disjoint declarations, but not by declarations
- * with overlapping lexical lifetimes. */
+/* The object of a variable that the identity pass names, or -1. */
 static int mir_find_replayed_object(const char *name)
 {
     int object = mir_find_object(name);
     const struct MirDeclId *slot;
-    const struct MirDeclId *other;
     int binding;
 
     if (object < 0 || mir.objects[object].bound_name[0] == 0 ||
@@ -1593,15 +1619,8 @@ static int mir_find_replayed_object(const char *name)
     slot = mir_renamed_declaration(name);
     if (slot == NULL || slot->declaration < 0)
         return object;
-    for (binding = 0; mir.declaration_scope_ends[slot->declaration] >= 0 &&
-                      binding < mir.block_binding_count; ++binding) {
-        if (mir.block_binding_objects[binding] != object)
-            continue;
-        other = mir_renamed_declaration(mir.block_binding_names[binding]);
-        if (other != NULL && other->declaration >= 0 &&
-            mir_spans_overlap(slot->declaration, other->declaration))
-            return -1;
-    }
+    if (mir_object_scope_overlaps(object, name))
+        return -1;
     if (mir_home_taken(object, slot))
         return -1;
     /* The variable shares the object from now on: one nested in its block, or
@@ -1637,7 +1656,8 @@ static int mir_get_object(const struct Sym *sym, const char *name)
                     mir.objects[candidate].type == sym->type &&
                     mir.objects[candidate].storage == sym->storage &&
                     find_local(mir.objects[candidate].name) == NULL &&
-                    !mir_object_bound_elsewhere(candidate, name)) {
+                    !mir_object_bound_elsewhere(candidate, name) &&
+                    !mir_object_scope_overlaps(candidate, name)) {
                     index = candidate;
                     break;
                 }

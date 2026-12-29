@@ -72,11 +72,32 @@ static void frames(int16_t n)
     { int16_t c = n; int16_t d = n + 1; bump(&n); printf("%d\n", c + n + d); }
 }
 
+static void five(int16_t *p) { *p = 5; }
+
+/* The enclosing variable of the second block is looked up only after its inner
+ * one is gone, and may not take over the object that they both can use. */
+static void after(int16_t n)
+{
+    { int16_t a; a = 1; { int16_t a; five(&a); } printf("%d ", a); }
+    { int16_t a; a = n; { int16_t a = 58; } int16_t u = a; printf("%d %d\n", a, u); }
+}
+
+static void alone(int16_t n)
+{
+    int16_t a;
+
+    a = n;
+    { int16_t a = 58; if (n > 1) { int16_t a = 4; printf("%d ", a); } }
+    { int16_t u = a; printf("%d %d\n", a, u); }
+}
+
 int main(void)
 {
     later(2);
     earlier(2);
     deep(2);
     frames(2);
+    after(3);
+    alone(3);
     return 0;
 }

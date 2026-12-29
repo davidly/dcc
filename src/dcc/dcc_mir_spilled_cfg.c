@@ -6465,6 +6465,24 @@ static int mir_dead_bool_store_still_writes_home(int instruction)
              mir_value_use_count(store->src1) == 2);
 }
 
+/* Whether a word phi can take the frame bytes of its object as its home. A
+ * fused update of the object (mir_phi_is_word_selfstore_source) reads them, so
+ * it may take a phi only where this holds. */
+static int mir_word_phi_object_can_be_home(const struct MirInsn *phi)
+{
+    const struct MirObject *object;
+
+    if (phi->object < 0 || phi->object >= mir.object_count || mir.has_vla ||
+        type_size(phi->type) != 2)
+        return 0;
+    object = &mir.objects[phi->object];
+    return type_size(object->type) == 2 &&
+           ((object->storage == SC_PARAM && object->offset >= 4) ||
+            (object->storage == SC_LOCAL &&
+             object->offset >= -mir_effective_local_bytes() &&
+             object->offset + 1 < 0));
+}
+
 static int mir_phi_uses_scalar_object_home(int value)
 {
     const struct MirInsn *definition = mir_definition(value);
@@ -6489,11 +6507,7 @@ static int mir_phi_uses_scalar_object_home(int value)
     effective_local_bytes = mir_effective_local_bytes();
     /* A fused word self-store consumes the object, not the PHI's allocated
      * register/slot. Materialize both incoming edges in that same home. */
-    if (size == 2 && type_size(object->type) == size &&
-        ((object->storage == SC_PARAM && object->offset >= 4) ||
-         (object->storage == SC_LOCAL &&
-          object->offset >= -effective_local_bytes &&
-          object->offset + size - 1 < 0)) &&
+    if (mir_word_phi_object_can_be_home(definition) &&
         mir_phi_is_word_selfstore_source(value))
         return 1;
     if (object->storage != SC_LOCAL ||
@@ -33418,7 +33432,8 @@ static int mir_binary_is_selfstore_incdec(int index, int *store_index)
     /* A PHI is in its object's memory only when this is its sole use
      * (mir_phi_is_word_selfstore_source); otherwise it has its own home. */
     if (left_definition->opcode == MIR_PHI &&
-        mir_value_use_count(insn->src1) != 1)
+        (mir_value_use_count(insn->src1) != 1 ||
+         !mir_word_phi_object_can_be_home(left_definition)))
         return 0;
     for (scan = 0; scan < mir.count; ++scan) {
         const struct MirInsn *use = &mir.insns[scan];
@@ -33527,7 +33542,8 @@ static int mir_binary_is_selfstore_small_adjust(
         type_size(memory_type) != 2)
         return 0;
     if (left_definition->opcode == MIR_PHI &&
-        mir_value_use_count(insn->src1) != 1)
+        (mir_value_use_count(insn->src1) != 1 ||
+         !mir_word_phi_object_can_be_home(left_definition)))
         return 0;
     for (scan = 0; scan < mir.count; ++scan) {
         const struct MirInsn *use = &mir.insns[scan];
