@@ -9292,24 +9292,6 @@ int mir_combine_little_endian_byte_stores(void)
     return combined;
 }
 
-/* A compound literal's type fallback comes from its first store, which can
- * be a zero-fill or a later member's designated store. The offset-0 store may
- * be narrowed to that type only when its constant still fits: the zero-fill
- * has already cleared the bytes above it. */
-static int mir_clit_store_may_narrow(const struct MirInsn *store,
-                                     int named_type)
-{
-    const struct MirInsn *value;
-    int bits = type_size(named_type) * 8;
-
-    if (type_size(named_type) >= store->memory_size)
-        return 1;
-    value = store->src1 >= 0 ? mir_mutable_definition(store->src1) : NULL;
-    return value != NULL && value->opcode == MIR_CONST && bits > 0 &&
-           bits < 32 && value->immediate >= 0 &&
-           value->immediate < (1L << bits);
-}
-
 static int mir_named_type(const char *name)
 {
     struct Sym *global;
@@ -11917,7 +11899,8 @@ void mir_resolve_deferred_metadata(void)
         int bind_old_opcode;
         int bind_old_type;
         int bind_old_size;
-        if (insn->name[0] == 0)
+        /* The initializer types every access to a compound literal. */
+        if (insn->name[0] == 0 || strncmp(insn->name, "#clit", 5) == 0)
             continue;
         /* #itmpN inline-call-argument slots (dcc_ast_capture.c's
          * prepare_inline_arg_temps) are a fixed pool of 16 names reused,
@@ -11978,9 +11961,7 @@ void mir_resolve_deferred_metadata(void)
             mir_type_untyped_widened_value(insn->src1, named_type);
         }
         else if (insn->opcode == MIR_STORE && insn->immediate == 0 &&
-                 !type_is_struct_object(named_type) &&
-                 (strncmp(insn->name, "#clit", 5) != 0 ||
-                  mir_clit_store_may_narrow(insn, named_type))) {
+                 !type_is_struct_object(named_type)) {
             insn->type = named_type;
             insn->memory_size = type_size(named_type);
         }

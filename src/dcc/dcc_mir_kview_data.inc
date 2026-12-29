@@ -34,7 +34,7 @@ static const struct MirKViewOverride mir_kview_ovr_7[] = {{26,"succ0",27L,0},{27
 static const struct MirKViewRun mir_kview_src_8[] = {{0,0,50},{50,-1,1},{51,50,9},{60,-1,1},{61,59,9},{70,-1,1},{71,68,119}};
 static const struct MirKViewRun mir_kview_val_8[] = {{0,0,15},{16,16,2},{19,19,9},{28,29,5},{33,35,5},{38,41,73}};
 static const struct MirKViewRun mir_kview_idx_8[] = {{0,0,50},{50,51,9},{59,61,9},{68,71,119}};
-static const struct MirKViewOverride mir_kview_ovr_8[] = {{49,"succ0",50L,0},{50,"type",400L,0},{50,"succ0",51L,0},{50,"succn",1L,0},{59,"succ0",60L,0},{60,"type",400L,0},{60,"succ0",61L,0},{60,"succn",1L,0},{69,"succ0",70L,0},{70,"type",400L,0},{70,"succ0",71L,0},{70,"succn",1L,0}};
+static const struct MirKViewOverride mir_kview_ovr_8[] = {{16,"type",33L,0},{16,"msize",1L,0},{49,"succ0",50L,0},{50,"type",400L,0},{50,"succ0",51L,0},{50,"succn",1L,0},{59,"succ0",60L,0},{60,"type",400L,0},{60,"succ0",61L,0},{60,"succn",1L,0},{69,"succ0",70L,0},{70,"type",400L,0},{70,"succ0",71L,0},{70,"succn",1L,0}};
 static const struct MirKViewRun mir_kview_src_9[] = {{0,0,74},{74,-1,1},{75,74,8},{83,-1,4},{87,82,15},{102,-1,5},{107,97,5},{112,-1,1},{113,102,13}};
 static const struct MirKViewRun mir_kview_val_9[] = {{0,0,42},{42,43,4},{47,51,7},{54,61,9}};
 static const struct MirKViewRun mir_kview_idx_9[] = {{0,0,74},{74,75,8},{82,87,15},{97,107,5},{102,113,13}};
@@ -516,8 +516,8 @@ static const struct MirKView mir_kview_compiled[] = {
       mir_kview_src_6, 3, mir_kview_val_6, 9, mir_kview_idx_6, 2, mir_kview_ovr_6, 28 },
     { "check_sequence", MIR_KVIEW_MACHINE, 50, 33, { 0x278919fe73c3c7c8ULL, 0x3bddb3944e973f05ULL }, 51, 34,
       mir_kview_src_7, 3, mir_kview_val_7, 11, mir_kview_idx_7, 2, mir_kview_ovr_7, 4 },
-    { "check_value_literals", MIR_KVIEW_MACHINE, 187, 111, { 0x3e8aa96b610438efULL, 0xd6e2588799f4d3cfULL }, 190, 114,
-      mir_kview_src_8, 7, mir_kview_val_8, 6, mir_kview_idx_8, 4, mir_kview_ovr_8, 12 },
+    { "check_value_literals", MIR_KVIEW_MACHINE, 187, 111, { 0x09f526399d3a146fULL, 0x76514868d0af852dULL }, 190, 114,
+      mir_kview_src_8, 7, mir_kview_val_8, 6, mir_kview_idx_8, 4, mir_kview_ovr_8, 14 },
     { "check_value_literals_extra", MIR_KVIEW_MACHINE, 115, 63, { 0xbf0e1fe9fb18cabbULL, 0x5d2aba06e452e561ULL }, 126, 71,
       mir_kview_src_9, 9, mir_kview_val_9, 4, mir_kview_idx_9, 5, mir_kview_ovr_9, 72 },
     { "chk", MIR_KVIEW_MACHINE, 65, 44, { 0x205fc8f8c1cb0629ULL, 0xc16dcffd861fc46dULL }, 69, 47,

@@ -16,7 +16,8 @@ Regenerating the data (after a lowering change that disabled a view, or to add o
      dump call of the parent, TCALL that of the typed dump, default CALL). All records are written sorted by
      (function, site, digest), so the order of the arguments does not matter. Rebuild dcc afterwards.
      --append keeps the records the include already has, but for one of the same function, site and digest, so a change
-     that loses a few functions needs the dumps of those only.
+     that loses a few functions needs the dumps of those only. --replace does the same and drops every older record of
+     the functions named: use it when all their configurations are in the dumps.
   4. --check re-generates and compares with the checked-in include instead of writing: exit 1 on any difference.
 --table FILE also writes the text table that DCC_MIR_KVIEW_TABLE=FILE loads in place of the compiled-in data.
 With no FUNCTION arguments the include has no records. D may have more insns,
@@ -320,14 +321,14 @@ def parse_spec(spec):
 
 def main(argv):
     inc = table = None
-    check = append = False
+    check = append = replace = False
     groups, current = [], None
     tokens = iter(argv)
     for token in tokens:
         if token == "--check":
             check = True
-        elif token == "--append":
-            append = True
+        elif token in ("--append", "--replace"):
+            append, replace = True, token == "--replace"
         elif token in ("--inc", "--table", "--parent", "--typed"):
             value = next(tokens, None)
             if value is None:
@@ -358,7 +359,9 @@ def main(argv):
         if not inc:
             fail("--append needs --inc")
         new = {(r["function"], r["site"], r["digest"]) for r in records}
-        records += [r for r in parse_inc(inc) if (r["function"], r["site"], r["digest"]) not in new]
+        named = {(r["function"], r["site"]) for r in records} if replace else ()
+        records += [r for r in parse_inc(inc) if (r["function"], r["site"], r["digest"]) not in new
+                    and (r["function"], r["site"]) not in named]
     # Builds that differ only in options the digest leaves out give one record.
     records = [r for n, r in enumerate(records) if r not in records[:n]]
     records.sort(key=lambda r: (r["function"], r["site"], r["digest"]))
