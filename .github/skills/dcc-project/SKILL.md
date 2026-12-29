@@ -223,8 +223,10 @@ sort -t, -k2,2nr build/app.prof | head
 ```
 
 The profile `count` column is accumulated Z80 cycles, not invocation count.
-Map PCs through linked `.SYM` and module `.PRN` files. For a `CALL`, divide its
-profile count by 17 to obtain executions.
+`runs` is the execution count and `taken` is how often a conditional branch
+was taken. An older `ntvcm` writes only `pc,count,asm`; there, divide the
+`count` of an unconditional `CALL` by 17 to obtain its executions. Map PCs
+through linked `.SYM` and module `.PRN` files.
 
 Use:
 
