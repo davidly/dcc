@@ -381,30 +381,58 @@ static enum DeclResolveStatus decl_parse_static_declarator(const struct DeclBase
     return DECL_RESOLVE_OBJECT;
 }
 
-/* Copy the parser globals the install reads. Runs at the end of resolve, the
- * point where the installers read them live. */
-/* Whether the declarator that ends at the lexer has an initializer other than a
- * constant an unsigned byte holds. */
-int decl_init_over_byte(void)
+/* Whether the initializer at the lexer is one that the constant parser can read
+ * without a trace: a compound literal takes a stack slot, a `sizeof` can
+ * declare a tag. */
+static int decl_init_is_plain(void)
+{
+    LexState lex = lex_save();
+    int depth = 0;
+    int count;
+    int kind = g_lex.tok.kind;
+
+    for (count = 0; count < 32 && kind != TOK_EOF; ++count) {
+        if ((depth == 0 && (kind == ',' || kind == ';')) || kind == '{' ||
+            kind == TOK_SIZEOF || kind == TOK_STR || kind == TOK_WSTR)
+            break;
+        depth += (kind == '(') - (kind == ')');
+        next_token();
+        kind = g_lex.tok.kind;
+    }
+    lex_restore(&lex);
+    return depth == 0 && (kind == ',' || kind == ';');
+}
+
+/* Whether the declarator of `type` that ends at the lexer has an initializer
+ * other than a constant from 0 to 255. */
+static int decl_init_over_byte(int type)
 {
     LexState lex;
+    unsigned long value = 0;
+    int is_long = g_tok_long_suffix;
+    int is_unsigned = g_tok_unsigned_suffix;
     int fits;
 
     if (g_lex.tok.kind != '=')
         return 0;
+    if (type_ptr_depth(type) != 0 || !type_is_const_scalar_candidate(type))
+        return 1;
     lex = lex_save();
     next_token();
-    fits = g_lex.tok.kind == TOK_NUM && g_lex.tok.val >= 0 && g_lex.tok.val <= 255;
-    next_token();
-    fits = fits && (g_lex.tok.kind == ',' || g_lex.tok.kind == ';');
+    fits = decl_init_is_plain() && try_parse_local_const_initializer(type, &value) &&
+           value <= 255;
     lex_restore(&lex);
+    g_tok_long_suffix = is_long;
+    g_tok_unsigned_suffix = is_unsigned;
     return !fits;
 }
 
+/* Copy the parser globals the install reads. Runs at the end of resolve, the
+ * point where the installers read them live. */
 void decl_snapshot_globals(struct LocalDeclResult *r)
 {
     r->end_pos = g_lex.tok_start_pos;
-    r->init_over_byte = decl_init_over_byte();
+    r->init_over_byte = decl_init_over_byte(r->type);
     r->elem_stride = current_field_array_elem_size;
     r->dim_count = g_last_array_dim_count;
     memcpy(r->dims, g_last_array_dims, sizeof(r->dims));

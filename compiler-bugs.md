@@ -673,6 +673,29 @@ A call of an inlined function whose body is an `if` with a `return` and a second
 A single `return` is right (BUG-360). Found reviewing BUG-369. Reproducer:
 [bug372.c](tests/known-bugs/bug372.c).
 
+## BUG-375
+
+A `register int` or an `int` array is kept in bytes although a write to it does not
+fit. The proof skips the writes it does not know (in a `do`, a `switch`, after a
+label, in a condition, a comma or a call), keeps what it knew of a name across
+branches, loops and blocks that hide it, and trusts the size of other names. A
+reworked proof is on the local branch `s6-narrow-proof-parked`. Found reviewing
+BUG-374. Reproducer: [bug375.c](tests/known-bugs/bug375.c).
+
+## BUG-376
+
+An `int` array whose elements are proved to be 0 to 255 is kept in bytes although
+`a[i]++`, or `a[i] += k` inside an expression, takes an element over 255. As a
+statement of its own `a[i] += k` is seen. Refusing these forms makes two correct
+tests slower, so the fix waits for a decision. Found reviewing BUG-374. Reproducer:
+[bug376.c](tests/known-bugs/bug376.c).
+
+## BUG-377
+
+The initializer of a `const` local that names a variable takes the value of an
+outer enumerator which that variable hides. Without `const` the value is right.
+Found reviewing BUG-374. Reproducer: [bug377.c](tests/known-bugs/bug377.c).
+
 ## Tracking new bugs
 
 Use the [known-bug workflow](tests/known-bugs/README.md) to park a reproducer
@@ -733,3 +756,6 @@ the bug ID to its section and use `—` for an issue number that has yet to be a
 | [BUG-370](#bug-370) | — | compile error | An object of a typedef of a pointer to an array is taken for an array |
 | [BUG-371](#bug-371) | — | wrong result | A step of a cast to a row pointer in an argument counts elements |
 | [BUG-372](#bug-372) | — | wrong result | An inlined `if`/`return` chain does not convert its result |
+| [BUG-375](#bug-375) | — | wrong result | An `int` is kept in a byte although a write that the proof skips does not fit |
+| [BUG-376](#bug-376) | — | wrong result | An array kept in bytes loses a carry of `a[i]++` or of `a[i] += k` in an expression |
+| [BUG-377](#bug-377) | — | wrong result | A `const` local takes the value of an enumerator that a variable hides |

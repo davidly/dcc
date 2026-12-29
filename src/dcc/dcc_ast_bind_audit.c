@@ -233,8 +233,6 @@ void ast_bind_function_end(void)
             bind_stat("S2c2.unpublished_at_function_end");
 }
 
-/* Only the statement the generate pass replays right after building it is
- * bound: speculative look-ahead builds use scratch arenas, never this one. */
 /* A narrowing probe binds the declarations it reads as the real build does, in a
  * session of its own inside the one it interrupts. Its tree dies with the probe,
  * so the records and the ids go too, and the struct table is rewound. */
@@ -315,6 +313,8 @@ void ast_bind_session_drop(void)
     nfield_defs = s_outer.nfield_defs;
 }
 
+/* Only the statement the generate pass replays right after building it is
+ * bound here: a look-ahead has a scratch arena and a session of its own. */
 struct AstNode *ast_build_stmt_bound(struct AstArena *ar)
 {
     struct AstNode *n;

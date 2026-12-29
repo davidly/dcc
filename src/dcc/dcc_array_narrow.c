@@ -947,7 +947,7 @@ static void narrow_collect_deps(const struct AstNode *n, struct NarrowGroup *kno
 
 /* Whether every value of `s`, or of an element when `is_array`, fits an
  * unsigned byte by its declared type alone. */
-static int narrow_dep_is_unsigned_byte(const struct Sym *s, int is_array)
+int narrow_dep_is_unsigned_byte(const struct Sym *s, int is_array)
 {
     int type = s->type;
 
@@ -1078,6 +1078,8 @@ static int narrow_dep_has_unseen_write(const struct Sym *dep, const char *name, 
         return 1;
     if (dep->is_const_value)
         return dep->const_value > 255;
+    if (dep->init_over_byte)
+        return 1;
     if (dep->decl_pos <= 0 || win == NULL || win->start <= dep->decl_pos)
         return 0;
     if (narrow_scan_text(name, dep->decl_pos, win->start, &depth, 0, 0) != NARROW_TEXT_NONE)
@@ -1153,8 +1155,7 @@ static int narrow_is_byte_safe_impl(const struct AstNode *scope, const char *nam
              * scan's own window (e.c: `int x;` before array `a[]`). */
             dep_sym = find_local(deps[j]);
             if (dep_sym != NULL && dep_sym->storage != SC_PARAM) {
-                if (dep_sym->init_over_byte ||
-                    narrow_dep_has_unseen_write(dep_sym, deps[j], dep_is_array[j], win))
+                if (narrow_dep_has_unseen_write(dep_sym, deps[j], dep_is_array[j], win))
                     return 0;
             } else {
                 /* A parameter or static object takes values this scan never

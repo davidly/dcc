@@ -2771,10 +2771,16 @@ int ast_decl_span_may_write(const struct AstNode *n, const char *name, int is_ar
     int writes = 0;
     int bare = 0;
     int assigned = 0;
-    int declared = 0;
+    const struct AstBoundDecl *rec;
 
     if (!ast_decl_span_seek_any(n, &save))
         return n != NULL && n->kind == AST_DECL;
+    for (rec = ((const struct DeclSpan *)n->aux)->bound; rec != NULL; rec = rec->next)
+        if (!strcmp(rec->r.source_name, name) &&
+            !narrow_dep_is_unsigned_byte(&rec->view, is_array) &&
+            (rec->r.is_extern || rec->view.init_over_byte ||
+             (rec->view.is_const_value && rec->view.const_value > 255)))
+            writes = named = 1;
     while (g_lex.tok.kind != TOK_EOF && (depth > 0 || g_lex.tok.kind != ';')) {
         int k = g_lex.tok.kind;
         int is_name = k == TOK_ID && !strcmp(g_lex.tok.text, name);
@@ -2788,10 +2794,6 @@ int ast_decl_span_may_write(const struct AstNode *n, const char *name, int is_ar
             writes = 1;
         if (depth == 0 && (k == '=' || k == ','))
             assigned = k == '=';
-        declared = (declared && k != ',') || (is_name && !assigned);
-        if (k == '=' && declared && decl_init_over_byte())
-            writes = 1;
-        declared = declared && !assigned;
         next_token();
         if (is_name) {
             named = 1;

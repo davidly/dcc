@@ -1244,7 +1244,6 @@ struct LocalDeclResult {
 
 void decl_base_capture(struct DeclBase *base, int type);
 void decl_snapshot_globals(struct LocalDeclResult *r);
-int decl_init_over_byte(void);
 enum DeclResolveStatus decl_resolve_declarator(const struct DeclEnv *env,
                                                const struct DeclBase *base,
                                                enum DeclMode mode,
@@ -1504,6 +1503,7 @@ struct NarrowWindow {
 };
 int narrow_array_is_byte_safe(const struct AstNode *scope, const char *arr_name,
                               const struct NarrowWindow *win);
+int narrow_dep_is_unsigned_byte(const struct Sym *s, int is_array);
 int narrow_scalar_is_byte_safe(const struct AstNode *scope, const char *name,
                                const struct NarrowWindow *win);
 int narrow_for_counter_is_byte_safe(const struct AstNode *scope, const char *name, int allow_sequence);
