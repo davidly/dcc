@@ -72,6 +72,7 @@
   (BUG-340).
 - A pointer compared with `0L` is compared as a word.
 - A pointer steps by a 32-bit offset: `p += k` with an `int32_t k` was rejected (BUG-358).
+- A `switch` on a 32-bit value stops comparing once the result is known.
 - A block object is found by its declaration in every stage of the compiler, no
   longer by its spelling.
 

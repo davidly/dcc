@@ -35711,11 +35711,19 @@ static void mir_emit_decision_tree_value(MirStream *out,int value)
         }
     }
 }
+/* Whether the answers from depth on cannot change the result. */
+static int mir_decision_is_settled(const struct MirDecisionPlan *p,int depth,int assignment)
+{
+    int i;
+    for(i=assignment;i<(1<<p->count);i+=1<<depth)
+        if(!mir_decision_value_equal(p->results[i],p->results[assignment]))return 0;
+    return 1;
+}
 static void mir_emit_leaf_decision_node(MirStream *out,const struct MirDecisionPlan *p,int depth,int assignment)
 {
     int yes,done,byte,type,storage,lo=0,ro=0;
     struct MirDecisionValue a,b;
-    if(depth==p->count) {
+    if(mir_decision_is_settled(p,depth,assignment)) {
         struct MirDecisionValue value=p->results[assignment];
         if(value.base<0)mir_stream_printf(out,"\tld hl,%lu\n",value.add&65535UL);
         else {
