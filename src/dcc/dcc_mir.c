@@ -3026,14 +3026,22 @@ static struct Sym *mir_pointer_array_root(const struct AstNode *node,
     return NULL;
 }
 
-static int mir_pointer_arithmetic_stride(const struct AstNode *node)
+/* The bytes one step of a pointer operand crosses. A value that is no row of
+ * an array steps by what its own type points to. */
+static int mir_pointer_arithmetic_stride(const struct AstNode *node,
+                                         int value_type)
 {
     int dereference_depth = 0;
+    int ast_type;
     struct Sym *pointer_array;
 
     if (node != NULL && ast_row_stride(node) > 0)
         return ast_row_stride(node);
     pointer_array = mir_pointer_array_root(node, &dereference_depth);
+    if (pointer_array != NULL &&
+        dereference_depth > mir_pointer_array_dim_count(pointer_array) &&
+        type_ptr_depth(value_type) > 0)
+        return type_index_elem_size(value_type);
     if (pointer_array != NULL) {
         int stride;
         if (pointer_array->is_array && dereference_depth == 0)
@@ -3058,7 +3066,10 @@ static int mir_pointer_arithmetic_stride(const struct AstNode *node)
         if (symbol != NULL && symbol->is_array && symbol->elem_size > 0)
             return symbol->elem_size;
     }
-    return type_index_elem_size(ast_expr_type_for_sizeof(node));
+    ast_type = ast_expr_type_for_sizeof(node);
+    return type_index_elem_size(type_ptr_depth(ast_type) > 0 ||
+                                type_ptr_depth(value_type) == 0
+                                    ? ast_type : value_type);
 }
 
 static int mir_index_result_is_array(const struct AstNode *node)
@@ -5025,7 +5036,7 @@ static int mir_lower_expr_impl(const struct AstNode *node)
         }
         if ((node->op == '+' || node->op == '-') && node->a != NULL &&
             left_is_pointer && !right_is_pointer) {
-            int stride = mir_pointer_arithmetic_stride(node->a);
+            int stride = mir_pointer_arithmetic_stride(node->a, left_pointer_type);
             const struct MirInsn *pointer_definition =
                 mir_mutable_definition(left);
             const struct MirInsn *offset_definition = mir_definition(right);
@@ -5048,7 +5059,7 @@ static int mir_lower_expr_impl(const struct AstNode *node)
             }
         } else if (node->op == '+' && node->b != NULL &&
                    right_is_pointer && !left_is_pointer) {
-            int stride = mir_pointer_arithmetic_stride(node->b);
+            int stride = mir_pointer_arithmetic_stride(node->b, right_pointer_type);
             const struct MirInsn *pointer_definition =
                 mir_mutable_definition(right);
             const struct MirInsn *offset_definition = mir_definition(left);
@@ -5179,7 +5190,7 @@ static int mir_lower_expr_impl(const struct AstNode *node)
             (mir_difference_operand_deferred(node->a) ||
              mir_difference_operand_deferred(node->b));
         if (node->op == '-' && left_is_pointer && right_is_pointer) {
-            int stride = mir_pointer_arithmetic_stride(node->a);
+            int stride = mir_pointer_arithmetic_stride(node->a, left_pointer_type);
             if (stride <= 1)
                 stride = type_index_elem_size(left_pointer_type);
             mir.has_pointer_difference = 1;

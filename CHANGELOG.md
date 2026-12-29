@@ -66,6 +66,8 @@
   the pass that corrected them later is gone. A variable-length array with a `long`
   bound computes its size in 16 bits.
 - `sizeof ++c` is the size of `c`, not its size after promotion (BUG-308).
+- The difference of two pointers is right when one is read through a pointer to an
+  array or is stepped from a subscripted row (BUG-336, BUG-348).
 - A block object is found by its declaration in every stage of the compiler, no
   longer by its spelling.
 

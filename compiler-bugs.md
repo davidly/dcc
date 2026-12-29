@@ -211,6 +211,7 @@ remaining case needs suppression to survive argument substitution.
 | Found reviewing BUG-347 (BUG-350) | `sum += 1` after an `if` join in a function with a variable-length array updated a stale frame slot | [tbug350.c](tests/tbug350.c) |
 | Found reviewing BUG-347 (BUG-349) | With `-gline`, block variables could get the debug location of another variable when the address of an earlier one is taken | [test_debug_block_locations.py](scripts/tests/test_debug_block_locations.py) |
 | Found reviewing constant `sizeof` (BUG-308) | `sizeof ++c` and `sizeof --c` gave the size after promotion | [tsizupd.c](tests/tsizupd.c) |
+| Found reviewing BUG-316 and BUG-338 (BUG-336, BUG-348) | A difference of pointers read through a pointer to an array, or stepped from a subscripted row, was divided by the wrong size | [tptrdif2.c](tests/tptrdif2.c) |
 | AST-binding fuzzing (s4ex11) | `(k ? p->v : la)[i]` with an array `la` of a nested block read the wrong element | [tcondarr.c](tests/tcondarr.c) |
 | Testing the volatile slots | A local function pointer named like a function was ignored: a `static inline` function was expanded instead of the call through the pointer, and struct results were rejected | [tfphide.c](tests/tfphide.c) |
 | Hunt review of the typed stores | dccpeep removed a frame store that a pointer still read when the address was formed later in a loop or the read was a block copy, and all but the last of several stores to a `volatile` local, and merged two reads of one | [tframeal.c](tests/tframeal.c), [test_dccpeep_dead_stores.py](scripts/tests/test_dccpeep_dead_stores.py) |
@@ -546,12 +547,6 @@ A run-time bound that measures the array it hides (`char x[3]; { char x[n + size
 counts that array as empty. Found reviewing `sizeof`. Reproducer:
 [bug335.c](tests/known-bugs/bug335.c).
 
-## BUG-336
-
-The difference of two struct pointers is not divided by the size of the struct
-when one is read through a pointer to an array of them (`(*r)[1] - g`). Found
-reviewing BUG-316. Reproducer: [bug336.c](tests/known-bugs/bug336.c).
-
 ## BUG-337
 
 An element read through a pointer to an array of pointers that is an expression with
@@ -564,12 +559,6 @@ rejected. Found reviewing BUG-322. Reproducer:
 `(0, *r)[1]` of a pointer to an array steps by a row and not by an element, in reads,
 stores and `&`. Found reviewing BUG-337. Reproducer:
 [bug340.c](tests/known-bugs/bug340.c).
-
-## BUG-348
-
-The difference of two pointers to elements is divided by the size of a row when one of
-them is a sum with a row reached by a subscript (`((&m[1])[0] + 1) - (int8_t *)m`). Found
-reviewing BUG-338. Reproducer: [bug348.c](tests/known-bugs/bug348.c).
 
 ## BUG-351
 
@@ -658,10 +647,8 @@ the bug ID to its section and use `—` for an issue number that has yet to be a
 | [BUG-332](#bug-332) | — | wrong result | Pointer arithmetic on the rows of a two-dimensional variable-length array uses the wrong size |
 | [BUG-333](#bug-333) | — | compile error | Three spellings of a callee that addresses a function pointer are rejected |
 | [BUG-335](#bug-335) | — | wrong result | A run-time array bound that measures the array it hides counts it as empty |
-| [BUG-336](#bug-336) | — | wrong result | The difference of struct pointers read through a pointer to an array is not divided by the struct size |
 | [BUG-337](#bug-337) | — | compile error | An element through a step of a pointer to an array of pointers is rejected |
 | [BUG-340](#bug-340) | — | wrong result | A subscript of a row behind a comma steps by a row |
-| [BUG-348](#bug-348) | — | wrong result | A difference of pointers is divided by the size of a row when one is a sum with a subscripted row |
 | [BUG-351](#bug-351) | — | wrong result | `sizeof` of an element behind an array of pointers gives the size of the pointer |
 | [BUG-352](#bug-352) | — | compile error | The bound of a pointer to an array cannot measure a member of the variable that the pointer hides |
 | [BUG-353](#bug-353) | — | compile error | In a nested block the bound of a pointer to an array cannot measure an earlier declarator |
