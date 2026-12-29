@@ -2127,7 +2127,6 @@ static void mir_emit_symbol_store(struct Sym *symbol, int value)
     ident.sym = symbol;
     ident.sval = symbol->name;
     mir_emit_ident_store(&ident, value);
-    mir.insns[mir.count - 1].memory_size = type_size(symbol->type);
 }
 
 static int mir_plan_inline_arg_temps(const struct AstNode *call,
@@ -3391,6 +3390,8 @@ static void mir_emit_ident_store(const struct AstNode *ident, int value)
     if (declared != 0 && !type_is_struct_object(declared) &&
         strncmp(store->name, "#clit", 5) != 0)
         store->type = declared;
+    if (!type_is_struct_object(store->type))
+        store->memory_size = type_size(store->type);
 }
 
 static int mir_lvalue_type(const struct AstNode *node)
@@ -7352,6 +7353,8 @@ void mir_capture_initializer(const struct AstNode *expr)
     store = mir_emit(MIR_STORE);
     store->src1 = value;
     store->type = mir.initializer_target->type;
+    if (!type_is_struct_object(store->type))
+        store->memory_size = type_size(store->type);
     mir_copy_name(store->name, mir.initializer_target->name);
     store->object = mir_get_object(mir.initializer_target, store->name);
     if (!mir.declaration_active)
@@ -9550,22 +9553,6 @@ static int mir_named_pointer_has_unique_array_address(const char *name)
         }
     }
     return stores == 1 && array_source;
-}
-
-static int mir_declared_constant(const char *name, int *type,
-                                 unsigned long *value)
-{
-    int i;
-    for (i = 0; i < mir.declared_count; ++i)
-        if (strcmp(mir.declared_names[i], name) == 0 &&
-            mir.declared_is_const[i]) {
-            if (type != NULL)
-                *type = mir.declared_types[i];
-            if (value != NULL)
-                *value = mir.declared_const_values[i];
-            return 1;
-        }
-    return 0;
 }
 
 static int mir_declared_is_function_pointer(const char *name)
@@ -11887,83 +11874,6 @@ void mir_resolve_deferred_metadata(void)
     mir_resolve_decl_ids();
     BIND_PHASE_END("M1.alias_rewrite");
 
-    BIND_PHASE_BEGIN();
-    for (i = 0; i < mir.count; ++i)
-        if (mir.insns[i].opcode == MIR_OBJECT_MERGE &&
-            mir.insns[i].object < 0)
-            mir.insns[i].opcode = MIR_LOAD;
-    BIND_PHASE_END("M2.merge_to_load");
-
-    for (i = 0; i < mir.count; ++i) {
-        struct MirInsn *insn = &mir.insns[i];
-        int named_type;
-        int bind_old_opcode;
-        int bind_old_type;
-        int bind_old_size;
-        /* Compound literals and inline argument slots (#clit, #itmp) have
-         * no declaration of their own: each access is typed when made. */
-        if (insn->name[0] == 0 || insn->name[0] == '#')
-            continue;
-        if (mir_declared_type_is_unstable(insn->name)) {
-            /* A block local's name can have been declared with two types;
-             * the object it was bound to is still the right one. */
-            if (strstr(insn->name, "#b") == NULL)
-                continue;
-            if (insn->object >= 0 && insn->object < mir.object_count)
-                named_type = mir.objects[insn->object].type;
-            /* An uninitialized shadowed scalar may have no object. Its
-             * replayed declaration still determines the store width. */
-            else if (!mir_declared_location(insn->name, &named_type, NULL, NULL) ||
-                     type_is_struct_object(named_type))
-                continue;
-        } else
-            named_type = mir_named_type(insn->name);
-        if (named_type == 0)
-            continue;
-        bind_old_opcode = insn->opcode;
-        bind_old_type = insn->type;
-        bind_old_size = insn->memory_size;
-        /* A C99 for-init alias can retarget a merge emitted while the
-         * shadowed outer object's type was visible. */
-        if (insn->opcode == MIR_LOAD &&
-            mir_declared_is_array_object(insn->name)) {
-            insn->opcode = MIR_ADDRESS;
-            insn->type = type_add_ptr(named_type);
-        } else if (insn->opcode == MIR_LOAD &&
-                   mir_declared_is_vla_object(insn->name)) {
-            /* A VLA identifier loads its saved base pointer, not an
-             * element. Keep the pointer type assigned during lowering. */
-            insn->type = type_add_ptr(named_type);
-        } else if (insn->opcode == MIR_LOAD ||
-                   insn->opcode == MIR_PARAM ||
-                   insn->opcode == MIR_OBJECT_MERGE)
-            insn->type = named_type;
-        else if (insn->opcode == MIR_ADDRESS)
-            insn->type = type_add_ptr(named_type);
-        else if (insn->opcode == MIR_UNARY &&
-                 (insn->memory_flags & 512) != 0) {
-            insn->type = named_type;
-            /* Replay the widening contract now that a block assignment's
-             * destination type is known. */
-            mir_type_untyped_widened_value(insn->src1, named_type);
-        }
-        else if (insn->opcode == MIR_STORE && insn->immediate == 0 &&
-                 !type_is_struct_object(named_type)) {
-            insn->type = named_type;
-            insn->memory_size = type_size(named_type);
-        }
-        /* A store's memory size is filled in at lowering's end; only a type
-         * or opcode change is a repair. */
-        if (insn->opcode != bind_old_opcode || insn->type != bind_old_type ||
-            (bind_old_opcode != MIR_STORE &&
-             insn->memory_size != bind_old_size))
-            bind_stat(bind_old_type == 0 ? "M2.retype_untyped" :
-                      bind_old_opcode == MIR_STORE ? "M2.retype_store" :
-                      bind_old_opcode == MIR_UNARY ? "M2.retype_unary" :
-                      bind_old_opcode == MIR_ADDRESS ? "M2.retype_address" :
-                      "M2.retype_load");
-    }
-
     /* Identifier nodes captured after a deferred block declaration can begin
      * with the parser's default int type.  Once named loads have been repaired
      * above, propagate that stable type through ordinary unary expressions and
@@ -12097,32 +12007,6 @@ void mir_resolve_deferred_metadata(void)
                 }
         }
     BIND_PHASE_END("MX.call_arg_types");
-
-    BIND_PHASE_BEGIN();
-    for (i = 0; i < mir.count; ++i)
-        if (mir.insns[i].opcode == MIR_LOAD &&
-            type_is_struct_object(mir.insns[i].type)) {
-            mir.insns[i].opcode = MIR_ADDRESS;
-            mir.insns[i].type = type_add_ptr(mir.insns[i].type);
-        }
-    BIND_PHASE_END("M2.struct_load_addr");
-
-    BIND_PHASE_BEGIN();
-    for (i = 0; i < mir.count; ++i)
-        if (mir.insns[i].opcode == MIR_LOAD &&
-            mir.insns[i].name[0] != 0) {
-            int constant_type;
-            unsigned long constant_value;
-            if (mir_declared_constant(mir.insns[i].name, &constant_type,
-                                      &constant_value)) {
-                mir.insns[i].opcode = type_is_float(constant_type)
-                    ? MIR_FLOAT_CONST : MIR_CONST;
-                mir.insns[i].type = constant_type;
-                mir.insns[i].immediate = (long)constant_value;
-                mir.insns[i].object = -1;
-            }
-        }
-    BIND_PHASE_END("M2.declared_constant");
 
     BIND_PHASE_BEGIN();
     for (i = 0; i < mir.count; ++i)
