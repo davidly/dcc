@@ -17,7 +17,8 @@ Regenerating the data (after a lowering change that disabled a view, or to add o
      (function, site, digest), so the order of the arguments does not matter. Rebuild dcc afterwards.
      --append keeps the records the include already has, but for one of the same function, site and digest, so a change
      that loses a few functions needs the dumps of those only. --replace also drops the records that fired in the
-     parent for the functions named: their digests are in its dump.
+     parent for the functions named: their digests are in its dump. With --append and --replace a function that already
+     had a record in the parent is first rebuilt with it.
   4. --check re-generates and compares with the checked-in include instead of writing: exit 1 on any difference.
 --table FILE also writes the text table that DCC_MIR_KVIEW_TABLE=FILE loads in place of the compiled-in data.
 With no FUNCTION arguments the include has no records. D may have more insns,
@@ -216,7 +217,8 @@ def build(function, site, d_block, t_block):
             insn = nop_template(fields)
         for f in fields:
             if insn[f] != d_insns[i][f]:
-                if f == "bn" and d_insns[i]["op"] in OP_CALLS:
+                # A name with '#' is a stack temporary of the result, not the callee.
+                if f == "bn" and d_insns[i]["op"] in OP_CALLS and not d_insns[i][f].startswith("#"):
                     fail("%s: the assembler name of call %d depends on the options" % (function, i))
                 # A source-less D instruction is a nop template followed by
                 # exact field overrides, including its opcode and operands.
@@ -226,6 +228,27 @@ def build(function, site, d_block, t_block):
     return {"function": function, "site": site, "count": t_block["count"], "next_value": t_block["next_value"],
             "digest": t_block["digest"], "d_count": d_block["count"], "d_next_value": d_block["next_value"],
             "sources": source_runs(source), "values": value_runs, "indexes": index_runs, "overrides": overrides}
+
+
+def apply(record, block):
+    """The dump block as the kernel saw it: with the view that the parent had for it."""
+    source = [j if j < 0 else j + k for _, j, count in record["sources"] for k in range(count)]
+    insns = []
+    for j in source:
+        insn = nop_template(block["insns"][0]) if j < 0 else dict(block["insns"][j])
+        if j >= 0:
+            for f in REFERENCES:
+                insn[f] = str(map_value(record["values"], insn[f]))
+            for k in range(int(insn["succn"])):
+                insn["succ%d" % k] = str(map_value(record["indexes"], insn["succ%d" % k]))
+            if int(insn["wpart"]) > 0:
+                insn["wpart"] = str(map_value(record["indexes"], int(insn["wpart"]) - 1) + 1)
+        insns.append(insn)
+    for i, f, v in record["overrides"]:
+        if f == "type" and v & TYPE_STRUCT:
+            v = v & ((1 << STRUCT_SHIFT) - 1) | block["structs"][(v >> STRUCT_SHIFT) - 1] << STRUCT_SHIFT
+        insns[i][f] = v if f in TEXT_FIELDS else str(v)
+    return dict(block, insns=insns, count=record["d_count"], next_value=record["d_next_value"])
 
 
 def c_string(text):
@@ -349,13 +372,16 @@ def main(argv):
                 fail("--parent and --typed must precede %s" % token)
             current.setdefault("specs", []).append(token)
     records, old = [], set()
+    recorded = {(r["function"], r["site"], r["digest"]): r for r in parse_inc(inc)} if append and inc else {}
     for group in groups:
         d_blocks, t_blocks = parse_dump(group["parent"]), parse_dump(group["typed"])
         for spec in group.get("specs", []):
             function, site, call, tcall = parse_spec(spec)
             if replace:
                 old |= {(function, site, b["digest"]) for b in d_blocks if (b["function"], b["site"]) == (function, site)}
-            records.append(build(function, site, select(d_blocks, group["parent"], function, site, call),
+            parent = select(d_blocks, group["parent"], function, site, call)
+            view = recorded.get((function, site, parent["digest"]))
+            records.append(build(function, site, apply(view, parent) if view else parent,
                                  select(t_blocks, group["typed"], function, site, tcall)))
     if append:
         if not inc:
