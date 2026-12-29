@@ -776,3 +776,21 @@ Probes and generators for the parked sizeof step: repro-s6/probes (362 programs)
 - Landed: final code commit d10751b6, report `reports/s6c.md`, census `reports/ast-coverage-s6c/`. `sizeof` is settled at lowering (D.sizeof and M3 deleted). Repair-free 56.1% (2390), 26403 events. BUG-319 to 321, 326, 327, 334, 338, 339, 341 to 347, 349 and 350 fixed; BUG-322 to 325, 328 to 333, 335 to 337, 340, 348 and 351 to 357 recorded. Next free number: BUG-358.
 - PARKED on local branches: BUG-316 with 322, 330, 337 (`s6-sizeof-parked3`), BUG-317 (`s6-callee-parked`), BUG-351 (`s6-sizeof-elem-parked`). Common cause: a type cannot hold a third pointer level or a row behind a pointer element.
 - NEXT: Part 3 of `execute-s6-types.md`: M6.binary_types (64.6% when cleared), then D.incdec_type (69.6%), then M2 (84.3%). The questions are in the report.
+- 2026-12-29 S6 third part landed and pushed as 791dcff4; CI running.
+- 2026-12-29 Prompt for the next session: execute-s6-part3.md (operand types at lowering)
+- 2026-12-29 CI run 52472860671 (791dcff4): Ubuntu, macOS and Windows all success. S6 third part is done; clean-up done. Next session: execute-s6-part3.md
+- 2026-12-29 Dave: lower a performance row when its test improves (numbers only go down). gate.sh, remote-gate.sh, prove.py and verify-batch.py must learn that first; it is in execute-s6-part3.md
+- 2026-12-29 Skill dcc-orchestration rewritten with the milestone workflow (local main, not pushed); execute-s6-part3.md shortened to match
+- 2026-12-29 S6 part 3b (operand types) started: worktree s6 on s6-operands, parent 5c8a8bc7; Part A (causes) in progress
+2026-12-29 s6d: 15 commits on s6-operands (653c7008); compile time equal to the parent; proof and review started
+- 2026-12-29 Dave: a clear-out of redundant code is not limited to 103. After s6d lands: remove the old dead code in commits of its own, then lower the limit to what is left
+- 2026-12-29 Skill: old dead code is to be removed (7a89b19a). Branch s6-deadcode (worktree s6-dead) started for the clear-out; lands after s6d
+- 2026-12-29 Dave agreed: remove unreachable code now in a landing of its own (output byte-identical); code that is still reached, such as repairs and exact kernels, stays until the migration step that replaces it; list the removed passes in the report
+- 2026-12-29 Dead code cleared on s6-deadcode (103 -> 2 entries), output identical; Part C started on s6-m2
+- 2026-12-29 s6-m2: M2.declared_constant and the string part of retype_store moved to lowering, output identical. Merges of hidden variables: patch in scratch (merge-hidden.patch), tforsco 10% slower because of the selector, open
+
+## CURRENT STATE / WHERE TO RESUME (2026-12-29, S6 part 3b; supersedes the S6 third part entry; the session resumes from THIS entry)
+- Landing: final code commit 9ab56624 (`s6-operands`), report `reports/s6d.md`, causes `reports/s6d-causes.md`, census `reports/ast-coverage-s6d/`. M6.binary_types, D.incdec_type and M8.incdec are deleted. Repair-free 70.9% (3019 of 4261), 11729 events. BUG-308, 336, 340, 348, 358, 359 fixed.
+- NEXT 1: branch `s6-deadcode` (worktree s6-dead): code that nothing reaches, about 2190 lines, output identical, limit 103 -> 2. Needs its review and landing.
+- NEXT 2: branch `s6-m2` (worktree s6-m2, on top of it): M2 passes deleted, BUG-360 and 361 fixed, BUG-362 recorded, faster merge copies, byte shifts and null tests. Needs census, full checks and review.
+- PARKED as before: `s6-sizeof-parked3`, `s6-callee-parked`, `s6-sizeof-elem-parked`. Next free bug number: BUG-363.
