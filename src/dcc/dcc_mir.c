@@ -2560,7 +2560,8 @@ static int mir_lower_conversion(int value, int target_type)
     struct MirInsn *conversion;
     int result;
 
-    if (value < 0 || target_type == 0)
+    /* The value of a struct is its address. */
+    if (value < 0 || target_type == 0 || type_is_struct_object(target_type))
         return value;
     mir_type_untyped_widened_value(value, target_type);
     definition = mir_mutable_definition(value);
