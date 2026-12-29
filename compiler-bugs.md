@@ -225,6 +225,7 @@ remaining case needs suppression to survive argument substitution.
 | Reviewing look-aheads (BUG-378) | A constant stored to a byte of a local array and read again in a function with a loop was taken from a stack slot that nothing writes: `a[2] = 9; return a[2] * 10 + a[2];` | [tcstbyte.c](tests/tcstbyte.c) |
 | Reviewing BUG-374 (BUG-375) | A `register int` or an `int` array was narrowed to bytes although a write did not fit: the proof skipped writes in a `do`, a `switch`, after a label or inside an expression, kept what it knew of a name across loops and branches, and trusted the size of the other names | [tnarflow.c](tests/tnarflow.c), [tnaralia.c](tests/tnaralia.c) |
 | Reviewing BUG-374 (BUG-379) | A `register int` that takes the value of a block `extern` defined later in the file stopped the compiler with "function has more locals than its frame scan counted" | [tlateext.c](tests/tlateext.c) |
+| Reviewing BUG-374 (BUG-376) | An array kept in bytes lost a carry of `a[i]++` or of `a[i] += k` in an expression | [tnarelem.c](tests/tnarelem.c) |
 | AST-binding fuzzing (s4ex11) | `(k ? p->v : la)[i]` with an array `la` of a nested block read the wrong element | [tcondarr.c](tests/tcondarr.c) |
 | Testing the volatile slots | A local function pointer named like a function was ignored: a `static inline` function was expanded instead of the call through the pointer, and struct results were rejected | [tfphide.c](tests/tfphide.c) |
 | Hunt review of the typed stores | dccpeep removed a frame store that a pointer still read when the address was formed later in a loop or the read was a block copy, and all but the last of several stores to a `volatile` local, and merged two reads of one | [tframeal.c](tests/tframeal.c), [test_dccpeep_dead_stores.py](scripts/tests/test_dccpeep_dead_stores.py) |
@@ -675,14 +676,6 @@ A call of an inlined function whose body is an `if` with a `return` and a second
 A single `return` is right (BUG-360). Found reviewing BUG-369. Reproducer:
 [bug372.c](tests/known-bugs/bug372.c).
 
-## BUG-376
-
-An `int` array whose elements are proved to be 0 to 255 is kept in bytes although
-`a[i]++`, or `a[i] += k` inside an expression, takes an element over 255. As a
-statement of its own `a[i] += k` is seen. Refusing these forms makes two correct
-tests slower, so the fix waits for a decision. Found reviewing BUG-374. Reproducer:
-[bug376.c](tests/known-bugs/bug376.c).
-
 ## BUG-377
 
 The initializer of a `const` local that names a variable takes the value of an
@@ -749,5 +742,4 @@ the bug ID to its section and use `—` for an issue number that has yet to be a
 | [BUG-370](#bug-370) | — | compile error | An object of a typedef of a pointer to an array is taken for an array |
 | [BUG-371](#bug-371) | — | wrong result | A step of a cast to a row pointer in an argument counts elements |
 | [BUG-372](#bug-372) | — | wrong result | An inlined `if`/`return` chain does not convert its result |
-| [BUG-376](#bug-376) | — | wrong result | An array kept in bytes loses a carry of `a[i]++` or of `a[i] += k` in an expression |
 | [BUG-377](#bug-377) | — | wrong result | A `const` local takes the value of an enumerator that a variable hides |

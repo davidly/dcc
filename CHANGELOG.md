@@ -109,6 +109,8 @@
   proved to fit, also in a `do`, a `switch`, after a label and in an expression (BUG-375).
 - A `register int` can take the value of a block `extern` that is defined later in the
   file (BUG-379).
+- An `int` array that `a[i]++`, or `a[i] += k` inside an expression, can take over 255 is
+  no longer kept in bytes (BUG-376).
 - A block object is found by its declaration in every stage of the compiler, no
   longer by its spelling.
 

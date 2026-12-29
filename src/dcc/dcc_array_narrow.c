@@ -439,16 +439,6 @@ static int narrow_write_target(struct NarrowGroup *g, const struct AstNode *targ
     return target != NULL && target->kind == AST_IDENT ? narrow_group_index(g, target->sval) : -1;
 }
 
-/* `a[i]++`, `a[i] += V` and the like, inside an expression. No rule bounds
- * them, but they do not stop the narrowing of an array yet: BUG-376. */
-static int narrow_is_element_update(const struct AstNode *n)
-{
-    return n->a != NULL && n->a->kind == AST_INDEX &&
-           (n->kind == AST_ASSIGN ? n->op != '='
-                                  : (n->kind == AST_UNARY || n->kind == AST_POSTFIX) &&
-                                    (n->op == TOK_INC || n->op == TOK_DEC));
-}
-
 /* Counts all writes to members in a tree. The walk understands few shapes; a
  * proof holds only if it has met every write. */
 static int narrow_count_writes(const struct AstNode *n, struct NarrowGroup *g)
@@ -460,7 +450,7 @@ static int narrow_count_writes(const struct AstNode *n, struct NarrowGroup *g)
         return 0;
     count = (n->kind == AST_ASSIGN ||
              ((n->kind == AST_UNARY || n->kind == AST_POSTFIX) &&
-              (n->op == TOK_INC || n->op == TOK_DEC))) && !narrow_is_element_update(n) &&
+              (n->op == TOK_INC || n->op == TOK_DEC))) &&
             narrow_write_target(g, n->a) >= 0;
     count += narrow_count_writes(n->a, g) + narrow_count_writes(n->b, g) +
              narrow_count_writes(n->c, g) + narrow_count_writes(n->d, g);
@@ -623,8 +613,7 @@ static void narrow_walk_bare_expr(struct NarrowWalkState *st, const struct AstNo
 
         idx = narrow_group_index(st->group, target_name);
         if (idx < 0) {
-            if (e->b != NULL && !narrow_is_element_update(e->b))
-                narrow_walk_bare_expr(st, e->b, facts);
+            narrow_walk_bare_expr(st, e->b, facts);
             return; /* assignment to something outside our group */
         }
         if (st->group->is_array[idx] != is_array) {
