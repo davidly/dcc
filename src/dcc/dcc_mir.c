@@ -11872,9 +11872,9 @@ void mir_resolve_deferred_metadata(void)
     BIND_PHASE_END("M1.alias_rewrite");
 
     /* Identifier nodes captured after a deferred block declaration can begin
-     * with the parser's default int type.  Once named loads have been repaired
-     * above, propagate that stable type through ordinary unary expressions and
-     * conditional phis before repairing their consumers. */
+     * with the parser's default int type.  Propagate the type of the named loads
+     * through ordinary unary expressions and conditional phis before repairing
+     * their consumers. */
     BIND_PHASE_BEGIN();
     mir_repair_scoped_types(0);
     BIND_PHASE_END("M6.scoped_types");

@@ -46,10 +46,10 @@
  * constant is marked AstNode::hides_enum when the innermost visible record of
  * the spelling is a nested declaration of any kind (ast_bind_declares_ident()),
  * so no later pass reads the constant for it.
- * The loop-header object merges (MIR_OBJECT_MERGE, S4a0) are stamped the same
- * way: mir_emit_object_merges() asks ast_bound_hider() for the innermost open
- * bound declaration of the merged object's spelling. A merge keeps the outer
- * object when the hider has no id: a pruned declarator, which nothing uses.
+ * A loop header leaves out the merge (MIR_OBJECT_MERGE) of a hidden object:
+ * mir_emit_object_merges() asks ast_bound_hider() for the innermost open bound
+ * declaration of the object's spelling. The merge stays when the hider has no
+ * id: a pruned declarator, which nothing uses.
  *
  * @par Key entry points
  * ast_build_stmt_bound(), ast_bind_begin()/ast_bind_end(), ast_bind_record_new(),

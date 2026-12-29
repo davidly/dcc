@@ -767,6 +767,7 @@ void mir_emit_scalar_shift_by_constant(MirStream *out, int operation,
 int mir_emit_scalar_bit_window(MirStream *out, const struct MirInsn *insn,
                                long count)
 {
+    const struct MirInsn *source;
     int demand;
     long i;
 
@@ -777,6 +778,10 @@ int mir_emit_scalar_bit_window(MirStream *out, const struct MirInsn *insn,
         type_size(insn->secondary_offset) != 2 ||
         type_is_float(insn->secondary_offset) ||
         type_ptr_depth(insn->secondary_offset) != 0)
+        return 0;
+    /* The plain shift of a constant is folded in the finished stream. */
+    source = mir_definition(insn->src1);
+    if (source != NULL && source->opcode == MIR_CONST)
         return 0;
     demand = count < 4 ? 0 : mir_value_low_bit_demand(insn->dst);
     if (demand <= 0 || demand > 8) {
