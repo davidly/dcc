@@ -114,6 +114,7 @@ struct FieldDef *ast_member_field_for_sizeof(const struct AstNode *n)
 static int ast_index_root_and_count(const struct AstNode *n,
                                     const struct AstNode **root);
 static int ast_block_enum_value(const char *name, long *value);
+static int ast_span_enum_value(const char *name, long pos, long *value);
 static int replayed_enum_value(long pos, long *value);
 static int ast_block_enum_floor;
 static int ast_block_decl_hides(const char *name);
@@ -2897,6 +2898,10 @@ static int ast_block_decl_capacity;
 static int ast_block_enum_floor = -1;
 static int ast_block_enum_decl_depth[MAX_ENUM_CONSTS];
 static int ast_block_enum_bind_mark[MAX_ENUM_CONSTS];
+/* Where a constant starts to hide its name, for those of the span that
+ * ast_decl_span_bind_tags bound last (from ast_span_enum_first on). */
+static long ast_block_enum_visible[MAX_ENUM_CONSTS];
+static int ast_span_enum_first;
 
 static void ast_block_decl_push(const struct AstNode *decl)
 {
@@ -3015,6 +3020,7 @@ static void ast_decl_span_bind_tags(struct AstArena *ar, const struct AstNode *n
     int depth = 0;
     int initializer = 0;
 
+    ast_span_enum_first = nenum_consts;
     s_proof.owner = NULL;
     s_proof.n = 0;
     s_proof.in_initializer = 0;
@@ -3082,6 +3088,7 @@ void ast_note_enum_const(int index)
 {
     ast_block_enum_decl_depth[index] = ast_block_decl_count;
     ast_block_enum_bind_mark[index] = ast_bind_scope_mark();
+    ast_block_enum_visible[index] = g_lex.tok_start_pos;
 }
 
 /* Records the type of a declarator that the walk below just named. An array of
@@ -3368,7 +3375,7 @@ static void ast_decl_span_note_enum_uses(struct AstArena *ar, const struct AstNo
         else if (kind == ')' || kind == ']' || kind == '}')
             --depth;
         else if (kind == TOK_ID && prev_kind != '.' && prev_kind != TOK_ARROW &&
-                 ast_block_enum_value(g_lex.tok.text, &value) &&
+                 ast_span_enum_value(g_lex.tok.text, g_lex.tok_start_pos, &value) &&
                  find_sym(g_lex.tok.text) != NULL &&
                  !decl_span_binds(sp, g_lex.tok.text, g_lex.tok_start_pos)) {
             struct DeclEnumUse *use = ast_arena_alloc(ar, sizeof(*use));
@@ -3553,16 +3560,16 @@ static int ast_function_enum_hides_global(int index, const char *name)
     return global != NULL && global->storage != SC_FUNC;
 }
 
-/* The value of a block enum constant `name` names here, if it does. */
-static int ast_block_enum_value(const char *name, long *value)
+/* The value of the enum constant `index`, if `name` names it here: no block
+ * declaration before number `decls` hides it. */
+static int ast_block_enum_value_of(int index, const char *name, int decls, long *value)
 {
-    int index = find_enum_const(name);
     int in_block = ast_block_enum_floor >= 0 && index >= ast_block_enum_floor;
     int i;
 
     if (index < 0 || (!in_block && !ast_function_enum_hides_global(index, name)))
         return 0;
-    for (i = in_block ? ast_block_enum_decl_depth[index] : 0; i < ast_block_decl_count; ++i)
+    for (i = in_block ? ast_block_enum_decl_depth[index] : 0; i < decls; ++i)
         if (ast_decl_unbound_may_declare(ast_block_decls[i], name)) {
             bind_stat("A10.block_enum_shadowed");
             return 0;
@@ -3573,6 +3580,26 @@ static int ast_block_enum_value(const char *name, long *value)
         return 0;
     }
     return 1;
+}
+
+static int ast_block_enum_value(const char *name, long *value)
+{
+    return ast_block_enum_value_of(find_enum_const(name), name, ast_block_decl_count, value);
+}
+
+/* The same at `pos` in the span whose tags were bound last: a constant of the
+ * span is not visible before the end of its own value. */
+static int ast_span_enum_value(const char *name, long pos, long *value)
+{
+    int index = find_enum_const(name);
+
+    if (index < ast_span_enum_first)
+        return ast_block_enum_value(name, value);
+    while (index >= 0 && ((index >= ast_span_enum_first && ast_block_enum_visible[index] > pos) ||
+                          strcmp(enum_const_names[index], name) != 0))
+        --index;
+    return ast_block_enum_value_of(index, name, ast_block_decl_count -
+                                   (index < ast_span_enum_first), value);
 }
 
 static const struct DeclBinding *ast_block_decl_find(const char *name)

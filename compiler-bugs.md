@@ -199,6 +199,7 @@ remaining case needs suppression to survive argument substitution.
 | Found fixing BUG-316 (BUG-321) | A pointer set once to `&*a` of an array read the address instead of the element | [tbug321.c](tests/tbug321.c) |
 | Found testing arrays of pointers (BUG-326) | In a function with more than 128 bytes of locals, the address of a variable-length array could be read from the wrong frame slot (`memcpy(a, a0, n)`) | [tbug326.c](tests/tbug326.c) |
 | Found testing arrays of pointers (BUG-338) | In a local array of two or more dimensions, a step from the address of a row (`(&m[0])[1][0]`, `**(&m[i] + 1)`) moved by an element of it | [tbug338.c](tests/tbug338.c) |
+| Found reviewing `sizeof` (BUG-339) | An enumerator whose value measures the name that it hides (`enum { z = sizeof z + 1 }; char x[z];`) was evaluated again and found itself: an array with that bound got too little storage | [tbug339.c](tests/tbug339.c) |
 | AST-binding fuzzing (s4ex11) | `(k ? p->v : la)[i]` with an array `la` of a nested block read the wrong element | [tcondarr.c](tests/tcondarr.c) |
 | Testing the volatile slots | A local function pointer named like a function was ignored: a `static inline` function was expanded instead of the call through the pointer, and struct results were rejected | [tfphide.c](tests/tfphide.c) |
 | Hunt review of the typed stores | dccpeep removed a frame store that a pointer still read when the address was formed later in a loop or the read was a block copy, and all but the last of several stores to a `volatile` local, and merged two reads of one | [tframeal.c](tests/tframeal.c), [test_dccpeep_dead_stores.py](scripts/tests/test_dccpeep_dead_stores.py) |
@@ -566,13 +567,6 @@ an operator (`p = **++r`, `(*r++)[1]`, `*(&*m)[1]`) loses a pointer level and is
 rejected. Found reviewing BUG-322. Reproducer:
 [bug337.c](tests/known-bugs/bug337.c).
 
-## BUG-339
-
-An enumerator that measures the array it hides (`enum { z = sizeof z + 1 };`) is
-evaluated again when its declaration is replayed, and there it finds itself: an array
-with that bound gets the wrong storage. Found reviewing `sizeof`. Reproducer:
-[bug339.c](tests/known-bugs/bug339.c).
-
 ## BUG-340
 
 `(0, *r)[1]` of a pointer to an array steps by a row and not by an element, in reads,
@@ -628,5 +622,4 @@ the bug ID to its section and use `—` for an issue number that has yet to be a
 | [BUG-335](#bug-335) | — | wrong result | A run-time array bound that measures the array it hides counts it as empty |
 | [BUG-336](#bug-336) | — | wrong result | The difference of struct pointers read through a pointer to an array is not divided by the struct size |
 | [BUG-337](#bug-337) | — | compile error | An element through a step of a pointer to an array of pointers is rejected |
-| [BUG-339](#bug-339) | — | wrong result | An array bound uses an enumerator that measures the name it hides, and gets the wrong size |
 | [BUG-340](#bug-340) | — | wrong result | A subscript of a row behind a comma steps by a row |
