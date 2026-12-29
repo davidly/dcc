@@ -781,16 +781,22 @@ int mir_emit_scalar_bit_window(MirStream *out, const struct MirInsn *insn,
     long i;
 
     if (opt_debug || insn->opcode != MIR_BINARY ||
-        insn->immediate != TOK_SHR || count < 4 || count > 7 ||
+        insn->immediate != TOK_SHR || count < 1 || count > 7 ||
         type_size(insn->type) != 2 || type_is_float(insn->type) ||
         type_ptr_depth(insn->type) != 0 ||
         type_size(insn->secondary_offset) != 2 ||
         type_is_float(insn->secondary_offset) ||
         type_ptr_depth(insn->secondary_offset) != 0)
         return 0;
-    demand = mir_value_low_bit_demand(insn->dst);
-    if (demand <= 0 || demand > 8)
-        return 0;
+    demand = count < 4 ? 0 : mir_value_low_bit_demand(insn->dst);
+    if (demand <= 0 || demand > 8) {
+        if (!mir_value_has_unsigned_byte_range(insn->src1, 0))
+            return 0;
+        /* The high byte is 0 and stays 0. */
+        for (i = 0; i < count; ++i)
+            mir_stream_puts("\tsrl l\n", out);
+        return 1;
+    }
     /* The low byte of x >> n is the high byte of x << (8 - n).
      * Higher result bits are unobserved, including signed fill bits. */
     for (i = count; i < 8; ++i)
