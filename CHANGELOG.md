@@ -40,6 +40,7 @@
   block that defines a tag or declares a function (BUG-319, BUG-320).
 - A variable-length array of a function with more than 128 bytes of locals keeps
   its address (BUG-326).
+- `(&m[0])[1]` of a local array steps by a row (BUG-338).
 - A block object is found by its declaration in every stage of the compiler, no
   longer by its spelling.
 

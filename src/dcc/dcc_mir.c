@@ -10071,9 +10071,15 @@ static void mir_repair_array_subscript(struct MirInsn *insn)
     depth = insn->opcode == MIR_INDEX_ADDRESS;
     base = mir_definition(insn->src1);
     while (base != NULL && base->opcode == MIR_INDEX_ADDRESS) {
+        /* `(&m[0])[1]` steps over rows again: depth is not the dimension. */
+        if ((base->memory_flags & MIR_MEMORY_FLAG_ROW_STRIDE) != 0)
+            return;
         ++depth;
         base = mir_definition(base->src1);
     }
+    if (insn->opcode == MIR_INDEX_ADDRESS &&
+        (insn->memory_flags & MIR_MEMORY_FLAG_ROW_STRIDE) != 0)
+        return;
     if (depth == 0 || base == NULL ||
         (base->opcode != MIR_LOAD && base->opcode != MIR_ADDRESS) ||
         base->name[0] == 0)
