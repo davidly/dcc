@@ -1,9 +1,20 @@
 ---
 name: dcc-orchestration
-description: Run the multi-host orchestration tools in scripts/orchestration for the dcc AST-binding plan: split gates, fuzz windows, raw-output (rgsplit) and clang-oracle comparisons, sanitizer sweeps, compile-time checks, one-command batch proof, batch verification and guarded push, plus the orchestrator, worker and reviewer prompts. Use when executing, proving, reviewing or integrating AST-binding batches, or when a task needs heavy corpus/fuzz work spread over several machines.
+description: "Work on dcc's move to full AST-builder coverage: carry out a milestone that removes late name and type repairs, measure coverage with the census, prove, review, land, push and follow CI, write the prompt for the next session, and run the multi-host tools in scripts/orchestration (gates, fuzzing, comparison with the parent and with clang, sanitizers, compile-time checks). Use when a task mentions AST coverage, repair-free compiles, M6/D/M2/A1 counters, ast-binding-plan, execute-*.md prompts, landing a dcc batch, or heavy test work spread over several machines."
 ---
 
-# dcc orchestration tools
+# dcc: AST coverage milestones and orchestration tools
+
+## Start here
+
+- **Carrying out a milestone** (a prompt `execute-*.md`, or "raise AST coverage"): read
+  [references/milestone-workflow.md](references/milestone-workflow.md) completely and follow it. Read it again whenever
+  your context has been summarized. The prompt gives the goal, baseline and steps. Where a prompt or the user
+  differs from this skill, the prompt or the user wins.
+- **Writing the prompt for the next session**: the last section of that file.
+- **"What is the coverage now?"**: the newest `reports/ast-coverage-*/ast-coverage.md` in the state directory. The number
+  is the share of repair-free compiles.
+- **One check or a sweep on several machines**: the tool table below.
 
 Tools and prompts live in `scripts/orchestration/` (call it `<tools>`); read its `README.md` for every tool's
 options. They are Linux-only and local: CI does not run their self-tests (its unittest step lists `scripts.tests` modules
@@ -47,19 +58,23 @@ with `--selftest`. Never run heavy work (gates, fuzz, corpus sweeps) as a local-
 
 - Work in a git worktree per batch (`git worktree add <wtroot>/<batch> -b bind/<batch> main`); never build or test in the
   main tree. Never stage `.vscode/settings.json` or `.github/copilot/`.
-- Existing unit-test, corpus and `tests/perf_baselines.csv` results must never regress; a baseline re-record is an
-  explicit user decision. Never test bugs against older compiler releases.
-- Probe files need 8.3 names and live outside the repo (`$DCC_ORCH_HOME/probe/<task>/`). Never pass `--hosts` outside
-  smoke runs; never use `--no-probe`.
-- Long commands: run async and read the last lines; a gate on a busy fleet may queue behind the heavy lock.
-- Push only via `integrate.py --push --watch-ci`; never force-push or rewrite pushed history. Commits carry the
-  `Co-authored-by: Copilot <223556219+Copilot@users.noreply.github.com>` trailer.
-- Subagent models: workers `claude-sonnet-5.5` at high (xhigh if needed), reviews on the default model; never
-  `mai-code-2`.
+- Existing unit-test and corpus results must never regress. A number in `tests/perf_baselines.csv` never goes up without
+  the user's decision; when a test improves, its row is lowered in the same commit. Never test bugs against older
+  compiler releases.
+- Probe files need 8.3 names and live outside the repo. Never use `--no-probe`.
+- Long commands: run them detached with a log file (`systemd-run --user --unit=NAME`) and read the last lines. A gate on a
+  busy fleet may queue behind the heavy lock.
+- Push only via `integrate.py --push`; never force-push or rewrite pushed history. A commit carries the trailer of the
+  agent that makes it.
+- Subagent models in Claude Code: Opus 5.6 at medium effort for reviews and most tasks, Sonnet 5.6 for simple ones. Start
+  subagents only when the prompt or the user asks for them.
 
-## Prompts (`<tools>/docs/`)
+## Older prompts (`<tools>/docs/`)
 
-- `orchestrator-prompt.md`: the parallel orchestrator role (dispatch, integrate, records). Start here.
+They were written for parallel workers in Copilot. Where they differ from the milestone workflow (models, commit trailer,
+performance rows, one session doing the work), the workflow wins.
+
+- `orchestrator-prompt.md`: the parallel orchestrator role (dispatch, integrate, records).
 - `worker-template.md`, `reviewer-template.md`: briefs with `{{...}}` fields (`{{TOOLS}}`, `{{STATE}}`, `{{MAIN}}`,
   `{{WT}}`, ...) that the orchestrator fills.
 - `single-session-prompt.md`: one agent, one checkout, no parallel workers.
