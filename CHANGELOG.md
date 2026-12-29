@@ -48,6 +48,8 @@
 - `sizeof` of a name that its block declares only later is an error (DCC-E0201).
 - A pointer to a local or parameter reads it also where its name hides a global array
   (BUG-341).
+- A member of a struct may measure the object that the declarator after it hides
+  (BUG-342).
 - A block object is found by its declaration in every stage of the compiler, no
   longer by its spelling.
 

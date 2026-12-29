@@ -3596,8 +3596,10 @@ static const struct DeclBinding *ast_block_decl_find(const char *name)
         const struct DeclSpan *span = ast_block_decls[i]->aux;
         const struct DeclBinding *binding;
 
+        /* The declaration being read hides nothing before its declarator:
+         * `struct { char q[sizeof z]; } z;` measures an outer z. */
         for (binding = span->bindings; binding != NULL; binding = binding->next)
-            if (strcmp(binding->name, name) == 0)
+            if (binding->pos <= g_lex.tok_start_pos && strcmp(binding->name, name) == 0)
                 return binding;
     }
     return NULL;
