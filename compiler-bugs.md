@@ -218,6 +218,8 @@ remaining case needs suppression to survive argument substitution.
 | Review of the operand types (BUG-360) | An inlined call kept the type of the returned expression: `static inline unsigned char low(int a) { return a; }` gave 300 for `low(300)` | [tinlret.c](tests/tinlret.c) |
 | Testing BUG-360 (BUG-361) | A call through a file-scope array of function pointers without a length (`int (*ops[])(int) = { f, g };`) was rejected as an unsupported expression | [tfptab.c](tests/tfptab.c) |
 | Review of the operand types (BUG-363) | A compound assignment of a `float` to a bit-field used the bits of the field as a `float`: `g.b += h` gave 7 for 75 + 7.0 | [tbitflt.c](tests/tbitflt.c) |
+| Review of the M2 removal (BUG-364) | A pointer parameter tested twice could stop the compiler: "restored MIR failed verification" | [tnormobj.c](tests/tnormobj.c) |
+| Review of the M2 removal (BUG-365) | `return p;` of a pointer in a function of type `_Bool` was rejected | [tboolptr.c](tests/tboolptr.c) |
 | AST-binding fuzzing (s4ex11) | `(k ? p->v : la)[i]` with an array `la` of a nested block read the wrong element | [tcondarr.c](tests/tcondarr.c) |
 | Testing the volatile slots | A local function pointer named like a function was ignored: a `static inline` function was expanded instead of the call through the pointer, and struct results were rejected | [tfphide.c](tests/tfphide.c) |
 | Hunt review of the typed stores | dccpeep removed a frame store that a pointer still read when the address was formed later in a loop or the read was a block copy, and all but the last of several stores to a `volatile` local, and merged two reads of one | [tframeal.c](tests/tframeal.c), [test_dccpeep_dead_stores.py](scripts/tests/test_dccpeep_dead_stores.py) |
@@ -611,6 +613,14 @@ length. A typedef of the function pointer works.
 
 Reproducer: [bug362.c](tests/known-bugs/bug362.c)
 
+## BUG-366
+
+An array of pointers to a function type from a typedef (`typedef int Fn(int);
+Fn *table[] = { f, g };`) stops with "expected ';'". With a typedef of the pointer
+(`typedef int (*Fp)(int);`) it works.
+
+Reproducer: [bug366.c](tests/known-bugs/bug366.c)
+
 ## Tracking new bugs
 
 Use the [known-bug workflow](tests/known-bugs/README.md) to park a reproducer
@@ -664,3 +674,4 @@ the bug ID to its section and use `—` for an issue number that has yet to be a
 | [BUG-356](#bug-356) | — | compile error | An element of a row behind an array of pointers to arrays is rejected |
 | [BUG-357](#bug-357) | — | compile error | An array of pointers to arrays before a variable-length array stops the compiler with an internal error |
 | [BUG-362](#bug-362) | — | compile error | A two-dimensional array of function pointers is rejected |
+| [BUG-366](#bug-366) | — | compile error | An array of pointers to a function type from a typedef is rejected |

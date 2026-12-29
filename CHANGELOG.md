@@ -78,6 +78,8 @@
 - An inlined call converts its result to the type of the function (BUG-360).
 - A file-scope array of function pointers can take its length from the initializer (BUG-361).
 - A bit-field on the left of a compound assignment with a `float` is converted to `float` (BUG-363).
+- A function no longer stops the compiler with "restored MIR failed verification" when a rewrite of it is declined (BUG-364).
+- A pointer can be returned from a function of type `_Bool` (BUG-365).
 - A block object is found by its declaration in every stage of the compiler, no
   longer by its spelling.
 

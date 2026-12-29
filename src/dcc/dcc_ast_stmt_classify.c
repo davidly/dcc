@@ -62,7 +62,12 @@ int ast_return_stmt_supported(const struct AstNode *n)
                ast_value_is_float_word(n->a);
     }
     if (type_size(rt) == 1) {
+        int ptr_type;
+        int no_deref;
+
         if (n->a == NULL)
+            return 1;
+        if (type_is_bool(rt) && ast_pointer_expr_type(n->a, &ptr_type, &no_deref))
             return 1;
         /* Returning to a byte type performs the same narrowing conversion as
          * assignment.  Do not require an identifier to already be byte-sized
