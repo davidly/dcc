@@ -27,3 +27,11 @@ do not exercise it. Prefer deterministic work counts for regression tests.
 Check correctness with `scripts/rpy.sh` or `scripts\rpy.bat`. The suite's
 cycle and size checks measure generated programs. A passing suite or a
 longer timeout alone cannot establish that host compilation scales well.
+
+# Before pushing
+
+Run the full `python3 scripts/prepush.py` suite from the repository root
+on the exact changes you intend to push. Push only after it passes.
+If a step fails, investigate the failure and rerun the full suite after
+fixing it. If you cannot complete validation, report the blocker and
+leave the changes unpushed.

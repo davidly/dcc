@@ -2,6 +2,16 @@
  * not the stream. */
 #include <stdio.h>
 
+#ifdef _MSC_VER
+/* Hide the CRT stream macros while testing local stream names. */
+#pragma push_macro("stdin")
+#pragma push_macro("stdout")
+#pragma push_macro("stderr")
+#undef stdin
+#undef stdout
+#undef stderr
+#endif
+
 static int param(int stdin) { return stdin + 1; }
 
 static long wide(long stderr) { return stderr * 2; }
@@ -43,6 +53,12 @@ static int constant(void)
     enum { stdin = 40, stdout = 41 };
     return stdin + stdout;
 }
+
+#ifdef _MSC_VER
+#pragma pop_macro("stderr")
+#pragma pop_macro("stdout")
+#pragma pop_macro("stdin")
+#endif
 
 int main(void)
 {
