@@ -943,7 +943,6 @@ int ct_base(int code);
 int ct_kind(int t);
 int ct_target(int t);
 int ct_code(int t);
-int ct_size(int t);
 int ct_declarator(int base);
 int ct_parameter(int t);
 int ct_audit_enabled(void);

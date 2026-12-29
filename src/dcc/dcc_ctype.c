@@ -209,23 +209,6 @@ int ct_code(int t)
     return levels == 0 ? t : t | TYPE_PTR | (levels > 1 ? TYPE_PTR2 : 0);
 }
 
-/* Bytes of an object; 0 for void, a function, an incomplete type or an array
- * whose length is not known. */
-int ct_size(int t)
-{
-    int count = 1;
-
-    for (; ct_kind(t) == CT_ARRAY; t = ctypes[t].target) {
-        if (ctypes[t].count <= 0 || !target_size_multiply(count, ctypes[t].count, &count))
-            return 0;
-    }
-    if (ct_kind(t) == CT_POINTER)
-        return 2;
-    if (ct_kind(t) != CT_BASE || !target_size_multiply(count, type_size(ctypes[t].target), &count))
-        return 0;
-    return count;
-}
-
 /* The declarator reader. It follows the grammar, so it takes any nesting that C
  * allows, and it returns the type of the whole declarator. */
 
