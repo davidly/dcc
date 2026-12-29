@@ -835,3 +835,12 @@ Probes and generators for the parked sizeof step: repro-s6/probes (362 programs)
 - Next: the type representation, prompt `execute-type-representation.md`. It starts with a written design, then BUG-368 to 370.
 - Dead-code limit 2. Next free bug number: BUG-381. Parked: `s6-sizeof-parked3`, `s6-callee-parked`, `s6-sizeof-elem-parked`, `s6-rowstep-parked`, `s6-declarators-parked`. The branches `s6-narrow-proof-parked` and `s6-narrow-elements` have landed in a newer form.
 - ssh name of the host bee is `dgbee`; `bee` is an old address.
+
+- 2026-12-30: narrowing proof pushed (c34d8f3a). Type representation started: design in `reports/types-design.md`. New bug to record: BUG-381 (256th struct has size 0). Next free: BUG-382.
+- 2026-12-30: worktree `~/dcc-wt/ty`, branch `types-table` (parent `~/dcc-wt/typ`): BUG-381 fixed; `src/dcc/dcc_ctype.c` holds the type table and a recursive declarator reader. `DCC_CTYPE_AUDIT=1` compares it with the old fields for typedefs, locals, statics, globals, members and parameters (`repro-s6/types/ctype-audit.py`, 1366 programs): output identical, and it differs only where a bug is recorded (198, 277, 367, 368, 369, 370) or a bound defines a struct (reader refuses). Next: that case, AST nodes, function results, then the checks and the landing.
+
+## CURRENT STATE / WHERE TO RESUME (2026-12-30, type representation, landing 1; supersedes the entry above; the session resumes from THIS entry)
+- Landing 1 is done: `src/dcc/dcc_ctype.c` holds the type table, BUG-381 is fixed, no generated code changes. Report `reports/types1.md`, final code df246def, design `reports/types-design.md` (8 landings).
+- Next: landing 2, file-scope declarations (BUG-368, 369, 370, 366, and BUG-382). Read "Left by the review of landing 1" in the design first. Tests are on the branch `s6-declarators-parked`.
+- `DCC_CTYPE_AUDIT=1` compares the table with the old fields; script `repro-s6/types/ctype-audit.py`. 10 lines are left, all known faults of the old fields.
+- Dead-code limit 2. Next free bug number: BUG-383. Parked: `s6-sizeof-parked3`, `s6-callee-parked`, `s6-sizeof-elem-parked`, `s6-rowstep-parked`, `s6-declarators-parked`.
