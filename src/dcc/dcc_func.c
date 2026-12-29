@@ -4086,7 +4086,9 @@ void parse_function_or_global(int base_type)
             if (base_size <= 0)
                 base_size = 2;
 
-            if (g_funcptr_decl_array_len > 0) {
+            /* `(*table[])(int)` is an array whose initializer gives the length. */
+            if (g_funcptr_decl_array_len > 0 ||
+                (direct_funcptr_decl && g_funcptr_decl_is_array)) {
                 total_count = g_funcptr_decl_array_len;
                 dim_count = 1;
                 dims[0] = g_funcptr_decl_array_len;
