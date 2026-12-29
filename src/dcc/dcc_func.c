@@ -3729,6 +3729,7 @@ void parse_function_or_global(int base_type)
         int saved_local_size;
         int saved_param_offset;
         int saved_nenum_consts;
+        int saved_enum_scope;
         int saved_label_id;
         int saved_stack_check;
 
@@ -3900,6 +3901,8 @@ void parse_function_or_global(int base_type)
                  * the rewound source position; the rewind block further
                  * below restores it again alongside posi/tok/nlocals. */
                 saved_stack_check = opt_stack_check;
+                saved_enum_scope = enum_scope_base;
+                enum_scope_base = nenum_consts;
                 s3p1_body_begin(name);
                 s3p4_begin();
                 record_inline_function_if_simple(s);
@@ -3908,6 +3911,10 @@ void parse_function_or_global(int base_type)
                     reserve_inline_temp_locals();
                 scan_function_body_ident_counts();
                 opt_stack_check = saved_stack_check;
+                /* The inspection may leave constants of the body behind, which
+                 * the passes below would find before their own. */
+                nenum_consts = enum_file_count;
+                enum_scope_base = saved_enum_scope;
 
                 _ls = lex_save();
                 saved_nlocals = g_frame.nlocals;
