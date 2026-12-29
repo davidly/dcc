@@ -1417,6 +1417,10 @@ static struct AstNode *p_postfix_tail(struct AstArena *ar, struct AstNode *n)
             }
             if (n->kind == AST_IDENT)
                 ast_row_bind_call(call, n->sym);
+            /* C89: calling an undeclared name declares a function returning int. */
+            if (n->kind == AST_IDENT && n->sym == NULL && n->decl_id == 0 &&
+                n->decl_pos == 0 && n->type == 0)
+                call->type = TYPE_INT;
             n = call;
         } else if (g_lex.tok.kind == '.' || g_lex.tok.kind == TOK_ARROW) {
             struct AstNode *m = ast_new(ar, AST_MEMBER);
