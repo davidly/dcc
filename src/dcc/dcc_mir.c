@@ -3697,6 +3697,8 @@ static int mir_lower_incdec(const struct AstNode *operand, int operation,
     int new_value;
     int operand_type;
     int lvalue_type;
+    int loaded_type;
+    int untyped;
     int narrow_result;
     int computation_type;
     long step = 1;
@@ -3745,6 +3747,16 @@ static int mir_lower_incdec(const struct AstNode *operand, int operation,
             mir_set_node_memory(insn, operand);
         mir_type_access_from_address(insn);
     }
+    /* An operand without a type of its own has the type its load found. A
+     * byte or word update whose new value is not used keeps the untyped form
+     * that the schedules expect. */
+    untyped = operand_type == 0;
+    loaded_type = untyped ? mir_definition(old_value)->type : operand_type;
+    if (type_ptr_depth(loaded_type) > 0 || type_size(loaded_type) == 4 ||
+        type_is_bool(loaded_type) || (result_used && !postfix))
+        operand_type = loaded_type;
+    if (untyped && type_ptr_depth(operand_type) > 0)
+        step = mir_lvalue_step(operand, operand_type);
     computation_type = type_is_bool(operand_type) ? TYPE_INT : operand_type;
     one = mir_new_value();
     insn = mir_emit(type_is_float(operand_type) ? MIR_FLOAT_CONST : MIR_CONST);
@@ -3755,12 +3767,12 @@ static int mir_lower_incdec(const struct AstNode *operand, int operation,
      * type is unknown until repair, the operation is typed by repair and its
      * value converted back to the local's type, so it wraps as the stored
      * value does. Known types keep the form existing matchers expect. */
-    narrow_result = result_used && !postfix && operand_type == 0;
+    narrow_result = result_used && !postfix && untyped;
     insn = mir_emit_binary(operation == TOK_INC ? '+' : '-', old_value, one,
                            computation_type, computation_type);
     new_value = insn->dst;
-    insn->deferred_operand_types = narrow_result;
-    insn->deferred_incdec_type = operand_type == 0;
+    insn->deferred_operand_types = narrow_result && loaded_type == 0;
+    insn->deferred_incdec_type = loaded_type == 0;
     if (operand->kind == AST_IDENT) {
         const struct Sym *symbol = mir_ident_symbol(operand);
         insn->narrowed_for_counter_update =
