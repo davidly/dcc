@@ -38,6 +38,7 @@
 - A bound such as `sizeof (*e).m` is a constant (BUG-314).
 - A nested block may declare an `int` array or a `register int` before an inner
   block that defines a tag or declares a function (BUG-319, BUG-320).
+- A pointer set once to `&*a` of an array reads its element (BUG-321).
 - A variable-length array of a function with more than 128 bytes of locals keeps
   its address (BUG-326).
 - `(&m[0])[1]` of a local array steps by a row (BUG-338).

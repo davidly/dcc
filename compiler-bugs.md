@@ -574,6 +574,12 @@ rejected. Found reviewing BUG-322. Reproducer:
 stores and `&`. Found reviewing BUG-337. Reproducer:
 [bug340.c](tests/known-bugs/bug340.c).
 
+## BUG-348
+
+The difference of two pointers to elements is divided by the size of a row when one of
+them is a sum with a row reached by a subscript (`((&m[1])[0] + 1) - (int8_t *)m`). Found
+reviewing BUG-338. Reproducer: [bug348.c](tests/known-bugs/bug348.c).
+
 ## Tracking new bugs
 
 Use the [known-bug workflow](tests/known-bugs/README.md) to park a reproducer
@@ -623,3 +629,4 @@ the bug ID to its section and use `—` for an issue number that has yet to be a
 | [BUG-336](#bug-336) | — | wrong result | The difference of struct pointers read through a pointer to an array is not divided by the struct size |
 | [BUG-337](#bug-337) | — | compile error | An element through a step of a pointer to an array of pointers is rejected |
 | [BUG-340](#bug-340) | — | wrong result | A subscript of a row behind a comma steps by a row |
+| [BUG-348](#bug-348) | — | wrong result | A difference of pointers is divided by the size of a row when one is a sum with a subscripted row |
