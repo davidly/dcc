@@ -2162,7 +2162,8 @@ static int ast_const_integer_fold(const struct AstNode *n, long *out)
         return 1;
     case AST_IDENT:
         ei = ast_ident_enum_index(n);
-        if (ei >= 0) {
+        /* A local or parameter of that name hides the constant. */
+        if (ei >= 0 && ast_type_symbol(n) == NULL) {
             *out = (long)(int)enum_const_values[ei];
             return 1;
         }

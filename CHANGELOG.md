@@ -54,6 +54,7 @@
 - An enumerator hides a type name of an outer scope (BUG-344).
 - An enumerator that hides an object of a block may be used in its own declaration
   (BUG-345).
+- A loop condition may test a local that hides a file-scope enumerator (BUG-346).
 - A block object is found by its declaration in every stage of the compiler, no
   longer by its spelling.
 
