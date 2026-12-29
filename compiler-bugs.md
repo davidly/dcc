@@ -209,7 +209,6 @@ remaining case needs suppression to survive argument substitution.
 | Found reviewing BUG-319 (BUG-346) | A loop condition on a local that hides a file-scope enumerator took the value of the enumerator: with `enum { b = 4 };`, `for (b = 0; b < 7; b++)` never ended | [tbug346.c](tests/tbug346.c) |
 | Found reviewing BUG-319 (BUG-347) | When a block, a block inside it and a block beside it each declare a variable of the same name and type, the first two shared one variable (`{ int c; c = 1; { int c; c = 6; } f(c); } { int c = 2; }`) | [tbug347.c](tests/tbug347.c) |
 | Found reviewing BUG-347 (BUG-350) | `sum += 1` after an `if` join in a function with a variable-length array updated a stale frame slot | [tbug350.c](tests/tbug350.c) |
-| Found reviewing BUG-347 (BUG-351) | `sizeof t[1][0]` of an array of pointers to scalars or structs (`long *t[2]`) gave the size of the pointer | [tbug351.c](tests/tbug351.c) |
 | Found reviewing BUG-347 (BUG-349) | With `-gline`, block variables could get the debug location of another variable when the address of an earlier one is taken | [test_debug_block_locations.py](scripts/tests/test_debug_block_locations.py) |
 | AST-binding fuzzing (s4ex11) | `(k ? p->v : la)[i]` with an array `la` of a nested block read the wrong element | [tcondarr.c](tests/tcondarr.c) |
 | Testing the volatile slots | A local function pointer named like a function was ignored: a `static inline` function was expanded instead of the call through the pointer, and struct results were rejected | [tfphide.c](tests/tfphide.c) |
@@ -577,6 +576,13 @@ The difference of two pointers to elements is divided by the size of a row when 
 them is a sum with a row reached by a subscript (`((&m[1])[0] + 1) - (int8_t *)m`). Found
 reviewing BUG-338. Reproducer: [bug348.c](tests/known-bugs/bug348.c).
 
+## BUG-351
+
+`sizeof` of an element behind an array of pointers (`long *t[2]`: `sizeof t[1][0]`) gives
+the size of the pointer. The element type is known, but it has lost a third pointer level
+(BUG-323) and the rows of a pointer to an array (BUG-355), so using it makes other forms
+wrong. Found reviewing BUG-347. Reproducer: [bug351.c](tests/known-bugs/bug351.c).
+
 ## BUG-352
 
 The bound of a pointer to an array that measures a member of the struct variable that the
@@ -599,19 +605,19 @@ at file scope is accepted. Found reviewing BUG-347. Reproducer: [bug354.c](tests
 
 `sizeof` of a row behind an array of pointers to arrays (`int8_t (*q[2])[5]`: `sizeof q[1][0]`,
 `sizeof *q[1]`) gives the size of a pointer or of an element.
-Found reviewing BUG-351. Reproducer: [bug355.c](tests/known-bugs/bug355.c).
+Found reviewing `sizeof`. Reproducer: [bug355.c](tests/known-bugs/bug355.c).
 
 ## BUG-356
 
 A subscript of a row behind an array of pointers to arrays (`q[1][1][0]`) is rejected
 (DCC-E1002). `memcpy` from the row `q[1][0]` copies the wrong bytes.
-Found reviewing BUG-351. Reproducer: [bug356.c](tests/known-bugs/bug356.c).
+Found reviewing `sizeof`. Reproducer: [bug356.c](tests/known-bugs/bug356.c).
 
 ## BUG-357
 
 A function that declares an array of pointers to arrays and then a variable-length array
 stops the compiler with an internal error (`more locals than its frame scan counted`).
-Found reviewing BUG-351. Reproducer: [bug357.c](tests/known-bugs/bug357.c).
+Found reviewing `sizeof`. Reproducer: [bug357.c](tests/known-bugs/bug357.c).
 
 ## Tracking new bugs
 
@@ -662,6 +668,7 @@ the bug ID to its section and use `—` for an issue number that has yet to be a
 | [BUG-337](#bug-337) | — | compile error | An element through a step of a pointer to an array of pointers is rejected |
 | [BUG-340](#bug-340) | — | wrong result | A subscript of a row behind a comma steps by a row |
 | [BUG-348](#bug-348) | — | wrong result | A difference of pointers is divided by the size of a row when one is a sum with a subscripted row |
+| [BUG-351](#bug-351) | — | wrong result | `sizeof` of an element behind an array of pointers gives the size of the pointer |
 | [BUG-352](#bug-352) | — | compile error | The bound of a pointer to an array cannot measure a member of the variable that the pointer hides |
 | [BUG-353](#bug-353) | — | compile error | In a nested block the bound of a pointer to an array cannot measure an earlier declarator |
 | [BUG-354](#bug-354) | — | compile error | A parameter of a block prototype cannot measure an earlier parameter |
