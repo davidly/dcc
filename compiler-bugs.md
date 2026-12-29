@@ -210,6 +210,7 @@ remaining case needs suppression to survive argument substitution.
 | Found reviewing BUG-319 (BUG-347) | When a block, a block inside it and a block beside it each declare a variable of the same name and type, the first two shared one variable (`{ int c; c = 1; { int c; c = 6; } f(c); } { int c = 2; }`) | [tbug347.c](tests/tbug347.c) |
 | Found reviewing BUG-347 (BUG-350) | `sum += 1` after an `if` join in a function with a variable-length array updated a stale frame slot | [tbug350.c](tests/tbug350.c) |
 | Found reviewing BUG-347 (BUG-349) | With `-gline`, block variables could get the debug location of another variable when the address of an earlier one is taken | [test_debug_block_locations.py](scripts/tests/test_debug_block_locations.py) |
+| Found reviewing constant `sizeof` (BUG-308) | `sizeof ++c` and `sizeof --c` gave the size after promotion | [tsizupd.c](tests/tsizupd.c) |
 | AST-binding fuzzing (s4ex11) | `(k ? p->v : la)[i]` with an array `la` of a nested block read the wrong element | [tcondarr.c](tests/tcondarr.c) |
 | Testing the volatile slots | A local function pointer named like a function was ignored: a `static inline` function was expanded instead of the call through the pointer, and struct results were rejected | [tfphide.c](tests/tfphide.c) |
 | Hunt review of the typed stores | dccpeep removed a frame store that a pointer still read when the address was formed later in a loop or the read was a block copy, and all but the last of several stores to a `volatile` local, and merged two reads of one | [tframeal.c](tests/tframeal.c), [test_dccpeep_dead_stores.py](scripts/tests/test_dccpeep_dead_stores.py) |
@@ -448,12 +449,6 @@ rejected with DCC-E1002. Assigning the cast to a pointer first works. Found
 counting omitted array lengths.
 Reproducer: [bug307.c](tests/known-bugs/bug307.c).
 
-## BUG-308
-
-`sizeof ++c` of an `int8_t` gives 2, the size after promotion; the result of `++`
-and `--` has the type of the operand. Found reviewing constant `sizeof`.
-Reproducer: [bug308.c](tests/known-bugs/bug308.c).
-
 ## BUG-315
 
 In a constant expression a postfix operator after a compound literal is
@@ -648,7 +643,6 @@ the bug ID to its section and use `—` for an issue number that has yet to be a
 | [BUG-302](#bug-302) | — | compile error | A parenthesized string in a `static` initializer is rejected |
 | [BUG-306](#bug-306) | — | wrong result | A wide string that initializes an array stores addresses instead of its characters |
 | [BUG-307](#bug-307) | — | compile error | A cast of an array row as an argument is rejected |
-| [BUG-308](#bug-308) | — | wrong result | `sizeof` of a prefix increment or decrement gives the promoted size |
 | [BUG-315](#bug-315) | — | compile error | A member of a compound literal under `sizeof` in a constant expression is rejected |
 | [BUG-316](#bug-316) | — | wrong result | A store through `*` of an array of struct pointers writes the wrong value |
 | [BUG-317](#bug-317) | — | wrong result | A call through `*` of an array of function pointers calls the wrong address |

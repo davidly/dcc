@@ -65,6 +65,7 @@
 - The types of `switch`, shifts, `++` and `--` are settled when they are lowered, and
   the pass that corrected them later is gone. A variable-length array with a `long`
   bound computes its size in 16 bits.
+- `sizeof ++c` is the size of `c`, not its size after promotion (BUG-308).
 - A block object is found by its declaration in every stage of the compiler, no
   longer by its spelling.
 

@@ -339,7 +339,8 @@ int ast_expr_type_for_sizeof(const struct AstNode *n)
             return TYPE_INT;
         if (n->op == '-' || n->op == '~' || n->op == '+')
             return ast_promoted_operand_type(n->a);
-        return promote_int_type(lt);
+        /* An update has the type of its operand. */
+        return n->op == TOK_INC || n->op == TOK_DEC ? lt : promote_int_type(lt);
     case AST_POSTFIX:
         return ast_expr_type_for_sizeof(n->a);
     case AST_CAST:
