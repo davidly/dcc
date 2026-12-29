@@ -1121,6 +1121,9 @@ void parse_struct_definition(int struct_id)
 
 
 static int typedef_scope_base;
+/* Where each enum constant was declared, to compare with typedefs[].pos. */
+static long enum_const_pos[MAX_ENUM_CONSTS];
+static long enum_const_gen[MAX_ENUM_CONSTS];
 
 int enter_typedef_scope(void)
 {
@@ -1160,16 +1163,22 @@ void note_typedef_hider(const char *name)
 }
 
 /* The typedef a name denotes here, or -1 when it is none or a later object
- * declaration in scope, live or in a block still being built, hides it. */
+ * declaration or enumerator in scope, live or in a block still being built,
+ * hides it. */
 int find_type_name(const char *name)
 {
     int i = find_typedef(name);
+    int constant;
     const struct Sym *local;
     long pos;
 
     if (i < 0 || !typedefs[i].maybe_hidden)
         return i;
     pos = typedefs[i].gen == g_src_generation ? typedefs[i].pos : -1;
+    constant = find_enum_const(name);
+    if (constant >= 0 && enum_const_gen[constant] == g_src_generation &&
+        enum_const_pos[constant] > pos)
+        return -1;
     local = find_local(name);
     return (local != NULL && local->s3p1_pos > pos) || ast_block_decl_pos(name) > pos ? -1 : i;
 }
@@ -1499,6 +1508,9 @@ int parse_base_type(void)
                         note_local_name_declared(ename);
                         dcc_copy_str(enum_const_names[nenum_consts], sizeof(enum_const_names[nenum_consts]), ename);
                         enum_const_values[nenum_consts] = cur_val;
+                        enum_const_pos[nenum_consts] = epos;
+                        enum_const_gen[nenum_consts] = g_src_generation;
+                        note_typedef_hider(ename);
                         ast_note_enum_const(nenum_consts);
                         nenum_consts++;
                         s3p1_enum(ename, epos);

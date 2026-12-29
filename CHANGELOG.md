@@ -51,6 +51,7 @@
 - A member of a struct may measure the object that the declarator after it hides
   (BUG-342).
 - An enumerator of a `static inline` function may use the name that it hides (BUG-343).
+- An enumerator hides a type name of an outer scope (BUG-344).
 - A block object is found by its declaration in every stage of the compiler, no
   longer by its spelling.
 
