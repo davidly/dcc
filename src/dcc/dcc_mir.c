@@ -2621,9 +2621,7 @@ static int mir_deferred_conversion_type(int value, int target_type)
     if (source == NULL || source->type != 0 ||
         type_is_struct_object(target_type))
         return 0;
-    /* An untyped prefix update is typed from the lvalue during repair. */
     return source->opcode == MIR_LOAD || source->opcode == MIR_LOAD_INDIRECT ||
-           (source->opcode == MIR_BINARY && source->deferred_incdec_type) ||
            (source->opcode == MIR_UNARY &&
             (source->memory_flags & (512 | 2048)) != 0)
         ? target_type : 0;
@@ -3719,8 +3717,6 @@ static int mir_lower_incdec(const struct AstNode *operand, int operation,
     int operand_type;
     int lvalue_type;
     int loaded_type;
-    int untyped;
-    int narrow_result;
     int computation_type;
     long step = 1;
 
@@ -3747,8 +3743,6 @@ static int mir_lower_incdec(const struct AstNode *operand, int operation,
         if (field != NULL)
             operand_type = field->type;
     }
-    if (type_ptr_depth(operand_type) > 0)
-        step = mir_lvalue_step(operand, operand_type);
     if (operand->kind == AST_IDENT) {
         old_value = mir_lower_expr(operand);
     } else {
@@ -3771,12 +3765,12 @@ static int mir_lower_incdec(const struct AstNode *operand, int operation,
     /* An operand without a type of its own has the type its load found. A
      * byte or word update whose new value is not used keeps the untyped form
      * that the schedules expect. */
-    untyped = operand_type == 0;
-    loaded_type = untyped ? mir_definition(old_value)->type : operand_type;
-    if (type_ptr_depth(loaded_type) > 0 || type_size(loaded_type) == 4 ||
-        type_is_bool(loaded_type) || (result_used && !postfix))
+    loaded_type = mir_definition(old_value)->type;
+    if (operand_type == 0 &&
+        (type_ptr_depth(loaded_type) > 0 || type_size(loaded_type) == 4 ||
+         type_is_bool(loaded_type) || (result_used && !postfix)))
         operand_type = loaded_type;
-    if (untyped && type_ptr_depth(operand_type) > 0)
+    if (type_ptr_depth(operand_type) > 0)
         step = mir_lvalue_step(operand, operand_type);
     computation_type = type_is_bool(operand_type) ? TYPE_INT : operand_type;
     one = mir_new_value();
@@ -3784,23 +3778,14 @@ static int mir_lower_incdec(const struct AstNode *operand, int operation,
     insn->dst = one;
     insn->type = computation_type;
     insn->immediate = type_is_float(operand_type) ? 0x3f800000L : step;
-    /* A prefix ++/-- yields the stored value. For a nested-block local, whose
-     * type is unknown until repair, the operation is typed by repair and its
-     * value converted back to the local's type, so it wraps as the stored
-     * value does. Known types keep the form existing matchers expect. */
-    narrow_result = result_used && !postfix && untyped;
     insn = mir_emit_binary(operation == TOK_INC ? '+' : '-', old_value, one,
                            computation_type, computation_type);
     new_value = insn->dst;
-    insn->deferred_operand_types = narrow_result && loaded_type == 0;
-    insn->deferred_incdec_type = loaded_type == 0;
     if (operand->kind == AST_IDENT) {
         const struct Sym *symbol = mir_ident_symbol(operand);
         insn->narrowed_for_counter_update =
             symbol != NULL && symbol->is_narrowed_for_counter;
     }
-    if (narrow_result && operand->kind == AST_IDENT)
-        new_value = mir_lower_ident_assignment_conversion(new_value, operand);
     if (type_is_bool(operand_type))
         new_value = mir_lower_conversion(new_value, operand_type);
     if (operand->kind == AST_IDENT) {
@@ -11824,32 +11809,6 @@ static int mir_repair_operand_type(const struct MirInsn *operand)
     return TYPE_INT;
 }
 
-/* The type of an operand for a repaired operation: a word load through
- * untyped block pointers (`**pp`) still has the int it was assumed to be,
- * while its chain gives the four-byte type it really reads. */
-static int mir_repaired_wide_operand_type(const struct MirInsn *operand)
-{
-    int chain_type;
-
-    if (operand->opcode != MIR_LOAD_INDIRECT || operand->bit_width != 0)
-        return operand->type;
-    chain_type = mir_repair_operand_type(operand);
-    if (operand->type != TYPE_INT) {
-        /* A load through a block-local pointer plus a long offset was
-         * assumed long; its pointee may be narrower. */
-        return type_size(operand->type) == 4 &&
-                       !type_is_float(operand->type) &&
-                       type_ptr_depth(operand->type) == 0 &&
-                       type_size(chain_type) < 4 &&
-                       !type_is_float(chain_type) &&
-                       type_ptr_depth(chain_type) == 0
-            ? chain_type : operand->type;
-    }
-    return type_size(chain_type) == 4 && !type_is_float(chain_type) &&
-                   type_ptr_depth(chain_type) == 0
-        ? chain_type : operand->type;
-}
-
 /* The value of a constant seen through plain conversions and unary + - ~,
  * each truncating to its type and extending by that type's signedness. */
 static int mir_converted_constant_value(const struct MirInsn *insn,
@@ -12590,8 +12549,6 @@ static void mir_bind_census_deferrals(void)
             bind_stat("D.operand_types");
         if (insn->deferred_pointer_difference)
             bind_stat("D.pointer_difference");
-        if (insn->deferred_incdec_type)
-            bind_stat("D.incdec_type");
         if (insn->deferred_conversion_type != 0)
             bind_stat("D.conversion_type");
         if (insn->opcode == MIR_MEMBER_ADDRESS && (insn->memory_flags & 8) != 0)
@@ -13443,66 +13400,6 @@ void mir_resolve_deferred_metadata(void)
         }
     }
     BIND_PHASE_END("M7.pointer_difference");
-    /* An untyped inc/dec must follow the repaired lvalue, not the default
-     * word arithmetic. Its private unit constant also needs float bits.
-     * Leave byte/word shapes unchanged for the incumbent schedules. */
-    BIND_PHASE_BEGIN();
-    for (i = 0; i < mir.count; ++i) {
-        struct MirInsn *insn = &mir.insns[i];
-        struct MirInsn *old_value;
-        struct MirInsn *one;
-
-        if (insn->opcode != MIR_BINARY || !insn->deferred_incdec_type)
-            continue;
-        old_value = mir_mutable_definition(insn->src1);
-        one = mir_mutable_definition(insn->src2);
-        if (old_value == NULL || one == NULL ||
-            one->opcode != MIR_CONST || one->immediate != 1)
-            continue;
-        /* A pointer lvalue steps by its pointee size, which lowering could
-         * not know. */
-        if (type_ptr_depth(old_value->type) > 0) {
-            insn->type = old_value->type;
-            insn->secondary_offset = old_value->type;
-            one->type = old_value->type;
-            one->immediate = type_index_elem_size(old_value->type);
-            continue;
-        }
-        /* A used prefix update of a byte or word owes the stored type's
-         * wrap and extension; an unused one is stored as it always was. */
-        if (type_size(old_value->type) != 4 &&
-            !(insn->deferred_operand_types && old_value->type != 0 &&
-              type_size(old_value->type) < 4))
-            continue;
-        insn->type = old_value->type;
-        insn->secondary_offset = old_value->type;
-        one->type = old_value->type;
-        if (type_is_float(old_value->type)) {
-            one->opcode = MIR_FLOAT_CONST;
-            one->immediate = 0x3f800000L;
-        }
-        /* A bool updates as int and its stored and used value is the
-         * normalized result, as for a bool of known type. */
-        if (type_is_bool(old_value->type)) {
-            int updated = insn->dst;
-            int normalized = mir_new_value();
-            int bool_type = old_value->type;
-            struct MirInsn *conversion;
-
-            insn->type = TYPE_INT;
-            insn->secondary_offset = TYPE_INT;
-            one->type = TYPE_INT;
-            mir_replace_value_uses(updated, normalized);
-            conversion = mir_insert_instruction_before(i + 1, MIR_UNARY);
-            if (conversion == NULL)
-                fatal("cannot insert deferred bool conversion");
-            conversion->dst = normalized;
-            conversion->src1 = updated;
-            conversion->type = bool_type;
-            ++i;
-        }
-    }
-    BIND_PHASE_END("M8.incdec");
     BIND_PHASE_BEGIN();
     mir_repair_deferred_float_types();
     BIND_PHASE_END("M6.float_types");
