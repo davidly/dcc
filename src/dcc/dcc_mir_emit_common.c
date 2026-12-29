@@ -643,7 +643,7 @@ int mir_emit_scalar_immediate_compare(MirStream *out, int op, int type, long val
 {
     unsigned long bound = (unsigned long)value & 65535UL;
     int unsign = mir_type_uses_unsigned_comparison(type), done, different;
-    if (opt_debug || type_size(type)!=2 || type_is_float(type) || type_ptr_depth(type) || !is_cmp_op(op)) return 0;
+    if (opt_debug || type_size(type)!=2 || type_is_float(type) || !is_cmp_op(op)) return 0;
     if (op=='>' || op==TOK_LE) {
         if (bound==(unsign?65535UL:32767UL)) {
             mir_stream_printf(out,"\tld hl,%d\n",op==TOK_LE); return 1;
@@ -4119,7 +4119,8 @@ static int mir_emit_homed_immediate_flags(MirStream *out,
     if (!mir_homed_direct_forms || type_size(mir.return_type)==4 ||
         right==NULL || right->opcode!=MIR_CONST || left==NULL ||
         type_size(left->type)!=2 || type_is_float(left->type) ||
-        type_ptr_depth(left->type)>0 || type_size(compare->secondary_offset)!=2 ||
+        (type_ptr_depth(left->type)>0 && operation!=TOK_EQ && operation!=TOK_NE) ||
+        type_size(compare->secondary_offset)!=2 ||
         mir_regional_rematerialization_kind(compare->src1)!=MIR_REGIONAL_REMAT_NONE ||
         (mir_is_lazy_parameter(compare->src1) && !direct_parameter)) return 0;
     bound=right->immediate & 65535L;
