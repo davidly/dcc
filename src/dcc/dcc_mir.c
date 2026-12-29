@@ -3429,6 +3429,15 @@ static int mir_lvalue_type(const struct AstNode *node)
     return node->type != 0 ? node->type : ast_expr_type_for_sizeof(node);
 }
 
+/* A long value where only its low word matters, as a word. */
+static int mir_lower_word(int value)
+{
+    const struct MirInsn *definition = mir_definition(value);
+
+    return definition != NULL && type_is_long(definition->type)
+        ? mir_lower_conversion(value, TYPE_INT) : value;
+}
+
 /* A shift count may be any integer type, but the word shift emitters read
  * only its low byte from a word. A count of 32 or more is undefined, so a
  * long count narrows to int without changing any defined result. Long
@@ -3436,17 +3445,13 @@ static int mir_lvalue_type(const struct AstNode *node)
  * constant count the type of the shift. */
 static int mir_lower_shift_count(int count, int shifted_type)
 {
-    struct MirInsn *definition = mir_mutable_definition(count);
+    struct MirInsn *definition;
 
-    if (type_size(shifted_type) > 2) {
-        if (definition != NULL && definition->opcode == MIR_CONST)
-            definition->type = shifted_type;
-        return count;
-    }
-    if (definition != NULL && type_size(definition->type) == 4 &&
-        !type_is_float(definition->type) &&
-        type_ptr_depth(definition->type) == 0)
-        return mir_lower_conversion(count, TYPE_INT);
+    if (type_size(shifted_type) <= 2)
+        return mir_lower_word(count);
+    definition = mir_mutable_definition(count);
+    if (definition != NULL && definition->opcode == MIR_CONST)
+        definition->type = shifted_type;
     return count;
 }
 
@@ -5000,6 +5005,9 @@ static int mir_lower_expr_impl(const struct AstNode *node)
         int right_pointer_type = 0;
         int left_no_deref = 0;
         int right_no_deref = 0;
+        int is_comparison = node->op == TOK_EQ || node->op == TOK_NE ||
+                            node->op == '<' || node->op == '>' ||
+                            node->op == TOK_LE || node->op == TOK_GE;
         int left_is_pointer = ast_pointer_expr_type(
             node->a, &left_pointer_type, &left_no_deref);
         int right_is_pointer = ast_pointer_expr_type(
@@ -5044,7 +5052,6 @@ static int mir_lower_expr_impl(const struct AstNode *node)
             int stride = mir_pointer_arithmetic_stride(node->a, left_pointer_type);
             const struct MirInsn *pointer_definition =
                 mir_mutable_definition(left);
-            const struct MirInsn *offset_definition = mir_definition(right);
             if (stride <= 1 && pointer_definition != NULL &&
                 type_ptr_depth(pointer_definition->type) > 0) {
                 int typed_stride = type_index_elem_size(
@@ -5054,11 +5061,8 @@ static int mir_lower_expr_impl(const struct AstNode *node)
             }
             /* Address arithmetic uses the low word of a long offset.
              * Narrow before scaling so type repair keeps the product a word. */
-            if (stride > 1 && offset_definition != NULL &&
-                type_is_long(offset_definition->type))
-                right = mir_lower_conversion(right, TYPE_INT);
             if (stride > 1) {
-                insn = mir_emit_scaled_offset(right, stride);
+                insn = mir_emit_scaled_offset(mir_lower_word(right), stride);
                 insn->pointer_offset_scale = 1;
                 right = insn->dst;
             }
@@ -5116,9 +5120,6 @@ static int mir_lower_expr_impl(const struct AstNode *node)
             struct MirInsn *left_definition = mir_mutable_definition(left);
             struct MirInsn *right_definition = mir_mutable_definition(right);
             long folded;
-            int is_compare_op = node->op == TOK_EQ || node->op == TOK_NE ||
-                                 node->op == '<' || node->op == '>' ||
-                                 node->op == TOK_LE || node->op == TOK_GE;
             int fold_type = node->operand_type != 0
                                 ? node->operand_type
                                 : node->type != 0
@@ -5131,7 +5132,7 @@ static int mir_lower_expr_impl(const struct AstNode *node)
                  * normalization, which the selection costs. */
                 left_definition->name[0] == 0 &&
                 right_definition->name[0] == 0 &&
-                (is_compare_op
+                (is_comparison
                      ? mir_fold_constant_compare(
                            node->op, left_definition->immediate,
                            right_definition->immediate, fold_type, &folded)
@@ -5166,6 +5167,11 @@ static int mir_lower_expr_impl(const struct AstNode *node)
                 return value;
             }
         }
+        /* A null pointer constant may be a long; the comparison is a word. */
+        if (is_comparison && left_is_pointer != right_is_pointer) {
+            left = mir_lower_word(left);
+            right = mir_lower_word(right);
+        }
         value = mir_new_value();
         insn = mir_emit(MIR_BINARY);
         insn->dst = value;
@@ -5178,10 +5184,7 @@ static int mir_lower_expr_impl(const struct AstNode *node)
         if (left_is_pointer != right_is_pointer &&
             (node->op == '+' || node->op == '-'))
             insn->secondary_offset = TYPE_INT;
-        else if ((node->op == '<' || node->op == '>' ||
-                  node->op == TOK_LE || node->op == TOK_GE ||
-                  node->op == TOK_EQ || node->op == TOK_NE) &&
-                 (left_is_pointer || right_is_pointer))
+        else if (is_comparison && (left_is_pointer || right_is_pointer))
             insn->secondary_offset = left_is_pointer
                 ? left_pointer_type : right_pointer_type;
         else
@@ -7290,7 +7293,6 @@ static void mir_mark_body_initializer(struct MirInsn *store, int start)
 void mir_capture_initializer(const struct AstNode *expr)
 {
     struct MirInsn *store;
-    const struct MirInsn *definition;
     int value;
 
     if (!mir.active)
@@ -7332,10 +7334,7 @@ void mir_capture_initializer(const struct AstNode *expr)
         if (target->elem_size > 1) {
             struct MirInsn *bytes;
 
-            definition = mir_definition(value);
-            if (definition != NULL && type_is_long(definition->type))
-                value = mir_lower_conversion(value, TYPE_INT);
-            bytes = mir_emit_scaled_offset(value, target->elem_size);
+            bytes = mir_emit_scaled_offset(mir_lower_word(value), target->elem_size);
             /* The exact kernels expect no operand type here. */
             bytes->secondary_offset = 0;
             value = bytes->dst;
