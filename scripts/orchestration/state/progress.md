@@ -801,3 +801,13 @@ Probes and generators for the parked sizeof step: repro-s6/probes (362 programs)
 - Census: repair-free 84.7% (3609 of 4261), 8930 events, `reports/ast-coverage-s6m2/`. Left: A1, A2, A4, A5, A10, A12, MX, and single cases of M1, M4, M5, M6.
 - NEXT: part 4, hidden names (A1). Prompt: `~/dcc-plan/execute-s6-hidden-names.md`.
 - Dead-code limit 2. Next free bug number: BUG-367. Parked as before: `s6-sizeof-parked3`, `s6-callee-parked`, `s6-sizeof-elem-parked`.
+- 2026-12-30: 414 performance rows lowered to what main measures, none raised (a998decc, CI green on all three systems).
+- 2026-12-30 Dave decided the questions of `reports/s6c.md`: (1) the type representation is extended as a task of its own after part 4, prompt `execute-type-representation.md`; (2) a program that main rejects and that a fix makes compile to a wrong value blocks the landing, also when a recorded bug is the cause, unless it becomes a clear error (now in the workflow); (3) the three test-tool changes are made.
+- 2026-12-30 Branch `s6-rules`: a 32-bit step of a row pointer whose row size is lost (BUG-277) is an error again; BUG-367 (a parameter that is an array of row pointers) recorded, its fix taken out after review 1 (it broke `*p[0]`; it belongs to the type representation); test tools; the orchestration scripts ignore `DCC_RUNTIME`. Next free bug number: BUG-368.
+- 2026-12-30 Dave confirmed the order: land `s6-rules2`, then part 4 (`execute-s6-hidden-names.md`), then the type representation (`execute-type-representation.md`). Start part 4 as soon as the landing is done.
+- 2026-12-30 The error for 32-bit steps of row pointers was BLOCKING in two reviews (it rejects some valid programs). By the rule it is taken out: local branch `s6-rowstep-parked` (2fbfc156), reviews in `reports/s6rowstep-review1.md` and `-review2.md`. On main such a step still compiles and steps by an element (BUG-277); the type representation must fix it. BUG-368 recorded.
+
+## CURRENT STATE / WHERE TO RESUME (2026-12-30, after S6 part 3; supersedes the entry above; the session resumes from THIS entry)
+- Branch `s6-tools`: test tools, the stricter rule for BLOCKING, BUG-367 and 368 recorded. No change to the compiler.
+- NEXT: part 4, hidden names, prompt `execute-s6-hidden-names.md`. Then the type representation, prompt `execute-type-representation.md`.
+- Dead-code limit 2. Next free bug number: BUG-369. Parked: `s6-sizeof-parked3`, `s6-callee-parked`, `s6-sizeof-elem-parked`, `s6-rowstep-parked`.

@@ -101,3 +101,5 @@ No review from 6 on faulted the `sizeof` step.
 2. Should a program that main rejects, and that a fix makes compile to a wrong value, block a landing when the cause is an open bug?
 3. May I change `check-compile-scaling.py` to a blocking wait, add an output limit to `chk.sh`, and
    let `runall.py` clean up after a run that is stopped?
+
+Answered on 2026-12-30, yes to all three: see `progress.md`.
