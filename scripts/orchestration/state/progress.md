@@ -795,3 +795,9 @@ Probes and generators for the parked sizeof step: repro-s6/probes (362 programs)
 - NEXT 2: branch `s6-m2` (worktree s6-m2, on top of it): M2 passes deleted, BUG-360 and 361 fixed, BUG-362 recorded, faster merge copies, byte shifts and null tests. Needs census, full checks and review.
 - PARKED as before: `s6-sizeof-parked3`, `s6-callee-parked`, `s6-sizeof-elem-parked`. Next free bug number: BUG-363.
 - 2026-12-29: `s6-operands` pushed as 55364f3b, CI green on all three systems. `s6-deadcode` (d7045a27) proved and reviewed, landing. `s6-m2`: M2 counters gone, BUG-363 fixed, next free number BUG-364.
+
+## CURRENT STATE / WHERE TO RESUME (2026-12-29, S6 part 3 complete; supersedes the part 3b entry; the session resumes from THIS entry)
+- Landed in three parts: operand types (final code 9ab56624, `reports/s6d.md`), dead code (d7045a27, `reports/s6dead.md`), M2 repairs (final code 633b92a2, `reports/s6m2.md`).
+- Census: repair-free 84.7% (3609 of 4261), 8930 events, `reports/ast-coverage-s6m2/`. Left: A1, A2, A4, A5, A10, A12, MX, and single cases of M1, M4, M5, M6.
+- NEXT: part 4, hidden names (A1). Prompt: `~/dcc-plan/execute-s6-hidden-names.md`.
+- Dead-code limit 2. Next free bug number: BUG-367. Parked as before: `s6-sizeof-parked3`, `s6-callee-parked`, `s6-sizeof-elem-parked`.
