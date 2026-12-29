@@ -22,6 +22,7 @@ int main(void)
     printf("%d %d %d\n", (int)sizeof ++*p, (int)sizeof *++p, (int)sizeof ++*q);
     printf("%d %d\n", (int)sizeof v, (int)sizeof (++c, u));
     printf("%d\n", (int)sizeof (c + 1) == (int)sizeof (int));
-    printf("%d %d %d\n", ++u, ++c, u - 1);
+    printf("%d %d", ++u, ++c);
+    printf(" %d\n", u - 1);
     return 0;
 }

@@ -83,12 +83,14 @@ def cpm_reason(source):
     return next((reason for pattern, reason in CPM_ONLY if re.search(pattern, source)), None)
 
 
-def skip_config(override, kind, system, m32):
+def skip_config(override, kind, system, m32, gcc=False):
     if override.get('ignore'):
         return 'config'
     if override.get('host') and not (m32 and override.get('requires-32bit-linux-host-compiler')):
         return 'host'
     if kind == 'msvc' and override.get('requires-non-msvc-host-compiler'):
+        return 'host'
+    if gcc and override.get('requires-non-gcc-host-compiler'):
         return 'host'
     if system == 'Darwin' and override.get('requires-non-macos-host-compiler'):
         return 'host'
@@ -109,14 +111,16 @@ def host_compiler(args, env, system, build):
         command = shutil.which('cl', path=builder.env_path(env))
         if not command:
             raise RuntimeError('MSVC cl.exe not found after vcvars setup')
-        return {'kind':'msvc', 'command':command, 'flags':[], 'env':env, 'version':'MSVC ({})'.format(vcvars)}
+        return {'kind':'msvc', 'command':command, 'flags':[], 'env':env, 'version':'MSVC ({})'.format(vcvars), 'gcc':False}
     command = args.cc or env.get('CC') or ('clang' if system == 'Darwin' else 'gcc')
     resolved = shutil.which(command)
     if not resolved:
         raise RuntimeError('C compiler not found: '+command)
     version = subprocess.run([resolved,'--version'], env=env, capture_output=True, text=True, check=True).stdout.splitlines()[0]
+    # Apple's gcc is clang, and its version line says so.
+    gcc = bool(re.search('gcc|GNU', version, re.I)) and 'clang' not in version.lower()
     flags = []
-    if system == 'Linux' and re.search('gcc|GNU', version, re.I):
+    if system == 'Linux' and gcc:
         with tempfile.TemporaryDirectory(prefix='.m32-probe-', dir=str(build)) as folder:
             folder = Path(folder)
             source = folder/'probe.c'
@@ -125,7 +129,7 @@ def host_compiler(args, env, system, build):
                                    env=env, capture_output=True)
             if probe.returncode == 0 and (folder/'probe').is_file():
                 flags = ['-m32']
-    return {'kind':'unix', 'command':resolved, 'flags':flags, 'env':env, 'version':version+(' (-m32)' if flags else '')}
+    return {'kind':'unix', 'command':resolved, 'flags':flags, 'env':env, 'version':version+(' (-m32)' if flags else ''), 'gcc':gcc}
 
 
 def compile_command(compiler, source, exe, override, root, system):
@@ -231,7 +235,7 @@ def main(argv=None):
         counts = {'Passed':0,'Failed':0,'Skipped':0,'config':0,'host':0}
         selected = []
         for name in apps:
-            skip = skip_config(overrides.get(name,{}),compiler['kind'],system,'-m32' in compiler['flags'])
+            skip = skip_config(overrides.get(name,{}),compiler['kind'],system,'-m32' in compiler['flags'],compiler['gcc'])
             if skip:
                 counts[skip] += 1
             else:

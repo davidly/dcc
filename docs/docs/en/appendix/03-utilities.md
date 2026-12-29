@@ -617,6 +617,7 @@ one test, keyed by `name`:
 | `host` | boolean | no | `false` | Skip ordinary host validation; with the 32-bit requirement below, allow only the Linux `-m32` path |
 | `requires-32bit-linux-host-compiler` | boolean | no | `false` | With `host: true`, allow host validation only when Linux GCC's probed `-m32` mode is active |
 | `requires-non-msvc-host-compiler` | boolean | no | `false` | Skip host validation under MSVC |
+| `requires-non-gcc-host-compiler` | boolean | no | `false` | Skip host validation under GCC; Clang and MSVC still run it |
 | `requires-non-macos-host-compiler` | boolean | no | `false` | Skip host validation on macOS |
 | `host-cflags` | string | no | `""` | Replace the default GCC/Clang flags for this app's host build |
 

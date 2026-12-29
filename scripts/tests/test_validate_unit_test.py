@@ -30,6 +30,8 @@ class HostValidationTests(unittest.TestCase):
         self.assertEqual(skip({'requires-non-msvc-host-compiler':True},'msvc','Windows',False),'host')
         self.assertEqual(skip({'requires-non-macos-host-compiler':True},'unix','Darwin',False),'host')
         self.assertIsNone(skip({'requires-non-msvc-host-compiler':True},'unix','Linux',False))
+        self.assertEqual(skip({'requires-non-gcc-host-compiler':True},'unix','Linux',True,gcc=True),'host')
+        self.assertIsNone(skip({'requires-non-gcc-host-compiler':True},'unix','Linux',False,gcc=False))
 
     def test_folded_narrow_multiply_remains_target_only(self):
         apps = json.loads((ROOT/'tests/_test_overrides.json').read_text())['apps']
