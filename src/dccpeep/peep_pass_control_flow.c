@@ -610,11 +610,16 @@ static int is_plain_label(int line)
            label_name_at(line, name);
 }
 
-static int fall_through_reaches(int line)
+/* Whether the line is reached from the one above it. `top_of` marks the back
+ * edges being rotated: each becomes a conditional jump, which falls through. */
+static int fall_through_reaches(int line, const int *top_of)
 {
     while (--line >= 0) {
-        const PeepLineInfo *info = peep_line_info(line);
+        const PeepLineInfo *info;
 
+        if (top_of[line] >= 0)
+            return 1;
+        info = peep_line_info(line);
         if (info->kind == PEEP_LINE_BLANK || info->kind == PEEP_LINE_COMMENT)
             continue;
         return !is_uncond_jp(lines[line]) && !eq(line, "ret");
@@ -1186,7 +1191,7 @@ int pass_rotate_loops(void)
         loops[top].test_end = test_end;
         loops[top].label = next_label++;
         loops[top].starts_true = first_test_passes(top, test_end);
-        if (!loops[top].starts_true && fall_through_reaches(top) &&
+        if (!loops[top].starts_true && fall_through_reaches(top, top_of) &&
             loop_may_stop_early(top, test_end, line)) {
             loops[top].test_end = 0;
             continue;
@@ -1216,7 +1221,7 @@ int pass_rotate_loops(void)
 
         if (loop->test_end != 0) {
             loop->before = metadata_snapshot(&state);
-            if (!loop->starts_true && fall_through_reaches(line)) {
+            if (!loop->starts_true && fall_through_reaches(line, top_of)) {
                 label_name_at(line, name);
                 snprintf(text, sizeof(text), "jp %s ; peep: %s", name,
                          PEEP_ROTATED_LOOP_TAG);
@@ -1274,9 +1279,11 @@ int pass_rotate_loops(void)
         metadata_free(&state);
         state = *after;
         free(after);
-        free(lines[line]);      /* the old back edge is gone */
     }
     metadata_free(&state);
+    for (line = 0; line < nlines; ++line)
+        if (top_of[line] >= 0)
+            free(lines[line]);  /* the old back edges are gone */
     peep_reorder_lines(order, texts, metadata, count);
     free(metadata);
     free(texts);

@@ -99,4 +99,27 @@ L10:
 ld (_h),a
 ld (_g),a
 ret
+; The exit of one loop is the top of the next: the second is entered at its test
+	public _chained
+_chained:
+;@dcc.frame-cacheable
+;@dcc.return-void
+L91:
+ld hl,(_first)
+ld a,l
+cp 20
+jp nc,L92
+call _step
+jp L91
+L92:
+ld hl,(_second)
+ld a,l
+cp 30
+jp nc,L93
+call _step
+jp L92
+L93:
+ld hl,0
+ld (_first),hl
+ret
 end

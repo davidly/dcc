@@ -535,7 +535,7 @@ static void learn_value(int value, int constant)
 static void immediate_values(const char *text, int *high, int *low)
 {
     char *stop;
-    long number = strtol(text, &stop, 0);
+    long number = peep_parse_constant(text, &stop);
     int index;
 
     if (stop != text && *stop == 0) {
@@ -771,7 +771,7 @@ static void number_result(const ValueLine *at)
     }
     if (!strcmp(at->op, "cp") && is_immediate(at->left)) {
         char *stop;
-        long number = strtol(at->left, &stop, 0);
+        long number = peep_parse_constant(at->left, &stop);
 
         if (*stop == 0) {
             state.equal_if_z = value_at(LOC_A);
@@ -852,7 +852,7 @@ static void number_function(int start, int end)
                 number_byte_load(line, to, value_at(from));
             } else if (is_immediate(at->right)) {
                 char *stop;
-                long number = strtol(at->right, &stop, 0);
+                long number = peep_parse_constant(at->right, &stop);
 
                 if (stop != at->right && *stop == 0)
                     number_byte_load(line, to, constant_value(number));
@@ -895,7 +895,7 @@ static void number_function(int start, int end)
                 state.value[slot] = value;
             } else {
                 char *stop;
-                long number = strtol(at->right, &stop, 0);
+                long number = peep_parse_constant(at->right, &stop);
 
                 state.value[slot] = stop != at->right && *stop == 0
                     ? constant_value(number) : 0;
@@ -1552,7 +1552,7 @@ static int address_through_index(int push)
             is_immediate(at->right) && loaded_de < 0) {
             int next = next_code_line(line);
             char *stop;
-            long number = strtol(at->right, &stop, 0);
+            long number = peep_parse_constant(at->right, &stop);
 
             if (*stop == 0 && next < nlines && !claimed[next] &&
                 !strcmp(code[next].op, "add") && !strcmp(code[next].left, "hl") &&

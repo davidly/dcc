@@ -128,4 +128,16 @@ _arguments:
 	ret
 ;@dcc.fastcall _fast
 ;@dcc.volatile-global _v
+; dcc writes -32768 as 4294934528: the low byte is 0 where long has 32 bits too
+	public _wide_constant
+_wide_constant:
+;@dcc.frame-cacheable
+;@dcc.return-void
+	ld hl,4294934528
+	ld (_first),hl
+	ld l,255 ; peep: register_values
+	ld (_second),hl
+	ld l,0 ; peep: register_values
+	ld (_first),hl
+	ret
 	end

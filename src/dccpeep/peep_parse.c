@@ -57,6 +57,41 @@ int parse_ld_de_imm(const char *s, char *val, size_t val_size)
     return 1;
 }
 
+/* strtol(text, end, 0), with the value reduced to a signed 32-bit number.
+ * dcc writes -32768 as 4294934528, which strtol clamps where long has 32 bits. */
+long peep_parse_constant(const char *text, char **end)
+{
+    const char *at = text;
+    unsigned long value = 0;
+    unsigned base = 10;
+    int negative = 0, digits = 0;
+
+    while (isspace((unsigned char)*at))
+        ++at;
+    if (*at == '-' || *at == '+')
+        negative = *at++ == '-';
+    if (*at == '0') {
+        base = 8;
+        if ((at[1] == 'x' || at[1] == 'X') && isxdigit((unsigned char)at[2])) {
+            base = 16;
+            at += 2;
+        }
+    }
+    for (;; ++at, ++digits) {
+        int c = tolower((unsigned char)*at);
+        unsigned digit = isdigit(c) ? (unsigned)(c - '0')
+                       : c >= 'a' && c <= 'f' ? (unsigned)(c - 'a' + 10) : 16u;
+
+        if (digit >= base)
+            break;
+        value = (value * base + digit) & 0xfffffffful;
+    }
+    *end = (char *)(digits ? at : text);
+    if (negative)
+        value = (0ul - value) & 0xfffffffful;
+    return value & 0x80000000ul ? -(long)(0xfffffffful - value) - 1 : (long)value;
+}
+
 int parse_nonneg_int(const char *s, int *out)
 {
     int v;

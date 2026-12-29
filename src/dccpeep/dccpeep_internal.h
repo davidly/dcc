@@ -293,6 +293,7 @@ void write_file(const char *name);
 int parse_ld_hl_imm(const char *s, char *val, size_t val_size);
 int parse_ld_de_imm(const char *s, char *val, size_t val_size);
 int parse_nonneg_int(const char *s, int *out);
+long peep_parse_constant(const char *text, char **end);
 int parse_jp_cond_label(const char *s, const char *cond, char *label);
 int parse_jp_z_label(const char *s, char *label);
 int parse_jp_nz_label(const char *s, char *label);

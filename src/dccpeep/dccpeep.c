@@ -537,7 +537,7 @@ static void find_frame_store_facts(int start, struct FrameStoreFacts *facts)
     if (lowest < -128)
         lowest = -128;
     if (lowest < 128)
-        memset(facts->escaped + lowest + 128, 1, (size_t)(128 - lowest));
+        memset(&facts->escaped[lowest + 128], 1, (size_t)(128 - lowest));
 }
 
 /*

@@ -72,7 +72,7 @@ static void classify_operand(PeepOperand *operand, const char *text)
         operand->kind = PEEP_OPERAND_REGISTER;
         return;
     }
-    value = strtol(text, &end, 0);
+    value = peep_parse_constant(text, &end);
     if (*end == 0) {
         operand->kind = PEEP_OPERAND_IMMEDIATE;
         operand->immediate = value;

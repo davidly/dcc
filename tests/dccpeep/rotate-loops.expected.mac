@@ -93,4 +93,28 @@ L8:
 	ld (_h),a
 	ld (_g),a
 	ret
+; The exit of one loop is the top of the next: the second is entered at its test
+	public _chained
+_chained:
+;@dcc.frame-cacheable
+;@dcc.return-void
+	jr L91 ; peep: jp_to_jr
+LT5:
+	call _step
+L91:
+	ld hl,(_first)
+	ld a,l
+	cp 20
+	jp c,LT5 ; peep: rotated_loop
+	jr L92 ; peep: jp_to_jr
+LT6:
+	call _step
+L92:
+	ld hl,(_second)
+	ld a,l
+	cp 30
+	jp c,LT6 ; peep: rotated_loop
+	ld hl,0
+	ld (_first),hl
+	ret
 	end

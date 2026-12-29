@@ -16,6 +16,9 @@
   `z` after a precision was printed as a letter.
 - dcc marks every function declared `__fastcall` for dccpeep, which took a call
   to one as reading no registers.
+- dccpeep gives the same output on every host. On Windows the new passes read
+  4294934528 (-32768) as 0x7fffffff, and a loop that starts where another ends
+  could be entered without its first test.
 
 ## Names found by declaration (2026-12-29)
 
