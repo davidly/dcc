@@ -17,6 +17,8 @@ EXE = '.exe' if os.name == 'nt' else ''
 PROBES = (
     ('loops', 'for (volatile int i = 0; i < n; ++i) s += i + 1;', 75),
     ('blocks', '{ int v = s; s = v + 1; }', 250),
+    # Lowering asks for the type of each updated or compared value.
+    ('updates', '++s; if (s != 0) switch (n) { case 1: s--; }', 100),
 )
 
 

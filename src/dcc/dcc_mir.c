@@ -3221,7 +3221,7 @@ static int mir_lower_lvalue_address(const struct AstNode *node)
             insn->dst = value;
             insn->src1 = base;
             insn->src2 = index;
-            base_definition = mir_definition(base);
+            base_definition = mir_mutable_definition(base);
             if (base_definition != NULL &&
                 base_definition->opcode == MIR_STRING_ADDRESS) {
                 int target_type = consumer != NULL &&
@@ -3694,7 +3694,7 @@ static int mir_lower_compound_value(const struct AstNode *target,
 /* An access whose lvalue is still untyped has the type its address points to. */
 static void mir_type_access_from_address(struct MirInsn *access)
 {
-    const struct MirInsn *address = mir_definition(access->src1);
+    const struct MirInsn *address = mir_mutable_definition(access->src1);
     int type = address != NULL && type_ptr_depth(address->type) > 0
                    ? type_decay_ptr(address->type) : 0;
 
@@ -3766,7 +3766,7 @@ static int mir_lower_incdec(const struct AstNode *operand, int operation,
     /* An operand without a type of its own has the type its load found. A
      * byte or word update whose new value is not used keeps the untyped form
      * that the schedules expect. */
-    loaded_type = mir_definition(old_value)->type;
+    loaded_type = mir_mutable_definition(old_value)->type;
     if (operand_type == 0 &&
         (type_ptr_depth(loaded_type) > 0 || type_size(loaded_type) == 4 ||
          type_is_bool(loaded_type) || (result_used && !postfix)))
@@ -4470,7 +4470,7 @@ static int mir_lower_struct_value_address(const struct AstNode *node)
         mir_emit_label(end_label);
         if (true_value < 0 || false_value < 0)
             return -1;
-        definition = mir_definition(true_value);
+        definition = mir_mutable_definition(true_value);
         phi_type = definition != NULL ? definition->type
                                       : type_add_ptr(node->type);
         value = mir_new_value();
@@ -5057,7 +5057,7 @@ static int mir_lower_expr_impl(const struct AstNode *node)
             int stride = mir_pointer_arithmetic_stride(node->b, right_pointer_type);
             const struct MirInsn *pointer_definition =
                 mir_mutable_definition(right);
-            const struct MirInsn *offset_definition = mir_definition(left);
+            const struct MirInsn *offset_definition = mir_mutable_definition(left);
             if (stride <= 1 && pointer_definition != NULL &&
                 type_ptr_depth(pointer_definition->type) > 0) {
                 int typed_stride = type_index_elem_size(
@@ -5394,7 +5394,7 @@ static int mir_lower_expr_impl(const struct AstNode *node)
             if (node->op == '=') {
                 const struct MirInsn *source;
                 value = mir_lower_expr(node->b);
-                source = mir_definition(value);
+                source = mir_mutable_definition(value);
                 /* A block-local base resolved during replay may already
                  * have the byte width that the deferred store will use. */
                 if (node != mir_discarded_expr ||
@@ -5484,7 +5484,7 @@ static int mir_lower_expr_impl(const struct AstNode *node)
                  * assumed target needed none (`return *&b = 0x107;`). */
                 else if (node != mir_discarded_expr &&
                          mir_compound_pointer_lhs_deferred(node->a) &&
-                         mir_definition(value) != NULL) {
+                         mir_mutable_definition(value) != NULL) {
                     converted = mir_new_value();
                     insn = mir_emit(MIR_UNARY);
                     insn->dst = converted;
@@ -5708,7 +5708,7 @@ static int mir_lower_expr_impl(const struct AstNode *node)
                 (call_prototype == NULL || !call_prototype->has_proto ||
                  argument_index >= call_prototype->proto_nargs)) {
                 const struct MirInsn *argument_definition =
-                    mir_definition(left);
+                    mir_mutable_definition(left);
                 if (argument_definition != NULL &&
                     argument_definition->type != 0)
                     argument_type = argument_definition->type;
@@ -6177,7 +6177,7 @@ static void mir_lower_stmt(const struct AstNode *node)
         if (mir.switch_depth >= MAX_FLOW || mir.flow_depth >= MAX_FLOW)
             break;
         condition = mir_lower_expr(node->a);
-        definition = mir_definition(condition);
+        definition = mir_mutable_definition(condition);
         /* The cases are compared in the promoted type of the condition. A
          * constant without a type is an int, as the exact kernels expect. */
         switch_type = promote_int_type(definition != NULL && definition->type != 0
