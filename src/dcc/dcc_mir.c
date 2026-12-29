@@ -1303,6 +1303,35 @@ static void mir_report_pointer_parameter_eligibility(void)
     }
 }
 
+/* Takes an object out of the table: its accesses go by name, and what refers to
+ * the objects after it, instructions and block bindings, is renumbered. */
+static void mir_remove_object(int object)
+{
+    int i;
+
+    for (i = 0; i < mir.count; ++i) {
+        if (mir.insns[i].object == object) {
+            /* Deferred loop-header merges have already been resolved.
+             * Preserve the named load when this object is filtered. */
+            if (mir.insns[i].opcode == MIR_OBJECT_MERGE)
+                mir.insns[i].opcode = MIR_LOAD;
+            mir.insns[i].object = -1;
+        } else if (mir.insns[i].object > object) {
+            --mir.insns[i].object;
+        }
+    }
+    for (i = 0; i < mir.block_binding_count; ++i) {
+        if (mir.block_binding_objects[i] == object)
+            mir.block_binding_objects[i] = -1;
+        else if (mir.block_binding_objects[i] > object)
+            --mir.block_binding_objects[i];
+    }
+    if (object + 1 < mir.object_count)
+        memmove(&mir.objects[object], &mir.objects[object + 1],
+                (size_t)(mir.object_count - object - 1) * sizeof(mir.objects[0]));
+    --mir.object_count;
+}
+
 static void mir_filter_pointer_parameter_objects(void)
 {
     int eligible_parameter_count = 0;
@@ -1324,7 +1353,6 @@ static void mir_filter_pointer_parameter_objects(void)
     for (object = mir.object_count - 1; object >= 0; --object) {
         struct MirObject *candidate = &mir.objects[object];
         const char *reason;
-        int instruction;
         int uses;
         unsigned int use_kinds;
         int eligible;
@@ -1339,22 +1367,7 @@ static void mir_filter_pointer_parameter_objects(void)
              (use_kinds &
               (MIR_POINTER_USE_INDEX | MIR_POINTER_USE_MEMBER)) != 0))
             continue;
-        for (instruction = 0; instruction < mir.count; ++instruction) {
-            if (mir.insns[instruction].object == object) {
-                /* Deferred loop-header merges have already been resolved.
-                 * Preserve the named load when this object is filtered. */
-                if (mir.insns[instruction].opcode == MIR_OBJECT_MERGE)
-                    mir.insns[instruction].opcode = MIR_LOAD;
-                mir.insns[instruction].object = -1;
-            } else if (mir.insns[instruction].object > object) {
-                --mir.insns[instruction].object;
-            }
-        }
-        if (object + 1 < mir.object_count)
-            memmove(&mir.objects[object], &mir.objects[object + 1],
-                    (size_t)(mir.object_count - object - 1) *
-                        sizeof(mir.objects[0]));
-        --mir.object_count;
+        mir_remove_object(object);
     }
 }
 
@@ -1382,7 +1395,6 @@ static void mir_filter_address_taken_scalar_objects(void)
 
     for (object = mir.object_count - 1; object >= 0; --object) {
         struct MirObject *candidate = &mir.objects[object];
-        int instruction;
 
         if ((candidate->storage != SC_LOCAL && candidate->storage != SC_PARAM) ||
             type_ptr_depth(candidate->type) != 0 ||
@@ -1391,20 +1403,7 @@ static void mir_filter_address_taken_scalar_objects(void)
             type_size(candidate->type) > 4 ||
             !mir_scalar_object_has_address_escape(object))
             continue;
-        for (instruction = 0; instruction < mir.count; ++instruction) {
-            if (mir.insns[instruction].object == object) {
-                if (mir.insns[instruction].opcode == MIR_OBJECT_MERGE)
-                    mir.insns[instruction].opcode = MIR_LOAD;
-                mir.insns[instruction].object = -1;
-            } else if (mir.insns[instruction].object > object) {
-                --mir.insns[instruction].object;
-            }
-        }
-        if (object + 1 < mir.object_count)
-            memmove(&mir.objects[object], &mir.objects[object + 1],
-                    (size_t)(mir.object_count - object - 1) *
-                        sizeof(mir.objects[0]));
-        --mir.object_count;
+        mir_remove_object(object);
     }
 }
 

@@ -58,6 +58,7 @@
 - A loop condition may test a local that hides a file-scope enumerator (BUG-346).
 - A nested variable no longer shares storage with the enclosing one of the same name
   when a neighbouring block declares that name too (BUG-347).
+- With `-gline`, each block variable has its own debug locations (BUG-349).
 - A block object is found by its declaration in every stage of the compiler, no
   longer by its spelling.
 
