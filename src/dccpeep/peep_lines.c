@@ -471,6 +471,48 @@ void insert_line_tagged(int i, const char *s, const char *tag)
     free(buf);
 }
 
+/* Put the program in a new order: order[n] is the old index of new line n,
+ * or -1 for a line made from texts[n]. A non-NULL texts[n] with an old index
+ * replaces that line's text. Every old line whose text the caller did not
+ * free must appear once. metadata[n] is the new line's debug metadata; the
+ * old metadata is freed. Both arrays' strings are taken over. */
+void peep_reorder_lines(const int *order, char **texts, char **metadata,
+                        int count)
+{
+    char **old_lines, **old_asm;
+    int i;
+
+    if (count > MAX_LINES) {
+        fprintf(stderr, "too many lines\n");
+        exit(1);
+    }
+    old_lines = (char **)malloc((size_t)(nlines + 1) * sizeof(*old_lines));
+    old_asm = (char **)malloc((size_t)(nlines + 1) * sizeof(*old_asm));
+    if (!old_lines || !old_asm) {
+        fprintf(stderr, "out of memory\n");
+        exit(1);
+    }
+    memcpy(old_lines, lines, (size_t)nlines * sizeof(*old_lines));
+    memcpy(old_asm, user_asm_original, (size_t)nlines * sizeof(*old_asm));
+    for (i = 0; i < nlines; ++i)
+        free(debug_metadata[i]);
+    for (i = 0; i < count; ++i) {
+        lines[i] = order[i] >= 0 ? old_lines[order[i]] : texts[i];
+        user_asm_original[i] = order[i] >= 0 ? old_asm[order[i]] : NULL;
+        debug_metadata[i] = metadata[i];
+        if (order[i] >= 0 && texts[i]) {
+            free(lines[i]);
+            lines[i] = texts[i];
+        }
+    }
+    free(old_lines);
+    free(old_asm);
+    if (count > nlines)
+        peep_context.stats.lines_inserted += (unsigned long)(count - nlines);
+    nlines = count;
+    peep_context.program_version++;
+}
+
 static int read_physical_line(FILE *f, char **bufp, size_t *capp)
 {
     size_t len;

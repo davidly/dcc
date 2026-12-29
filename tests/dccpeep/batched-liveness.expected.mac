@@ -15,11 +15,10 @@ _check:
 LS0:
 	rlca
 	jp c,Lyes
-	ld l,(ix-4)
+	ld a,(ix-4) ; peep: register_values
 	ld h,(ix-3)
 	ld e,(ix+4)
 	ld d,(ix+5)
-	ld a,l ; peep: fold_signed_cmp_via_bytes
 	sub e
 	ld a,h
 	sbc a,d

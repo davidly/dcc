@@ -19,7 +19,6 @@ _load_de_live:
 	ld h,(ix-13)
 	ld de,-14
 	xor a
-	ld a,0
 	ld c,e
 	ret
 _load_both_live:

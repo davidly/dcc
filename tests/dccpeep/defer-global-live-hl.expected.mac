@@ -66,11 +66,10 @@ _safe_pop_hl:
 
 _safe_split_sign_extension:
 	ld a,(_byte)
-	ld l,a
+	ld e,a ; peep: register_values
 	rlca
 	sbc a,a
-	ld h,a
-	ex de,hl ; peep: de_copy_before_pop_hl_to_ex
+	ld d,a ; peep: register_values
 	ld hl,(_word) ; peep: defer_global_push_reload
 	add hl,de
 	ret

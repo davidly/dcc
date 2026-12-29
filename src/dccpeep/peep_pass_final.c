@@ -507,6 +507,27 @@ static int is_forward_diamond_arm(int branch, int target,
     return 0;
 }
 
+/* A back edge that pass_rotate_loops made, or a conditional "continue" to
+ * its test: both are mostly taken, and jp cc is then the faster form. */
+static int is_rotated_loop_edge(int branch, int target)
+{
+    char target_name[128];
+    int line;
+
+    if (strstr(lines[branch], "; peep: " PEEP_ROTATED_LOOP_TAG))
+        return target < branch;
+    if (target <= branch)
+        return 0;
+    for (line = target + 1; line < nlines; ++line) {
+        if (starts_label(lines[line]))
+            return 0;
+        if (jump_target_any(lines[line], target_name))
+            return strchr(lines[line], ',') != NULL &&
+                   strstr(lines[line], "; peep: " PEEP_ROTATED_LOOP_TAG) != NULL;
+    }
+    return 0;
+}
+
 int pass_jp_to_jr(void)
 {
     static int addr[MAX_LINES];   /* upper-bound byte address of each line */
@@ -618,7 +639,8 @@ int pass_jp_to_jr(void)
                                                                       label_count)) ||
                       branch_skips_value_to_epilogue(i, target))) ||
                     (conditional &&
-                     (likely_taken_e_counter_backedge(i, target) ||
+                     (is_rotated_loop_edge(i, target) ||
+                      likely_taken_e_counter_backedge(i, target) ||
                       likely_taken_word_range_backedge(i, target) ||
                                             (shortenable_count <= 2 &&
                                              is_forward_diamond_arm(i, target, labels,

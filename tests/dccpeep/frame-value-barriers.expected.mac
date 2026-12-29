@@ -13,8 +13,7 @@ _listed:
 	ld a,5
 	ld (ix-4),a
 	call _peek
-	ld b,(ix-4)
-	ld a,b
+	ld a,(ix-4) ; peep: register_values
 	ld (_g),a
 	ld a,7
 	ld (ix-4),a
@@ -41,8 +40,7 @@ _outside:
 	ld a,5
 	ld (ix-4),a
 	call _peek
-	ld b,(ix-4)
-	ld a,b
+	ld a,(ix-4) ; peep: register_values
 	ld (_g),a
 	ld a,7
 	ld (ix-4),a
@@ -68,8 +66,7 @@ _unmarked:
 	ld a,5
 	ld (ix-4),a
 	call _peek
-	ld b,(ix-4)
-	ld a,b
+	ld a,(ix-4) ; peep: register_values
 	ld (_g),a
 	ld a,7
 	ld (ix-4),a

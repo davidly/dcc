@@ -31,8 +31,7 @@ _slot_reread:
 	ld (ix-1),h
 	ld a,(_flag)
 	ld l,a
-	ld h,0
-	ld a,h
+	ld a,0 ; peep: register_values
 	or l
 	jp z,L2
 	ld l,(ix-2)

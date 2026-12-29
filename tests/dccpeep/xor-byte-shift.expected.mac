@@ -34,13 +34,12 @@ _xor_right15:
 	ret
 
 _xor_d_live:
-	ld d,l ; peep: fold_xor_byte_shift
 	ld a,h
-	xor d
+	xor l ; peep: register_values
 	ld h,a
 	ld a,l
 	or a
-	ld (hl),d
+	ld (hl),l ; peep: register_values
 	ld de,0
 	ret
 
@@ -68,42 +67,32 @@ L900:
 	ret
 
 _xor_signed_shift:
-	push hl
-	ld l,h
-	ld h,0
-	sra l
-	ex de,hl
-	pop hl
+	ld e,h ; peep: register_values
+	ld d,0 ; peep: register_values
+	sra e ; peep: register_values
 	ld a,h
 	xor d
 	ld h,a
 	ld a,l
 	xor e
 	ld l,a
-	ld de,0
+	ld e,d ; peep: register_values
 	ret
 
 _xor_wrong_operation:
-	push hl
-	ld h,l
-	ld l,0
-	ex de,hl
-	pop hl
+	ld e,0 ; peep: register_values
 	ld a,h
-	or d
+	or l ; peep: register_values
 	ld h,a
 	ld a,l
 	xor e
 	ld l,a
-	ld de,0
+	ld d,e ; peep: register_values
 	ret
 
 _xor_label_barrier:
-	push hl
-	ld h,l
-	ld l,0
-	ex de,hl
-	pop hl
+	ld d,l ; peep: register_values
+	ld e,0 ; peep: register_values
 L901:
 	ld a,h
 	xor d
@@ -119,8 +108,6 @@ _xor_other_entry:
 
 _xor_call_barrier:
 	push hl
-	ld l,h
-	ld h,0
 	call _unknown
 	ex de,hl
 	pop hl

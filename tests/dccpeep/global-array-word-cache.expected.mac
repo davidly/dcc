@@ -1,7 +1,6 @@
 	public _f
 _f:
-	ld hl,_arr
-	ex de,hl ; peep: push_hl_load_pop_de_to_ex
+	ld de,_arr ; peep: register_values
 	ld hl,2 ; peep: param_frame
 	add hl,sp
 	ld a,(hl)
@@ -17,8 +16,6 @@ _f:
 	ld c,l ; peep: global_array_word_cache_store
 	ld b,h
 	ld (_gx),hl
-	ld l,c ; peep: global_array_word_cache_load
-	ld h,b
 	ld (_gy),hl
 	ret
 	_arr equ __bssb+0

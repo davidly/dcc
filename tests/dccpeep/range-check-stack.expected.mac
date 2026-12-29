@@ -24,17 +24,19 @@ L2:
 	ret
 ; static function stacked_right_operand
 _right:
-	ld l,(ix+4) ; peep: ix_offset_word_load_direct
-	ld h,(ix+5)
+	ld e,(ix+4) ; peep: register_values
+	ld d,(ix+5) ; peep: register_values
 	ld a,(ix+4)
-	ld e,(ix-2) ; peep: ix_pair_load_to_de
-	ld d,(ix-1)
-	ex de,hl
+	ld l,(ix-2) ; peep: register_values
+	ld h,(ix-1) ; peep: register_values
+	push hl ; peep: preserve_ix_word_signed_range
 	or a
 	sbc hl,de
-	jp c,L3
-	ld l,(ix-2)
-	ld h,(ix-1)
+	jp nc,LR1 ; peep: preserve_ix_word_signed_range
+	pop hl
+	jp L3
+LR1:
+	pop hl ; peep: preserve_ix_word_signed_range
 	ld de,1
 	sbc hl,de
 	jp nc,L4

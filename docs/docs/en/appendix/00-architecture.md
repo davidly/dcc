@@ -614,7 +614,8 @@ compiler-tagged temporary handling live in `peep_pass_once.c`,
 `peep_pass_minmax.c`, `peep_pass_loops.c`, and
 `peep_pass_inline_temp.c`. Label and branch rewrites live in
 `peep_pass_control_flow.c`. Function-wide reuse of `(ix+d)` slot values lives
-in `peep_pass_frame.c`. Post-convergence shared-helper rewrites and
+in `peep_pass_frame.c`, and general register-value, copy and dead-result
+cleanup in `peep_pass_values.c`. Post-convergence shared-helper rewrites and
 terminal cleanup live in `peep_pass_stubs.c` and `peep_pass_final.c`
 respectively, behind `dccpeep_internal.h`.
 
@@ -656,6 +657,19 @@ Key design points:
   Functions with
   volatile slots, `setjmp`, inline assembly, local subroutines or a
   hand-scheduled body are left alone.
+- **Loops test at the bottom.** In time mode `pass_rotate_loops` moves a loop's
+  test below its body, so an iteration runs one jump, not two. The jump to the
+  first test is left out when the constants set just before the loop prove that
+  it passes. A loop with a second way out keeps its shape, because it often
+  stops in its first iteration. It runs just before `jp` becomes `jr`, after
+  every pass that recognizes a loop by its shape.
+- **The last cleanup is general.** `pass_register_values` runs last and matches
+  no particular sequence. It numbers the values in registers, slots and global
+  words, and uses liveness to drop repeated loads, results nobody reads, copies,
+  `ex de,hl` and push/pop pairs. Calls are taken to read their arguments from
+  the stack only, except those to a function the compiler listed as
+  `;@dcc.fastcall NAME`. Globals listed as `;@dcc.volatile-global NAME` keep
+  every load and store.
 - **Two optimization goals.** `-Ot` (default, "time") inlines helper sequences
   for speed; `-Os` ("size") factors recurring sequences into shared `call`
   stubs to shrink the binary. Each helper family counts complete matches first

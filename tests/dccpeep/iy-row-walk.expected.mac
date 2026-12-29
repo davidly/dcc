@@ -29,7 +29,6 @@ LROW:
 	push hl
 	ld de,4 ; peep: walk_row_cached_float_index
 	add iy,de ; peep: walk_row_cached_float_index
-	ld d,0
 	call __fmaf
 	pop bc
 	pop bc

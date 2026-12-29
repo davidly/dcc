@@ -12,7 +12,7 @@ _MinMax:
 	jr z,Leven
 	cp 6
 	jr nz,Lodd
-	ld l,6
+	ld l,a ; peep: register_values
 	jr Ldone
 Lodd:
 	cp c

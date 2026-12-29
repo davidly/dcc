@@ -73,13 +73,18 @@ end
                 self.assertNotIn('global_word_cache_store_field', output)
 
     def test_field_cache_keeps_de_return_values_and_observed_carry(self):
-        self.assertNotIn('global_word_cache_load_field',
-                         self.optimize(self.field_source('')))
-        self.assertIn('global_word_cache_load_field',
-                      self.optimize(self.field_source('', void=True)))
+        # A cached address is stored in BC once; the second access reads (bc).
+        uncached = self.optimize(self.field_source(''))
+        self.assertNotIn('global_word_cache_store_field', uncached)
+        self.assertEqual(uncached.count('add hl,de'), 2)
+        cached = self.optimize(self.field_source('', void=True))
+        self.assertIn('global_word_cache_store_field', cached)
+        self.assertEqual(cached.count('add hl,de'), 1)
+        self.assertIn('ld a,(bc)', cached)
         output = self.optimize(self.field_source(
             'jp c,Lcarry\ncall _consume\nLcarry:\ncall _consume'))
-        self.assertNotIn('global_word_cache_load_field', output)
+        self.assertNotIn('global_word_cache_store_field', output)
+        self.assertEqual(output.count('add hl,de'), 2)
 
     def test_exchange_tracks_values_into_the_other_register_pair(self):
         output = self.optimize(self.field_source(

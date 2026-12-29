@@ -32,8 +32,9 @@ class WordReturnTests(unittest.TestCase):
         self.assertTrue('ld d,(ix+5)' in unknown or 'ld h,(ix+5)' in unknown)
 
     def test_a_byte_is_widened_in_de(self):
+        # DE is stored before the call, which takes its arguments on the stack.
         text = self.optimize('ld a,(_byte)\nld l,a\nld h,0\nex de,hl\nld l,(ix+4)\nld h,(ix+5)\n'
-                             'call _use\nadd hl,de')
+                             'ld (_wide),de\ncall _use\nadd hl,de')
         self.assertNotIn('ex de,hl', text)
         self.assertIn('ld d,0', text)
 

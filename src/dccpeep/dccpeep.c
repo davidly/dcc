@@ -2908,6 +2908,66 @@ static int pass_dead_hl_load_before_ldhl(void)
     return changed;
 }
 
+/* Names the compiler listed with ";@dcc.MARKER NAME" lines, sorted. They are
+ * collected once: passes never add or remove such a line. */
+typedef struct PeepNameSet {
+    const char *marker;
+    const char **names;
+    int count;
+} PeepNameSet;
+
+/* These take arguments in HL, DE and BC instead of on the stack. */
+static PeepNameSet fastcall_names = { ";@dcc.fastcall ", NULL, 0 };
+static PeepNameSet volatile_names = { ";@dcc.volatile-global ", NULL, 0 };
+
+static int compare_names(const void *a, const void *b)
+{
+    return strcmp(*(const char *const *)a, *(const char *const *)b);
+}
+
+static void collect_names(PeepNameSet *set)
+{
+    const size_t marker_len = strlen(set->marker);
+    int i;
+
+    for (i = 0; i < nlines; ++i)
+        if (!strncmp(lines[i], set->marker, marker_len))
+            ++set->count;
+    if (set->count == 0)
+        return;
+    set->names = (const char **)malloc((size_t)set->count * sizeof(*set->names));
+    if (set->names == NULL) {
+        fprintf(stderr, "out of memory\n");
+        exit(1);
+    }
+    set->count = 0;
+    for (i = 0; i < nlines; ++i)
+        if (!strncmp(lines[i], set->marker, marker_len))
+            set->names[set->count++] = xstrdup2(lines[i] + marker_len);
+    qsort(set->names, (size_t)set->count, sizeof(*set->names), compare_names);
+}
+
+static int name_is_listed(const PeepNameSet *set, const char *name)
+{
+    return set->count > 0 &&
+           bsearch(&name, set->names, (size_t)set->count, sizeof(*set->names),
+                   compare_names) != NULL;
+}
+
+int peep_symbol_is_volatile(const char *operand)
+{
+    char name[MAX_LINE];
+    size_t length;
+
+    operand += operand[0] == '(';
+    length = strcspn(operand, "+-) ");
+    if (length >= sizeof(name))
+        return 1;
+    memcpy(name, operand, length);
+    name[length] = 0;
+    return name_is_listed(&volatile_names, name);
+}
+
 int peep_call_uses_stack_args_only(const char *s)
 {
     char tmp[MAX_LINE];
@@ -2924,7 +2984,7 @@ int peep_call_uses_stack_args_only(const char *s)
                strcmp(name, "__mset") == 0;
     }
 
-    return name[0] == '_';
+    return name[0] == '_' && !name_is_listed(&fastcall_names, name);
 }
 
 /* Stack-argument C calls end the lifetime of caller-clobbered registers.
@@ -14292,6 +14352,8 @@ int main(int argc, char **argv)
     read_file(infile);
     peep_report_register_directives();
     capture_original_extrns();
+    collect_names(&fastcall_names);
+    collect_names(&volatile_names);
 
     /* Needed by pass_walk_row_cached_float_index: a call to another
      * function in this same file that itself gets a loop promoted to IY
@@ -14745,6 +14807,13 @@ int main(int argc, char **argv)
     /* Before jp_to_jr, which decides each retargeted jump's final form. */
     if (RUN_PASS(pass_loop_edge_skip_reload))
         RUN_PASS(pass_labels);
+    /* After everything that recognizes loops, before their jumps are sized. */
+    if (!peep_context.options.optimize_size) {
+        if (RUN_PASS(pass_small_const_incr_carry_skip))
+            RUN_PASS(pass_labels);
+        if (RUN_PASS(pass_rotate_loops))
+            RUN_PASS(pass_remove_unreferenced_labels);
+    }
     RUN_PASS(pass_jp_to_jr);
     /* Deliberately after jp_to_jr: this pass emits a mostly-taken backward
      * conditional loop edge, for which JP cc is 10T versus JR cc's 12T. */
@@ -14756,6 +14825,16 @@ int main(int argc, char **argv)
      * made above stay valid; the ex rewrite only shrinks code. */
     if (RUN_PASS(pass_push_hl_pop_pair_to_copy))
         RUN_PASS(pass_de_copy_before_pop_hl_to_ex);
+    /* General cleanup of what the shape-matching passes above left behind.
+     * It must not run earlier: it would change shapes they look for. */
+    do {
+        while (RUN_PASS(pass_register_values) && RUN_PASS(pass_frame_values))
+            ;
+        /* Its two adjacent reloads may only now have come together. */
+        changed = RUN_PASS(pass_preserve_ix_word_across_signed_range);
+        if (changed)
+            RUN_PASS(pass_jp_to_jr);
+    } while (changed);
 
     /* Machine-level register-allocation census on the exact final line stream
      * that is about to be written, so reported line numbers correlate with

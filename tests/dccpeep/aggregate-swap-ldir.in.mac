@@ -1,4 +1,12 @@
 ; dcc stage-1d output
+;@dcc.frame-cacheable
+;@dcc.frame-objects
+push ix
+ld ix,0
+add ix,sp
+ld hl,-8
+add hl,sp
+ld sp,hl
 ld l,c
 ld h,b
 ex de,hl
@@ -64,5 +72,7 @@ ld bc,6
 ldir
 ld l,(ix-6)
 ld h,(ix-5)
+ld sp,ix
+pop ix
 ret
 end

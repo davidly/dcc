@@ -317,6 +317,20 @@ static int prepare_function(FrameFunction *function)
     return 1;
 }
 
+/* For other passes: the slots of a function a pointer can reach, or 0 when
+ * its frame does not follow the conventions slot reasoning depends on. */
+int peep_frame_slots_escaping(int start, int end, unsigned char *escaped)
+{
+    FrameFunction function;
+
+    function.start = start;
+    function.end = end;
+    if (!prepare_function(&function))
+        return 0;
+    memcpy(escaped, function.escaped, SLOT_COUNT);
+    return 1;
+}
+
 /* ------------------------------------------------------------------ */
 /* Planned edits                                                      */
 

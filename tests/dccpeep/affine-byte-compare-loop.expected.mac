@@ -14,10 +14,9 @@ _check:
 	add hl,sp
 	ld a,(hl) ; peep: affine_byte_compare_loop
 	add a,e ; peep: affine_byte_compare_loop
-	ld h,a ; peep: affine_byte_compare_loop
+	ld e,a ; peep: register_values
 	add a,124 ; peep: affine_byte_compare_loop
 	ld d,a ; peep: affine_byte_compare_loop
-	ld e,h ; peep: affine_byte_compare_loop
 Lloop:
 	ld a,(bc) ; peep: affine_byte_compare_loop
 	cp e

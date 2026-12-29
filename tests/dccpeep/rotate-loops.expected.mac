@@ -1,0 +1,96 @@
+; dcc stage-1d output
+; The first test is known to pass: enter at the body
+	public _known
+_known:
+;@dcc.frame-cacheable
+;@dcc.frame-objects
+;@dcc.return-void
+	push iy
+	ld iy,0
+LT0:
+	ld (iy+0),7
+	inc iy
+	push iy
+	pop hl
+	ld a,l
+	cp 20
+	jp c,LT0 ; peep: rotated_loop
+	pop iy
+	ret
+; The same, but the body uses what the test left in HL
+	public _known_used
+_known_used:
+;@dcc.frame-cacheable
+;@dcc.frame-objects
+;@dcc.return-void
+	push iy
+	ld iy,0
+	jr L11 ; peep: jp_to_jr
+LT1:
+	ld (_g),hl
+	inc iy
+L11:
+	push iy
+	pop hl
+	ld a,l
+	cp 20
+	jp c,LT1 ; peep: rotated_loop
+	pop iy
+	ret
+; A count from memory might be zero: test first
+	public _unknown
+_unknown:
+;@dcc.frame-cacheable
+;@dcc.frame-objects
+;@dcc.return-void
+	ld a,(_g)
+	ld b,a
+	jr L3 ; peep: jp_to_jr
+LT2:
+	ld (_h),a
+	dec b
+L3:
+	ld a,b
+	or a
+	jp nz,LT2 ; peep: rotated_loop
+	ld (_h),a
+	ld (_g),a
+	ret
+; A search has a second way out and often stops at once: left alone
+	public _search
+_search:
+;@dcc.frame-cacheable
+;@dcc.frame-objects
+;@dcc.return-void
+	ld hl,(_g)
+L5:
+	ld a,(hl)
+	or a
+	jp z,L6
+	cp 9
+	ret z ; peep: cond_jp_to_cond_ret
+	inc hl
+	jp L5
+L6:
+	ld (_h),a
+	ret
+; The exit does not follow the loop: left alone
+	public _elsewhere
+_elsewhere:
+;@dcc.frame-cacheable
+;@dcc.frame-objects
+;@dcc.return-void
+	ld a,(_g)
+	ld b,a
+	jr L8 ; peep: jp_to_jr
+LT4:
+	ld (_h),a
+	dec b
+L8:
+	ld a,b
+	or a
+	jp nz,LT4 ; peep: rotated_loop
+	ld (_h),a
+	ld (_g),a
+	ret
+	end

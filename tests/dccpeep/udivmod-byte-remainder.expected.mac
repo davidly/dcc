@@ -5,9 +5,8 @@ _f:
 	ld (ix-6),l
 	ld (ix-5),h
 	ld a,e ; peep: udivmod_byte_remainder
-	ld l,c
-	ld h,b
-	ex de,hl
+	ld e,c ; peep: register_values
+	ld d,b ; peep: register_values
 	ld l,(ix-2)
 	ld h,(ix-1)
 	add hl,de
@@ -21,19 +20,16 @@ _guard_a_use:
 	call __udivmod
 	ld (ix-6),l
 	ld (ix-5),h
-	ex de,hl
-	ld (ix-10),l
-	ld (ix-9),h
-	ld l,a
-	ld h,b
-	ex de,hl
+	ld (ix-10),e ; peep: register_values
+	ld (ix-9),d ; peep: register_values
+	ld e,a ; peep: register_values
+	ld d,b ; peep: register_values
 	ld l,(ix-2)
 	ld h,(ix-1)
 	add hl,de
 	push hl
-	ld l,(ix-10)
+	ld a,(ix-10) ; peep: register_values
 	ld h,(ix-9)
-	ld a,l
 	pop hl
 	ld (hl),a
 	ld l,(ix-6)

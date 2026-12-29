@@ -7,7 +7,6 @@ _carry_kept:
 	ld hl,(_a)
 	ld de,(_b)
 	or a
-	inc bc
 	sbc hl,de
 	ld (_a),hl
 	ret
@@ -48,8 +47,6 @@ _shift:
 	rl e
 	ld a,e
 	ld (_b),a
-	ld b,7
-	rrca
 	ld sp,ix
 	pop ix
 	ret

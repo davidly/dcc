@@ -4,7 +4,7 @@ _byte_table_add_global:
 	ld hl,(_pc)
 	add hl,de
 	ld (_pc),hl
-	ld de,0
+	ld e,d ; peep: register_values
 	ret
 
 Lloop:

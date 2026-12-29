@@ -1867,10 +1867,8 @@ _strxfrm:
         pop     de              ; DE = s1
         push    hl              ; save s2 for the returned source length
 
-sxf_copy:
-        ld      a,b
-        or      c
-        jr      z,sxf_scan
+        jr      sxf_copy
+sxf_copy_b:
         ld      a,(hl)
         or      a
         jr      z,sxf_terminate
@@ -1878,7 +1876,10 @@ sxf_copy:
         inc     hl
         inc     de
         dec     bc
-        jr      sxf_copy
+sxf_copy:
+        ld      a,b
+        or      c
+        jr      nz,sxf_copy_b
 
 sxf_scan:
         ld      a,(hl)
@@ -1909,11 +1910,8 @@ __scsp:
         ld      b,(hl)          ; BC = reject
         push    bc              ; saved reject pointer
         ex      de,hl           ; HL = s
-scsp_outer:
-        ld      c,(hl)          ; invariant source byte for the inner scan
-        ld      a,c
-        or      a
-        jr      z,scsp_ret_count
+        jr      scsp_outer
+scsp_outer_b:
         pop     de
         push    de              ; DE = reject start
 scsp_inner:
@@ -1924,7 +1922,11 @@ scsp_inner:
         or      a               ; reject NUL cannot match non-NUL C
         jr      nz,scsp_inner
         inc     hl
-        jr      scsp_outer
+scsp_outer:
+        ld      c,(hl)          ; invariant source byte for the inner scan
+        ld      a,c
+        or      a
+        jr      nz,scsp_outer_b
 scsp_ret_count:
         pop     de              ; discard saved reject
         ex      de,hl           ; DE = current s
@@ -1992,11 +1994,8 @@ __sspn:
         ld      b,(hl)          ; BC = accept
         push    bc              ; saved accept pointer
         ex      de,hl           ; HL = s
-sspn_outer:
-        ld      c,(hl)          ; invariant source byte for the inner scan
-        ld      a,c
-        or      a
-        jr      z,sspn_ret_count
+        jr      sspn_outer
+sspn_outer_b:
         pop     de
         push    de              ; DE = accept start
 sspn_inner:
@@ -2009,7 +2008,11 @@ sspn_inner:
         jr      sspn_ret_count
 sspn_match:
         inc     hl
-        jr      sspn_outer
+sspn_outer:
+        ld      c,(hl)          ; invariant source byte for the inner scan
+        ld      a,c
+        or      a
+        jr      nz,sspn_outer_b
 sspn_ret_count:
         pop     de              ; discard saved accept
         ex      de,hl           ; DE = current s
@@ -4108,6 +4111,14 @@ pf_pct_next:
         cp      '%'
         jp      z,pf_emit_and_loop
 
+        ; Every conversion and length letter sorts above the flags and digits,
+        ; so the common %d/%s/%c/%lu forms skip all of the tests below.
+        cp      '9'+1
+        jp      nc,pf_pct_done_width
+
+        cp      '.'
+        jr      z,pf_pct_dot
+
         cp      '-'
         jr      z,pf_pct_left
 
@@ -4119,22 +4130,10 @@ pf_pct_next:
         cp      ' '
         jp      z,pf_pct_space
 
-        cp      '.'
-        jr      z,pf_pct_dot
-
-        ; C99 size_t length modifier.  In dcc, size_t is 16-bit, so
-        ; %zu/%zd/%zi/%zx/%zX use the ordinary 16-bit integer handlers.
-        cp      'z'
-        jp      z,pf_pct_z
-
         ; Decimal field width: %2d / %3u / %8s etc.  A leading '0' (before any
         ; width digit) is the '0' zero-pad flag, not a width digit.
         cp      '0'
         jp      c,pf_pct_done_width
-        cp      '9'+1
-        jp      nc,pf_pct_done_width
-
-        cp      '0'
         jr      nz,pf_pct_acc
         ld      a,(pf_width)
         or      a
@@ -4224,7 +4223,11 @@ pf_acc_max:
         ld      a,255
         ret
 
-pf_pct_z:
+; C99 size_t length modifier.  In dcc, size_t is 16-bit, so
+; %zu/%zd/%zi/%zx/%zX use the ordinary 16-bit integer handlers.
+pf_pct_not_f:
+        cp      'z'
+        jr      nz,pf_emit_and_loop
         ld      a,(hl)
         or      a
         ret     z
@@ -4243,34 +4246,34 @@ pf_pct_done_width:
         cp      'i'
         jp      z,pf_d
         cp      'x'
-        jr      nz,pf_pct_not_xl
-        push    hl                      ; save fmt ptr before clobbering HL
-        ld      hl,(pf_hexl_hook)
-        jp      (hl)                    ; handler pops HL to restore fmt ptr
-pf_pct_not_xl:
+        jr      z,pf_pct_xl
         cp      'X'
-        jr      nz,pf_pct_not_xu
-        push    hl
-        ld      hl,(pf_hexu_hook)
-        jp      (hl)
-pf_pct_not_xu:
+        jr      z,pf_pct_xu
         cp      'o'
-        jr      nz,pf_pct_not_o
-        push    hl
-        ld      hl,(pf_oct_hook)
-        jp      (hl)
-pf_pct_not_o:
+        jr      z,pf_pct_o
         cp      'l'
-        jr      nz,pf_pct_not_l
-        push    hl                      ; save fmt ptr before clobbering HL
-        ld      hl,(pf_long_hook)
-        jp      (hl)                    ; handler pops HL to restore fmt ptr
-pf_pct_not_l:
+        jr      z,pf_pct_l
         cp      'f'
-        jr      nz,pf_emit_and_loop
+        jr      nz,pf_pct_not_f
         push    hl                      ; save fmt ptr before clobbering HL
         ld      hl,(pf_float_hook)
         jp      (hl)                    ; handler pops HL to restore fmt ptr
+pf_pct_l:
+        push    hl
+        ld      hl,(pf_long_hook)
+        jp      (hl)
+pf_pct_xl:
+        push    hl
+        ld      hl,(pf_hexl_hook)
+        jp      (hl)
+pf_pct_xu:
+        push    hl
+        ld      hl,(pf_hexu_hook)
+        jp      (hl)
+pf_pct_o:
+        push    hl
+        ld      hl,(pf_oct_hook)
+        jp      (hl)
 
 pf_emit_and_loop:
         call    pf_emit_a
@@ -4501,17 +4504,18 @@ pf_s_no_prepad:
                                     ; pf_emit_a uses it as printf's running
                                     ; total-chars-emitted count and increments
                                     ; it as a side effect on every call).
-pf_s_loop:
-        ld      a,d
-        or      e
-        jr      z,pf_s_done       ; precision limit reached
+        jp      pf_s_loop
+pf_s_loop_b:
         ld      a,(hl)
         or      a
         jr      z,pf_s_done       ; NUL reached first
         inc     hl
         call    pf_emit_a
         dec     de
-        jr      pf_s_loop
+pf_s_loop:
+        ld      a,d
+        or      e
+        jp      nz,pf_s_loop_b
 pf_s_done:
         ld      a,(pf_left)
         or      a
@@ -4787,13 +4791,14 @@ pfe_con:
 pf__slen_hl:
         push    bc
         ld      bc,0
+        jr      pfsl1
+pfsl1_b:
+        inc     hl
+        inc     bc
 pfsl1:
         ld      a,(hl)
         or      a
-        jr      z,pfsl2
-        inc     hl
-        inc     bc
-        jr      pfsl1
+        jp      nz,pfsl1_b
 pfsl2:
         ld      d,b
         ld      e,c
@@ -5774,6 +5779,10 @@ pf_ls:
         call    pf_wstrlen_hl      ; A = wide string length, HL preserved by stack
         call    pf_pad_a
         pop     hl
+        jr      pf_ls_loop
+pf_ls_loop_b:
+        ld      a,e
+        call    pf_emit_a
 pf_ls_loop:
         ld      a,(hl)
         inc     hl
@@ -5781,10 +5790,7 @@ pf_ls_loop:
         ld      a,(hl)
         inc     hl                 ; skip high byte
         or      e
-        jr      z,pf_ls_done
-        ld      a,e
-        call    pf_emit_a
-        jr      pf_ls_loop
+        jr      nz,pf_ls_loop_b
 pf_ls_done:
         pop     de
         pop     hl
@@ -6263,25 +6269,27 @@ __asfl:
 
         ; Print "Assertion failed: " prefix.
         ld      hl,__asfl_pfx
+        jr      afpfx
+afpfx_b:
+        ld      e,a
+        call    __conout
+        inc     hl
 afpfx:
         ld      a,(hl)
         or      a
-        jr      z,afmsg
-        ld      e,a
-        call    __conout
-        inc     hl
-        jr      afpfx
+        jr      nz,afpfx_b
 afmsg:
         ; Print the caller-supplied message string.
         ld      hl,(__asfl_msg)
-afstr:
-        ld      a,(hl)
-        or      a
-        jr      z,afnl
+        jr      afstr
+afstr_b:
         ld      e,a
         call    __conout
         inc     hl
-        jr      afstr
+afstr:
+        ld      a,(hl)
+        or      a
+        jr      nz,afstr_b
 afnl:
         ld      e,0ah           ; newline (__conout adds CR before LF)
         call    __conout
@@ -6491,11 +6499,8 @@ at_plus:
         jr      nz,at_digits
         inc     hl
 
-at_digits:
-        ld      a,(hl)
-        sub     '0'
-        cp      10
-        jr      nc,at_done_abs
+        jr      at_digits
+at_digits_b:
         inc     hl
 
         ; Switch to main registers. A retains the digit.
@@ -6522,7 +6527,11 @@ at_digits:
         inc     h
 at_no_carry:
         exx
-        jr      at_digits
+at_digits:
+        ld      a,(hl)
+        sub     '0'
+        cp      10
+        jr      c,at_digits_b
 
 at_done_abs:
         ; Shadow registers are active.
@@ -6594,12 +6603,8 @@ atl_plus:
         jr      nz,atl_dig
         inc     hl
 
-atl_dig:
-        ; Shadow registers active here.
-        ld      a,(hl)
-        sub     '0'
-        cp      10
-        jr      nc,atl_fin
+        jr      atl_dig
+atl_dig_b:
         inc     hl
 
         ; A = digit.  Switch to accumulator registers.
@@ -6639,7 +6644,12 @@ atl_dig:
 
 atl_next:
         exx                    ; back to pointer/sign registers
-        jr      atl_dig
+atl_dig:
+        ; Shadow registers active here.
+        ld      a,(hl)
+        sub     '0'
+        cp      10
+        jr      c,atl_dig_b
 
 atl_fin:
         ; Shadow registers active.  Switch back to accumulator while
@@ -8427,16 +8437,17 @@ apseek_read_failed:
 apseek_doscan:
         ld      hl,__dma+127
         ld      b,0
-apseek_scan:
-        ld      a,(hl)
-        cp      1ah
-        jr      nz,apseek_scandone
+        jr      apseek_scan
+apseek_scan_b:
         inc     b
         ld      a,b
         cp      128
         jr      z,apseek_scandone
         dec     hl
-        jr      apseek_scan
+apseek_scan:
+        ld      a,(hl)
+        cp      1ah
+        jr      z,apseek_scan_b
 apseek_scandone:
         ; B holds the trailing 0x1A count (0-128) here - subtract it from
         ; the saved untrimmed length's low word (E) while B still holds
@@ -10029,12 +10040,11 @@ __lds:
         ; sign = sign(dvd) XOR sign(dvs). D still holds dvs_h's high byte
         ; unclobbered from entry (nothing between entry and here touches
         ; D/E), so no memory re-read is needed for it.
-        ld      a,(ix+7)        ; high byte of LHS_H (dvd)
+        ld      a,h             ; high byte of LHS_H (dvd)
         xor     d               ; XOR with high byte of RHS_H (dvs), live in D
         ld      (__ldv_sign),a  ; bit7 = result sign
         ; If dvd negative: negate it
-        ld      a,(ix+7)
-        bit     7,a
+        bit     7,h
         jr      z,ldivs_dvd_pos
         ld      de,(__ldv_dvd_l)
         ld      hl,0
@@ -12033,14 +12043,15 @@ _puts:
         pop     bc
         ex      (sp),hl         ; HL = str
         push    bc
-puts_loop:
-        ld      a,(hl)
-        or      a
-        jr      z,puts_nl
+        jr      puts_loop
+puts_loop_b:
         ld      e,a
         call    __conout
         inc     hl
-        jr      puts_loop
+puts_loop:
+        ld      a,(hl)
+        or      a
+        jr      nz,puts_loop_b
 puts_nl:
         ld      e,0ah
         call    __conout                ; '\n' (with CR+LF translation)
@@ -12598,14 +12609,15 @@ __fps:
         ; console path
         ld      l,(ix+4)
         ld      h,(ix+5)
-fputs_con:
-        ld      a,(hl)
-        or      a
-        jr      z,fputs_con_done
+        jr      fputs_con
+fputs_con_b:
         ld      e,a
         call    __conout
         inc     hl
-        jr      fputs_con
+fputs_con:
+        ld      a,(hl)
+        or      a
+        jr      nz,fputs_con_b
 fputs_con_done:
         ld      hl,0
         pop     ix
@@ -12616,13 +12628,14 @@ fputs_file:
         ld      h,(ix+5)
         push    hl
         ld      bc,0
+        jr      fputs_sl
+fputs_sl_b:
+        inc     hl
+        inc     bc
 fputs_sl:
         ld      a,(hl)
         or      a
-        jr      z,fputs_sl_done
-        inc     hl
-        inc     bc
-        jr      fputs_sl
+        jr      nz,fputs_sl_b
 fputs_sl_done:
         pop     hl                      ; str
         ; _write(fp, str, len)
@@ -13508,11 +13521,8 @@ sc_c_width_known:
         jr      z,sc_c_loop
         call    sc_next_arg
         ld      (sc_dest),hl
-sc_c_loop:
-        ld      hl,(sc_width)
-        ld      a,h
-        or      l
-        jr      z,sc_c_done
+        jr      sc_c_loop
+sc_c_loop_b:
         call    sc_get_w
         jp      c,sc_input_fail
         ld      b,a                     ; preserve char across sc_assign
@@ -13524,7 +13534,11 @@ sc_c_loop:
         jr      z,sc_c_loop
         ld      a,b
         call    sc_store_char
-        jr      sc_c_loop
+sc_c_loop:
+        ld      hl,(sc_width)
+        ld      a,h
+        or      l
+        jr      nz,sc_c_loop_b
 sc_c_done:
         ld      a,(sc_assign)
         or      a
@@ -15023,21 +15037,21 @@ FUFNZ:
         ld      h,l           ; skip eight leading zero bits together
         ld      l,0
         ld      b,134
-FUFN1:
-        bit     7,h
-        jr      nz,FUFND
+        jr      FUFN1
+FUFN1_b:
         add     hl,hl
         dec     b
-        jr      FUFN1
+FUFN1:
+        bit     7,h
+        jr      z,FUFN1_b
 FUFND:
         ld      c,h            ; C = normalized high byte
-        ld      a,l
-        ld      h,a            ; HL low word = (norm_low << 8)
+        ld      h,l            ; HL low word = (norm_low << 8)
         ld      l,0
         ld      a,b
         srl     a              ; A = exponent >> 1, carry = exponent bit 0
         ld      d,a
-        ld      e,0
+        ld      e,l
         rr      e              ; exponent bit 0 -> packed E bit 7
         ld      a,c
         and     7fh            ; mantissa bits 22..16
@@ -15575,8 +15589,7 @@ FUNR:
         ld      d,c             ; D = sign (final)
         res     7,e
         ld      c,e             ; C = mantissa high byte candidate
-        ld      a,b
-        or      a
+        or      a               ; A still holds the exponent
         jr      z,FUNRZ
         set     7,c
         ret
@@ -15811,8 +15824,7 @@ __fmf:
         ld      b,a             ; temporary B exponent
         res     7,e
         ld      d,e             ; temporary B high mantissa byte
-        ld      a,b
-        or      a
+        or      a               ; A still holds B's exponent
         jr      z,FMFUB_Z
         set     7,d
 FMFUB_Z:
@@ -17498,10 +17510,8 @@ fmd_xld:
         ld      e,0
         ld      hl,0
         jp      FMDRET
-fmd_xnrm:
-        ld      a,(__fmd_xhi)
-        bit     7,a
-        jr      nz,fmd_xnrm_done
+        jr      fmd_xnrm
+fmd_xnrm_b:
         ld      hl,(__fmd_xlo)
         add     hl,hl
         ld      (__fmd_xlo),hl
@@ -17511,7 +17521,10 @@ fmd_xnrm:
         ld      hl,(__fmd_xexp)
         dec     hl
         ld      (__fmd_xexp),hl
-        jr      fmd_xnrm
+fmd_xnrm:
+        ld      a,(__fmd_xhi)
+        bit     7,a
+        jr      z,fmd_xnrm_b
 fmd_xnrm_done:
 
         ; ---- load + normalize y (y != 0 guaranteed) ----
@@ -17535,10 +17548,8 @@ fmd_yld:
         ld      l,(ix+8)
         ld      h,(ix+9)
         ld      (__fmd_ylo),hl
-fmd_ynrm:
-        ld      a,(__fmd_yhi)
-        bit     7,a
-        jr      nz,fmd_ynrm_done
+        jr      fmd_ynrm
+fmd_ynrm_b:
         ld      hl,(__fmd_ylo)
         add     hl,hl
         ld      (__fmd_ylo),hl
@@ -17548,7 +17559,10 @@ fmd_ynrm:
         ld      hl,(__fmd_yexp)
         dec     hl
         ld      (__fmd_yexp),hl
-        jr      fmd_ynrm
+fmd_ynrm:
+        ld      a,(__fmd_yhi)
+        bit     7,a
+        jr      z,fmd_ynrm_b
 fmd_ynrm_done:
 
         xor     a
@@ -17632,10 +17646,8 @@ FMDMOD_NORMALIZE:
         ld      e,0
         ld      hl,0
         jp      FMDRET
-FMDMOD_NORM_LOOP:
-        ld      a,(__fmd_xhi)
-        bit     7,a
-        jr      nz,FMDMOD_HAVE_EXP
+        jr      FMDMOD_NORM_LOOP
+FMDMOD_NORM_LOOP_b:
         ld      hl,(__fmd_xlo)
         add     hl,hl
         ld      (__fmd_xlo),hl
@@ -17645,7 +17657,10 @@ FMDMOD_NORM_LOOP:
         ld      hl,(__fmd_xexp)
         dec     hl
         ld      (__fmd_xexp),hl
-        jr      FMDMOD_NORM_LOOP
+FMDMOD_NORM_LOOP:
+        ld      a,(__fmd_xhi)
+        bit     7,a
+        jr      z,FMDMOD_NORM_LOOP_b
 FMDMOD_HAVE_EXP:
         ; significand normalized (bit 23 set), exponent signed in __fmd_xexp.
         ld      hl,(__fmd_xexp)
@@ -18036,14 +18051,15 @@ __fulf:
         ret
 FUL1:
         ld      b,158          ; exponent for bit 31
-FUL2:
-        bit     7,d
-        jr      nz,FUL3
+        jr      FUL2
+FUL2_b:
         add     hl,hl
         rl      e
         rl      d
         dec     b
-        jr      FUL2
+FUL2:
+        bit     7,d
+        jr      z,FUL2_b
 FUL3:
         ; DE:HL is normalized with D bit 7 as the hidden mantissa bit.
         ; Pack directly from the live registers: fraction bytes are D.low7,
@@ -21046,13 +21062,14 @@ frexp_subnormal:
         ld      bc,-125
         ld      hl,(__frexp_xlo)
         ld      de,(__frexp_xhi)
-frexp_subnormal_loop:
-        bit     7,e
-        jr      nz,frexp_store
+        jr      frexp_subnormal_loop
+frexp_subnormal_loop_b:
         add     hl,hl
         rl      e
         dec     bc
-        jr      frexp_subnormal_loop
+frexp_subnormal_loop:
+        bit     7,e
+        jr      z,frexp_subnormal_loop_b
 
 frexp_store:
         push    de
@@ -21185,13 +21202,14 @@ ldexp_normalize_subnormal:
         ld      bc,-126
         ld      hl,(__ldexp_xlo)
         ld      de,(__ldexp_xhi)
-ldexp_normalize_loop:
-        bit     7,e
-        jr      nz,ldexp_normalized
+        jr      ldexp_normalize_loop
+ldexp_normalize_loop_b:
         add     hl,hl
         rl      e
         dec     bc
-        jr      ldexp_normalize_loop
+ldexp_normalize_loop:
+        bit     7,e
+        jr      z,ldexp_normalize_loop_b
 ldexp_normalized:
         ld      (__ldexp_newexp),bc
 
@@ -22538,10 +22556,8 @@ xmk_lp:
         ld      a,' '
         ld      (de),a          ; separator before every argument
         inc     de
-xmk_cs:
-        ld      a,(hl)
-        or      a
-        jr      z,xmk_ce
+        jr      xmk_cs
+xmk_cs_b:
         cp      ' '+1
         jr      c,xmk_iv        ; startup would split/drop this argument
         ld      c,a
@@ -22554,7 +22570,10 @@ xmk_cs:
         ld      (de),a
         inc     hl
         inc     de
-        jr      xmk_cs
+xmk_cs:
+        ld      a,(hl)
+        or      a
+        jr      nz,xmk_cs_b
 xmk_ce:
         pop     hl              ; restore argv index
         jr      xmk_lp
@@ -23619,12 +23638,13 @@ asc_2d_done:
 ; HL = nonnegative remainder, BC = decimal place, DE = output.
 asc_digit:
         ld      a,'0'
+        jr      asc_digit_loop
+asc_digit_loop_b:
+        inc     a
 asc_digit_loop:
         or      a
         sbc     hl,bc
-        jr      c,asc_digit_done
-        inc     a
-        jr      asc_digit_loop
+        jr      nc,asc_digit_loop_b
 asc_digit_done:
         add     hl,bc
         ld      (de),a
@@ -24103,12 +24123,13 @@ CDZ0001:
         jr      nz,cal_not_leap
         ld      e,0             ; century count
         ld      bc,100
+        jr      cal_century_loop
+cal_century_loop_b:
+        inc     e
 cal_century_loop:
         or      a
         sbc     hl,bc
-        jr      c,cal_century_done
-        inc     e
-        jr      cal_century_loop
+        jr      nc,cal_century_loop_b
 cal_century_done:
         add     hl,bc
         ld      a,h
@@ -24221,15 +24242,16 @@ cal_day_next:
         ld      b,0
         ld      c,e
         ld      de,3600
+        jr      cal_hour_loop
+cal_hour_loop_b:
+        ld      c,a
+        inc     b
 cal_hour_loop:
         or      a
         sbc     hl,de
         ld      a,c
         sbc     a,0
-        jr      c,cal_hour_done
-        ld      c,a
-        inc     b
-        jr      cal_hour_loop
+        jr      nc,cal_hour_loop_b
 cal_hour_done:
         add     hl,de
         ld      a,b
@@ -24239,12 +24261,13 @@ cal_hour_done:
 
         ld      b,0
         ld      de,60
+        jr      cal_minute_loop
+cal_minute_loop_b:
+        inc     b
 cal_minute_loop:
         or      a
         sbc     hl,de
-        jr      c,cal_minute_done
-        inc     b
-        jr      cal_minute_loop
+        jr      nc,cal_minute_loop_b
 cal_minute_done:
         add     hl,de
         ld      a,b
@@ -24293,6 +24316,13 @@ cal_year_done:
         ld      bc,(CDZ0005+14)
         ld      hl,0
         ld      (CDZ0005+8),hl
+        jr      cal_month_loop
+cal_month_loop_b:
+        ld      b,h
+        ld      c,l
+        ld      hl,(CDZ0005+8)
+        inc     hl
+        ld      (CDZ0005+8),hl
 cal_month_loop:
         push    bc              ; remaining days within the year
         push    hl              ; month
@@ -24307,13 +24337,7 @@ cal_month_loop:
         pop     hl              ; remaining days
         or      a
         sbc     hl,de
-        jr      c,cal_month_done
-        ld      b,h
-        ld      c,l
-        ld      hl,(CDZ0005+8)
-        inc     hl
-        ld      (CDZ0005+8),hl
-        jr      cal_month_loop
+        jr      nc,cal_month_loop_b
 cal_month_done:
         add     hl,de
         inc     hl
@@ -24487,11 +24511,8 @@ SFTVBAD:
         pop     bc
         jr      SFTFAIL
 
-SFTLOOP:
-        ld      a,(bc)
-        inc     bc
-        or      a
-        jr      z,SFTDONE
+        jr      SFTLOOP
+SFTLOOP_b:
         cp      37              ; '%'
         jr      z,SFTCONV
         call    SFTPUTC
@@ -24524,7 +24545,11 @@ SFTFOUND:
         jp      (hl)
 SFTAFTER:
         jr      c,SFTFAIL
-        jr      SFTLOOP
+SFTLOOP:
+        ld      a,(bc)
+        inc     bc
+        or      a
+        jr      nz,SFTLOOP_b
 
 SFTDONE:
         exx
@@ -24567,11 +24592,12 @@ SFTFULL:
 SFTDIG:
         ld      a,48
         or      a
+        jr      SFTDGL
+SFTDGL_b:
+        inc     a
 SFTDGL:
         sbc     hl,de
-        jr      c,SFTDGD
-        inc     a
-        jr      SFTDGL
+        jr      nc,SFTDGL_b
 SFTDGD:
         add     hl,de
         ret
@@ -24868,12 +24894,13 @@ SFTWIDX:
 SFTWK2:
         ld      de,7
         xor     a
+        jr      SFTWKL
+SFTWKL_b:
+        inc     a
 SFTWKL:
         or      a
         sbc     hl,de
-        jr      c,SFTWKD
-        inc     a
-        jr      SFTWKL
+        jr      nc,SFTWKL_b
 SFTWKD:
         ld      l,a
         ld      h,0

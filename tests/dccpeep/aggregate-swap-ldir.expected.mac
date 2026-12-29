@@ -1,11 +1,19 @@
 ; dcc stage-1d output
-	push bc ; peep: aggregate_swap_ldir
-	pop de
+;@dcc.frame-cacheable
+;@dcc.frame-objects
+	push ix
+	ld ix,0
+	add ix,sp
+	ld hl,-8
+	add hl,sp
+	ld sp,hl
+	ld d,b ; peep: register_values
+	ld e,c ; peep: register_values
 	ld hl,13
 	add hl,de
 	ex de,hl
 	ld b,13
-Laswap_1:
+Laswap_9:
 	ld c,(hl)
 	ld a,(de)
 	ld (hl),a
@@ -13,28 +21,20 @@ Laswap_1:
 	ld (de),a
 	inc hl
 	inc de
-	djnz Laswap_1
+	djnz Laswap_9
 ; Different final size must remain unchanged.
-	ld l,c
-	ld h,b
-	ex de,hl
-	ld hl,_other_temp
-	ex de,hl
+	ld l,c ; peep: register_values
+	ld h,b ; peep: register_values
+	ld de,_other_temp ; peep: register_values
 	ld bc,7
 	ldir
 	ld hl,(_other)
 	ld (ix-6),l
 	ld (ix-5),h
-	ld hl,(_other)
 	ld de,7
 	add hl,de
-	ld (ix-8),l
-	ld (ix-7),h
-	ld l,(ix-6)
-	ld h,(ix-5)
-	ex de,hl
-	ld l,(ix-8)
-	ld h,(ix-7)
+	ld e,(ix-6) ; peep: register_values
+	ld d,(ix-5) ; peep: register_values
 	ld bc,7
 	ldir
 	ld hl,(_other)
@@ -48,5 +48,7 @@ Laswap_1:
 	ldir
 	ld l,(ix-6)
 	ld h,(ix-5)
+	ld sp,ix
+	pop ix
 	ret
 	end

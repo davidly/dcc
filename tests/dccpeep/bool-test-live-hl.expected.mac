@@ -5,7 +5,6 @@ _const_live:
 	ld hl,1
 	bit 7,h
 	jp nz,L1
-	ld hl,1
 	ret
 L1:
 	ld hl,0

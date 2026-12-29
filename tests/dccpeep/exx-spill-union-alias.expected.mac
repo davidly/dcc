@@ -13,8 +13,6 @@ _union_alias:
 	ld hl,(_input)
 	ld e,(ix-8) ; peep: ix_pair_load_to_de
 	ld d,(ix-7)
-	ld a,h
-	xor d
 	ld a,l
 	xor e
 	push ix

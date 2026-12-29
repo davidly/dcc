@@ -1,5 +1,22 @@
 # Changelog
 
+## Faster loops, printf and register use (2026-12-29)
+
+- Programs are smaller and run 1.7 % faster on average over the test suite, and up
+  to 19%. The rewrites are those the comopt optimizer still found in dcc's
+  output.
+- printf reaches the common conversions (`%d`, `%s`, `%c`, `%u`, `%x`, `%lu`)
+  without first testing for every flag and digit. `strlen` inside printf,
+  `puts`, `%s` output, int and long to float conversion and other runtime loops
+  test at the bottom.
+- dccpeep moves a loop's test below its body (`-Ot`), and a last general pass
+  removes repeated loads, dead results, copies, exchanges and push/pop pairs
+  (`pass_rotate_loops`, `pass_register_values`).
+- `%.5zu` and other size_t conversions with a precision print the number. The
+  `z` after a precision was printed as a letter.
+- dcc marks every function declared `__fastcall` for dccpeep, which took a call
+  to one as reading no registers.
+
 ## Names found by declaration (2026-12-29)
 
 - A local or a parameter named `stdin`, `stdout` or `stderr` is that object. It

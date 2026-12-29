@@ -52,7 +52,7 @@ L9010:
 	ld hl,7
 	inc hl
 	jp pe,L9011
-	ld hl,9
+	ld l,9 ; peep: register_values
 L9011:
 	xor a
 	ret
@@ -64,7 +64,6 @@ _signed_unknown_call:
 	or l
 	jp z,L9020
 L9020:
-	ld hl,7
 	call _opaque
 	xor a
 	ret

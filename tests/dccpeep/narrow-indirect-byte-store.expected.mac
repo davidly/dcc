@@ -12,7 +12,7 @@ _narrow_store_exchange:
 	pop hl
 	ld (hl),e
 	xor a
-	ld d,0
+	ld d,a ; peep: register_values
 	ret
 
 _narrow_store_de_live:
@@ -23,5 +23,4 @@ _narrow_store_de_live:
 	ex de,hl ; peep: de_copy_before_pop_hl_to_ex
 	pop hl
 	ld (hl),e
-	ld a,d
 	ret

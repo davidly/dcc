@@ -19,25 +19,25 @@ _choose:
 	jp z,Lfound
 	ld l,c ; peep: leaf_word_argument_cache
 	ld h,b ; peep: leaf_word_argument_cache
-	ld de,56
+	ld e,56 ; peep: register_values
 	or a
 	sbc hl,de
 	jp z,Lfound
 	ld l,c ; peep: leaf_word_argument_cache
 	ld h,b ; peep: leaf_word_argument_cache
-	ld de,95
+	ld e,95 ; peep: register_values
 	or a
 	sbc hl,de
 	jp z,Lfound
 	ld l,c ; peep: leaf_word_argument_cache
 	ld h,b ; peep: leaf_word_argument_cache
-	ld de,134
+	ld e,134 ; peep: register_values
 	or a
 	sbc hl,de
 	jp z,Lfound
 	ld l,c ; peep: leaf_word_argument_cache
 	ld h,b ; peep: leaf_word_argument_cache
-	ld de,173
+	ld e,173 ; peep: register_values
 	or a
 	sbc hl,de
 	jp z,Lfound

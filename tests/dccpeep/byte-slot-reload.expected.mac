@@ -1,6 +1,5 @@
 _byte_slot_reload:
 	ld (ix-2),l ;@dcc.mir byte-slot
-	ld h,0
 	inc l
 	ld a,(ix-2)
 	ld (_sink),a

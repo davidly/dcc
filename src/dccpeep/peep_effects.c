@@ -277,6 +277,9 @@ static void classify_instruction(PeepLineInfo *info, const char *line)
         info->opcode = !strcmp(mnemonic, "jp") ? PEEP_OPCODE_JP : PEEP_OPCODE_JR;
         info->effects.control_flow = 1;
         info->effects.flags_read = right[0] ? condition_flags(left) : 0;
+        /* jp (hl), jp (ix) and jp (iy) take the target from the register. */
+        if (left[0] == '(')
+            info->effects.reads = left_regs;
         info->effects.unknown = 0;
     } else if (!strcmp(mnemonic, "call") || !strcmp(mnemonic, "rst")) {
         info->opcode = PEEP_OPCODE_CALL;

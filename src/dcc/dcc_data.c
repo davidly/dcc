@@ -223,6 +223,15 @@ void emit_data(void)
                 asm_name_for(sym_asm_name(s)));
     }
 
+    /* Likewise every register-argument function: a call to one looks like
+     * any other C call, which takes its arguments on the stack only. */
+    for (i = 0; i < nglobals; ++i) {
+        s = &globals[i];
+        if (s->storage != SC_FUNC || !s->is_fastcall) continue;
+        fprintf(g_emit_sink.stream, ";@dcc.fastcall %s\n",
+                asm_name_for(sym_asm_name(s)));
+    }
+
     emit("\n\t; initialized globals\n");
 
     for (i = 0; i < nglobals; ++i) {

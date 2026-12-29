@@ -35,11 +35,7 @@ _sign:
 	add hl,sp
 	ld sp,hl
 	ld a,(_c)
-	ld l,a
-	rlca
-	sbc a,a
-	ld h,a
-	ld (ix-2),l
+	ld (ix-2),a ; peep: register_values
 	call _side
 	ld a,(ix-2) ; peep: frame_value_zero_test
 	or a ; peep: frame_value_zero_test

@@ -43,7 +43,7 @@ _top:
 	add ix,sp
 	ld hl,255
 	ld e,(ix+4) ; peep: ix_byte_load_to_de
-	ld d,0
+	ld d,h ; peep: register_values
 	or a
 	sbc hl,de
 	jr c,L4 ; peep: jp_to_jr

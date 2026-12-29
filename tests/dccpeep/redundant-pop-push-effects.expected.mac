@@ -21,7 +21,7 @@ _read_low_after_high_write:
 	push hl
 	ld h,0
 	ld c,l
-	ld l,0
+	ld l,h ; peep: register_values
 	ret
 
 _byte_register_overwrite:
@@ -45,9 +45,8 @@ _read_address:
 	ret
 
 _exchange_reads_hl:
-	pop hl
-	push hl
-	ex de,hl
+	pop de ; peep: register_values
+	push de ; peep: register_values
 	ld hl,1234
 	ret
 

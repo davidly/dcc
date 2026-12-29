@@ -106,12 +106,15 @@ class WideFrameTests(unittest.TestCase):
         for jump in ("jp", "jr"):
             with self.subTest(jump=jump):
                 source = body.replace("jr ", jump + " ")
-                self.assertIn("scalar_word_compare", self.optimize(source))
+                compared = self.optimize(source)
+                self.assertNotIn("sbc hl,de", compared)
+                self.assertNotIn("push hl", compared)
+                self.assertIn("sbc a,d", compared)
                 for condition in ("z", "nz", "m", "p", "pe", "po"):
                     if jump == "jr" and condition not in ("z", "nz"):
                         continue
                     live = source.replace("L1:\n", "L1:\n" + jump + " " + condition + ",L2\n")
-                    self.assertNotIn("scalar_word_compare", self.optimize(live))
+                    self.assertIn("sbc hl,de", self.optimize(live))
 
     def test_scalar_increment_preserves_observed_carry(self):
         body = ("ld l,(ix+4)\nld h,(ix+5)\nld e,(ix+6)\nld d,(ix+7)\n"
@@ -152,16 +155,20 @@ class WideFrameTests(unittest.TestCase):
         loop = ("ld de,0\nL0:\nld hl,1\npush hl\ncall _guard\npop bc\n"
                 "inc de\nld a,d\ncp 2\njr c,L0\npop ix\nret")
         output = self.optimize(loop, suffix=helper)
+        self.assertNotIn("call _guard", output)
+        self.assertNotIn("push hl", output)
+        # BC must still equal the popped argument where it is read later.
+        output = self.optimize(loop.replace("pop bc\n", "pop bc\nld (_sink),bc\n"),
+                               suffix=helper)
         self.assertIn("inline_loop_counter_guard", output)
         self.assertNotIn("call _guard", output)
-        # BC must still equal the popped argument after the original call.
         self.assertIn("ld b,h", output)
         self.assertIn("ld c,l", output)
         for unsafe in (helper.replace(";@dcc.return-void\n", ""),
                        helper.replace(";@dcc.return-void", ";@dcc.volatile-parameter\n;@dcc.return-void"),
                        helper.replace("inc hl\nld (_counter)", "dec hl\nld (_counter)")):
-            self.assertNotIn("inline_loop_counter_guard", self.optimize(loop, suffix=unsafe))
-        self.assertNotIn("inline_loop_counter_guard", self.optimize(
+            self.assertIn("call _guard", self.optimize(loop, suffix=unsafe))
+        self.assertIn("call _guard", self.optimize(
             loop.replace("jr c,L0\n", ""), suffix=helper))
 
     def test_leaf_argument_return_removes_frame_without_moving_side_effect(self):

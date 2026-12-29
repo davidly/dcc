@@ -13,11 +13,7 @@ _accept:
 	jr z,L1 ; peep: jp_to_jr
 	pop hl ; peep: ix_long_param_cache_load
 	pop de
-	push de
-	push hl
 	or a
-	pop hl ; peep: ix_long_param_cache_load
-	pop de
 	push de
 	push hl
 L1:

@@ -10,10 +10,9 @@ _compare:
 	ccf
 	rra
 	sbc a,128
-	ld hl,0
-	rl l
-	ld de,7
-	ex de,hl
+	ld de,0 ; peep: register_values
+	rl e ; peep: register_values
+	ld hl,7 ; peep: register_values
 	add hl,de
 	ret
 	public _stack_exchange

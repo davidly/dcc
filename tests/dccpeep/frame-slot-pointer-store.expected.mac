@@ -67,25 +67,17 @@ _shift_low_byte:
 	ld h,(ix+5)
 	ld (ix-2),l
 	ld (ix-1),h
-	ld hl,3
-	ld c,l ; peep: word_loop_var_bc
-	ld b,h ; peep: word_loop_var_bc
+	ld bc,3 ; peep: register_values
 L12:
-	ld l,(ix-2)
-	ld h,(ix-1)
-	sra h
-	rr l
-	sra h
-	rr l
-	sra h
-	rr l
-	push hl
-	push ix
-	pop hl
-	dec hl
-	dec hl
-	pop de
-	ld (hl),e
+	ld e,(ix-2) ; peep: register_values
+	ld d,(ix-1) ; peep: register_values
+	sra d ; peep: register_values
+	rr e ; peep: register_values
+	sra d ; peep: register_values
+	rr e ; peep: register_values
+	sra d ; peep: register_values
+	rr e ; peep: register_values
+	ld (ix-2),e ; peep: register_values
 	ld l,c ; peep: word_loop_var_bc
 	ld h,b ; peep: word_loop_var_bc
 	ld de,1 ; peep: push_lde_pop

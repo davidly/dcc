@@ -3,12 +3,7 @@
 _index:
 	push iy
 	ld iy,0
-L1:
-	push iy
-	pop hl
-	ld a,l
-	cp 20
-	jr nc,L2 ; peep: jp_to_jr
+LT0:
 	push iy
 	pop hl
 	add hl,hl
@@ -16,8 +11,11 @@ L1:
 	add hl,de
 	ld (hl),1
 	inc iy
-	jp L1
-L2:
+	push iy
+	pop hl
+	ld a,l
+	cp 20
+	jp c,LT0 ; peep: rotated_loop
 	pop iy
 	ret
 ; DE keeps the base for the second store

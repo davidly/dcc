@@ -41,8 +41,10 @@ class DeadLeafAllocationTests(unittest.TestCase):
                                ' rla\n ccf\n rra\n sbc a,128\n ld hl,0\n rl l\n'
                                ' ld de,7\n ex de,hl\n add hl,de')
         self.assertNotIn('ix', output)
-        self.assertIn('rl l', output)
-        self.assertIn('ex de,hl', output)
+        # The carry is rotated into a zeroed word, then 7 is added to it.  The
+        # exchange is gone because the word is built in DE.
+        self.assertRegex(output, r'ld de,0\b[^\n]*\n\s*rl e\b[^\n]*\n'
+                                 r'\s*ld hl,7\b[^\n]*\n\s*add hl,de\b')
 
     def test_live_allocation_result_remains_observable(self):
         output = self.optimize(' ld (_escaped),hl', ' ld hl,-4\n add hl,sp\n ld sp,hl\n')

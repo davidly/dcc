@@ -1,6 +1,6 @@
 ; dcc stage-1d output
-	push bc ; peep: aggregate_swap_ldir
-	pop de
+	ld d,b ; peep: register_values
+	ld e,c ; peep: register_values
 	ld hl,13
 	add hl,de
 	ex de,hl

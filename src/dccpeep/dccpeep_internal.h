@@ -22,6 +22,7 @@
  * - peep_pass_minmax.c: exact board-game and minimax rewrites.
  * - peep_pass_stubs.c: size-mode shared-helper factoring.
  * - peep_pass_frame.c: function-wide frame-slot values and liveness.
+ * - peep_pass_values.c: register value reuse, copies and dead results.
  * - peep_pass_final.c: terminal relaxation and dead-state cleanup.
  *
  * @par Boundary
@@ -281,6 +282,8 @@ int peep_find_label_line(const LabelIndexEntry *labels, int count,
 void delete_n(int i, int count);
 unsigned char *peep_new_edit_mask(void);
 void peep_delete_marked(const unsigned char *mask);
+void peep_reorder_lines(const int *order, char **texts, char **metadata,
+                        int count);
 void insert_line(int i, const char *s);
 void insert_line_tagged(int i, const char *s, const char *tag);
 void read_file(const char *name);
@@ -346,6 +349,8 @@ int line_touches_hl(const char *s);
 int line_touches_a(const char *s);
 void peep_classify_line(PeepLineInfo *info, int line);
 int peep_call_uses_stack_args_only(const char *s);
+/* Did the compiler mark the global named in "(NAME+N)" volatile? */
+int peep_symbol_is_volatile(const char *operand);
 const PeepLineInfo *peep_line_info(int line);
 const PeepFlowLine *peep_flow_line(int line);
 const PeepBasicBlock *peep_basic_block(int block);
@@ -366,6 +371,10 @@ void peep_frame_alloc_analyze(void);
 #define PEEP_FRAME_OBJECTS ";@dcc.frame-objects"
 int peep_parse_frame_ranges(const char *at, long ranges[][2], int limit);
 int pass_frame_values(void);
+/* The slots of a function that pointers can reach; 0 if not analyzable. */
+int peep_frame_slots_escaping(int start, int end, unsigned char *escaped);
+/* Register value reuse, copy and exchange elimination, dead results. */
+int pass_register_values(void);
 int pass_unused_iy_save(void);
 int pass_forward_byte_through_a(void);
 
@@ -385,6 +394,9 @@ int pass_sxhl_stub(void);
 /* Terminal relaxation and cleanup passes. */
 int jump_target(const char *s, char *out);
 int pass_jp_to_jr(void);
+/* Moves loop tests to the bottom; its back edges carry this tag. */
+#define PEEP_ROTATED_LOOP_TAG "rotated_loop"
+int pass_rotate_loops(void);
 int pass_fold_const_sign_extend(void);
 int pass_elim_dead_reg16_reload(void);
 int pass_elim_dead_register_loads(void);

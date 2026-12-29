@@ -18,9 +18,8 @@ L2:
 	ld hl,5
 	jr L3 ; peep: jp_to_jr
 L1:
-	ld a,(ix+6)
-	inc a
-	ld c,a
+	ld c,(ix+6) ; peep: register_values
+	inc c ; peep: register_values
 	push bc
 	ld h,0
 	ld l,(ix+4)
@@ -35,10 +34,10 @@ L3:
 	public _root
 _root:
 	ld c,0
-	ld b,0
+	ld b,c ; peep: register_values
 	push bc
-	ld h,0
-	ld l,0
+	ld h,b ; peep: register_values
+	ld l,b ; peep: register_values
 	push hl
 	call _walk
 	pop bc

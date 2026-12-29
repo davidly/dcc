@@ -1,0 +1,131 @@
+; dcc stage-1d output
+; A value the register already holds, and constants learned from a test
+	public _reuse
+_reuse:
+;@dcc.frame-cacheable
+;@dcc.frame-objects
+;@dcc.return-word
+	ld a,(_g)
+	or a
+	jp nz,Lr1
+	ld b,a ; peep: register_values
+	ld c,b
+	ld (_h),bc
+Lr1:
+	ld hl,(_h)
+	ld (_k),hl
+	ret
+; A volatile global is loaded every time
+	public _volatile
+_volatile:
+;@dcc.frame-cacheable
+;@dcc.frame-objects
+;@dcc.return-word
+	ld (_v),hl
+	ld hl,(_v)
+	ret
+; Copies and exchanges disappear into the loads that made the value
+	public _copies
+_copies:
+;@dcc.frame-cacheable
+;@dcc.frame-objects
+;@dcc.return-word
+	ld e,(iy+2) ; peep: register_values
+	ld d,(iy+3) ; peep: register_values
+	ld hl,(_g)
+	or a
+	sbc hl,de
+	ret
+; The value is needed on the path a conditional return continues on
+	public _conditional_return
+_conditional_return:
+;@dcc.frame-cacheable
+;@dcc.frame-objects
+;@dcc.return-word
+	ld de,(_g)
+	ld hl,(_h)
+	or a
+	sbc hl,de
+	ret z
+	ex de,hl
+	ld e,(hl)
+	inc hl
+	ld d,(hl)
+	ex de,hl
+	ret
+; jp (hl) reads HL
+	public _dispatch
+_dispatch:
+;@dcc.frame-cacheable
+;@dcc.frame-objects
+;@dcc.return-void
+	ld hl,(Lt) ; peep: fold_hl_label_word_deref
+	jp (hl)
+Lt:
+	dw Lt1
+Lt1:
+	ret
+; Nothing between the push and the pop touches the pair
+	public _saved
+_saved:
+;@dcc.frame-cacheable
+;@dcc.frame-objects
+;@dcc.return-word
+	ld a,(_h)
+	ld hl,(_g) ; peep: defer_global_push_reload
+	ld (hl),a ; peep: register_values
+	inc hl
+	ret
+; Here HL changes, and there the stack is addressed: both stay
+	public _not_saved
+_not_saved:
+;@dcc.frame-cacheable
+;@dcc.frame-objects
+;@dcc.return-word
+	ld hl,(_g)
+	push hl
+	inc hl
+	ld (_h),hl
+	ld hl,0
+	add hl,sp
+	ld e,(hl)
+	pop hl
+	ld d,0
+	add hl,de
+	ret
+; Fields through IY itself; the offset past 127 keeps the address in HL
+	public _fields
+_fields:
+;@dcc.frame-cacheable
+;@dcc.frame-objects
+;@dcc.return-word
+	ld de,4
+	ld l,(iy+4) ; peep: register_values
+	ld h,(iy+5) ; peep: register_values
+	ld (_h),hl
+	push iy
+	pop hl
+	ld e,200 ; peep: register_values
+	add hl,de
+	ld a,(hl)
+	inc hl
+	ld h,(hl)
+	ld l,a
+	ret
+; Register arguments are live at a marked function, dead at any other
+	public _arguments
+_arguments:
+;@dcc.frame-cacheable
+;@dcc.frame-objects
+;@dcc.return-word
+	ld hl,21
+	ld de,7
+	call _fast
+	ld hl,(_g)
+	push hl
+	call _plain
+	pop bc
+	ret
+;@dcc.fastcall _fast
+;@dcc.volatile-global _v
+	end
