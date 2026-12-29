@@ -129,7 +129,6 @@ static int mir_regional_register_valid_capacity;
 static int mir_regional_emission_region = -1;
 static int mir_regional_boundary_pending;
 static int mir_lazy_allocation_active;
-static int mir_extended_integer_constant_conversion_fold_count;
 static unsigned long mir_inline_live_temp_mask;
 static int mir_inline_temp_ids[MAX_PROTO_PARAMS];
 static const char *mir_inline_local_src_name;
@@ -6578,7 +6577,6 @@ void mir_begin_function(const char *name, const char *assembly_name,
     mir.dead_local_suffix_bytes = 0;
     mir.aggregate_temp_bytes = 0;
     mir.opaque_count = 0;
-    mir_extended_integer_constant_conversion_fold_count = 0;
     mir_copy_name(mir.name, name);
     mir_copy_name(mir.debug_assembly_name, assembly_name);
     mir.active = 1;
@@ -10744,8 +10742,6 @@ static int mir_fold_repaired_integer_unary(struct MirInsn *insn)
             type_ptr_depth(insn->type) == 0 && (bits & 0x80UL) != 0)
             bits |= ~0xffUL;
     }
-    if (bytes == 1 || (bytes == 4 && type_size(source->type) != 4))
-        ++mir_extended_integer_constant_conversion_fold_count;
     insn->opcode = MIR_CONST;
     insn->src1 = -1;
     insn->src2 = -1;
@@ -12961,9 +12957,9 @@ static int mir_first_phi_or_block_end_uncached(int successor)
  * (so invisible to a "which file" search) that are CALLED from those other
  * files mid-selection. The widened scope produced real wrong-answer
  * miscompilations (tpromo, tpostptr, tscanf, t, tmirslot, tc89comp). The
- * actual culprits: mir_simplify_boolean_phi_branches and four passes that
- * have since been removed as unused
- * all look like early/construction helpers by file position but were invoked
+ * actual culprits, mir_simplify_boolean_phi_branches and four passes that
+ * have since been removed, all look like early/construction helpers by file
+ * position but were invoked
  * from dcc_mir_select.c during selection (the last one only found after the
  * first four already fixed the listed failures, by tracing every caller of
  * the mutator primitives mir_make_nop/mir_replace_value_uses/
@@ -12979,10 +12975,8 @@ static int mir_first_phi_or_block_end_uncached(int successor)
  * promotion" argument below is what actually holds, and this scope has a clean,
  * full-suite-verified pass (0 failures, 0 codegen regressions) to show for
  * it at each of the last two states - the narrow one first, standing alone,
- * and this wider one after. In the current checkout only the Boolean PHI
- * pass retains a production selection caller; the field-VN, common-expression
- * and immediate-PHI passes remain host proof contracts. If a future change
- * reintroduces a
+ * and this wider one after. Of the five only the Boolean PHI pass is left.
+ * If a future change reintroduces a
  * miscompilation shaped like the ones above, suspect a fifth function with
  * this same shape before suspecting this cache's core logic, which hasn't
  * changed since the narrow scope's clean run.
@@ -19997,8 +19991,6 @@ int mir_optimize_integer_expressions(void)
 {
     int changed = 0;
     int i;
-    int saved_conversion_fold_count =
-        mir_extended_integer_constant_conversion_fold_count;
     int saved_scope = mir_use_cache_scope_active;
 
     mir_use_cache_scope_active = 0;
@@ -20030,8 +20022,6 @@ int mir_optimize_integer_expressions(void)
     changed += mir_narrow_demanded_arithmetic();
     mir_invalidate_use_cache();
     mir_use_cache_scope_active = saved_scope;
-    mir_extended_integer_constant_conversion_fold_count =
-        saved_conversion_fold_count;
     return changed;
 }
 

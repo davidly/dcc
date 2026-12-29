@@ -233,7 +233,6 @@ static int mir_emit_named_word_load_to_hl(
 static int mir_same_scalar_memory_location(
     const struct MirInsn *a, const struct MirInsn *b);
 static int mir_value_only_used_by_dynamic_absolute_index(int value);
-static int mir_forward_skip_last_skipped_dead_store;
 static int mir_spilled_cfg_used_dense_byte_switch;
 static int mir_spilled_cfg_inline_simple_indexed_store_use_count;
 static int mir_address_rematerialization_enabled;
@@ -1029,14 +1028,9 @@ static int mir_const_is_transparent_zero_index_operand(int instruction)
  * intervening call). */
 static int mir_instruction_is_transparent_dead_store(int instruction)
 {
-    int transparent =
-        mir.insns[instruction].opcode == MIR_STORE &&
-        (mir_object_is_fully_promoted(mir.insns[instruction].object) ||
-         mir_store_is_dead(instruction));
-
-    if (transparent)
-        mir_forward_skip_last_skipped_dead_store = 1;
-    return transparent;
+    return mir.insns[instruction].opcode == MIR_STORE &&
+           (mir_object_is_fully_promoted(mir.insns[instruction].object) ||
+            mir_store_is_dead(instruction));
 }
 
 /* Wide immediates used only as literal RHS operands emit no instructions,
@@ -1061,7 +1055,6 @@ static int mir_forward_skip_target_ex(int instruction, int *out_skipped_label)
     int next_instruction = instruction + 1;
     int skipped_label = 0;
 
-    mir_forward_skip_last_skipped_dead_store = 0;
     for (;;) {
         while (next_instruction < mir.count &&
                (mir.insns[next_instruction].opcode == MIR_NOP ||
@@ -1088,11 +1081,6 @@ static int mir_forward_skip_target_ex(int instruction, int *out_skipped_label)
 static int mir_forward_skip_target(int instruction)
 {
     return mir_forward_skip_target_ex(instruction, NULL);
-}
-
-static int mir_forward_note_success(void)
-{
-    return 1;
 }
 
 static int mir_is_general_rhs_stack_forward(int value, int consumer)
@@ -1305,7 +1293,7 @@ static int mir_can_forward_hl_de_to_next(int value)
             mir_call_uses_value(insn, value))
             return 0;
     }
-    return mir_forward_note_success();
+    return 1;
 }
 
 /* A scalar load or store named after a struct object moves one member, whose
@@ -1354,7 +1342,7 @@ static int mir_can_forward_hl_to_next(int value)
 
         if (mir_match_indirect_incdec(next_instruction, &incdec) &&
             incdec.address_value == value)
-            return mir_forward_note_success();
+            return 1;
     }
     /* MIR_RETURN may be reached via a non-adjacent skip (see
      * mir_forward_skip_target above), so the forwarded value's home must
@@ -1559,7 +1547,7 @@ static int mir_can_forward_hl_to_next(int value)
             mir_call_uses_value(insn, value))
             return 0;
     }
-    return mir_forward_note_success();
+    return 1;
 }
 
 static int mir_narrow_store_preserves_hl_value(int instruction)
@@ -4582,7 +4570,6 @@ static int mir_call_argument_after_nops(int instruction)
 {
     int index = instruction + 1;
 
-    mir_forward_skip_last_skipped_dead_store = 0;
     while (index < mir.count &&
            (mir.insns[index].opcode == MIR_NOP ||
             mir_instruction_is_transparent_dead_store(index)))
@@ -4618,7 +4605,7 @@ static int mir_can_forward_hl_to_call_argument(int value)
             mir.insns[instruction].src2 == value)
             return 0;
     }
-    return mir_forward_note_success();
+    return 1;
 }
 
 /* Item T82 (mir-text-size-plan.md): sibling to mir_can_forward_hl_to_call_
@@ -4655,7 +4642,7 @@ static int mir_can_forward_hl_to_call_argument_first_use(int value)
          call_insn->opcode != MIR_CALL_AGGREGATE) ||
         call_insn->secondary_offset != arg_insn->secondary_offset)
         return 0;
-    return mir_forward_note_success();
+    return 1;
 }
 
 static int mir_call_argument_cache_target_for_state(

@@ -54,14 +54,7 @@ struct GlobalScanFieldEntry {
 static struct GlobalScanFieldEntry g_scan_field_entries[MAX_GLOBAL_SCAN_FIELDS];
 static int g_scan_nfield_entries;
 
-struct GlobalScanFieldWrite {
-    char base[64];
-    char field[64];
-    char func[64];
-};
-
-static struct GlobalScanFieldWrite
-    g_scan_field_writes[MAX_GLOBAL_SCAN_FIELD_WRITES];
+/* Field writes seen; too many of them end the scan like the other tables. */
 static int g_scan_nfield_writes;
 
 static struct GlobalScanEntry *find_or_add_scan_entry(const char *name)
@@ -134,7 +127,7 @@ static void record_addr_taken(const char *name)
 }
 
 static void record_field_write(const char *base, const char *field,
-                               const char *func, int byte_constant)
+                               int byte_constant)
 {
     struct GlobalScanFieldEntry *e =
         find_or_add_scan_field_entry(base, field);
@@ -148,13 +141,6 @@ static void record_field_write(const char *base, const char *field,
         g_scan_overflowed = 1;
         return;
     }
-    strncpy(g_scan_field_writes[g_scan_nfield_writes].base, base, 63);
-    g_scan_field_writes[g_scan_nfield_writes].base[63] = 0;
-    strncpy(g_scan_field_writes[g_scan_nfield_writes].field, field, 63);
-    g_scan_field_writes[g_scan_nfield_writes].field[63] = 0;
-    strncpy(g_scan_field_writes[g_scan_nfield_writes].func,
-            func ? func : "", 63);
-    g_scan_field_writes[g_scan_nfield_writes].func[63] = 0;
     g_scan_nfield_writes++;
 }
 
@@ -316,11 +302,11 @@ void scan_global_write_info(void)
                     field_next_kind != '[') {
                     record_field_addr_taken(name, field_name);
                 } else if (prev_kind == TOK_INC || prev_kind == TOK_DEC) {
-                    record_field_write(name, field_name, func_at_depth0, 0);
+                    record_field_write(name, field_name, 0);
                 } else if (token_starts_assignment_or_incdec(
                                field_next_kind)) {
                     record_field_write(
-                        name, field_name, func_at_depth0,
+                        name, field_name,
                         field_next_kind == '=' &&
                         field_rhs_kind == TOK_NUM &&
                         field_rhs_value >= 0 && field_rhs_value <= 255 &&

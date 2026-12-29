@@ -150,10 +150,8 @@ void mir_emit_bitfield_extract(MirStream *out, const struct MirInsn *insn)
 /* Centralized resolver for MIR address values rooted in a named scalar
  * location. Walks one value-definition chain of MEMBER_ADDRESS and fixed-
  * stride constant INDEX_ADDRESS steps back to its MIR_ADDRESS root, recording
- * the root symbol, total byte offset, whether any INDEX_ADDRESS occurred, and
- * the first (outermost) member name. Dynamic/non-constant index expressions
- * remain unresolved: callers that need an exact byte offset (absolute
- * addressing, isolated global-field loads) must decline those. */
+ * the root symbol and the total byte offset. Dynamic/non-constant index
+ * expressions remain unresolved. */
 int mir_resolve_named_address(
     int value, struct MirResolvedNamedAddress *out)
 {
@@ -168,20 +166,12 @@ int mir_resolve_named_address(
     definition = mir_definition(value);
     while (definition != NULL) {
         if (definition->opcode == MIR_MEMBER_ADDRESS) {
-            if (out->member_depth == 0 && definition->name[0] != 0) {
-                strncpy(out->leaf_member_name, definition->name,
-                        sizeof(out->leaf_member_name) - 1);
-                out->leaf_member_name[
-                    sizeof(out->leaf_member_name) - 1] = 0;
-            }
-            ++out->member_depth;
             member_offset += definition->immediate;
             definition = mir_definition(definition->src1);
             continue;
         }
         if (definition->opcode == MIR_INDEX_ADDRESS) {
             const struct MirInsn *index = mir_definition(definition->src2);
-            out->has_index = 1;
             if (definition->base_name[0] != 0 || index == NULL ||
                 index->opcode != MIR_CONST)
                 return 0;

@@ -422,10 +422,7 @@ struct MirResolvedNamedAddress {
     const struct MirInsn *root;
     int storage;
     long offset;
-    int has_index;
-    int member_depth;
     char base_name[64];
-    char leaf_member_name[64];
 };
 
 struct MirRegion {

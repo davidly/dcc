@@ -2975,6 +2975,7 @@ static void verify_member_metadata(void)
     struct AstNode member;
     struct FieldDef *field;
     struct Sym *global;
+    struct MirResolvedNamedAddress resolved;
     int sid = add_struct_def("verify_record_type", 1, 0);
     int ok = 1;
 
@@ -3004,6 +3005,30 @@ static void verify_member_metadata(void)
     field->elem_type = TYPE_CHAR;
     ok = ok && ast_member_field_value_type(&member) == TYPE_CHAR;
     field->is_array = 0;
+
+    setup(4, 2, 1);
+    mir.insns[1].opcode = MIR_ADDRESS;
+    mir.insns[1].type = type_add_ptr(global->type);
+    strcpy(mir.insns[1].name, global->name);
+    mir.insns[2].opcode = MIR_MEMBER_ADDRESS;
+    mir.insns[2].dst = 1;
+    mir.insns[2].src1 = 0;
+    mir.insns[2].type = TYPE_INT | TYPE_PTR;
+    mir.insns[2].immediate = field->offset;
+    mir.insns[3].src1 = 1;
+    ok = ok && mir_resolve_named_address(1, &resolved);
+    ok = ok && resolved.root == &mir.insns[1];
+    ok = ok && resolved.storage == SC_GLOBAL && resolved.offset == 2;
+    ok = ok && strcmp(resolved.base_name, global->name) == 0;
+
+    scan_global_write_info_for_source(
+        "int f(int v) { rec.bytes = 1; rec.bytes = 2; rec.word = 1;"
+        " rec.word = v; return &rec.taken != 0; }\n");
+    ok = ok && global_text_field_all_writes_byte_constants("rec", "bytes");
+    ok = ok && !global_text_field_all_writes_byte_constants("rec", "word");
+    ok = ok && !global_text_field_all_writes_byte_constants("rec", "unwritten");
+    ok = ok && global_text_field_addr_taken_count("rec", "taken") == 1;
+    ok = ok && global_text_field_addr_taken_count("rec", "bytes") == 0;
 
     if (!ok) {
         fprintf(stderr, "FAIL member metadata contract\n");

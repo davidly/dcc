@@ -15,7 +15,7 @@ You are the orchestrator for the next stage of the AST-binding plan (davidly/dcc
 ## Standing constraints
 - No regression of any unit test, corpus result or `tests/perf_baselines.csv` row (cycles and COM size, peep and nopeep); never edit a baseline to accept one. A re-record happens only as an explicit user decision, documented.
 - A deletion must be proved dead by evidence, never by reading: a counter at 0 over the corpus and every fuzz window, then `rgsplit.py` shows no output change, then the code goes in the same commit. Never keep a repair "just in case" and never add a new one.
-- Dead-code count stays at 103 or lower (`deadcode.sh`); the hunt review is mandatory before landing.
+- Dead-code count stays at 2 or lower (`deadcode.sh`); the hunt review is mandatory before landing.
 - Models: workers `claude-sonnet-5.5` at high, xhigh for a hard or stuck batch; reviews on the default model; never `mai-code-2`. Never test against older compiler releases.
 - Offload all long independent work (fuzz windows, census, corpus sweeps, sanitizer, oracle) across every idle host in `hosts.conf` (local, mint, bee) through `fuzzsplit.py`, `rgsplit.py`, `oraclesplit.py`, `sansplit.py` and `gate-auto.py`; check `hosts-status.py` first and tell workers to report BLOCKED if a host's ssh fails.
 - Never build or test in the main tree; never stage `.vscode/settings.json` or `.github/copilot/`; push only with `integrate.py --push --watch-ci`; heavy work only through the splitters.

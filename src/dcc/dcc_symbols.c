@@ -28,8 +28,8 @@ static int block_enum_scope_bases[MAX_SCOPE_DEPTH];
 
 /*
  * Rename tables grow on demand.  Every name is allocated on its own, so a
- * pointer handed out by enter_*_rename or resolve_local_rename stays valid
- * while the tables grow; slots are reused, never freed, within the compile.
+ * pointer handed out by enter_*_rename stays valid while the tables grow;
+ * slots are reused, never freed, within the compile.
  */
 #define RENAME_NAME_SIZE 64
 
