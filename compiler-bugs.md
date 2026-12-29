@@ -200,6 +200,7 @@ remaining case needs suppression to survive argument substitution.
 | Found testing arrays of pointers (BUG-326) | In a function with more than 128 bytes of locals, the address of a variable-length array could be read from the wrong frame slot (`memcpy(a, a0, n)`) | [tbug326.c](tests/tbug326.c) |
 | Found testing arrays of pointers (BUG-338) | In a local array of two or more dimensions, a step from the address of a row (`(&m[0])[1][0]`, `**(&m[i] + 1)`) moved by an element of it | [tbug338.c](tests/tbug338.c) |
 | Found reviewing `sizeof` (BUG-339) | An enumerator whose value measures the name that it hides (`enum { z = sizeof z + 1 }; char x[z];`) was evaluated again and found itself: an array with that bound got too little storage | [tbug339.c](tests/tbug339.c) |
+| Found reviewing `sizeof` (BUG-334) | In nested blocks, an array whose bound measures the array of the same name that it hides (`{ char x[4]; { char x[sizeof x * 2]; } }`) was rejected, or got the size of an outer one | [tbug334.c](tests/tbug334.c) |
 | AST-binding fuzzing (s4ex11) | `(k ? p->v : la)[i]` with an array `la` of a nested block read the wrong element | [tcondarr.c](tests/tcondarr.c) |
 | Testing the volatile slots | A local function pointer named like a function was ignored: a `static inline` function was expanded instead of the call through the pointer, and struct results were rejected | [tfphide.c](tests/tfphide.c) |
 | Hunt review of the typed stores | dccpeep removed a frame store that a pointer still read when the address was formed later in a loop or the read was a block copy, and all but the last of several stores to a `volatile` local, and merged two reads of one | [tframeal.c](tests/tframeal.c), [test_dccpeep_dead_stores.py](scripts/tests/test_dccpeep_dead_stores.py) |
@@ -541,13 +542,6 @@ A call through `*` of a conditional of addresses, through `**&t` of an array or
 through `&**f` is rejected. Found fixing BUG-317. Reproducer:
 [bug333.c](tests/known-bugs/bug333.c).
 
-## BUG-334
-
-In nested blocks, an array whose bound measures the array of the same name that it
-hides (`char x[8]; { char x[sizeof x]; }`) gets the size of an outer one, or is
-rejected. Found reviewing `sizeof`. Reproducer:
-[bug334.c](tests/known-bugs/bug334.c).
-
 ## BUG-335
 
 A run-time bound that measures the array it hides (`char x[3]; { char x[n + sizeof x]; }`)
@@ -618,7 +612,6 @@ the bug ID to its section and use `—` for an issue number that has yet to be a
 | [BUG-331](#bug-331) | — | wrong result | A cast to a pointer to a function pointer without a typedef loses its outer `*` |
 | [BUG-332](#bug-332) | — | wrong result | Pointer arithmetic on the rows of a two-dimensional variable-length array uses the wrong size |
 | [BUG-333](#bug-333) | — | compile error | Three spellings of a callee that addresses a function pointer are rejected |
-| [BUG-334](#bug-334) | — | wrong result | A block array whose bound measures the array it hides takes the size of an outer one |
 | [BUG-335](#bug-335) | — | wrong result | A run-time array bound that measures the array it hides counts it as empty |
 | [BUG-336](#bug-336) | — | wrong result | The difference of struct pointers read through a pointer to an array is not divided by the struct size |
 | [BUG-337](#bug-337) | — | compile error | An element through a step of a pointer to an array of pointers is rejected |

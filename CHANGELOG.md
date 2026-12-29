@@ -43,6 +43,8 @@
 - `(&m[0])[1]` of a local array steps by a row (BUG-338).
 - An enumerator may measure the object that it hides, also in the bound of an array
   (BUG-339).
+- The bound of a block array may measure the array of the same name that it hides
+  (BUG-334).
 - A block object is found by its declaration in every stage of the compiler, no
   longer by its spelling.
 

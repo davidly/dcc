@@ -635,6 +635,7 @@ struct Sym *find_local_decl(const char *name)
 struct Sym *find_local(const char *name)
 {
     int i;
+    int k;
     const char *rn;
     int plain_idx;
     int ren_idx;
@@ -658,9 +659,13 @@ struct Sym *find_local(const char *name)
     for (i = g_frame.nlocals - 1; i >= 0; --i)
         if (!strcmp(locals[i].name, name)) { plain_idx = i; break; }
 
+    /* The bound of a declarator is read before its own name is in the table: the
+     * next enclosing rename of that name is the one in scope there. */
     ren_idx = -1;
-    rn = resolve_local_rename(name);
-    if (rn != name) {
+    for (k = g_func_pass.forren_n - 1; k >= 0 && ren_idx < 0; --k) {
+        if (strcmp(forren_from_names.names[k], name) != 0)
+            continue;
+        rn = forren_to_names.names[k];
         for (i = g_frame.nlocals - 1; i >= 0; --i)
             if (!strcmp(locals[i].name, rn)) { ren_idx = i; break; }
     }
