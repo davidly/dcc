@@ -2346,6 +2346,72 @@ int mir_phi_source_for_edge(const struct MirInsn *phi,
     return slot == 0 ? phi->src1 : slot == 1 ? phi->src2 : -1;
 }
 
+/* The register pair a word is in on an edge, or -1 when it has to be loaded. */
+static int mir_edge_copy_pair(int value)
+{
+    const struct MirInsn *definition = mir_definition(value);
+    int color = mir.allocation_colors[value];
+
+    if ((definition != NULL && type_size(definition->type) == 4) ||
+        mir_regional_rematerialization_kind(value) != 0 ||
+        mir_is_lazy_parameter(value) ||
+        (color != MIR_COLOR_HL && color != MIR_COLOR_DE && color != MIR_COLOR_BC))
+        return -1;
+    return color;
+}
+
+/* Copies words between HL, DE and BC at once, without the stack. Returns 0,
+ * with nothing emitted, for any other home or a cycle that needs a third pair. */
+static int mir_emit_edge_pair_copies(MirStream *out, const int *sources,
+                                     const int *destinations, int count)
+{
+    int from[3], to[3], order[3];
+    int done = 0, emitted = 0;
+    int i, j;
+
+    if (count > 3)
+        return 0;
+    for (i = 0; i < count; ++i) {
+        from[i] = mir_edge_copy_pair(sources[i]);
+        to[i] = mir_edge_copy_pair(destinations[i]);
+        if (from[i] < 0 || to[i] < 0)
+            return 0;
+    }
+    /* A pair is written once no copy that is left still reads it. */
+    while (emitted < count) {
+        for (i = 0; i < count; ++i) {
+            if (done & (1 << i))
+                continue;
+            for (j = 0; j < count; ++j)
+                if (j != i && !(done & (1 << j)) && from[j] == to[i])
+                    break;
+            if (j == count)
+                break;
+        }
+        if (i == count)
+            break;
+        done |= 1 << i;
+        order[emitted++] = i;
+    }
+    if (emitted != count && count - emitted != 2)
+        return 0;
+    for (i = 0; i < count; ++i)
+        if (!(done & (1 << i)) && (from[i] == MIR_COLOR_BC || to[i] == MIR_COLOR_BC))
+            return 0;
+    for (i = 0; i < emitted; ++i) {
+        const char *source = from[order[i]] == MIR_COLOR_HL ? "hl" :
+                             from[order[i]] == MIR_COLOR_DE ? "de" : "bc";
+        const char *target = to[order[i]] == MIR_COLOR_HL ? "hl" :
+                             to[order[i]] == MIR_COLOR_DE ? "de" : "bc";
+
+        mir_stream_printf(out, "\tld %c,%c\n\tld %c,%c\n",
+                          target[1], source[1], target[0], source[0]);
+    }
+    if (emitted != count)
+        mir_stream_puts("\tex de,hl\n", out);
+    return 1;
+}
+
 int mir_emit_homed_phi_copies(MirStream *out, int predecessor,
                                      int successor)
 {
@@ -2385,6 +2451,8 @@ int mir_emit_homed_phi_copies(MirStream *out, int predecessor,
         instruction =
             mir_next_phi_in_block(successor, instruction + 1);
     }
+    if (count > 0 && mir_emit_edge_pair_copies(out, sources, destinations, count))
+        return 1;
     for (i = 0; i < count; ++i)
         if (!mir_emit_push_home(out, sources[i]))
             return 0;
