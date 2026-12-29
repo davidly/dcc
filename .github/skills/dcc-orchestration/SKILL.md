@@ -49,7 +49,7 @@ with `--selftest`. Never run heavy work (gates, fuzz, corpus sweeps) as a local-
 | Whole proof for a batch in one command? | `prove.py <wt> <parent-wt> <task> --type fix\|refactor [--deadcode] [--resume]` |
 | Is a batch fit to merge? | `verify-batch.py check <wt> --base main --deadcode`; `land` fast-forwards |
 | Is `main` fit to push, and push it? | `integrate.py [--push --watch-ci]` (fetch, detached build, prepush, fast-forward only) |
-| Which functions or macros became dead? | `deadcode.sh <wt> [out]`; the limit is 103, a ceiling that only goes down |
+| Which functions or macros became dead? | `deadcode.sh <wt> [out]`; the limit is 2, a ceiling that only goes down |
 | What share of late-binding repair work has the AST build displaced (coverage report)? | `ast-coverage.py LABEL=<baseline wt> LABEL=<wt> ...` (same-corpus census per tree; report in `<state>/reports/ast-coverage/`) |
 | One program versus clang? | `REPO=<wt> chk.sh <file8.3.c> peep\|nopeep` (leaves a `w-*` dir to delete) |
 | Near-valid variants, or a minimal reproducer? | `mutate.py`, `ddmin.py` |

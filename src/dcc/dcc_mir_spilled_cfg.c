@@ -234,39 +234,9 @@ static int mir_same_scalar_memory_location(
     const struct MirInsn *a, const struct MirInsn *b);
 static int mir_value_only_used_by_dynamic_absolute_index(int value);
 static int mir_forward_skip_last_skipped_dead_store;
-static int mir_spilled_cfg_used_dead_store_forwarding;
-static int mir_spilled_cfg_used_constant_absolute;
-static int mir_spilled_cfg_used_constant_index_absolute;
-static int mir_spilled_cfg_used_dynamic_index_base_forwarding;
-static int mir_spilled_cfg_used_wide_constant_rematerialization;
-static int mir_spilled_cfg_used_unsigned_wide_constant_relational;
-static int mir_spilled_cfg_used_signed_wide_constant_relational;
-static int mir_spilled_cfg_used_indirect_incdec;
-static int mir_spilled_cfg_used_pointer_difference_shift;
-static int mir_spilled_cfg_used_wide_call_constant_comparison;
-static int mir_spilled_cfg_used_local_constant_byte_store;
-static int mir_spilled_cfg_used_unary_not_branch_fusion;
-static int mir_spilled_cfg_used_planned_stack_handoff;
-static int mir_spilled_cfg_used_planned_index_base_handoff;
-static int mir_spilled_cfg_used_stable_pointer_local_home;
-static int mir_spilled_cfg_used_stable_pointer_local_slot;
-static int mir_spilled_cfg_used_general_rhs_stack_forwarding;
-static int mir_spilled_cfg_used_binary_load_pair_forwarding;
 static int mir_spilled_cfg_used_dense_byte_switch;
-static int mir_spilled_cfg_dense_switch_case_count;
-static int mir_spilled_cfg_dense_switch_minimum;
-static int mir_spilled_cfg_dense_switch_maximum;
-static int mir_spilled_cfg_dense_switch_direct_condition;
-static int mir_spilled_cfg_dense_switch_postincrement_index;
-static int mir_spilled_cfg_inline_postincrement_use_count;
-static int mir_spilled_cfg_inline_indexed_stack_store_use_count;
 static int mir_spilled_cfg_inline_simple_indexed_store_use_count;
-static int mir_spilled_cfg_small_selfstore_add_use_count;
 static int mir_address_rematerialization_enabled;
-static int mir_block_cse_address_rematerialization_enabled;
-static int mir_spilled_cfg_indirect_store_value_forwarding_count;
-static int mir_spilled_cfg_branch_condition_forwarding_count;
-static int mir_spilled_cfg_indirect_store_address_forwarding_count;
 static int mir_planned_stack_handoffs_enabled;
 static int mir_stable_pointer_local_homes_enabled;
 static int mir_general_rhs_stack_forwarding_enabled;
@@ -275,9 +245,7 @@ static int mir_branch_condition_forwarding_enabled;
 static int mir_indirect_store_address_forwarding_enabled;
 static int mir_wide_binary_lhs_forwarding_enabled;
 static int mir_wide_binary_rhs_forwarding_enabled;
-static int mir_wide_binary_rhs_forwarding_uses;
 static int mir_wide_store_forwarding_enabled;
-static int mir_spilled_cfg_used_wide_store_forwarding;
 static int mir_spilled_cfg_used_exact_semantic_kernel;
 
 static void mir_numeric_shape_hash_ex(
@@ -397,7 +365,6 @@ static int mir_backend_slot_pool_count;
 static int mir_backend_frame_slot_count;
 static int mir_backend_local_slot_count;
 static int mir_spilled_cfg_last_frame_bytes;
-static int mir_spilled_cfg_used_promoted_local_slot;
 static const int *mir_spilled_cfg_labels;
 static int *mir_boolean_phi_true_labels;
 static unsigned char *mir_boolean_phi_eliminated;
@@ -1125,8 +1092,6 @@ static int mir_forward_skip_target(int instruction)
 
 static int mir_forward_note_success(void)
 {
-    if (mir_forward_skip_last_skipped_dead_store)
-        mir_spilled_cfg_used_dead_store_forwarding = 1;
     return 1;
 }
 
@@ -1151,13 +1116,6 @@ static int mir_is_indirect_store_value_stack_forward(int value, int consumer)
     return store->opcode == MIR_STORE_INDIRECT && store->src2 == value &&
            store->bit_width == 0 && store->memory_size > 0 &&
            store->memory_size <= 2;
-}
-
-static int mir_is_branch_condition_forward(int value, int consumer)
-{
-    return consumer >= 0 && consumer < mir.count &&
-           mir.insns[consumer].opcode == MIR_BRANCH_FALSE &&
-           mir.insns[consumer].src1 == value;
 }
 
 /* Like the wide T402 helper below, but kept narrow for the current
@@ -2544,16 +2502,6 @@ void mir_end_address_rematerialization(void)
     mir_address_rematerialization_enabled = 0;
 }
 
-void mir_begin_block_cse_address_rematerialization(void)
-{
-    mir_block_cse_address_rematerialization_enabled = 1;
-}
-
-void mir_end_block_cse_address_rematerialization(void)
-{
-    mir_block_cse_address_rematerialization_enabled = 0;
-}
-
 void mir_begin_phi_slot_cleanup(void)
 {
     mir_phi_slot_cleanup_enabled = 1;
@@ -2968,17 +2916,6 @@ static int mir_value_is_narrow_phi_adjust_result(int value)
            mir_binary_is_narrow_phi_adjust(
                (int)(definition - mir.insns),
                &phi_value, &store_index);
-}
-
-int mir_address_rematerialization_candidate_count(void)
-{
-    int count = 0;
-    int value;
-
-    for (value = 0; value < mir.next_value; ++value)
-        if (mir_address_is_rematerializable_candidate(value))
-            ++count;
-    return count;
 }
 
 static int64_t mir_signed_constant_bits(unsigned long bits, int bytes)
@@ -6706,8 +6643,6 @@ static int mir_value_has_direct_named_home(int value)
             mir_divmod_partner(i) >= 0)
             return 0;
     }
-    if (local_home)
-        mir_spilled_cfg_used_stable_pointer_local_home = 1;
     return 1;
 }
 
@@ -6946,17 +6881,11 @@ void mir_end_wide_binary_lhs_forwarding(void)
 void mir_begin_wide_binary_rhs_forwarding(void)
 {
     mir_wide_binary_rhs_forwarding_enabled = 1;
-    mir_wide_binary_rhs_forwarding_uses = 0;
 }
 
 void mir_end_wide_binary_rhs_forwarding(void)
 {
     mir_wide_binary_rhs_forwarding_enabled = 0;
-}
-
-int mir_wide_binary_rhs_forwarding_use_count(void)
-{
-    return mir_wide_binary_rhs_forwarding_uses;
 }
 
 void mir_begin_wide_store_forwarding(void)
@@ -15288,12 +15217,8 @@ static void mir_emit_indirect_incdec(
     char operand[160];
     int adjust_label;
 
-    mir_spilled_cfg_used_indirect_incdec = 1;
     if (mir_prepare_constant_absolute_operand(
             out, plan->address_value, operand, sizeof(operand))) {
-        mir_spilled_cfg_used_constant_absolute = 1;
-        if (mir_constant_absolute_address_has_index(plan->address_value))
-            mir_spilled_cfg_used_constant_index_absolute = 1;
         mir_stream_printf(out, "\tld hl,%s\n", operand);
     } else {
         mir_emit_virtual_load(out, plan->address_value);
@@ -15949,17 +15874,8 @@ static int mir_prepare_backend_slots(void)
                 if (mir_prepushed_phi_source_edge(value, i) >= 0)
                     continue;
                 if (!force_slot &&
-                    mir_value_has_direct_named_home(value)) {
-                    int home_storage;
-                    int home_offset;
-                    if (mir_direct_named_home_location(
-                            definition, &home_storage, &home_offset) &&
-                        home_storage == SC_LOCAL) {
-                        mir_spilled_cfg_used_stable_pointer_local_home = 1;
-                        mir_spilled_cfg_used_stable_pointer_local_slot = 1;
-                    }
+                    mir_value_has_direct_named_home(value))
                     continue;
-                }
                 stack_consumer = force_slot ? -1 :
                     mir_planned_stack_consumer(value, i);
                 if (stack_consumer >= 0) {
@@ -16041,8 +15957,6 @@ static int mir_prepare_backend_slots(void)
                     int unit;
                     slot = mir.backend_slots[reusable_source];
                     mir.backend_slots[value] = slot;
-                    if (slot < mir_backend_local_slot_count)
-                        mir_spilled_cfg_used_promoted_local_slot = 1;
                     for (unit = 0; unit < units; ++unit)
                         slot_end[slot + unit] = last[value];
                     continue;
@@ -16075,8 +15989,6 @@ static int mir_prepare_backend_slots(void)
                     mir_backend_slot_pool_count = mir.backend_slot_count;
                 }
                 mir.backend_slots[value] = slot;
-                if (slot < mir_backend_local_slot_count)
-                    mir_spilled_cfg_used_promoted_local_slot = 1;
                 {
                     int unit;
                     for (unit = 0; unit < units; ++unit)
@@ -17212,7 +17124,6 @@ static int mir_can_forward_stack_to_binary_lhs(int value)
         mir_value_use_count(middle->dst) != 1 ||
         mir_divmod_partner(binary_instruction) >= 0)
         return 0;
-    mir_spilled_cfg_used_binary_load_pair_forwarding = 1;
     return 1;
 }
 
@@ -17915,9 +17826,6 @@ static void mir_emit_virtual_store(MirStream *out, int value)
             forward_instruction >= mir_forwarded_wide_stack_consumer)
             mir_planned_stack_invalid = 1;
         mir_stream_puts("\tpush hl\n", out);
-        mir_spilled_cfg_used_planned_stack_handoff = 1;
-        if (mir.insns[forward_instruction].opcode == MIR_INDEX_ADDRESS)
-            mir_spilled_cfg_used_planned_index_base_handoff = 1;
         mir.planned_stack_emitted[value] = 1;
         ++mir_planned_stack_emit_count;
         if (mir_value_use_count(value) == 2 &&
@@ -17951,8 +17859,6 @@ static void mir_emit_virtual_store(MirStream *out, int value)
         if (!force_slot_store && mir_can_forward_hl_to_next(value)) {
             mir_forwarded_hl_value = value;
             mir_forwarded_hl_instruction = forward_instruction - 1;
-            if (mir_is_branch_condition_forward(value, forward_instruction))
-                ++mir_spilled_cfg_branch_condition_forwarding_count;
         } else if (!force_slot_store &&
                    mir_can_forward_hl_to_call_argument(value)) {
             /* Item T59 (mir-text-size-plan.md): mir_prepare_backend_slots'
@@ -17990,13 +17896,6 @@ static void mir_emit_virtual_store(MirStream *out, int value)
             mir_forwarded_stack_value = value;
             mir_forwarded_stack_instruction = mir_emit_instruction_index;
             mir_forwarded_stack_target_instruction = forward_instruction;
-            if (mir_is_general_rhs_stack_forward(value, forward_instruction))
-                mir_spilled_cfg_used_general_rhs_stack_forwarding = 1;
-            if (mir_is_indirect_store_value_stack_forward(
-                    value, forward_instruction))
-                ++mir_spilled_cfg_indirect_store_value_forwarding_count;
-            if (dynamic_index_forward)
-                mir_spilled_cfg_used_dynamic_index_base_forwarding = 1;
         }
         return;
     }
@@ -18008,8 +17907,6 @@ static void mir_emit_virtual_store(MirStream *out, int value)
         !forward_to_store && mir_can_forward_hl_to_next(value)) {
         mir_forwarded_hl_value = value;
         mir_forwarded_hl_instruction = forward_instruction - 1;
-        if (mir_is_branch_condition_forward(value, forward_instruction))
-            ++mir_spilled_cfg_branch_condition_forwarding_count;
         return;
     }
     if (!force_slot_store &&
@@ -18038,13 +17935,6 @@ static void mir_emit_virtual_store(MirStream *out, int value)
         mir_forwarded_stack_value = value;
         mir_forwarded_stack_instruction = mir_emit_instruction_index;
         mir_forwarded_stack_target_instruction = forward_instruction;
-        if (mir_is_general_rhs_stack_forward(value, forward_instruction))
-            mir_spilled_cfg_used_general_rhs_stack_forwarding = 1;
-        if (mir_is_indirect_store_value_stack_forward(
-                value, forward_instruction))
-            ++mir_spilled_cfg_indirect_store_value_forwarding_count;
-        if (dynamic_index_forward)
-            mir_spilled_cfg_used_dynamic_index_base_forwarding = 1;
         return;
     }
     if (!force_slot_store) {
@@ -18148,25 +18038,6 @@ static void mir_emit_virtual_store(MirStream *out, int value)
 int mir_value_is_wide(int value)
 {
     return mir_definition_is_wide(mir_definition(value));
-}
-
-static int mir_wide_constant_uses_new_rematerialization(int value)
-{
-    const struct MirInsn *definition = mir_definition(value);
-    int instruction = definition != NULL
-        ? (int)(definition - mir.insns) : -1;
-
-    return mir_wide_constant_is_rematerializable(value) &&
-           !mir_call_only_constant(value) &&
-           !mir_binary_only_constant(value) &&
-           !mir_index_only_constant(value) &&
-           !mir_backend_slot_forwardable(value, 2, instruction) &&
-           !mir_wide_backend_slot_forwardable(value, 2, instruction) &&
-           !mir_wide_helper_lhs_slot_forwardable(value, 2, instruction) &&
-           !mir_call_argument_slot_forwardable(value, 2, instruction) &&
-           !mir_stack_backend_slot_forwardable(value, 2, instruction) &&
-           !mir_value_only_used_by_dead_stores(value) &&
-           !mir_value_only_used_by_dead_unary(value);
 }
 
 static int mir_call_result_direct_reload_indirect_store_target(int value)
@@ -18296,33 +18167,6 @@ static int mir_is_redundant_divmod_operand(const struct MirInsn *insn)
     return partner >= 0 && partner < (int)(insn - mir.insns);
 }
 
-int mir_spilled_cfg_has_divmod_pair(void)
-{
-    int instruction;
-
-    for (instruction = 0; instruction < mir.count; ++instruction)
-        if (mir_divmod_partner(instruction) > instruction)
-            return 1;
-    return 0;
-}
-
-int mir_spilled_cfg_divmod_has_dead_result(void)
-{
-    int instruction;
-
-    for (instruction = 0; instruction < mir.count; ++instruction) {
-        int partner = mir_divmod_partner(instruction);
-
-        if (partner > instruction &&
-            (mir_value_only_used_by_dead_stores(
-                 mir.insns[instruction].dst) ||
-             mir_value_only_used_by_dead_stores(
-                 mir.insns[partner].dst)))
-            return 1;
-    }
-    return 0;
-}
-
 static void mir_emit_virtual_load_wide(MirStream *out, int value)
 {
     const struct MirInsn *definition = mir_definition(value);
@@ -18365,9 +18209,6 @@ static void mir_emit_virtual_load_wide(MirStream *out, int value)
          * value intentionally has no slot; materialize it here rather than
          * deriving an IX offset from its SSA number.
          */
-        if (mir_wide_constant_uses_new_rematerialization(value)) {
-            mir_spilled_cfg_used_wide_constant_rematerialization = 1;
-        }
         mir_stream_printf(out, "\tld hl,%lu\n\tld de,%lu\n",
                 (unsigned long)definition->immediate & 0xffffUL,
                 ((unsigned long)definition->immediate >> 16) & 0xffffUL);
@@ -18535,7 +18376,6 @@ static void mir_emit_virtual_store_wide(MirStream *out, int value)
             mir_planned_stack_invalid = 1;
             return;
         }
-        mir_spilled_cfg_used_wide_call_constant_comparison = 1;
         mir_stream_puts("\tpush de\n\tpush hl\n", out);
         mir_forwarded_wide_stack_value = value;
         mir_forwarded_wide_stack_consumer = helper_consumer;
@@ -18617,7 +18457,6 @@ static void mir_emit_virtual_store_wide(MirStream *out, int value)
         mir_stream_puts("\tpush de\n\tpush hl\n", out);
         mir_forwarded_wide_stack_value = value;
         mir_forwarded_wide_stack_consumer = mir_emit_instruction_index + 1;
-        ++mir_wide_binary_rhs_forwarding_uses;
         return;
     }
     /* Item T40 (mir-text-size-plan.md): forward a computed wide value
@@ -27256,16 +27095,6 @@ static int mir_wide_multiply_is_fused_mulmod(int multiply_index)
            matched_multiply == multiply_index;
 }
 
-int mir_spilled_cfg_has_wide_mulmod_fusion(void)
-{
-    int instruction;
-
-    for (instruction = 0; instruction < mir.count; ++instruction)
-        if (mir_wide_mulmod_match(instruction, NULL, NULL, NULL, NULL))
-            return 1;
-    return 0;
-}
-
 /* Function-wide guard for mir_unary_is_fusable_not_branch: true if some
  * "!x" feeding the very next branch negates a variadic call's result. */
 static int mir_has_variadic_not_branch_uncached(void)
@@ -29407,18 +29236,8 @@ int mir_emit_wide_operation(MirStream *out, const struct MirInsn *insn)
     }
     if (operation == '<' || operation == '>' || operation == TOK_LE ||
         operation == TOK_GE) {
-        const struct MirInsn *left = mir_definition(insn->src1);
         const struct MirInsn *right = mir_definition(insn->src2);
-        int compares_constant =
-            (left != NULL && left->opcode == MIR_CONST) ||
-            (right != NULL && right->opcode == MIR_CONST);
 
-        if (compares_constant) {
-            if ((operand_type & TYPE_UNSIGNED) != 0)
-                mir_spilled_cfg_used_unsigned_wide_constant_relational = 1;
-            else
-                mir_spilled_cfg_used_signed_wide_constant_relational = 1;
-        }
         /* Item T395/follow-on: legacy's emit_signed_long_const_cmp_ast
          * only ever applies when the constant is the *right* operand
          * (ast_const_scalar_fold(n->b, ...) in dcc_ast_capture.c) - a
@@ -32966,9 +32785,6 @@ static int mir_emit_constant_absolute_address_value(
     if (!mir_prepare_constant_absolute_operand(
             out, insn->dst, operand, sizeof(operand)))
         return 0;
-    mir_spilled_cfg_used_constant_absolute = 1;
-    if (mir_constant_absolute_address_has_index(insn->dst))
-        mir_spilled_cfg_used_constant_index_absolute = 1;
     mir_stream_printf(out, "\tld hl,%s\n", operand);
     mir_emit_virtual_store(out, insn->dst);
     return 1;
@@ -33022,9 +32838,6 @@ static int mir_emit_constant_absolute_load(
         !mir_prepare_constant_absolute_operand(
             out, insn->src1, operand, sizeof(operand)))
         return 0;
-    mir_spilled_cfg_used_constant_absolute = 1;
-    if (mir_constant_absolute_address_has_index(insn->src1))
-        mir_spilled_cfg_used_constant_index_absolute = 1;
     if (insn->memory_size == 1) {
         mir_stream_printf(out, "\tld a,(%s)\n", operand);
         if (mir_value_is_fused_byte_comparison_component(insn->dst))
@@ -33057,9 +32870,6 @@ static int mir_emit_constant_absolute_store(
         !mir_prepare_constant_absolute_operand(
             out, insn->src1, operand, sizeof(operand)))
         return 0;
-    mir_spilled_cfg_used_constant_absolute = 1;
-    if (mir_constant_absolute_address_has_index(insn->src1))
-        mir_spilled_cfg_used_constant_index_absolute = 1;
     if (stored != NULL && stored->opcode == MIR_CONST) {
         if (insn->memory_size == 1)
             mir_stream_printf(out,
@@ -35168,160 +34978,9 @@ int mir_current_frame_bytes(void)
            2 * mir_prepare_backend_slots();
 }
 
-int mir_spilled_cfg_depends_on_dead_store_forwarding(void)
-{
-    return mir_spilled_cfg_used_dead_store_forwarding;
-}
-
 int mir_spilled_cfg_emitted_frame_bytes(void)
 {
     return mir_spilled_cfg_last_frame_bytes;
-}
-
-int mir_spilled_cfg_depends_on_direct_byte_param(void)
-{
-    int instruction;
-
-    for (instruction = 0; instruction < mir.count; ++instruction) {
-        const struct MirInsn *insn = &mir.insns[instruction];
-        if (insn->dst >= 0 && type_size(insn->type) == 1 &&
-            mir_value_has_use(insn->dst) &&
-            mir_value_has_direct_named_home(insn->dst))
-            return 1;
-    }
-    return 0;
-}
-
-int mir_spilled_cfg_depends_on_constant_index_absolute(void)
-{
-    return mir_spilled_cfg_used_constant_index_absolute;
-}
-
-int mir_spilled_cfg_depends_on_constant_absolute(void)
-{
-    return mir_spilled_cfg_used_constant_absolute;
-}
-
-int mir_spilled_cfg_depends_on_dynamic_index_base_forwarding(void)
-{
-    return mir_spilled_cfg_used_dynamic_index_base_forwarding;
-}
-
-int mir_spilled_cfg_depends_on_wide_constant_rematerialization(void)
-{
-    return mir_spilled_cfg_used_wide_constant_rematerialization;
-}
-
-int mir_spilled_cfg_depends_on_indirect_incdec(void)
-{
-    return mir_spilled_cfg_used_indirect_incdec;
-}
-
-int mir_spilled_cfg_depends_on_pointer_difference_shift(void)
-{
-    return mir_spilled_cfg_used_pointer_difference_shift;
-}
-
-int mir_spilled_cfg_depends_on_wide_call_constant_comparison(void)
-{
-    return mir_spilled_cfg_used_wide_call_constant_comparison;
-}
-
-int mir_spilled_cfg_depends_on_local_constant_byte_store(void)
-{
-    return mir_spilled_cfg_used_local_constant_byte_store;
-}
-
-/* T394 (mir-text-size-plan.md): unlike signed wide relational compares
- * against a constant (which legacy inlines via the sign-flip + 32-bit
- * subtract trick, with the C+1/C-1 adjustment for '>'/'<='), legacy's own
- * codegen for an UNSIGNED wide relational compare against a constant also
- * calls the matching __ltu/__leu/__gtu/__geu runtime helper - there is no
- * inline shortcut on either side for this sub-case, so MIR's identical
- * call-based codegen cannot be worse on correctness or performance grounds,
- * only on incidental prologue/stack-cleanup byte accounting. Forced
- * full-mode A/B (tlongopt.u_gtbig, tlongopt.u_lebig) confirmed this:
- * both pass with real cycle improvements and zero regressions despite a
- * generated-size that is not strictly smaller than legacy's. This getter
- * reports whether every wide-constant relational compare in the function
- * was this safe unsigned-only shape (no signed wide-constant relational
- * compare present, since that shape is not yet proven safe to admit on
- * static size alone). */
-int mir_spilled_cfg_depends_only_on_unsigned_wide_constant_relational(void)
-{
-    return mir_spilled_cfg_used_unsigned_wide_constant_relational &&
-           !mir_spilled_cfg_used_signed_wide_constant_relational;
-}
-
-int mir_spilled_cfg_depends_on_unary_not_branch_fusion(void)
-{
-    return mir_spilled_cfg_used_unary_not_branch_fusion;
-}
-
-int mir_spilled_cfg_depends_on_planned_stack_handoff(void)
-{
-    return mir_spilled_cfg_used_planned_stack_handoff;
-}
-
-int mir_spilled_cfg_depends_on_planned_index_base_handoff(void)
-{
-    return mir_spilled_cfg_used_planned_index_base_handoff;
-}
-
-int mir_spilled_cfg_depends_on_stable_pointer_local_home(void)
-{
-    return mir_spilled_cfg_used_stable_pointer_local_home;
-}
-
-int mir_spilled_cfg_depends_on_stable_pointer_local_slot(void)
-{
-    return mir_spilled_cfg_used_stable_pointer_local_slot;
-}
-
-int mir_spilled_cfg_depends_on_rhs_stack_forwarding(void)
-{
-    return mir_spilled_cfg_used_general_rhs_stack_forwarding;
-}
-
-int mir_spilled_cfg_depends_on_binary_load_pair_forwarding(void)
-{
-    return mir_spilled_cfg_used_binary_load_pair_forwarding;
-}
-
-int mir_spilled_cfg_depends_on_dense_byte_switch(void)
-{
-    return mir_spilled_cfg_used_dense_byte_switch;
-}
-
-int mir_spilled_cfg_dense_byte_switch_case_count(void)
-{
-    return mir_spilled_cfg_dense_switch_case_count;
-}
-
-int mir_spilled_cfg_dense_byte_switch_width(void)
-{
-    return mir_spilled_cfg_dense_switch_maximum -
-           mir_spilled_cfg_dense_switch_minimum + 1;
-}
-
-int mir_spilled_cfg_dense_byte_switch_uses_direct_condition(void)
-{
-    return mir_spilled_cfg_dense_switch_direct_condition;
-}
-
-int mir_spilled_cfg_dense_byte_switch_uses_postincrement_index(void)
-{
-    return mir_spilled_cfg_dense_switch_postincrement_index;
-}
-
-int mir_spilled_cfg_inline_postincrement_uses(void)
-{
-    return mir_spilled_cfg_inline_postincrement_use_count;
-}
-
-int mir_spilled_cfg_inline_indexed_stack_store_uses(void)
-{
-    return mir_spilled_cfg_inline_indexed_stack_store_use_count;
 }
 
 int mir_spilled_cfg_inline_simple_indexed_store_uses(void)
@@ -35329,54 +34988,9 @@ int mir_spilled_cfg_inline_simple_indexed_store_uses(void)
     return mir_spilled_cfg_inline_simple_indexed_store_use_count;
 }
 
-int mir_spilled_cfg_small_selfstore_add_uses(void)
-{
-    return mir_spilled_cfg_small_selfstore_add_use_count;
-}
-
 int mir_spilled_cfg_uses_exact_semantic_kernel(void)
 {
     return mir_spilled_cfg_used_exact_semantic_kernel;
-}
-
-int mir_spilled_cfg_depends_on_indirect_store_value_forwarding(void)
-{
-    return mir_spilled_cfg_indirect_store_value_forwarding_count != 0;
-}
-
-int mir_spilled_cfg_indirect_store_value_forwarding_uses(void)
-{
-    return mir_spilled_cfg_indirect_store_value_forwarding_count;
-}
-
-int mir_spilled_cfg_depends_on_branch_condition_forwarding(void)
-{
-    return mir_spilled_cfg_branch_condition_forwarding_count != 0;
-}
-
-int mir_spilled_cfg_branch_condition_forwarding_uses(void)
-{
-    return mir_spilled_cfg_branch_condition_forwarding_count;
-}
-
-int mir_spilled_cfg_depends_on_indirect_store_address_forwarding(void)
-{
-    return mir_spilled_cfg_indirect_store_address_forwarding_count != 0;
-}
-
-int mir_spilled_cfg_depends_on_promoted_local_slot_reuse(void)
-{
-    return mir_spilled_cfg_used_promoted_local_slot;
-}
-
-int mir_spilled_cfg_depends_on_wide_store_forwarding(void)
-{
-    return mir_spilled_cfg_used_wide_store_forwarding;
-}
-
-int mir_spilled_cfg_indirect_store_address_forwarding_uses(void)
-{
-    return mir_spilled_cfg_indirect_store_address_forwarding_count;
 }
 
 /* Comparisons and their 0/1 PHI merges need zero extension, even when
@@ -36603,40 +36217,9 @@ static int mir_emit_spilled_scalar_cfg_candidate(MirStream *out)
     }
     memset(&inline_postincrement_helper, 0,
            sizeof(inline_postincrement_helper));
-    mir_spilled_cfg_used_dead_store_forwarding = 0;
     mir_spilled_cfg_last_frame_bytes = 0;
-    mir_spilled_cfg_used_constant_absolute = 0;
-    mir_spilled_cfg_used_constant_index_absolute = 0;
-    mir_spilled_cfg_used_dynamic_index_base_forwarding = 0;
-    mir_spilled_cfg_used_wide_constant_rematerialization = 0;
-    mir_spilled_cfg_used_unsigned_wide_constant_relational = 0;
-    mir_spilled_cfg_used_signed_wide_constant_relational = 0;
-    mir_spilled_cfg_used_indirect_incdec = 0;
-    mir_spilled_cfg_used_pointer_difference_shift = 0;
-    mir_spilled_cfg_used_wide_call_constant_comparison = 0;
-    mir_spilled_cfg_used_local_constant_byte_store = 0;
-    mir_spilled_cfg_used_unary_not_branch_fusion = 0;
-    mir_spilled_cfg_used_planned_stack_handoff = 0;
-    mir_spilled_cfg_used_planned_index_base_handoff = 0;
-    mir_spilled_cfg_used_stable_pointer_local_home = 0;
-    mir_spilled_cfg_used_stable_pointer_local_slot = 0;
-    mir_spilled_cfg_used_general_rhs_stack_forwarding = 0;
-    mir_spilled_cfg_used_binary_load_pair_forwarding = 0;
     mir_spilled_cfg_used_dense_byte_switch = 0;
-    mir_spilled_cfg_dense_switch_case_count = 0;
-    mir_spilled_cfg_dense_switch_minimum = 0;
-    mir_spilled_cfg_dense_switch_maximum = -1;
-    mir_spilled_cfg_dense_switch_direct_condition = 0;
-    mir_spilled_cfg_dense_switch_postincrement_index = 0;
-    mir_spilled_cfg_inline_postincrement_use_count = 0;
-    mir_spilled_cfg_inline_indexed_stack_store_use_count = 0;
     mir_spilled_cfg_inline_simple_indexed_store_use_count = 0;
-    mir_spilled_cfg_small_selfstore_add_use_count = 0;
-    mir_spilled_cfg_indirect_store_value_forwarding_count = 0;
-    mir_spilled_cfg_branch_condition_forwarding_count = 0;
-    mir_spilled_cfg_indirect_store_address_forwarding_count = 0;
-    mir_spilled_cfg_used_promoted_local_slot = 0;
-    mir_spilled_cfg_used_wide_store_forwarding = 0;
     mir_spilled_cfg_used_exact_semantic_kernel = 0;
     mir_planned_stack_handoffs_enabled = 0;
     mir_planned_stack_emit_count = 0;
@@ -37049,7 +36632,6 @@ static int mir_emit_spilled_scalar_cfg_candidate(MirStream *out)
                     inline_postincrement_shared_label,
                     &inline_typed_load_push))
                 goto done;
-            ++mir_spilled_cfg_inline_postincrement_use_count;
             i = inline_typed_load_push.continuation_instruction;
             continue;
         }
@@ -37057,13 +36639,6 @@ static int mir_emit_spilled_scalar_cfg_candidate(MirStream *out)
             mir_emit_dense_byte_switch_condition_load(
                 out, labels, i, &dense_switch)) {
             mir_spilled_cfg_used_dense_byte_switch = 1;
-            mir_spilled_cfg_dense_switch_case_count =
-                dense_switch.case_count;
-            mir_spilled_cfg_dense_switch_minimum =
-                dense_switch.minimum_case;
-            mir_spilled_cfg_dense_switch_maximum =
-                dense_switch.maximum_case;
-            mir_spilled_cfg_dense_switch_direct_condition = 1;
             if (getenv("DCC_MIR_SWITCH_REPORT") != NULL)
                 fprintf(stderr,
                         "; MIR dense-switch function=%s cases=%d "
@@ -37080,13 +36655,6 @@ static int mir_emit_spilled_scalar_cfg_candidate(MirStream *out)
             mir_match_dense_byte_switch(i, &dense_switch)) {
             mir_emit_dense_byte_switch(out, labels, &dense_switch);
             mir_spilled_cfg_used_dense_byte_switch = 1;
-            mir_spilled_cfg_dense_switch_case_count =
-                dense_switch.case_count;
-            mir_spilled_cfg_dense_switch_minimum =
-                dense_switch.minimum_case;
-            mir_spilled_cfg_dense_switch_maximum =
-                dense_switch.maximum_case;
-            mir_spilled_cfg_dense_switch_direct_condition = 0;
             if (getenv("DCC_MIR_SWITCH_REPORT") != NULL)
                 fprintf(stderr,
                         "; MIR dense-switch function=%s cases=%d "
@@ -37199,9 +36767,6 @@ static int mir_emit_spilled_scalar_cfg_candidate(MirStream *out)
 
                     mir_forwarded_hl_value = insn->dst;
                     mir_forwarded_hl_instruction = next - 1;
-                    if (mir_is_branch_condition_forward(
-                            insn->dst, next))
-                        ++mir_spilled_cfg_branch_condition_forwarding_count;
                 }
                 break;
             }
@@ -37450,7 +37015,6 @@ static int mir_emit_spilled_scalar_cfg_candidate(MirStream *out)
             struct MirLocalConstantByteStore byte_store;
 
             if (mir_match_local_constant_byte_store(i, &byte_store)) {
-                mir_spilled_cfg_used_local_constant_byte_store = 1;
                 mir_stream_printf(out, "\tld (ix%+d),%d\n",
                         byte_store.displacement, byte_store.value);
                 i = byte_store.store_instruction;
@@ -37969,9 +37533,6 @@ static int mir_emit_spilled_scalar_cfg_candidate(MirStream *out)
                 }
                 break;
             }
-            if (mir_wide_store_forwarding_enabled &&
-                type_size(memory_type) == 4)
-                mir_spilled_cfg_used_wide_store_forwarding = 1;
             dense_switch_handoff =
                 mir_store_feeds_dense_byte_switch(i, insn->src1);
             /* A fused wide increment lives in its named home, not a narrow
@@ -38138,7 +37699,6 @@ static int mir_emit_spilled_scalar_cfg_candidate(MirStream *out)
                         if (!mir_consume_planned_stack(
                                 out, insn->src1, i, "hl"))
                             mir_planned_stack_invalid = 1;
-                        ++mir_spilled_cfg_indirect_store_address_forwarding_count;
                     } else if (mir_forwarded_stack_value == insn->src1 &&
                                mir_forwarded_stack_target_instruction == i) {
                         mir_stream_pop_hl(out);
@@ -38192,7 +37752,6 @@ static int mir_emit_spilled_scalar_cfg_candidate(MirStream *out)
                 if (!mir_consume_planned_stack(
                         out, insn->src1, i, "hl"))
                     mir_planned_stack_invalid = 1;
-                ++mir_spilled_cfg_indirect_store_address_forwarding_count;
                 mir_stream_puts("\tld (hl),e\n", out);
                 if (insn->memory_size > 1)
                     mir_stream_puts("\tinc hl\n\tld (hl),d\n", out);
@@ -38226,7 +37785,6 @@ static int mir_emit_spilled_scalar_cfg_candidate(MirStream *out)
                     if (!mir_consume_planned_stack(
                             out, insn->src1, i, "hl"))
                         mir_planned_stack_invalid = 1;
-                    ++mir_spilled_cfg_indirect_store_address_forwarding_count;
                 } else {
                     mir_emit_virtual_load(out, insn->src1);
                     mir_stream_puts("\tpop de\n", out);
@@ -38246,7 +37804,6 @@ static int mir_emit_spilled_scalar_cfg_candidate(MirStream *out)
                 if (!mir_consume_planned_stack(
                         out, insn->src1, i, "hl"))
                     mir_planned_stack_invalid = 1;
-                ++mir_spilled_cfg_indirect_store_address_forwarding_count;
                 mir_stream_puts("\tld (hl),e\n", out);
                 if (insn->memory_size > 1)
                     mir_stream_puts("\tinc hl\n\tld (hl),d\n", out);
@@ -38391,7 +37948,6 @@ static int mir_emit_spilled_scalar_cfg_candidate(MirStream *out)
                     mir_emit_virtual_load(out, insn->src1);
                     mir_stream_puts("\tld a,h\n\tor l\n", out);
                 }
-                mir_spilled_cfg_used_unary_not_branch_fusion = 1;
                 if (!mir_emit_conditional_branch_with_phi_copies(
                         out, labels, "z", i + 1, target, branch->label))
                     goto done;
@@ -38779,8 +38335,6 @@ static int mir_emit_spilled_scalar_cfg_candidate(MirStream *out)
                 mir_emit_selfstore_small_adjust(
                     out, definition, memory_storage,
                     memory_offset, small_add_amount);
-                if (small_add_amount > 0)
-                    ++mir_spilled_cfg_small_selfstore_add_use_count;
                 break;
             }
             }
@@ -39231,7 +38785,6 @@ static int mir_emit_spilled_scalar_cfg_candidate(MirStream *out)
                            !planned_stack_left_in_hl)
                     mir_emit_virtual_load(out, insn->src1);
                 if (pointer_difference_shift > 0) {
-                    mir_spilled_cfg_used_pointer_difference_shift = 1;
                     if (stack_forwarded_left) {
                         mir_stream_pop_hl(out);
                         mir_forwarded_stack_value = -1;
@@ -39658,7 +39211,6 @@ static int mir_emit_spilled_scalar_cfg_candidate(MirStream *out)
                     mir_emit_spilled_arg_to_hl(out, s_value);
                     mir_emit_inline_indexed_stack_store(
                         out, &inline_indexed_store);
-                    ++mir_spilled_cfg_inline_indexed_stack_store_use_count;
                     break;
                 }
                 if (!is_indirect &&
@@ -39672,7 +39224,6 @@ static int mir_emit_spilled_scalar_cfg_candidate(MirStream *out)
                         s_value, 0,
                         inline_postincrement_shared_label,
                         inline_continuation_label);
-                    ++mir_spilled_cfg_inline_postincrement_use_count;
                     break;
                 }
                 if (!is_indirect &&

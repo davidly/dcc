@@ -43,8 +43,6 @@ int mir_stream_seek(MirStream *stream, long offset, int whence);
 long mir_stream_tell(const MirStream *stream);
 void mir_stream_rewind(MirStream *stream);
 
-size_t mir_stream_write(const void *ptr, size_t size, size_t nmemb,
-                         MirStream *stream);
 size_t mir_stream_read(void *ptr, size_t size, size_t nmemb,
                         MirStream *stream);
 

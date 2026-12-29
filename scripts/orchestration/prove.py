@@ -20,7 +20,7 @@ always redone); a new commit changes the sha, so nothing stale is reused. Steps,
             [min, max]; BLK1 ok 171-173 + 0-1 INVALID / 27-29 limit-only, BLK2 182-184 ok / 16-18 limit-only, FLT 118 ok / 2 INVALID,
             FRONT 34 ok); an unknown label (WRONG, MISMATCH, ...) or a count outside its range fails
   perf      perf_rows.py: no row of tests/perf_baselines.csv is removed or raised; the lowered and appended rows are listed
-  deadcode  (with --deadcode) deadcode.sh <wt> count <= 103
+  deadcode  (with --deadcode) deadcode.sh <wt> count <= 2
   verify    verify-batch.py check <wt> [--base B] [--deadcode], last
 Writes $DCC_ORCH_HOME/reports/<task>-proof.md (default ~/dcc-plan/reports; table: step, result, secs, sha, evidence, log) and prints
 `PROOF PASS|FAIL <task> head=<sha8> steps=<passed>/<total>` plus, on PASS, the DONE-line fragment
@@ -42,7 +42,7 @@ import perf_rows  # noqa: E402
 
 TALLIES = os.path.join(HERE, 'prove-parent-tallies.json')
 REPORTS = os.path.join(PLAN, 'reports')
-DEAD_LIMIT = 103
+DEAD_LIMIT = 2
 WINDOWS = ('BLK1', 'BLK2', 'FLT', 'FRONT')
 DEFAULT_ENV_RUNS = 'DCC_BIND_AUDIT=1'
 

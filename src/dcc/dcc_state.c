@@ -43,8 +43,6 @@ int nfield_defs;
 
 /* ---- in-progress field metadata (filled while parsing one declarator) -- */
 int current_field_array_elem_size;
-int current_field_array_dim_count;
-int current_field_array_dims[4];
 
 /* ---- source buffer + lexer position + lookahead token ------------------ */
 char *src;

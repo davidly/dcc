@@ -4336,7 +4336,6 @@ static int mir_try_generated_candidate(
         fatal("cannot create MIR generated stream");
 
     mir_end_all_spilled_fallback_optimizations();
-    mir_end_strict_phi_fallthrough();
     mir_prepare_debug_object_states();
 
     if (opt_debug) {

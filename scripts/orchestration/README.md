@@ -32,7 +32,7 @@ fuzzsplit.py   python3 fuzzsplit.py <repo> <task> BLK1|BLK2|FLT|FRONT|CENSUS... 
 
 deadcode.sh   deadcode.sh <repo> [out-file]
   Question: which functions, statics and macros in src/dcc are now unused? Diff base vs batch to find newly orphaned code
-  (the plan's limit is 103).
+  (the plan's limit is 2).
 
 ast-coverage.py   python3 ast-coverage.py [--out DIR] [--reuse] [--fuzzsplit-args '--hosts local'] LABEL=WORKTREE LABEL=WORKTREE ...
   Question: how much of the late-binding repair work has the AST build displaced, compared with a baseline? The first
@@ -105,7 +105,7 @@ perf_rows.py   python3 perf_rows.py <repo> <base> [--head]
 prove.py   python3 prove.py <worktree> <parent-worktree> <task> --type fix|refactor [--focus a,b] [--fuzz BLK1,BLK2,FLT,FRONT] [--env-runs 'DCC_BIND_AUDIT=1'] [--extra DIR] [--deadcode] [--resume] [--dry-run]
   Question: run the worker's whole proof pipeline in one command. pre (clean tree, main ancestor, ./dcc built from HEAD) ->
   gate-auto full -> rgsplit (+ env runs, + extra dir, --leak-check) -> fuzzsplit windows vs parent tallies -> perf rows
-  (perf_rows.py) -> deadcode (<=103) -> verify-batch check, one heavy step at a time, each step a call of the existing tool.
+  (perf_rows.py) -> deadcode (<=2) -> verify-batch check, one heavy step at a time, each step a call of the existing tool.
   Records <worktree>/build/prove/<task>.json, writes reports/<task>-proof.md, prints `PROOF PASS|FAIL <task> head=<sha>
   steps=n/m` and a DONE fragment. --type refactor fails on any rg DIFF, fix only lists them. --resume skips PASSed steps of the same HEAD.
 

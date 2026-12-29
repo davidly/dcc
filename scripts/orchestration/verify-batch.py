@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """verify-batch.py: the orchestrator's acceptance check for a finished batch branch, and the landing step.
 
-  verify-batch.py check <worktree> [--base main] [--deadcode] [--limit 103]
-  verify-batch.py land  <worktree> --verdict clean|non-blocking [--base main] [--rm WORKTREE ...] [--limit 103]
+  verify-batch.py check <worktree> [--base main] [--deadcode] [--limit 2]
+  verify-batch.py land  <worktree> --verdict clean|non-blocking [--base main] [--rm WORKTREE ...] [--limit 2]
 
 check prints PASS/FAIL/WARN per item, then `VERIFY OK` (exit 0) or `VERIFY FAIL: <items>` (exit 1):
   clean     the worktree has no uncommitted changes
@@ -190,7 +190,7 @@ def main():
         sp = sub.add_parser(name)
         sp.add_argument('worktree')
         sp.add_argument('--base', default='main')
-        sp.add_argument('--limit', type=int, default=103)
+        sp.add_argument('--limit', type=int, default=2)
         if name == 'check':
             sp.add_argument('--deadcode', action='store_true')
         else:

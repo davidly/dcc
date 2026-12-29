@@ -231,33 +231,6 @@ static int mir_resolve_constant_absolute_address(
     return 1;
 }
 
-/* An exact, isolated static-global field address: direct `base.field`
- * (no index steps) rooted at a file-local static global whose own address and
- * the field's address are never taken anywhere in the translation unit. That
- * proof means indirect writes/calls cannot alias the field unless the field
- * itself is textually assigned, so block-local value numbering may treat the
- * field as an exact scalar location with explicit kills instead of a generic
- * opaque pointer dereference. */
-int mir_resolve_isolated_global_field_address(
-    int value, struct MirResolvedNamedAddress *out)
-{
-    struct Sym *base_symbol;
-
-    if (!mir_resolve_named_address(value, out) ||
-        out->storage != SC_GLOBAL || out->member_depth != 1 ||
-        out->has_index || out->leaf_member_name[0] == 0)
-        return 0;
-    base_symbol = find_sym(out->base_name);
-    if (base_symbol == NULL || !base_symbol->is_static)
-        return 0;
-    if (global_text_addr_taken_count(out->base_name) != 0)
-        return 0;
-    if (global_text_field_addr_taken_count(
-            out->base_name, out->leaf_member_name) != 0)
-        return 0;
-    return 1;
-}
-
 int mir_constant_absolute_access_supported(const struct MirInsn *insn)
 {
     const struct MirInsn *base;
@@ -271,13 +244,6 @@ int mir_constant_absolute_access_supported(const struct MirInsn *insn)
         (insn->memory_size == 1 || insn->memory_size == 2) &&
         mir_resolve_constant_absolute_address(
             insn->src1, &base, &storage, &offset);
-}
-
-int mir_constant_absolute_address_has_index(int value)
-{
-    struct MirResolvedNamedAddress resolved;
-
-    return mir_resolve_named_address(value, &resolved) && resolved.has_index;
 }
 
 /* T383 (mir-text-size-plan.md): true only when this value's own chain of
@@ -2452,26 +2418,6 @@ int mir_edge_phi_names_predecessor(int predecessor, int successor)
     return 0;
 }
 
-static int mir_strict_phi_fallthrough_enabled;
-static int mir_strict_phi_fallthrough_used;
-
-void mir_begin_strict_phi_fallthrough(void)
-{
-    mir_strict_phi_fallthrough_enabled = 1;
-    mir_strict_phi_fallthrough_used = 0;
-}
-
-void mir_end_strict_phi_fallthrough(void)
-{
-    mir_strict_phi_fallthrough_enabled = 0;
-}
-
-int mir_strict_phi_fallthrough_was_used(void)
-{
-    return mir_strict_phi_fallthrough_enabled &&
-           mir_strict_phi_fallthrough_used;
-}
-
 static int mir_phi_fallthrough_owned_by_entry_edge(int instruction,
                                                    int successor)
 {
@@ -2524,12 +2470,6 @@ int mir_instruction_has_phi_fallthrough(int instruction,
     if (instruction < 0 || instruction + 1 >= mir.count)
         return 0;
     opcode = mir.insns[instruction].opcode;
-    if (opcode == MIR_LABEL && mir_strict_phi_fallthrough_enabled) {
-        if (mir.insns[instruction + 1].opcode == MIR_LABEL &&
-            mir_edge_phi_names_predecessor(instruction, instruction + 1))
-            mir_strict_phi_fallthrough_used = 1;
-        return 0;
-    }
     if (opcode == MIR_JUMP ||
         opcode == MIR_BRANCH_FALSE || opcode == MIR_RETURN)
         return 0;

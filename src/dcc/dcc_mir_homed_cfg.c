@@ -25,19 +25,7 @@ static int mir_homed_previous_wide_value_in_hl_de(
 
 static int mir_homed_constant_absolute_access_supported(
     const struct MirInsn *insn);
-static int mir_homed_cfg_used_unary_not_branch;
 static int mir_hybrid_homed_selection;
-static int mir_homed_cfg_frameless;
-
-int mir_homed_cfg_depends_on_unary_not_branch(void)
-{
-    return mir_homed_cfg_used_unary_not_branch;
-}
-
-int mir_homed_cfg_was_frameless(void)
-{
-    return mir_homed_cfg_frameless;
-}
 
 /* mir-text-size Item T19: this selector's own MIR_INDEX_ADDRESS acceptance
  * (Item 22, below) already restricts to the fixed-stride, constant-index
@@ -174,26 +162,6 @@ int mir_homed_value_is_rematerializable(int value)
              mir_homed_wide_binary_only_constant(value)) ||
             (definition->opcode == MIR_STRING_ADDRESS &&
              mir_homed_string_call_argument(value)));
-}
-
-int mir_homed_rematerializable_wide_candidate_count(void)
-{
-    int has_wide = type_size(mir.return_type) == 4;
-    int count = 0;
-    int instruction;
-
-    for (instruction = 0; instruction < mir.count; ++instruction) {
-        const struct MirInsn *insn = &mir.insns[instruction];
-
-        if ((insn->dst >= 0 && type_size(insn->type) == 4) ||
-            (insn->opcode == MIR_BINARY &&
-             type_size(insn->secondary_offset) == 4))
-            has_wide = 1;
-        if (insn->dst >= 0 &&
-            mir_homed_value_is_rematerializable(insn->dst))
-            ++count;
-    }
-    return has_wide ? count : 0;
 }
 
 static int mir_homed_wide_type_supported(int type)
@@ -2250,8 +2218,6 @@ int mir_try_emit_homed_scalar_cfg(MirStream *out)
     int *wide_saved_spills = NULL;
     int wide_saved_spill_count = 0;
 
-    mir_homed_cfg_frameless = 0;
-    mir_homed_cfg_used_unary_not_branch = 0;
     if (!mir_homed_dimensions_valid())
         return mir_homed_reject("dimensions");
     if (!mir_homed_value_operands_valid())
@@ -2752,7 +2718,6 @@ int mir_try_emit_homed_scalar_cfg(MirStream *out)
      * gate on wide_return too, not just has_wide. */
     if ((has_wide || wide_return) &&
         !mir_regional_home_plan_is_active()) {
-        unsigned char *rematerializable = NULL;
         int wide_colors_ok;
 
         wide_saved_colors = (int *)malloc(
@@ -2766,19 +2731,9 @@ int mir_try_emit_homed_scalar_cfg(MirStream *out)
         memcpy(wide_saved_spills, mir.allocation_spills,
                (size_t)mir.next_value * sizeof(*wide_saved_spills));
         wide_saved_spill_count = mir.allocation_spill_count;
-        if (mir_rematerialized_home_allocation_is_active()) {
-            rematerializable = (unsigned char *)calloc(
-                (size_t)mir.next_value, 1);
-            if (rematerializable == NULL)
-                fatal("out of memory planning rematerializable MIR homes");
-            for (value = 0; value < mir.next_value; ++value)
-                rematerializable[value] =
-                    (unsigned char)mir_homed_value_is_rematerializable(value);
-        }
         wide_colors_ok =
             mir_probe_wide_colors_for_homed(
-                rematerializable, mir_hybrid_homed_selection);
-        free(rematerializable);
+                mir_hybrid_homed_selection);
         if (!wide_colors_ok) {
             free(wide_saved_colors);
             free(wide_saved_spills);
@@ -3751,7 +3706,6 @@ int mir_try_emit_homed_scalar_cfg(MirStream *out)
                         ? new_label() : labels[insn->label];
                     int continue_label = false_has_phi ? new_label() : -1;
 
-                    mir_homed_cfg_used_unary_not_branch = 1;
                     if (!mir_emit_homed_truth_jump(
                             out, mir.insns[not_index].src1, i, false_label))
                         goto done;
@@ -4147,7 +4101,6 @@ int mir_try_emit_homed_scalar_cfg(MirStream *out)
         }
     }
     mir_emit_debug_events(out, mir.count);
-    mir_homed_cfg_frameless = frameless;
     accepted = 1;
 done:
     mir_homed_parameter_partition_scope(0);

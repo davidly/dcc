@@ -112,25 +112,6 @@ const char *for_active_rename_target(int index)
     return forren_to_names.names[index];
 }
 
-/*
- * C99 for-init renames.  While code generation (or the frame-sizing scan) is
- * inside a for-loop with init declarations, each declared source name is mapped
- * to a unique internal local name.  That gives the variable real C99 loop
- * scope even though dcc's local symbol table is otherwise function-flat.
- * resolve_local_rename applies the innermost active mapping; it is idempotent
- * because the mapped-to names contain '#', which never appears in a source
- * identifier and so never matches a "from" entry.
- */
-const char *resolve_local_rename(const char *name)
-{
-    int k;
-    for (k = g_func_pass.forren_n - 1; k >= 0; --k) {
-        if (!strcmp(forren_from_names.names[k], name))
-            return forren_to_names.names[k];
-    }
-    return name;
-}
-
 void make_for_rename_name(char *dst, int dstsz, const char *from, int for_seq, int rename_index)
 {
     char suffix[24];

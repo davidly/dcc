@@ -76,9 +76,8 @@ int mir_emit_instruction_index = -1;
 /* Forward declarations: mir_emit and the declaration/compound-literal splice
  * helpers must invalidate the def-use cache defined further down this file
  * (see mir_ensure_use_cache) whenever they change mir.insns, and several
- * self-interleaved read/mutate passes (mir_value_number_global_field_loads
- * and friends, also further down but defined earlier in the file than the
- * cache) must suspend the cache's scope for their own duration - see their
+ * self-interleaved read/mutate passes (also further down but defined earlier
+ * in the file than the cache) must suspend the cache's scope for their own duration - see their
  * mir_use_cache_saved_scope comments. mir_use_cache_scope_active itself is
  * defined (not just declared) down there, alongside the rest of the cache
  * state it belongs with. */
@@ -115,13 +114,6 @@ static int mir_lazy_saved_spill_count;
 static int mir_lazy_saved_fixed_moves;
 static int mir_lazy_saved_operand_moves;
 static int mir_lazy_saved_phi_moves;
-static int *mir_rematerialized_saved_colors;
-static int *mir_rematerialized_saved_spills;
-static int mir_rematerialized_saved_spill_count;
-static int mir_rematerialized_saved_fixed_moves;
-static int mir_rematerialized_saved_operand_moves;
-static int mir_rematerialized_saved_phi_moves;
-static int mir_rematerialized_home_allocation_active;
 static int *mir_regional_saved_colors;
 static int *mir_regional_saved_spills;
 static int *mir_regional_base_colors;
@@ -7556,55 +7548,6 @@ static void mir_replace_value_uses(int old_value, int new_value)
     }
 }
 
-static int mir_block_cse_count;
-static int mir_global_field_vn_count;
-
-int mir_global_field_value_numbering_count(void)
-{
-    return mir_global_field_vn_count;
-}
-
-static int mir_same_isolated_global_field_address(
-    const struct MirResolvedNamedAddress *left,
-    const struct MirResolvedNamedAddress *right)
-{
-    return left->storage == right->storage &&
-           left->offset == right->offset &&
-           !strcmp(left->base_name, right->base_name) &&
-           !strcmp(left->leaf_member_name, right->leaf_member_name);
-}
-
-static int mir_isolated_global_field_call_safe(
-    const struct MirResolvedNamedAddress *resolved)
-{
-    int writes = global_text_field_write_count(
-        resolved->base_name, resolved->leaf_member_name);
-
-    return writes == 0 ||
-           (writes == 1 &&
-            !global_text_field_written_in_function(
-                resolved->base_name, resolved->leaf_member_name,
-                g_current_compiling_func));
-}
-
-static int mir_resolve_isolated_global_field_load(
-    const struct MirInsn *insn, struct MirResolvedNamedAddress *resolved)
-{
-    return insn != NULL && insn->opcode == MIR_LOAD_INDIRECT &&
-           insn->bit_width == 0 &&
-           insn->memory_size > 0 && insn->memory_size <= 2 &&
-           mir_resolve_isolated_global_field_address(insn->src1, resolved);
-}
-
-static int mir_resolve_isolated_global_field_store(
-    const struct MirInsn *insn, struct MirResolvedNamedAddress *resolved)
-{
-    return insn != NULL && insn->opcode == MIR_STORE_INDIRECT &&
-           insn->bit_width == 0 &&
-           insn->memory_size > 0 && insn->memory_size <= 2 &&
-           mir_resolve_isolated_global_field_address(insn->src1, resolved);
-}
-
 static int mir_last_value_use(int value)
 {
     int instruction;
@@ -7620,24 +7563,6 @@ static int mir_last_value_use(int value)
     return last;
 }
 
-static int mir_value_use_count_after(int value, int instruction)
-{
-    int count = 0;
-    int i;
-
-    for (i = instruction + 1; i < mir.count; ++i) {
-        const struct MirInsn *insn = &mir.insns[i];
-
-        if (insn->src1 == value)
-            ++count;
-        if (insn->src2 == value)
-            ++count;
-        if (mir_call_uses_value(insn, value))
-            ++count;
-    }
-    return count;
-}
-
 int mir_value_live_out_of_instruction(int value, int instruction)
 {
     if (instruction >= 0 && instruction < mir.count &&
@@ -7645,265 +7570,6 @@ int mir_value_live_out_of_instruction(int value, int instruction)
         mir.live_out != NULL)
         return MIR_LIVE_TEST(mir.live_out, instruction, value);
     return mir_value_has_use_after(value, instruction);
-}
-
-int mir_value_number_global_field_loads(void)
-{
-    struct MirGlobalFieldValue {
-        struct MirResolvedNamedAddress address;
-        int value;
-        int call_safe;
-    } available[128];
-    int available_count = 0;
-    int replaced = 0;
-    int instruction;
-    /* This pass mutates instructions (NOPs a redundant load) and, in the
-     * same scan, calls mir_value_use_count on instructions it hasn't
-     * reached yet - so unlike mir_verify_and_dump's liveness loop, this one
-     * cannot safely run with the def-use cache active: an earlier mutation
-     * in this same call would go unseen by a later cached query within it.
-     * Force the uncached (always-correct) path for this call, then
-     * invalidate once at the end so whatever ran this - possibly itself
-     * inside the wider cache scope - picks up the mutations afterward. See
-     * the mir_use_cache_dirty comment for the miscompilation this was
-     * found fixing. */
-    int mir_use_cache_saved_scope = mir_use_cache_scope_active;
-    mir_use_cache_scope_active = 0;
-
-    mir_global_field_vn_count = 0;
-    for (instruction = 0; instruction < mir.count; ++instruction) {
-        struct MirInsn *insn = &mir.insns[instruction];
-        struct MirResolvedNamedAddress resolved;
-        int entry;
-
-        if (insn->opcode == MIR_LABEL)
-            available_count = 0;
-        if (mir_resolve_isolated_global_field_load(insn, &resolved)) {
-            for (entry = 0; entry < available_count; ++entry)
-                if (mir_same_isolated_global_field_address(
-                        &available[entry].address, &resolved) &&
-                    mir_value_use_count(insn->dst) > 0 &&
-                    mir_value_use_count_after(
-                        available[entry].value, instruction) > 0 &&
-                    mir_value_live_out_of_instruction(
-                        available[entry].value, instruction) &&
-                    mir_last_value_use(available[entry].value) >=
-                        mir_last_value_use(insn->dst)) {
-                    mir_replace_value_uses(insn->dst, available[entry].value);
-                    insn->opcode = MIR_NOP;
-                    insn->dst = -1;
-                    insn->src1 = -1;
-                    insn->src2 = -1;
-                    ++replaced;
-                    break;
-                }
-            if (entry == available_count) {
-                if (available_count < (int)(sizeof(available) /
-                                            sizeof(available[0]))) {
-                    available[available_count].address = resolved;
-                    available[available_count].value = insn->dst;
-                    available[available_count].call_safe =
-                        mir_isolated_global_field_call_safe(&resolved);
-                    ++available_count;
-                } else {
-                    available_count = 0;
-                }
-            }
-        }
-        if (mir_resolve_isolated_global_field_store(insn, &resolved))
-            for (entry = 0; entry < available_count; ++entry)
-                if (mir_same_isolated_global_field_address(
-                        &available[entry].address, &resolved)) {
-                    available[entry] = available[available_count - 1];
-                    --available_count;
-                    break;
-                }
-        if (insn->opcode == MIR_CALL || insn->opcode == MIR_CALL_AGGREGATE)
-            for (entry = available_count - 1; entry >= 0; --entry)
-                if (!available[entry].call_safe) {
-                    available[entry] = available[available_count - 1];
-                    --available_count;
-                }
-        if (insn->opcode == MIR_OPAQUE ||
-            insn->opcode == MIR_COPY_AGGREGATE ||
-            insn->opcode == MIR_VLA_SAVE ||
-            insn->opcode == MIR_VLA_ALLOC ||
-            insn->opcode == MIR_VLA_RESTORE ||
-            insn->opcode == MIR_VA_START ||
-            insn->opcode == MIR_VA_END ||
-            insn->opcode == MIR_VA_ARG)
-            available_count = 0;
-        if (insn->opcode == MIR_JUMP ||
-            insn->opcode == MIR_BRANCH_FALSE ||
-            insn->opcode == MIR_RETURN ||
-            insn->opcode == MIR_VLA_ALLOC ||
-            insn->opcode == MIR_VLA_RESTORE)
-            available_count = 0;
-    }
-    if (replaced != 0 && getenv("DCC_MIR_CSE_REPORT") != NULL)
-        fprintf(stderr,
-                "; MIR field-vn function=%s eliminated=%d\n",
-                mir.name, replaced);
-    mir_global_field_vn_count = replaced;
-    mir_invalidate_use_cache();
-    mir_use_cache_scope_active = mir_use_cache_saved_scope;
-    return replaced;
-}
-
-int mir_repeated_named_pointer_load_count(void)
-{
-    struct MirNamedPointerLoad {
-        int storage;
-        long offset;
-        int is_field;
-        char base_name[64];
-        char member_name[64];
-    } seen[128];
-    int seen_count = 0;
-    int repeats = 0;
-    int instruction;
-
-    for (instruction = 0; instruction < mir.count; ++instruction) {
-        const struct MirInsn *insn = &mir.insns[instruction];
-        struct MirResolvedNamedAddress resolved;
-        struct MirNamedPointerLoad key;
-        int memory_type;
-        int memory_storage;
-        int memory_offset;
-        int entry;
-
-        memset(&key, 0, sizeof(key));
-        key.storage = -1;
-        if (type_ptr_depth(insn->type) == 0)
-            continue;
-        if (insn->opcode == MIR_LOAD &&
-            mir_scalar_memory_location(
-                insn, &memory_type, &memory_storage, &memory_offset) &&
-            (memory_storage == SC_GLOBAL || memory_storage == SC_EXTERN) &&
-            type_ptr_depth(memory_type) > 0) {
-            key.storage = memory_storage;
-            key.offset = memory_offset;
-            snprintf(key.base_name, sizeof(key.base_name), "%s", insn->name);
-        } else if (mir_resolve_isolated_global_field_load(insn, &resolved)) {
-            key.storage = resolved.storage;
-            key.offset = resolved.offset;
-            key.is_field = 1;
-            snprintf(key.base_name, sizeof(key.base_name), "%s",
-                     resolved.base_name);
-            snprintf(key.member_name, sizeof(key.member_name), "%s",
-                     resolved.leaf_member_name);
-        } else {
-            continue;
-        }
-
-        for (entry = 0; entry < seen_count; ++entry)
-            if (seen[entry].storage == key.storage &&
-                seen[entry].offset == key.offset &&
-                seen[entry].is_field == key.is_field &&
-                !strcmp(seen[entry].base_name, key.base_name) &&
-                !strcmp(seen[entry].member_name, key.member_name)) {
-                ++repeats;
-                break;
-            }
-        if (entry == seen_count) {
-            if (seen_count < (int)(sizeof(seen) / sizeof(seen[0])))
-                seen[seen_count++] = key;
-            else
-                return repeats + 1;
-        }
-    }
-    return repeats;
-}
-
-static int mir_expression_is_address(const struct MirInsn *insn)
-{
-    return insn->opcode == MIR_ADDRESS ||
-           insn->opcode == MIR_MEMBER_ADDRESS ||
-           insn->opcode == MIR_INDEX_ADDRESS;
-}
-
-/* True if reusing an earlier MIR_LOAD of this object across any
- * intervening call (however deep or opaque) is safe. MIR_LOAD/MIR_LOADIND
- * are deliberately excluded from mir_common_expressions_equal's whitelist
- * in general, since an intervening call could write back to the loaded
- * location through an escaped alias and a static scan of this function's
- * own MIR cannot see that (mir-text-size-plan.md Item T390's cobint.
- * add_var finding). This carves out the one class where that concern
- * provably cannot apply: a `static` (internal-linkage) file-scope object
- * whose address is never taken and which is never written anywhere in
- * the whole translation unit. Both facts come from the same whole-file
- * lexical pre-scan (dcc_global_scan.c) that
- * ast_for_hoist_global_member_value_supported already uses for an
- * equivalent invariance proof, restricted here to `static` storage
- * specifically because that scan only sees the current file - a plain
- * `extern` global could still be written from another translation unit
- * the scan never looks at. A zero write count means the object's value
- * is exactly its static initializer for the program's entire execution:
- * with no writer anywhere and no way to alias it, no call can ever change
- * it, so two loads of it are always equal regardless of what runs
- * between them. */
-static int mir_load_object_is_call_safe(int object)
-{
-    struct Sym *symbol;
-
-    if (object < 0 || object >= mir.object_count)
-        return 0;
-    if (mir.objects[object].storage != SC_GLOBAL)
-        return 0;
-    symbol = find_sym(mir.objects[object].name);
-    if (symbol == NULL || !symbol->is_static)
-        return 0;
-    if (global_text_addr_taken_count(mir.objects[object].name) != 0)
-        return 0;
-    if (global_text_write_count(mir.objects[object].name) != 0)
-        return 0;
-    return 1;
-}
-
-static int mir_block_local_load_reusable_between(
-    const struct MirInsn *load, int previous, int current)
-{
-    struct Sym *symbol;
-    const char *name;
-    int instruction;
-
-    if (load->memory_flags != 0)
-        return 0;
-    name = load->object >= 0 && load->object < mir.object_count
-        ? mir.objects[load->object].name : load->name;
-    symbol = name[0] != 0 ? find_sym(name) : NULL;
-    if (symbol == NULL || symbol->storage != SC_GLOBAL ||
-        !symbol->is_static || global_text_addr_taken_count(name) != 0)
-        return 0;
-
-    for (instruction = previous + 1; instruction < current; ++instruction) {
-        const struct MirInsn *insn = &mir.insns[instruction];
-
-        if (insn->opcode == MIR_CALL ||
-            insn->opcode == MIR_CALL_AGGREGATE ||
-            insn->opcode == MIR_OPAQUE)
-            return 0;
-        if (insn->opcode == MIR_STORE &&
-            ((load->object >= 0 && insn->object == load->object) ||
-             (insn->name[0] != 0 &&
-              (!strcmp(insn->name, name) ||
-               find_global(insn->name) == symbol))))
-            return 0;
-    }
-    return 1;
-}
-
-/* Like mir_load_object_is_call_safe() above, but for the exact
- * `static_global.field` loadind shape already proven by T403's field-level
- * scan: isolated file-local global-field loads whose field address never
- * escapes, and whose one textual writer (if any) is not in the function
- * currently being optimized, can be reused safely across intervening calls. */
-static int mir_load_indirect_is_call_safe(const struct MirInsn *insn)
-{
-    struct MirResolvedNamedAddress resolved;
-
-    return mir_resolve_isolated_global_field_load(insn, &resolved) &&
-           mir_isolated_global_field_call_safe(&resolved);
 }
 
 static int mir_common_expression_metadata_equal(const struct MirInsn *left,
@@ -7926,103 +7592,6 @@ static int mir_common_expression_metadata_equal(const struct MirInsn *left,
            strcmp(left->base_name, right->base_name) == 0;
 }
 
-static int mir_common_expressions_equal(const struct MirInsn *left,
-                                        const struct MirInsn *right)
-{
-    if (left->opcode != right->opcode)
-        return 0;
-    switch (left->opcode) {
-    case MIR_ADDRESS:
-    case MIR_MEMBER_ADDRESS:
-    case MIR_INDEX_ADDRESS:
-    case MIR_CONST:
-    case MIR_FLOAT_CONST:
-    case MIR_STRING_ADDRESS:
-    case MIR_BINARY:
-        break;
-    case MIR_UNARY:
-        if (left->memory_flags != 0 || right->memory_flags != 0)
-            return 0;
-        break;
-    case MIR_LOAD:
-        if (left->memory_flags != 0 ||
-            (!mir_load_object_is_call_safe(left->object) &&
-             mir_cfg_block_count() != 2))
-            return 0;
-        break;
-    case MIR_LOAD_INDIRECT:
-        if (!mir_load_indirect_is_call_safe(left))
-            return 0;
-        break;
-    default:
-        return 0;
-    }
-    return left->src1 == right->src1 && left->src2 == right->src2 &&
-           mir_common_expression_metadata_equal(left, right);
-}
-
-/* Reuse equivalent pure SSA values within one block. Addresses may safely
- * remain live longer; other expressions are reused only when the earlier
- * value is already live beyond the duplicate, so allocation pressure cannot
- * increase. */
-int mir_eliminate_common_block_expressions(void)
-{
-    int block_start = 0;
-    int eliminated = 0;
-    int instruction;
-    /* Same self-interleaved read/mutate hazard as
-     * mir_value_number_global_field_loads - see its comment. */
-    int mir_use_cache_saved_scope = mir_use_cache_scope_active;
-    mir_use_cache_scope_active = 0;
-
-    for (instruction = 0; instruction < mir.count; ++instruction) {
-        struct MirInsn *insn = &mir.insns[instruction];
-        int previous;
-
-        if (insn->opcode == MIR_LABEL)
-            block_start = instruction;
-        for (previous = instruction - 1;
-             previous >= block_start; --previous) {
-            struct MirInsn *candidate = &mir.insns[previous];
-            if (!mir_common_expressions_equal(candidate, insn) ||
-                (insn->opcode == MIR_LOAD &&
-                 !mir_load_object_is_call_safe(insn->object) &&
-                 !mir_block_local_load_reusable_between(
-                     insn, previous, instruction)) ||
-                (!mir_expression_is_address(insn) &&
-                  (insn->opcode != MIR_LOAD ||
-                   mir_cfg_block_count() != 2) &&
-                  !mir_value_has_use_after(candidate->dst, instruction)))
-                continue;
-            mir_replace_value_uses(insn->dst, candidate->dst);
-            insn->opcode = MIR_NOP;
-            insn->dst = -1;
-            insn->src1 = -1;
-            insn->src2 = -1;
-            ++eliminated;
-            break;
-        }
-        if (insn->opcode == MIR_JUMP ||
-            insn->opcode == MIR_BRANCH_FALSE ||
-            insn->opcode == MIR_RETURN ||
-            insn->opcode == MIR_VLA_ALLOC ||
-            insn->opcode == MIR_VLA_RESTORE)
-            block_start = instruction + 1;
-    }
-    if (eliminated != 0 && getenv("DCC_MIR_CSE_REPORT") != NULL)
-        fprintf(stderr, "; MIR block-cse function=%s eliminated=%d\n",
-                mir.name, eliminated);
-    mir_block_cse_count = eliminated;
-    mir_invalidate_use_cache();
-    mir_use_cache_scope_active = mir_use_cache_saved_scope;
-    return eliminated;
-}
-
-int mir_common_block_expression_elimination_count(void)
-{
-    return mir_block_cse_count;
-}
-
 static int mir_region_expression_boundary(const struct MirInsn *insn)
 {
     if (insn == NULL)
@@ -8040,97 +7609,6 @@ static int mir_region_expression_boundary(const struct MirInsn *insn)
     default:
         return 0;
     }
-}
-
-static int mir_region_expression_supported(const struct MirInsn *insn)
-{
-    return insn != NULL &&
-           (insn->opcode == MIR_LOAD ||
-            insn->opcode == MIR_ADDRESS ||
-            insn->opcode == MIR_MEMBER_ADDRESS ||
-            insn->opcode == MIR_INDEX_ADDRESS);
-}
-
-static int mir_region_expressions_equal(const struct MirInsn *left,
-                                        const struct MirInsn *right)
-{
-    if (left->opcode != MIR_LOAD || right->opcode != MIR_LOAD) {
-        return mir_common_expressions_equal(left, right);
-    }
-    if (left->memory_flags != 0 || right->memory_flags != 0)
-        return 0;
-    return left->src1 == right->src1 &&
-           left->src2 == right->src2 &&
-           left->immediate == right->immediate &&
-           left->object == right->object &&
-           left->type == right->type &&
-           left->secondary_offset == right->secondary_offset &&
-           left->memory_size == right->memory_size &&
-           left->memory_flags == right->memory_flags &&
-           left->bit_width == right->bit_width &&
-           left->bit_shift == right->bit_shift &&
-           left->bit_mask == right->bit_mask &&
-           (strcmp(left->name, right->name) == 0 ||
-            (left->object >= 0 && left->object == right->object)) &&
-           strcmp(left->base_name, right->base_name) == 0;
-}
-
-/*
- * Reuse stable loads and address chains only inside one call-free CFG
- * region. Unlike whole-block address CSE, this never retains a value across
- * a call, label, branch, jump, return, or VLA stack boundary; the existing
- * spilled backend therefore provides the explicit boundary home while the
- * value remains in SSA inside the region.
- */
-int mir_eliminate_common_region_expressions(void)
-{
-    int region_start = 0;
-    int eliminated = 0;
-    int instruction;
-    /* Same self-interleaved read/mutate hazard as
-     * mir_value_number_global_field_loads - see its comment. */
-    int mir_use_cache_saved_scope = mir_use_cache_scope_active;
-    mir_use_cache_scope_active = 0;
-
-    for (instruction = 0; instruction < mir.count; ++instruction) {
-        struct MirInsn *insn = &mir.insns[instruction];
-        int previous;
-
-        if (mir_region_expression_boundary(insn)) {
-            region_start = instruction + 1;
-            continue;
-        }
-        if (!mir_region_expression_supported(insn))
-            continue;
-        for (previous = instruction - 1;
-             previous >= region_start; --previous) {
-            struct MirInsn *candidate = &mir.insns[previous];
-
-            if (!mir_region_expression_supported(candidate) ||
-                !mir_region_expressions_equal(candidate, insn) ||
-                (insn->opcode == MIR_LOAD &&
-                 !mir_load_object_is_call_safe(insn->object) &&
-                 !mir_block_local_load_reusable_between(
-                     insn, previous, instruction)))
-                continue;
-            mir_replace_value_uses(insn->dst, candidate->dst);
-            insn->opcode = MIR_NOP;
-            insn->dst = -1;
-            insn->src1 = -1;
-            insn->src2 = -1;
-            ++eliminated;
-            break;
-        }
-    }
-    if (eliminated != 0 &&
-        (getenv("DCC_MIR_CSE_REPORT") != NULL ||
-         getenv("DCC_MIR_REGIONAL_HOME_REPORT") != NULL))
-        fprintf(stderr,
-                "; MIR regional-cse function=%s eliminated=%d\n",
-                mir.name, eliminated);
-    mir_invalidate_use_cache();
-    mir_use_cache_scope_active = mir_use_cache_saved_scope;
-    return eliminated;
 }
 
 static int mir_dominated_load_pure_value_equal(
@@ -10286,7 +9764,7 @@ void mir_canonicalize_signed_wide_relational_constants(void)
 {
     int instruction;
     /* Same self-interleaved read/mutate hazard as
-     * mir_value_number_global_field_loads (see its comment) - this reads
+     * described at mir_use_cache_scope_active - this reads
      * mir_definition (which mir_use_cache_def_index backs unconditionally,
      * not gated by mir_use_cache_scope_active) while mutating src1/src2 in
      * the same scan. dst never changes here, so mir_definition's answers
@@ -10565,36 +10043,6 @@ static int mir_boolean_phi_branch_target_has_phi(const struct MirInsn *branch)
            mir.insns[instruction].opcode == MIR_PHI;
 }
 
-int mir_boolean_phi_branch_candidate_count(void)
-{
-    unsigned char *actions;
-    int *definition_indices;
-    int branch_index;
-    int count = 0;
-
-    if (mir.next_value <= 0)
-        return 0;
-    actions = (unsigned char *)calloc((size_t)mir.next_value, 1);
-    definition_indices =
-        (int *)malloc((size_t)mir.next_value * sizeof(*definition_indices));
-    if (actions == NULL || definition_indices == NULL)
-        fatal("out of memory counting MIR boolean phis");
-    for (branch_index = 0; branch_index < mir.count; ++branch_index) {
-        const struct MirInsn *branch = &mir.insns[branch_index];
-
-        if (branch->opcode != MIR_BRANCH_FALSE)
-            continue;
-        memset(actions, 0, (size_t)mir.next_value);
-        if (mir_collect_boolean_phi_chain(
-                branch->src1, -1, actions, definition_indices, 0) &&
-            actions[branch->src1] == 1)
-            ++count;
-    }
-    free(definition_indices);
-    free(actions);
-    return count;
-}
-
 int mir_boolean_phi_branch_simplification_count(void)
 {
     return mir_boolean_phi_branch_simplifications;
@@ -10603,286 +10051,6 @@ int mir_boolean_phi_branch_simplification_count(void)
 void mir_reset_boolean_phi_branch_simplification_count(void)
 {
     mir_boolean_phi_branch_simplifications = 0;
-}
-
-static int mir_collect_phi_forward_predecessors(int successor,
-                                                int *pred0, int *pred1)
-{
-    int instruction;
-    int count = 0;
-
-    *pred0 = -1;
-    *pred1 = -1;
-    for (instruction = 0; instruction < mir.count; ++instruction) {
-        const struct MirInsn *insn = &mir.insns[instruction];
-        int successor_index;
-
-        for (successor_index = 0;
-             successor_index < insn->successor_count;
-             ++successor_index) {
-            if (insn->successors[successor_index] != successor)
-                continue;
-            if (count == 0)
-                *pred0 = instruction;
-            else if (count == 1)
-                *pred1 = instruction;
-            else
-                return 0;
-            ++count;
-            break;
-        }
-    }
-    return count == 2;
-}
-
-static int mir_find_phi_forward_terminal(int phi_instruction,
-                                         int *consumer_instruction,
-                                         int *terminal_instruction)
-{
-    const struct MirInsn *phi;
-    int instruction;
-
-    if (phi_instruction < 0 || phi_instruction >= mir.count)
-        return 0;
-    phi = &mir.insns[phi_instruction];
-    if (phi->opcode != MIR_PHI || type_size(phi->type) > 2 ||
-        type_is_float(phi->type) || type_is_struct_object(phi->type) ||
-        mir_value_use_count(phi->dst) != 1)
-        return 0;
-    instruction = phi_instruction + 1;
-    while (instruction < mir.count &&
-           mir.insns[instruction].opcode == MIR_NOP)
-        ++instruction;
-    if (instruction >= mir.count)
-        return 0;
-    if (mir.insns[instruction].opcode == MIR_RETURN &&
-        mir.insns[instruction].src1 == phi->dst &&
-        !type_is_struct_object(mir.return_type)) {
-        *consumer_instruction = -1;
-        *terminal_instruction = instruction;
-        return 1;
-    }
-    if ((mir.insns[instruction].opcode == MIR_UNARY ||
-         mir.insns[instruction].opcode == MIR_BINARY) &&
-        type_size(mir.insns[instruction].type) <= 2 &&
-        !type_is_float(mir.insns[instruction].type) &&
-        !type_is_struct_object(mir.insns[instruction].type) &&
-        (mir.insns[instruction].src1 == phi->dst ||
-         mir.insns[instruction].src2 == phi->dst) &&
-        mir.insns[instruction].dst >= 0 &&
-        mir_value_use_count(mir.insns[instruction].dst) == 1) {
-        int terminal = instruction + 1;
-
-        while (terminal < mir.count &&
-               mir.insns[terminal].opcode == MIR_NOP)
-            ++terminal;
-        if (terminal < mir.count &&
-            mir.insns[terminal].opcode == MIR_RETURN &&
-            mir.insns[terminal].src1 == mir.insns[instruction].dst &&
-            !type_is_struct_object(mir.return_type)) {
-            *consumer_instruction = instruction;
-            *terminal_instruction = terminal;
-            return 1;
-        }
-    }
-    return 0;
-}
-
-static int mir_phi_forward_source_for_predecessor(const struct MirInsn *phi,
-                                                  int predecessor)
-{
-    int predecessor_label = mir_block_label_before(predecessor);
-
-    if (predecessor_label == phi->phi_pred1)
-        return phi->src1;
-    if (predecessor_label == phi->phi_pred2)
-        return phi->src2;
-    return -1;
-}
-
-static void mir_init_phi_forward_return(struct MirInsn *insn,
-                                        int source_value,
-                                        int terminal_type)
-{
-    mir_make_nop(insn);
-    insn->opcode = MIR_RETURN;
-    insn->src1 = source_value;
-    insn->type = terminal_type;
-}
-
-static void mir_init_phi_forward_consumer(struct MirInsn *insn,
-                                          int source_value,
-                                          int phi_value,
-                                          const struct MirInsn *consumer_template)
-{
-    *insn = *consumer_template;
-    insn->dst = mir_new_value();
-    if (insn->src1 == phi_value)
-        insn->src1 = source_value;
-    if (insn->src2 == phi_value)
-        insn->src2 = source_value;
-    insn->successor_count = 0;
-}
-
-static void mir_insert_phi_forward_return_before(int index,
-                                                 int source_value,
-                                                 int phi_value,
-                                                 const struct MirInsn *consumer,
-                                                 int terminal_type)
-{
-    if (consumer != NULL) {
-        struct MirInsn *consumer_insn =
-            mir_insert_instruction_before(
-                index, consumer->opcode);
-        struct MirInsn *ret;
-        int consumer_value;
-
-        if (consumer_insn == NULL)
-            fatal("cannot insert MIR phi-forward consumer");
-        mir_init_phi_forward_consumer(consumer_insn, source_value, phi_value,
-                                      consumer);
-        consumer_value = consumer_insn->dst;
-        ret = mir_insert_instruction_before(index + 1, MIR_RETURN);
-        if (ret == NULL)
-            fatal("cannot insert MIR phi-forward return");
-        mir_init_phi_forward_return(ret, consumer_value, terminal_type);
-    } else {
-        struct MirInsn *ret = mir_insert_instruction_before(index, MIR_RETURN);
-
-        if (ret == NULL)
-            fatal("cannot insert MIR phi-forward return");
-        mir_init_phi_forward_return(ret, source_value, terminal_type);
-    }
-}
-
-static int mir_forward_single_phi_return_join(int successor)
-{
-    const struct MirInsn *phi;
-    int phi_instruction;
-    int consumer_instruction;
-    int terminal_instruction;
-    int predecessor0;
-    int predecessor1;
-    int label_predecessor;
-    int explicit_predecessor;
-    int source0;
-    int source1;
-    int phi_value;
-    struct MirInsn consumer_copy;
-    const struct MirInsn *consumer_template = NULL;
-    int terminal_type;
-
-    if (successor < 0 || successor >= mir.count ||
-        mir.insns[successor].opcode != MIR_LABEL ||
-        !mir_collect_phi_forward_predecessors(
-            successor, &predecessor0, &predecessor1))
-        return 0;
-    if (mir.insns[predecessor0].opcode == MIR_LABEL &&
-        predecessor0 + 1 == successor) {
-        label_predecessor = predecessor0;
-        explicit_predecessor = predecessor1;
-    } else if (mir.insns[predecessor1].opcode == MIR_LABEL &&
-               predecessor1 + 1 == successor) {
-        label_predecessor = predecessor1;
-        explicit_predecessor = predecessor0;
-    } else {
-        return 0;
-    }
-    if (mir.insns[explicit_predecessor].opcode != MIR_JUMP &&
-        (mir.insns[explicit_predecessor].opcode != MIR_BRANCH_FALSE ||
-         mir_find_label(mir.insns[explicit_predecessor].label) != successor))
-        return 0;
-    phi_instruction = mir_first_phi_or_block_end(successor);
-    if (phi_instruction < 0 || phi_instruction >= mir.count ||
-        mir.insns[phi_instruction].opcode != MIR_PHI)
-        return 0;
-    if (phi_instruction + 1 < mir.count &&
-        mir.insns[phi_instruction + 1].opcode == MIR_PHI)
-        return 0;
-    if (!mir_find_phi_forward_terminal(phi_instruction, &consumer_instruction,
-                                       &terminal_instruction))
-        return 0;
-    phi = &mir.insns[phi_instruction];
-    source0 = mir_phi_forward_source_for_predecessor(phi, explicit_predecessor);
-    source1 = mir_phi_forward_source_for_predecessor(phi, label_predecessor);
-    if (source0 < 0 || source1 < 0)
-        return 0;
-    phi_value = phi->dst;
-    terminal_type = mir.insns[terminal_instruction].type;
-    if (consumer_instruction >= 0) {
-        consumer_copy = mir.insns[consumer_instruction];
-        consumer_template = &consumer_copy;
-    }
-    mir_make_nop(&mir.insns[phi_instruction]);
-    if (consumer_instruction >= 0)
-        mir_make_nop(&mir.insns[consumer_instruction]);
-    mir_make_nop(&mir.insns[terminal_instruction]);
-    mir_insert_phi_forward_return_before(successor, source1, phi_value,
-                                         consumer_template, terminal_type);
-    if (consumer_template != NULL) {
-        struct MirInsn *explicit_consumer = &mir.insns[explicit_predecessor];
-        struct MirInsn *ret;
-        int consumer_value;
-
-        mir_init_phi_forward_consumer(explicit_consumer, source0, phi_value,
-                                      consumer_template);
-        consumer_value = explicit_consumer->dst;
-        ret = mir_insert_instruction_before(explicit_predecessor + 1,
-                                            MIR_RETURN);
-        if (ret == NULL)
-            fatal("cannot insert MIR phi-forward return");
-        mir_init_phi_forward_return(ret, consumer_value,
-                                    terminal_type);
-    } else {
-        mir_init_phi_forward_return(&mir.insns[explicit_predecessor], source0,
-                                    terminal_type);
-    }
-    return 1;
-}
-
-static int mir_phi_return_forwarding_count;
-
-int mir_phi_return_forwarding_count_value(void)
-{
-    return mir_phi_return_forwarding_count;
-}
-
-void mir_reset_phi_return_forwarding_count(void)
-{
-    mir_phi_return_forwarding_count = 0;
-}
-
-void mir_forward_immediate_phi_returns(void)
-{
-    int changed;
-    /* Same self-interleaved read/mutate hazard as
-     * mir_value_number_global_field_loads - see its comment.
-     * mir_forward_single_phi_return_join reads mir_first_phi_or_block_end
-     * (cached) and mutates via mir_make_nop/mir_insert_instruction_before,
-     * in the same retry loop; mir_insert_instruction_before calls mir_emit,
-     * which already invalidates, but the mir_make_nop calls do not. This is
-     * also callable mid-selection as a retry after a first selector attempt
-     * fails (dcc_mir_select.c), i.e. after mir_verify_and_dump has already
-     * left the cache scope active from an earlier attempt in this same
-     * mir_end_function call - exactly the situation this suspend/resume
-     * guards against. */
-    int mir_use_cache_saved_scope = mir_use_cache_scope_active;
-    mir_use_cache_scope_active = 0;
-
-    do {
-        int successor;
-
-        changed = 0;
-        for (successor = 0; successor < mir.count; ++successor) {
-            if (!mir_forward_single_phi_return_join(successor))
-                continue;
-            ++mir_phi_return_forwarding_count;
-            changed = 1;
-            break;
-        }
-    } while (changed);
-    mir_invalidate_use_cache();
-    mir_use_cache_scope_active = mir_use_cache_saved_scope;
 }
 
 void mir_simplify_boolean_phi_branches(void)
@@ -10899,7 +10067,7 @@ void mir_simplify_boolean_phi_branches(void)
         return;
     {
     /* Same self-interleaved read/mutate hazard as
-     * mir_value_number_global_field_loads - see its comment.
+     * described at mir_use_cache_scope_active.
      * mir_collect_boolean_phi_chain below reads definitions/uses that an
      * earlier iteration of this same loop may have just NOP'd. */
     int mir_use_cache_saved_scope = mir_use_cache_scope_active;
@@ -12704,7 +11872,7 @@ void mir_resolve_deferred_metadata(void)
     int i;
     int retry_resolved = 0;
     /* Same self-interleaved read/mutate hazard as
-     * mir_value_number_global_field_loads (see its comment), found via
+     * described at mir_use_cache_scope_active, found via
      * DCC_MIR_CACHE_VERIFY=1 on tests/tpromo.c: a mir_value_use_count
      * mismatch inside this function, called from mir_end_function before
      * *this* function's own mir_verify_and_dump - which looked safe in
@@ -13630,11 +12798,6 @@ void mir_resolve_deferred_metadata(void)
     mir_use_cache_scope_active = mir_use_cache_saved_scope;
 }
 
-int mir_extended_integer_constant_conversion_folds(void)
-{
-    return mir_extended_integer_constant_conversion_fold_count;
-}
-
 static int mir_find_label_uncached(int label)
 {
     int i;
@@ -13931,10 +13094,8 @@ static int mir_first_phi_or_block_end_uncached(int successor)
  * (so invisible to a "which file" search) that are CALLED from those other
  * files mid-selection. The widened scope produced real wrong-answer
  * miscompilations (tpromo, tpostptr, tscanf, t, tmirslot, tc89comp). The
- * actual culprits: mir_value_number_global_field_loads,
- * mir_eliminate_common_block_expressions,
- * mir_eliminate_common_region_expressions,
- * mir_simplify_boolean_phi_branches, and mir_forward_immediate_phi_returns
+ * actual culprits: mir_simplify_boolean_phi_branches and four passes that
+ * have since been removed as unused
  * all look like early/construction helpers by file position but were invoked
  * from dcc_mir_select.c during selection (the last one only found after the
  * first four already fixed the listed failures, by tracing every caller of
@@ -15940,7 +15101,7 @@ static void mir_allocate_registers_stable(
     const MirLiveWord *live_out,
     struct MirAllocationSummary *summary,
     int allow_wide_colors,
-    const unsigned char *rematerializable,
+    const unsigned char *excluded,
     int prioritize_wide,
     const int *stable_colors)
 {
@@ -16128,7 +15289,7 @@ static void mir_allocate_registers_stable(
         int chosen;
 
         if (mir_is_lazy_parameter(value) ||
-            (rematerializable != NULL && rematerializable[value]))
+            (excluded != NULL && excluded[value]))
             continue;
         if (allow_wide_colors) {
             const struct MirInsn *definition = mir_definition(value);
@@ -16286,12 +15447,12 @@ static void mir_allocate_registers(
     const MirLiveWord *live_out,
     struct MirAllocationSummary *summary,
     int allow_wide_colors,
-    const unsigned char *rematerializable,
+    const unsigned char *excluded,
     int prioritize_wide)
 {
     mir_allocate_registers_stable(
         live_in, live_out, summary, allow_wide_colors,
-        rematerializable, prioritize_wide, NULL);
+        excluded, prioritize_wide, NULL);
 }
 
 static int mir_lazy_parameter_semantic_use_count(int value)
@@ -16378,22 +15539,6 @@ int mir_lazy_parameter_count(void)
     for (value = 0; value < mir.next_value; ++value)
         if (mir_is_lazy_parameter(value))
             ++count;
-    return count;
-}
-
-int mir_lazy_byte_parameter_count(void)
-{
-    int count = 0;
-    int value;
-
-    if (!mir_lazy_allocation_active)
-        return 0;
-    for (value = 0; value < mir.next_value; ++value) {
-        int type;
-        if (mir_lazy_parameter_offset(value, NULL, &type) &&
-            type_size(type) == 1)
-            ++count;
-    }
     return count;
 }
 
@@ -16484,57 +15629,6 @@ void mir_end_lazy_parameter_allocation(void)
     free(mir_lazy_saved_spills);
     mir_lazy_saved_colors = NULL;
     mir_lazy_saved_spills = NULL;
-}
-
-int mir_begin_rematerialized_home_allocation(void)
-{
-    int value_count = mir.next_value;
-
-    if (mir_rematerialized_home_allocation_active || value_count == 0)
-        return 0;
-    mir_rematerialized_saved_colors = (int *)malloc(
-        (size_t)value_count * sizeof(*mir_rematerialized_saved_colors));
-    mir_rematerialized_saved_spills = (int *)malloc(
-        (size_t)value_count * sizeof(*mir_rematerialized_saved_spills));
-    if (mir_rematerialized_saved_colors == NULL ||
-        mir_rematerialized_saved_spills == NULL)
-        fatal("out of memory saving rematerialized MIR allocation");
-    memcpy(mir_rematerialized_saved_colors, mir.allocation_colors,
-           (size_t)value_count * sizeof(*mir_rematerialized_saved_colors));
-    memcpy(mir_rematerialized_saved_spills, mir.allocation_spills,
-           (size_t)value_count * sizeof(*mir_rematerialized_saved_spills));
-    mir_rematerialized_saved_spill_count = mir.allocation_spill_count;
-    mir_rematerialized_saved_fixed_moves = mir.allocation_fixed_moves;
-    mir_rematerialized_saved_operand_moves = mir.allocation_operand_moves;
-    mir_rematerialized_saved_phi_moves = mir.allocation_phi_moves;
-    mir_rematerialized_home_allocation_active = 1;
-    return 1;
-}
-
-void mir_end_rematerialized_home_allocation(void)
-{
-    int value_count = mir.next_value;
-
-    if (!mir_rematerialized_home_allocation_active)
-        return;
-    memcpy(mir.allocation_colors, mir_rematerialized_saved_colors,
-           (size_t)value_count * sizeof(*mir_rematerialized_saved_colors));
-    memcpy(mir.allocation_spills, mir_rematerialized_saved_spills,
-           (size_t)value_count * sizeof(*mir_rematerialized_saved_spills));
-    mir.allocation_spill_count = mir_rematerialized_saved_spill_count;
-    mir.allocation_fixed_moves = mir_rematerialized_saved_fixed_moves;
-    mir.allocation_operand_moves = mir_rematerialized_saved_operand_moves;
-    mir.allocation_phi_moves = mir_rematerialized_saved_phi_moves;
-    mir_rematerialized_home_allocation_active = 0;
-    free(mir_rematerialized_saved_colors);
-    free(mir_rematerialized_saved_spills);
-    mir_rematerialized_saved_colors = NULL;
-    mir_rematerialized_saved_spills = NULL;
-}
-
-int mir_rematerialized_home_allocation_is_active(void)
-{
-    return mir_rematerialized_home_allocation_active;
 }
 
 static int mir_regional_boundary_instruction(int instruction)
@@ -18213,7 +17307,7 @@ static void mir_clear_physical_phi_liveness(
  * original width-blind coloring exactly, not leave the wide attempt's
  * side effects behind. */
 int mir_probe_wide_colors_for_homed(
-    const unsigned char *rematerializable, int bounded_hybrid)
+    int bounded_hybrid)
 {
     int value_count = mir.next_value;
     int *saved_colors;
@@ -18260,14 +17354,14 @@ int mir_probe_wide_colors_for_homed(
         mir_clear_physical_phi_liveness(
             textual_live_in, textual_live_out);
         mir_allocate_registers(
-            textual_live_in, textual_live_out, &summary, 1,
-            rematerializable, bounded_hybrid);
+            textual_live_in, textual_live_out, &summary, 1, NULL,
+            bounded_hybrid);
         memcpy(textual_colors, mir.allocation_colors,
                (size_t)value_count * sizeof(*textual_colors));
     }
     mir_allocate_registers_stable(
-        mir.live_in, mir.live_out, &summary, 1,
-        rematerializable, bounded_hybrid, textual_colors);
+        mir.live_in, mir.live_out, &summary, 1, NULL,
+        bounded_hybrid, textual_colors);
     free(textual_colors);
     free(textual_live_out);
     free(textual_live_in);
@@ -21214,9 +20308,8 @@ int mir_verify_and_dump(void)
             live_in, live_out, &allocation, 0, NULL, 0);
     }
     /* Keep the cache active through allocation and candidate emission.
-     * The production Boolean PHI rewrite and host-only field-VN/common-
-     * expression/immediate-PHI passes suspend it during interleaved mutation
-     * and queries, then invalidate on return. Candidate rollback also
+     * The Boolean PHI rewrite suspends it during interleaved mutation
+     * and queries, then invalidates on return. Candidate rollback also
      * invalidates before reverification. New graph mutators must preserve
      * these contracts; absence of writes in emitter files is not enough. */
 

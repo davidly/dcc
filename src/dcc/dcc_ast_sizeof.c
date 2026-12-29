@@ -34,7 +34,6 @@
 
 #define SZ_LIMIT 0x7fffL
 #define SZ_MAX_LOOPS 32
-#define SZ_MAX_ADDR_NAMES 96
 
 enum SzKind {
     SZ_KIND_UNKNOWN,

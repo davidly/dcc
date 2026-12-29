@@ -18,9 +18,10 @@ cmake -S "$REPO/src/dcc" -B "$B" -DDCC_RUNTIME_OUTPUT_DIRECTORY="$B/out" \
   -DCMAKE_EXE_LINKER_FLAGS="-Wl,--gc-sections -Wl,--print-gc-sections" >/dev/null 2>"$B/cmake.err" || { cat "$B/cmake.err"; exit 2; }
 cmake --build "$B" --target dcc --parallel 8 >"$B/build.log" 2>&1 || { tail -20 "$B/build.log"; exit 2; }
 {
+  # (NAME.str1.8 is the merged strings of a function that may be live)
   # linker-discarded sections: "removing unused section '.text.name' in file 'x.o'"
   sed -n "s/.*removing unused section '\.\(text\|data\|rodata\|bss\)\.\([A-Za-z_][A-Za-z0-9_.]*\)' in file.*/fn \2/p" "$B/build.log" \
-    | grep -v -E '^fn (str[0-9]|cst[0-9]|unlikely|startup|hot)' | sed 's/^fn \([A-Za-z0-9_]*\)\..*/fn \1/'
+    | grep -v -E '^fn ((str|cst)[0-9]|.*\.(str|cst)[0-9]|unlikely|startup|hot)' | sed 's/^fn \([A-Za-z0-9_]*\)\..*/fn \1/'
   # compiler warnings about unused statics
   sed -n "s/.*warning: ['‘]\([A-Za-z_][A-Za-z0-9_]*\)['’] defined but not used.*/warn \1/p" "$B/build.log"
   # macros defined and never mentioned again

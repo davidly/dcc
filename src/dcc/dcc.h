@@ -71,7 +71,6 @@
 /* General lexical block-scope nesting depth (C block scope, beyond for-init) */
 #define MAX_SCOPE_DEPTH 64
 #define MAX_FLOW       128
-#define MAX_SNAPSHOT   256
 #define MAX_PROTO_PARAMS 16
 #define MAX_SWITCH_CASES 512
 #define MAX_ASM_NAMES 2048
@@ -122,7 +121,6 @@
 #define SC_PARAM       3
 #define SC_FUNC        4
 #define SC_EXTERN      5
-#define SC_REGISTER    6   /* unused; reserved */
 
 extern FILE *bank_api_file;
 struct Sym;
@@ -569,8 +567,6 @@ LexState lex_save(void);
 void lex_restore(const LexState *s);
 /* in-progress field metadata (filled while parsing one declarator) */
 extern int current_field_array_elem_size;
-extern int current_field_array_dim_count;
-extern int current_field_array_dims[4];
 
 /* source buffer + lexer position + lookahead token */
 extern char *src;
@@ -650,7 +646,6 @@ extern int nflow;
 extern FunctionPassState g_func_pass;
 extern int g_for_decl_saw_nonobject;
 extern const char *g_for_init_reject;
-const char *resolve_local_rename(const char *name);
 void make_for_rename_name(char *dst, int dstsz, const char *from, int for_seq, int rename_index);
 void add_for_scope_rename(int for_seq, const char *from);
 void for_scope_rename_reset(int for_seq);
@@ -714,12 +709,9 @@ void reset_preproc_scan_state(void);
 int global_text_write_count(const char *name);
 int global_text_addr_taken_count(const char *name);
 int global_text_written_in_function(const char *name, const char *func);
-int global_text_field_write_count(const char *base, const char *field);
 int global_text_field_addr_taken_count(const char *base, const char *field);
 int global_text_field_all_writes_byte_constants(
     const char *base, const char *field);
-int global_text_field_written_in_function(
-    const char *base, const char *field, const char *func);
 
 /* user-defined goto labels (function-scoped) */
 extern char ulabel_names[MAX_USER_LABELS][64];

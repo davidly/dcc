@@ -254,18 +254,6 @@ void mir_stream_rewind(MirStream *stream)
     stream->position = 0;
 }
 
-size_t mir_stream_write(const void *ptr, size_t size, size_t nmemb,
-                         MirStream *stream)
-{
-    size_t bytes = size * nmemb;
-    if (bytes == 0)
-        return 0;
-    mir_stream_grow_for_write(stream, bytes);
-    memcpy(stream->data + stream->position, ptr, bytes);
-    stream->position += bytes;
-    return nmemb;
-}
-
 size_t mir_stream_read(void *ptr, size_t size, size_t nmemb, MirStream *stream)
 {
     size_t avail = stream->length - stream->position;

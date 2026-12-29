@@ -27,7 +27,7 @@ short name you choose, `<scratch>` your scratch folder. All worktrees and scratc
 2. Check with gh that the last CI run on `main` passed. A real failure is fixed first.
 3. Check free memory, `/dev/shm`, disk, and that the remote machines answer.
 4. Create `<wt>` on a new branch and `<parent>` detached, both at `main`, and `<scratch>`. Build both.
-5. Look at the dead-code count (limit 103). A function you stop using must be deleted in the same landing.
+5. Look at the dead-code count (limit 2). A function you stop using must be deleted in the same landing.
 
 ## Order of the work
 

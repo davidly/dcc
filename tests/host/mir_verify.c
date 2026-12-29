@@ -2654,59 +2654,6 @@ static void verify_diamond_edge_liveness(void)
     clear_liveness();
 }
 
-static void verify_immediate_phi_consumer_forwarding(void)
-{
-    setup(12, 5, 4);
-    mir.insns[2].opcode = MIR_CONST;
-    mir.insns[2].dst = 2;
-    mir.insns[3].opcode = MIR_BRANCH_FALSE;
-    mir.insns[3].src1 = 0;
-    mir.insns[3].label = 2;
-    mir.insns[4].opcode = MIR_LABEL;
-    mir.insns[4].label = 1;
-    mir.insns[5].opcode = MIR_CONST;
-    mir.insns[5].dst = 1;
-    mir.insns[6].opcode = MIR_JUMP;
-    mir.insns[6].label = 3;
-    mir.insns[7].opcode = MIR_LABEL;
-    mir.insns[7].label = 2;
-    mir.insns[8].opcode = MIR_LABEL;
-    mir.insns[8].label = 3;
-    mir.insns[9].opcode = MIR_PHI;
-    mir.insns[9].dst = 3;
-    mir.insns[9].src1 = 1;
-    mir.insns[9].src2 = 2;
-    mir.insns[9].phi_pred1 = 1;
-    mir.insns[9].phi_pred2 = 2;
-    mir.insns[10].opcode = MIR_UNARY;
-    mir.insns[10].dst = 4;
-    mir.insns[10].src1 = 3;
-    mir.insns[10].immediate = '-';
-    mir.insns[11].src1 = 4;
-    if (!mir_verify_and_dump()) {
-        fprintf(stderr, "FAIL immediate PHI consumer control\n");
-        ++failures;
-        clear_liveness();
-        return;
-    }
-    mir_reset_phi_return_forwarding_count();
-    mir_forward_immediate_phi_returns();
-    if (mir_phi_return_forwarding_count_value() != 1 ||
-        mir.insns[6].opcode != MIR_UNARY ||
-        mir.insns[6].src1 != 1 ||
-        mir.insns[7].opcode != MIR_RETURN ||
-        mir.insns[7].src1 != mir.insns[6].dst ||
-        mir.insns[9].opcode != MIR_UNARY ||
-        mir.insns[9].src1 != 2 ||
-        mir.insns[10].opcode != MIR_RETURN ||
-        mir.insns[10].src1 != mir.insns[9].dst ||
-        !mir_verify_and_dump()) {
-        fprintf(stderr, "FAIL immediate PHI consumer forwarding\n");
-        ++failures;
-    }
-    clear_liveness();
-}
-
 static void verify_call_argument_liveness(void)
 {
     setup(6, 3, 1);
@@ -2797,10 +2744,8 @@ static void verify_mir_stream_io(void)
         return;
     }
     memset(output, 0, sizeof(output));
-    if (mir_stream_write(input, 0, 3, stream) != 0 ||
-        mir_stream_write(input, 2, 0, stream) != 0 ||
-        mir_stream_write(input, 2, 3, stream) != 3 ||
-        mir_stream_tell(stream) != 6 ||
+    mir_stream_puts(input, stream);
+    if (mir_stream_tell(stream) != 6 ||
         mir_stream_seek(stream, -2, SEEK_END) != 0 ||
         mir_stream_tell(stream) != 4 ||
         mir_stream_seek(stream, -2, SEEK_CUR) != 0 ||
@@ -2965,35 +2910,10 @@ static void verify_simple_mir_feature_queries(void)
         clear_liveness();
         return;
     }
-    mir_reset_phi_return_forwarding_count();
     mir_reset_boolean_phi_branch_simplification_count();
     ok = ok && mir_affine_value(0, &parameter, &constant, 0) &&
          parameter == NULL && constant == 0;
     ok = ok && mir_first_nonlabel_successor(0) == 1;
-    ok = ok && mir_boolean_phi_branch_candidate_count() == 0;
-    ok = ok && mir_phi_return_forwarding_count_value() == 0;
-    ok = ok && mir_extended_integer_constant_conversion_folds() == 0;
-    ok = ok && mir_repeated_named_pointer_load_count() == 0;
-    ok = ok && mir_value_number_global_field_loads() == 0;
-    ok = ok && mir_global_field_value_numbering_count() == 0;
-    ok = ok && mir_eliminate_common_block_expressions() == 0;
-    ok = ok && mir_common_block_expression_elimination_count() == 0;
-    ok = ok && mir_eliminate_common_region_expressions() == 0;
-    ok = ok && mir_lazy_byte_parameter_count() == 0;
-    ok = ok && mir_homed_rematerializable_wide_candidate_count() == 0;
-    mir_begin_strict_phi_fallthrough();
-    ok = ok && !mir_strict_phi_fallthrough_was_used();
-    mir_end_strict_phi_fallthrough();
-    ok = ok && !mir_strict_phi_fallthrough_was_used();
-    mir_begin_block_cse_address_rematerialization();
-    ok = ok && mir_address_rematerialization_candidate_count() == 0;
-    mir_end_block_cse_address_rematerialization();
-    ok = ok && mir_begin_rematerialized_home_allocation();
-    ok = ok && mir_rematerialized_home_allocation_is_active();
-    ok = ok && !mir_begin_rematerialized_home_allocation();
-    mir_end_rematerialized_home_allocation();
-    ok = ok && !mir_rematerialized_home_allocation_is_active();
-    mir_end_rematerialized_home_allocation();
     if (!ok) {
         fprintf(stderr, "FAIL simple MIR feature query contract\n");
         ++failures;
@@ -3049,15 +2969,12 @@ static void verify_parameter_emitters(void)
     mir_stream_close(stream);
 }
 
-static void verify_member_metadata_and_address(void)
+static void verify_member_metadata(void)
 {
     struct AstNode ident;
     struct AstNode member;
     struct FieldDef *field;
     struct Sym *global;
-    struct Sym *unsafe_global;
-    struct Sym *callee;
-    struct MirResolvedNamedAddress resolved;
     int sid = add_struct_def("verify_record_type", 1, 0);
     int ok = 1;
 
@@ -3088,291 +3005,10 @@ static void verify_member_metadata_and_address(void)
     ok = ok && ast_member_field_value_type(&member) == TYPE_CHAR;
     field->is_array = 0;
 
-    setup(4, 2, 1);
-    mir.insns[1].opcode = MIR_ADDRESS;
-    mir.insns[1].type = type_add_ptr(global->type);
-    strcpy(mir.insns[1].name, global->name);
-    mir.insns[2].opcode = MIR_MEMBER_ADDRESS;
-    mir.insns[2].dst = 1;
-    mir.insns[2].src1 = 0;
-    mir.insns[2].type = TYPE_INT | TYPE_PTR;
-    mir.insns[2].immediate = field->offset;
-    strcpy(mir.insns[2].name, field->name);
-    mir.insns[3].src1 = 1;
-    ok = ok && mir_resolve_isolated_global_field_address(1, &resolved);
-    ok = ok && resolved.root == &mir.insns[1];
-    ok = ok && resolved.storage == SC_GLOBAL && resolved.offset == 2;
-    ok = ok && resolved.member_depth == 1 && !resolved.has_index;
-    ok = ok && strcmp(resolved.base_name, global->name) == 0;
-    ok = ok && strcmp(resolved.leaf_member_name, field->name) == 0;
-    mir.insns[2].opcode = MIR_INDEX_ADDRESS;
-    ok = ok && !mir_resolve_isolated_global_field_address(1, &resolved);
     if (!ok) {
-        fprintf(stderr, "FAIL member metadata and isolated address contract\n");
+        fprintf(stderr, "FAIL member metadata contract\n");
         ++failures;
     }
-
-    setup(7, 5, 1);
-    mir.insns[1].opcode = MIR_ADDRESS;
-    mir.insns[1].type = type_add_ptr(global->type);
-    strcpy(mir.insns[1].name, global->name);
-    mir.insns[2].opcode = MIR_MEMBER_ADDRESS;
-    mir.insns[2].dst = 1;
-    mir.insns[2].src1 = 0;
-    mir.insns[2].type = TYPE_INT | TYPE_PTR;
-    mir.insns[2].immediate = field->offset;
-    strcpy(mir.insns[2].name, field->name);
-    mir.insns[3].opcode = MIR_LOAD_INDIRECT;
-    mir.insns[3].dst = 2;
-    mir.insns[3].src1 = 1;
-    mir.insns[3].memory_size = 2;
-    mir.insns[4].opcode = MIR_LOAD_INDIRECT;
-    mir.insns[4].dst = 3;
-    mir.insns[4].src1 = 1;
-    mir.insns[4].memory_size = 2;
-    mir.insns[5].opcode = MIR_BINARY;
-    mir.insns[5].dst = 4;
-    mir.insns[5].src1 = 2;
-    mir.insns[5].src2 = 3;
-    mir.insns[5].immediate = '+';
-    mir.insns[5].secondary_offset = TYPE_INT;
-    mir.insns[6].src1 = 4;
-    if (!mir_verify_and_dump() ||
-        mir_definition(3) != &mir.insns[4] ||
-        mir_value_number_global_field_loads() != 1 ||
-        mir_global_field_value_numbering_count() != 1 ||
-        mir.insns[4].opcode != MIR_NOP ||
-        mir.insns[5].src1 != 2 || mir.insns[5].src2 != 2) {
-        fprintf(stderr, "FAIL isolated global field value numbering\n");
-        ++failures;
-    } else if (mir_definition(3) != NULL) {
-        fprintf(stderr,
-                "FAIL global field value-numbering cache invalidation\n");
-        ++failures;
-    } else if (!mir_verify_and_dump()) {
-        fprintf(stderr, "FAIL isolated global field value numbering\n");
-        ++failures;
-    }
-    clear_liveness();
-
-    callee = add_global("verify_field_barrier_call", TYPE_VOID, SC_FUNC);
-    callee->has_proto = 1;
-    callee->proto_nargs = 0;
-    setup(10, 6, 1);
-    mir.next_call_id = 1;
-    mir.insns[1].opcode = MIR_ADDRESS;
-    mir.insns[1].type = type_add_ptr(global->type);
-    strcpy(mir.insns[1].name, global->name);
-    mir.insns[2].opcode = MIR_MEMBER_ADDRESS;
-    mir.insns[2].dst = 1;
-    mir.insns[2].src1 = 0;
-    mir.insns[2].type = TYPE_INT | TYPE_PTR;
-    mir.insns[2].immediate = field->offset;
-    strcpy(mir.insns[2].name, field->name);
-    mir.insns[3].opcode = MIR_LOAD_INDIRECT;
-    mir.insns[3].dst = 2;
-    mir.insns[3].src1 = 1;
-    mir.insns[3].memory_size = 2;
-    mir.insns[4].opcode = MIR_CALL;
-    mir.insns[4].dst = -1;
-    mir.insns[4].type = TYPE_VOID;
-    mir.insns[4].secondary_offset = 0;
-    strcpy(mir.insns[4].name, callee->name);
-    mir.insns[5].opcode = MIR_CONST;
-    mir.insns[5].dst = 3;
-    mir.insns[5].immediate = 7;
-    mir.insns[6].opcode = MIR_STORE_INDIRECT;
-    mir.insns[6].src1 = 1;
-    mir.insns[6].src2 = 3;
-    mir.insns[6].memory_size = 2;
-    mir.insns[7].opcode = MIR_LOAD_INDIRECT;
-    mir.insns[7].dst = 4;
-    mir.insns[7].src1 = 1;
-    mir.insns[7].memory_size = 2;
-    mir.insns[8].opcode = MIR_BINARY;
-    mir.insns[8].dst = 5;
-    mir.insns[8].src1 = 2;
-    mir.insns[8].src2 = 4;
-    mir.insns[8].immediate = '+';
-    mir.insns[8].secondary_offset = TYPE_INT;
-    mir.insns[9].src1 = 5;
-    if (!mir_verify_and_dump() ||
-        mir_value_number_global_field_loads() != 0 ||
-        mir_global_field_value_numbering_count() != 0 ||
-        mir.insns[7].opcode != MIR_LOAD_INDIRECT ||
-        mir.insns[8].src1 != 2 || mir.insns[8].src2 != 4 ||
-        !mir_verify_and_dump()) {
-        fprintf(stderr, "FAIL isolated global field store barrier\n");
-        ++failures;
-    }
-    clear_liveness();
-
-    unsafe_global = add_global(
-        "verify_record_call_unsafe", make_struct_type(sid), SC_GLOBAL);
-    unsafe_global->is_static = 1;
-    scan_global_write_info_for_source(
-        "int verify_scan_left(void) {\n"
-        "    verify_record_call_unsafe.value = 1;\n"
-        "    return 0;\n"
-        "}\n"
-        "int verify_scan_right(void) {\n"
-        "    verify_record_call_unsafe.value = 2;\n"
-        "    return 0;\n"
-        "}\n");
-    setup(8, 5, 1);
-    mir.next_call_id = 1;
-    mir.insns[1].opcode = MIR_ADDRESS;
-    mir.insns[1].type = type_add_ptr(unsafe_global->type);
-    strcpy(mir.insns[1].name, unsafe_global->name);
-    mir.insns[2].opcode = MIR_MEMBER_ADDRESS;
-    mir.insns[2].dst = 1;
-    mir.insns[2].src1 = 0;
-    mir.insns[2].type = TYPE_INT | TYPE_PTR;
-    mir.insns[2].immediate = field->offset;
-    strcpy(mir.insns[2].name, field->name);
-    mir.insns[3].opcode = MIR_LOAD_INDIRECT;
-    mir.insns[3].dst = 2;
-    mir.insns[3].src1 = 1;
-    mir.insns[3].memory_size = 2;
-    mir.insns[4].opcode = MIR_CALL;
-    mir.insns[4].dst = -1;
-    mir.insns[4].type = TYPE_VOID;
-    mir.insns[4].secondary_offset = 0;
-    strcpy(mir.insns[4].name, callee->name);
-    mir.insns[5].opcode = MIR_LOAD_INDIRECT;
-    mir.insns[5].dst = 3;
-    mir.insns[5].src1 = 1;
-    mir.insns[5].memory_size = 2;
-    mir.insns[6].opcode = MIR_BINARY;
-    mir.insns[6].dst = 4;
-    mir.insns[6].src1 = 2;
-    mir.insns[6].src2 = 3;
-    mir.insns[6].immediate = '+';
-    mir.insns[6].secondary_offset = TYPE_INT;
-    mir.insns[7].src1 = 4;
-    if (global_text_field_write_count(unsafe_global->name, field->name) != 2 ||
-        !mir_verify_and_dump() ||
-        mir_value_number_global_field_loads() != 0 ||
-        mir_global_field_value_numbering_count() != 0 ||
-        mir.insns[5].opcode != MIR_LOAD_INDIRECT ||
-        mir.insns[6].src1 != 2 || mir.insns[6].src2 != 3 ||
-        !mir_verify_and_dump()) {
-        fprintf(stderr, "FAIL isolated global field unsafe-call barrier\n");
-        ++failures;
-    }
-    clear_liveness();
-
-    {
-        const char *writes[] = {
-            "int writer() { verify_record_call_external.value = 1; return 0; }\n",
-            "int reader() { verify_record_call_self.value = 1; return 0; }\n",
-            "",
-            ("int writer() { verify_record_call_twice.value = 1;"
-             " verify_record_call_twice.value = 2; return 0; }\n")
-        };
-        const char *names[] = {
-            "verify_record_call_external", "verify_record_call_self",
-            "verify_record_call_unwritten", "verify_record_call_twice"
-        };
-        char saved_function[sizeof(g_current_compiling_func)];
-        int index;
-
-        memcpy(saved_function, g_current_compiling_func, sizeof(saved_function));
-        strcpy(g_current_compiling_func, "reader");
-        for (index = 0; index < 4; ++index) {
-            int expected = index == 0 || index == 2;
-            int verified;
-            int replaced;
-
-            unsafe_global = add_global(names[index], make_struct_type(sid),
-                                       SC_GLOBAL);
-            unsafe_global->is_static = 1;
-            scan_global_write_info_for_source(writes[index]);
-            setup(8, 5, 1);
-            mir.next_call_id = 1;
-            mir.insns[1].opcode = MIR_ADDRESS;
-            mir.insns[1].type = type_add_ptr(unsafe_global->type);
-            strcpy(mir.insns[1].name, unsafe_global->name);
-            mir.insns[2].opcode = MIR_MEMBER_ADDRESS;
-            mir.insns[2].dst = 1;
-            mir.insns[2].src1 = 0;
-            mir.insns[2].type = TYPE_INT | TYPE_PTR;
-            mir.insns[2].immediate = field->offset;
-            strcpy(mir.insns[2].name, field->name);
-            mir.insns[3].opcode = MIR_LOAD_INDIRECT;
-            mir.insns[3].dst = 2;
-            mir.insns[3].src1 = 1;
-            mir.insns[3].memory_size = 2;
-            mir.insns[4].opcode = MIR_CALL;
-            mir.insns[4].type = TYPE_VOID;
-            strcpy(mir.insns[4].name, callee->name);
-            mir.insns[5].opcode = MIR_LOAD_INDIRECT;
-            mir.insns[5].dst = 3;
-            mir.insns[5].src1 = 1;
-            mir.insns[5].memory_size = 2;
-            mir.insns[6].opcode = MIR_BINARY;
-            mir.insns[6].dst = 4;
-            mir.insns[6].src1 = 2;
-            mir.insns[6].src2 = 3;
-            mir.insns[6].immediate = '+';
-            mir.insns[6].secondary_offset = TYPE_INT;
-            mir.insns[7].src1 = 4;
-            verified = mir_verify_and_dump();
-            replaced = mir_value_number_global_field_loads();
-            if (global_text_field_write_count(unsafe_global->name, field->name) !=
-                    (index == 2 ? 0 : index == 3 ? 2 : 1) ||
-                !verified || replaced != expected ||
-                mir.insns[5].opcode !=
-                    (expected ? MIR_NOP : MIR_LOAD_INDIRECT) ||
-                mir.insns[6].src2 != (expected ? 2 : 3) ||
-                !mir_verify_and_dump()) {
-                fprintf(stderr, "FAIL global field single-write ownership %d "
-                        "verified=%d replaced=%d opcode=%d src2=%d writes=%d\n",
-                        index, verified, replaced, mir.insns[5].opcode,
-                        mir.insns[6].src2,
-                        global_text_field_write_count(unsafe_global->name,
-                                                      field->name));
-                ++failures;
-            }
-            clear_liveness();
-        }
-        memcpy(g_current_compiling_func, saved_function, sizeof(saved_function));
-    }
-
-    setup(7, 5, 1);
-    mir.insns[1].opcode = MIR_ADDRESS;
-    mir.insns[1].type = type_add_ptr(global->type);
-    strcpy(mir.insns[1].name, global->name);
-    mir.insns[2].opcode = MIR_MEMBER_ADDRESS;
-    mir.insns[2].dst = 1;
-    mir.insns[2].src1 = 0;
-    mir.insns[2].type = TYPE_INT | TYPE_PTR;
-    mir.insns[2].immediate = field->offset;
-    strcpy(mir.insns[2].name, field->name);
-    mir.insns[3].opcode = MIR_LOAD_INDIRECT;
-    mir.insns[3].dst = 2;
-    mir.insns[3].src1 = 1;
-    mir.insns[3].memory_size = 2;
-    mir.insns[4].opcode = MIR_LOAD_INDIRECT;
-    mir.insns[4].dst = 3;
-    mir.insns[4].src1 = 1;
-    mir.insns[4].memory_size = 2;
-    mir.insns[5].opcode = MIR_BINARY;
-    mir.insns[5].dst = 4;
-    mir.insns[5].src1 = 2;
-    mir.insns[5].src2 = 3;
-    mir.insns[5].immediate = '+';
-    mir.insns[5].secondary_offset = TYPE_INT;
-    mir.insns[6].src1 = 4;
-    if (!mir_verify_and_dump() ||
-        mir_eliminate_common_block_expressions() != 1 ||
-        mir.insns[4].opcode != MIR_NOP ||
-        mir.insns[5].src1 != 2 || mir.insns[5].src2 != 2 ||
-        !mir_verify_and_dump()) {
-        fprintf(stderr, "FAIL isolated field block CSE\n");
-        ++failures;
-    }
-    clear_liveness();
 }
 
 static void setup_deferred_function_pointer_call(int malformed)
@@ -4457,52 +4093,8 @@ static void verify_spilled_feature_defaults(void)
     int ok = 1;
 
     setup(3, 1, 1);
-    ok = ok && !mir_spilled_cfg_has_divmod_pair();
-    ok = ok && !mir_spilled_cfg_divmod_has_dead_result();
-    ok = ok && !mir_spilled_cfg_has_wide_mulmod_fusion();
-    ok = ok && !mir_spilled_cfg_depends_on_dead_store_forwarding();
-    ok = ok && !mir_spilled_cfg_depends_on_direct_byte_param();
-    ok = ok && !mir_spilled_cfg_depends_on_constant_index_absolute();
-    ok = ok && !mir_spilled_cfg_depends_on_constant_absolute();
-    ok = ok && !mir_spilled_cfg_depends_on_dynamic_index_base_forwarding();
-    ok = ok && !mir_spilled_cfg_depends_on_wide_constant_rematerialization();
-    ok = ok && !mir_spilled_cfg_depends_on_indirect_incdec();
-    ok = ok && !mir_spilled_cfg_depends_on_pointer_difference_shift();
-    ok = ok && !mir_spilled_cfg_depends_on_wide_call_constant_comparison();
-    ok = ok && !mir_spilled_cfg_depends_on_local_constant_byte_store();
-    ok = ok &&
-        !mir_spilled_cfg_depends_only_on_unsigned_wide_constant_relational();
-    ok = ok && !mir_spilled_cfg_depends_on_unary_not_branch_fusion();
-    ok = ok && !mir_spilled_cfg_depends_on_planned_stack_handoff();
-    ok = ok && !mir_spilled_cfg_depends_on_planned_index_base_handoff();
-    ok = ok && !mir_spilled_cfg_depends_on_stable_pointer_local_home();
-    ok = ok && !mir_spilled_cfg_depends_on_stable_pointer_local_slot();
-    ok = ok && !mir_spilled_cfg_depends_on_rhs_stack_forwarding();
-    ok = ok && !mir_spilled_cfg_depends_on_binary_load_pair_forwarding();
-    ok = ok && !mir_spilled_cfg_depends_on_dense_byte_switch();
-    ok = ok && !mir_spilled_cfg_dense_byte_switch_case_count();
-    ok = ok && mir_spilled_cfg_dense_byte_switch_width() == 1;
-    ok = ok && !mir_spilled_cfg_dense_byte_switch_uses_direct_condition();
-    ok = ok &&
-        !mir_spilled_cfg_dense_byte_switch_uses_postincrement_index();
-    ok = ok && !mir_spilled_cfg_inline_postincrement_uses();
-    ok = ok && !mir_spilled_cfg_inline_indexed_stack_store_uses();
     ok = ok && !mir_spilled_cfg_inline_simple_indexed_store_uses();
-    ok = ok && !mir_spilled_cfg_small_selfstore_add_uses();
     ok = ok && !mir_spilled_cfg_uses_exact_semantic_kernel();
-    ok = ok &&
-        !mir_spilled_cfg_depends_on_indirect_store_value_forwarding();
-    ok = ok && !mir_spilled_cfg_indirect_store_value_forwarding_uses();
-    ok = ok && !mir_spilled_cfg_depends_on_branch_condition_forwarding();
-    ok = ok && !mir_spilled_cfg_branch_condition_forwarding_uses();
-    ok = ok &&
-        !mir_spilled_cfg_depends_on_indirect_store_address_forwarding();
-    ok = ok && !mir_spilled_cfg_depends_on_promoted_local_slot_reuse();
-    ok = ok && !mir_spilled_cfg_depends_on_wide_store_forwarding();
-    ok = ok && !mir_spilled_cfg_indirect_store_address_forwarding_uses();
-    ok = ok && !mir_wide_binary_rhs_forwarding_use_count();
-    ok = ok && !mir_homed_cfg_depends_on_unary_not_branch();
-    ok = ok && !mir_homed_cfg_was_frameless();
     if (!ok) {
         fprintf(stderr, "FAIL MIR candidate feature state leaked between attempts\n");
         ++failures;
@@ -6944,8 +6536,6 @@ static void verify_spilled_value_operand_preflight_transaction(void)
         mutation_ok = mutation_ok && label_id == first_label;
         mutation_ok =
             mutation_ok && mir_spilled_cfg_emitted_frame_bytes() == 0;
-        mutation_ok = mutation_ok &&
-            !mir_spilled_cfg_depends_on_promoted_local_slot_reuse();
 
         mir.insns[3] = original;
         mir.next_call_id = original_next_call_id;
@@ -8307,136 +7897,6 @@ static void verify_spilled_frame_offset_exact_rejection(void)
     clear_liveness();
 }
 
-static void verify_immediate_phi_return_forwarding(void)
-{
-    setup(11, 4, 4);
-    mir.insns[2].opcode = MIR_CONST;
-    mir.insns[2].dst = 2;
-    mir.insns[3].opcode = MIR_BRANCH_FALSE;
-    mir.insns[3].src1 = 0;
-    mir.insns[3].label = 2;
-    mir.insns[4].opcode = MIR_LABEL;
-    mir.insns[4].label = 1;
-    mir.insns[5].opcode = MIR_CONST;
-    mir.insns[5].dst = 1;
-    mir.insns[6].opcode = MIR_JUMP;
-    mir.insns[6].label = 3;
-    mir.insns[7].opcode = MIR_LABEL;
-    mir.insns[7].label = 2;
-    mir.insns[8].opcode = MIR_LABEL;
-    mir.insns[8].label = 3;
-    mir.insns[9].opcode = MIR_PHI;
-    mir.insns[9].dst = 3;
-    mir.insns[9].src1 = 1;
-    mir.insns[9].src2 = 2;
-    mir.insns[9].phi_pred1 = 1;
-    mir.insns[9].phi_pred2 = 2;
-    mir.insns[10].src1 = 3;
-    if (!mir_verify_and_dump()) {
-        fprintf(stderr, "FAIL immediate PHI return control\n");
-        ++failures;
-        clear_liveness();
-        return;
-    }
-    mir_reset_phi_return_forwarding_count();
-    mir_forward_immediate_phi_returns();
-    if (mir_phi_return_forwarding_count_value() != 1 ||
-        mir.insns[6].opcode != MIR_RETURN ||
-        mir.insns[6].src1 != 1 ||
-        mir.insns[8].opcode != MIR_RETURN ||
-        mir.insns[8].src1 != 2 ||
-        mir.insns[9].opcode != MIR_LABEL ||
-        !mir_verify_and_dump()) {
-        fprintf(stderr, "FAIL immediate PHI return forwarding\n");
-        ++failures;
-    }
-    clear_liveness();
-}
-
-static void verify_common_expression_elimination(void)
-{
-    struct Sym *mutable_global;
-    int ok = 1;
-
-    setup(5, 3, 1);
-    mir.insns[1].opcode = MIR_ADDRESS;
-    mir.insns[1].type = TYPE_INT | TYPE_PTR;
-    strcpy(mir.insns[1].name, "verify_address");
-    mir.insns[2].opcode = MIR_ADDRESS;
-    mir.insns[2].dst = 1;
-    mir.insns[2].type = TYPE_INT | TYPE_PTR;
-    strcpy(mir.insns[2].name, "verify_address");
-    mir.insns[3].opcode = MIR_BINARY;
-    mir.insns[3].dst = 2;
-    mir.insns[3].src1 = 0;
-    mir.insns[3].src2 = 1;
-    mir.insns[3].immediate = '+';
-    mir.insns[3].secondary_offset = TYPE_INT;
-    mir.insns[4].src1 = 2;
-    ok = ok && mir_eliminate_common_block_expressions() == 1;
-    ok = ok && mir_common_block_expression_elimination_count() == 1;
-    ok = ok && mir.insns[2].opcode == MIR_NOP;
-    ok = ok && mir.insns[3].src1 == 0 && mir.insns[3].src2 == 0;
-
-    setup(5, 3, 1);
-    mir.insns[1].opcode = MIR_ADDRESS;
-    mir.insns[1].type = TYPE_INT | TYPE_PTR;
-    strcpy(mir.insns[1].name, "verify_address");
-    mir.insns[2].opcode = MIR_ADDRESS;
-    mir.insns[2].dst = 1;
-    mir.insns[2].type = TYPE_INT | TYPE_PTR;
-    strcpy(mir.insns[2].name, "verify_address");
-    mir.insns[3].opcode = MIR_BINARY;
-    mir.insns[3].dst = 2;
-    mir.insns[3].src1 = 0;
-    mir.insns[3].src2 = 1;
-    mir.insns[3].immediate = '+';
-    mir.insns[3].secondary_offset = TYPE_INT;
-    mir.insns[4].src1 = 2;
-    ok = ok && mir_eliminate_common_region_expressions() == 1;
-    ok = ok && mir.insns[2].opcode == MIR_NOP;
-    ok = ok && mir.insns[3].src1 == 0 && mir.insns[3].src2 == 0;
-
-    mutable_global =
-        add_global("verify_mutable_global", TYPE_INT, SC_GLOBAL);
-    mutable_global->is_static = 0;
-    setup(7, 3, 2);
-    mir.object_count = 1;
-    memset(&mir.objects[0], 0, sizeof(mir.objects[0]));
-    strcpy(mir.objects[0].name, mutable_global->name);
-    mir.objects[0].type = TYPE_INT;
-    mir.objects[0].storage = SC_GLOBAL;
-    mir.insns[1].opcode = MIR_JUMP;
-    mir.insns[1].dst = -1;
-    mir.insns[1].label = 1;
-    mir.insns[2].opcode = MIR_LABEL;
-    mir.insns[2].label = 1;
-    mir.insns[3].opcode = MIR_LOAD;
-    mir.insns[3].dst = 0;
-    mir.insns[3].object = 0;
-    strcpy(mir.insns[3].name, mutable_global->name);
-    mir.insns[4].opcode = MIR_LOAD;
-    mir.insns[4].dst = 1;
-    mir.insns[4].object = 0;
-    strcpy(mir.insns[4].name, mutable_global->name);
-    mir.insns[5].opcode = MIR_BINARY;
-    mir.insns[5].dst = 2;
-    mir.insns[5].src1 = 0;
-    mir.insns[5].src2 = 1;
-    mir.insns[5].immediate = '+';
-    mir.insns[5].secondary_offset = TYPE_INT;
-    mir.insns[6].src1 = 2;
-    ok = ok && mir_verify_and_dump();
-    ok = ok && mir_eliminate_common_block_expressions() == 0;
-    ok = ok && mir.insns[3].opcode == MIR_LOAD;
-    ok = ok && mir.insns[4].opcode == MIR_LOAD;
-    if (!ok) {
-        fprintf(stderr, "FAIL common expression elimination contracts\n");
-        ++failures;
-    }
-    clear_liveness();
-}
-
 static void verify_repeated_index_addresses(void)
 {
     struct Sym *rows = add_global("index_cse_rows", TYPE_INT, SC_GLOBAL);
@@ -8732,10 +8192,6 @@ static void verify_boolean_branch_phi_target(void)
         expect_verification("boolean branch target fixture", 1);
         if (variant == 0 || variant == 2)
             memcpy(regions[variant == 2], mir.insns, sizeof(regions[0]));
-        if (mir_boolean_phi_branch_candidate_count() != 1) {
-            fprintf(stderr, "FAIL boolean branch PHI target candidate %d\n", variant);
-            ++failures;
-        }
         mir_simplify_boolean_phi_branches();
         if (mir_boolean_phi_branch_simplification_count() != !guarded ||
             (guarded && mir.insns[10].opcode != MIR_BRANCH_FALSE)) {
@@ -8761,8 +8217,7 @@ static void verify_boolean_branch_phi_target(void)
     }
     expect_verification("mixed boolean branch target fixture", 1);
     mir_simplify_boolean_phi_branches();
-    if (mir_boolean_phi_branch_candidate_count() != 2 ||
-        mir_boolean_phi_branch_simplification_count() != 0 ||
+    if (mir_boolean_phi_branch_simplification_count() != 0 ||
         mir.insns[10].opcode != MIR_BRANCH_FALSE ||
         mir.insns[27].opcode != MIR_BRANCH_FALSE) {
         fprintf(stderr, "FAIL boolean branch PHI target whole candidate preservation\n");
@@ -9717,7 +9172,6 @@ int main(int argc, char **argv)
     verify_large_expression_preflight();
     verify_call_fast_path_preflight();
     verify_diamond_edge_liveness();
-    verify_immediate_phi_consumer_forwarding();
     verify_call_argument_liveness();
     verify_mir_stream_io();
     verify_indexed_debug_events();
@@ -9726,7 +9180,7 @@ int main(int argc, char **argv)
     verify_ast_kind_names();
     verify_simple_mir_feature_queries();
     verify_parameter_emitters();
-    verify_member_metadata_and_address();
+    verify_member_metadata();
     verify_deferred_function_pointer_metadata();
     verify_deferred_direct_call_conversion();
     verify_deferred_metadata_coordinates();
@@ -9771,8 +9225,6 @@ int main(int argc, char **argv)
     verify_spilled_aggregate_call_preflight();
     verify_spilled_vla_size_preflight_transaction();
     verify_spilled_frame_offset_exact_rejection();
-    verify_immediate_phi_return_forwarding();
-    verify_common_expression_elimination();
     verify_repeated_index_addresses();
     verify_factored_word_multiply();
     verify_scalar_dag_emission();
@@ -10154,7 +9606,6 @@ int main(int argc, char **argv)
         clear_liveness();
     }
     {
-        unsigned char rematerializable[4] = {0, 1, 1, 0};
         MirStream *output;
         char text[4096];
         size_t bytes;
@@ -10188,8 +9639,7 @@ int main(int argc, char **argv)
         if (!mir_verify_and_dump()) {
             fprintf(stderr, "FAIL wide guarded call allocation control\n");
             ++failures;
-        } else if (!mir_probe_wide_colors_for_homed(
-                       rematerializable, 1)) {
+        } else if (!mir_probe_wide_colors_for_homed(1)) {
             fprintf(stderr, "FAIL wide guarded call allocation probe\n");
             ++failures;
         } else if (mir.allocation_colors[3] != MIR_COLOR_BC_IY) {
@@ -10222,8 +9672,6 @@ int main(int argc, char **argv)
         clear_liveness();
     }
     {
-        unsigned char rematerializable[4] = {1, 0, 0, 0};
-
         setup(6, 4, 1);
         mir.return_type = TYPE_LONG;
         mir.next_call_id = 1;
@@ -10242,7 +9690,7 @@ int main(int argc, char **argv)
         mir.insns[4].opcode = MIR_BINARY;
         mir.insns[4].dst = 3;
         mir.insns[4].src1 = 1;
-        mir.insns[4].src2 = 0;
+        mir.insns[4].src2 = 1;
         mir.insns[4].type = TYPE_LONG;
         mir.insns[4].immediate = '+';
         mir.insns[4].secondary_offset = TYPE_LONG;
@@ -10251,8 +9699,7 @@ int main(int argc, char **argv)
         if (!mir_verify_and_dump()) {
             fprintf(stderr, "FAIL wide call-crossing allocation control\n");
             ++failures;
-        } else if (!mir_probe_wide_colors_for_homed(
-                       rematerializable, 1)) {
+        } else if (!mir_probe_wide_colors_for_homed(1)) {
             fprintf(stderr, "FAIL wide call-crossing allocation probe\n");
             ++failures;
         } else if (mir.allocation_spills[1] < 0) {
