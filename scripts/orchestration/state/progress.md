@@ -811,3 +811,13 @@ Probes and generators for the parked sizeof step: repro-s6/probes (362 programs)
 - Branch `s6-tools`: test tools, the stricter rule for BLOCKING, BUG-367 and 368 recorded. No change to the compiler.
 - NEXT: part 4, hidden names, prompt `execute-s6-hidden-names.md`. Then the type representation, prompt `execute-type-representation.md`.
 - Dead-code limit 2. Next free bug number: BUG-369. Parked: `s6-sizeof-parked3`, `s6-callee-parked`, `s6-sizeof-elem-parked`, `s6-rowstep-parked`.
+- 2026-12-30 `s6-tools` landed and pushed as 02e67cca, CI green on all three systems. Part 4 (hidden names) started: worktrees s6 (branch s6-hidden) and s6-parent.
+- 2026-12-30 s6-hidden: cause table in `reports/s6h-causes.md`. All hidden names come from look-ahead trees. First cause removed (f8018d9d); next the narrowing look-aheads. kview-gen can now rebuild a function that already had a view (29b9ff6b).
+- 2026-12-30 s6-hidden: A1 done: `hidden_sym` deleted, an identifier keeps the position of its pending declaration. Gate and compile-time check run; next Part B (A5, A10, A12, A2).
+- 2026-12-30 The fix of BUG-368 and BUG-369 (file-scope declarators) was BLOCKING in two reviews and is on the local branch `s6-declarators-parked`. Part A goes on without it. BUG-369 to 372 recorded.
+
+## CURRENT STATE / WHERE TO RESUME (2026-12-30, S6 part 4a; supersedes the entry above; the session resumes from THIS entry)
+- Part A (hidden names) is done on `s6-hidden`, final code 2e58fbb2, all checks passed: report `reports/s6h.md`. Repair-free compiles 84.7% to 94.5%.
+- NEXT: Part B and C on the local branch `s6-lookahead` (worktree s6b): look-aheads bind their declarations (BUG-373), A12, conversions to a struct type, and BUG-374 (`int e = 700; register int r; r = e;` kept r in a byte). It needs its own checks, review (`reports/s6l-review.md`), census and report `reports/s6l.md`. Rebase it on main first.
+- THEN the type representation, prompt `execute-type-representation.md`, which now also has BUG-366 to 371 and the parked branch.
+- Dead-code limit 2. Next free bug number: BUG-375. Parked: `s6-sizeof-parked3`, `s6-callee-parked`, `s6-sizeof-elem-parked`, `s6-rowstep-parked`, `s6-declarators-parked`.
