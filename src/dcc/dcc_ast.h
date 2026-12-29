@@ -257,6 +257,8 @@ struct DeclSpanSave {
 int ast_decl_span_seek(const struct AstNode *n, struct DeclSpanSave *save);
 void ast_decl_span_restore(const struct DeclSpanSave *save);
 int ast_decl_span_may_write(const struct AstNode *n, const char *name, int is_array);
+int ast_decl_span_names(const struct AstNode *n, const char *name);
+int ast_compound_literal_names(const struct AstNode *n, const char *name);
 struct AstNode *ast_int_lit(struct AstArena *ar, long value, int type);
 struct AstNode *ast_float_lit(struct AstArena *ar, unsigned long bits, int type);
 struct AstNode *ast_unary(struct AstArena *ar, int op, struct AstNode *operand,

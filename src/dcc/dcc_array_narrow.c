@@ -31,6 +31,9 @@
 struct NarrowGroup {
     char names[MAX_NARROW_GROUP][64];
     int is_array[MAX_NARROW_GROUP];
+    int shared[MAX_NARROW_GROUP];   /* can change unseen: no fact lasts */
+    int counts[MAX_NARROW_GROUP];   /* a loop can bound it as its counter */
+    int needed[MAX_NARROW_GROUP];   /* its size matters, not only its sign */
     int n;
 };
 
@@ -98,44 +101,51 @@ struct NarrowFacts {
     int n;
 };
 
-/* Searches most-recently-pushed first, so a later fact about the same name
- * (from a tighter loop guard, or invalidated by a subsequent reassignment -
- * see narrow_walk_seq's sequential literal-assignment tracking) always
- * shadows an earlier, now-stale one rather than being masked by it. */
 static int narrow_facts_min(struct NarrowFacts *f, const char *name)
 {
     int i;
-    for (i = f->n - 1; i >= 0; --i)
+    for (i = 0; i < f->n; ++i)
         if (!strcmp(f->names[i], name))
             return f->min_exclusive[i];
     return -1;
 }
 
-static void narrow_facts_push(struct NarrowFacts *f, const char *name, int min_exclusive,
-                              struct NarrowFacts *out_saved)
+/* Replaces what is known of `name`; a negative bound forgets it. A full table
+ * only loses facts. */
+static void narrow_facts_set(struct NarrowFacts *f, const char *name, int min_exclusive)
 {
-    *out_saved = *f;
-    if (f->n < 8) {
-        narrow_copy_name(f->names[f->n], sizeof(f->names[f->n]), name);
-        f->min_exclusive[f->n] = min_exclusive;
-        f->n++;
+    int i;
+
+    for (i = 0; i < f->n && strcmp(f->names[i], name) != 0; ++i)
+        ;
+    if (min_exclusive < 0) {
+        if (i < f->n) {
+            --f->n;
+            memmove(f->names[i], f->names[f->n], sizeof(f->names[i]));
+            f->min_exclusive[i] = f->min_exclusive[f->n];
+        }
+        return;
     }
+    if (i == f->n) {
+        if (f->n >= 8)
+            return;
+        narrow_copy_name(f->names[f->n++], sizeof(f->names[0]), name);
+    }
+    f->min_exclusive[i] = min_exclusive;
 }
 
-/* Appends a fact with no save/restore - used for sequential, persistent
- * tracking of "the last thing this name was set to" as narrow_walk_seq
- * processes sibling statements in one block (see there), not for a
- * lexically-scoped guard. A later append for the same name naturally
- * shadows an earlier one via narrow_facts_min's most-recent-first search,
- * which is exactly how a literal-assignment fact gets invalidated once the
- * name is reassigned to something else. */
-static void narrow_facts_append(struct NarrowFacts *f, const char *name, int min_exclusive)
+static int narrow_name_modified_in(const struct AstNode *n, const char *name);
+
+/* Forgets the facts about every name that `tree` writes. */
+static void narrow_facts_forget(struct NarrowFacts *f, const struct AstNode *tree)
 {
-    if (f->n < 8) {
-        narrow_copy_name(f->names[f->n], sizeof(f->names[f->n]), name);
-        f->min_exclusive[f->n] = min_exclusive;
-        f->n++;
-    }
+    int i = 0;
+
+    while (i < f->n)
+        if (narrow_name_modified_in(tree, f->names[i]))
+            narrow_facts_set(f, f->names[i], -1);
+        else
+            ++i;
 }
 
 /* Set once per verification call so narrow_expr_bound's '-' rule (the only
@@ -146,21 +156,59 @@ static void narrow_facts_append(struct NarrowFacts *f, const char *name, int min
  * point's own bookkeeping) makes '-' simply decline, the safe default. */
 static struct NarrowFacts *g_narrow_active_facts;
 
-static int narrow_expr_bound(const struct AstNode *n, struct NarrowGroup *g,
-                             int *out_nonneg, int *out_bound);
+/* A bound is held up to this limit, which is over every bound that passes, so
+ * that a product of two bounds never overflows. */
+#define NARROW_BOUND_LIMIT 0x7fffffffL
 
-static int narrow_expr_nonneg_only(const struct AstNode *n, struct NarrowGroup *g)
+static long narrow_bound_clip(long long bound)
 {
-    int nonneg, bound;
-    if (!narrow_expr_bound(n, g, &nonneg, &bound))
-        return 0;
-    return nonneg;
+    return bound > NARROW_BOUND_LIMIT ? NARROW_BOUND_LIMIT : (long)bound;
 }
 
-static int narrow_expr_bound(const struct AstNode *n, struct NarrowGroup *g,
-                             int *out_nonneg, int *out_bound)
+/* The largest value that an object of `type` holds without a change of its
+ * value; of a word that is not narrowed, its sign matters to a '%' or '/'. */
+static long narrow_type_max(int type)
 {
-    int an, ab, bn, bb;
+    if (type_ptr_depth(type) != 0)
+        return 0;
+    switch (type & 15) {
+    case TYPE_BOOL: return 1;
+    case TYPE_CHAR: return (type & TYPE_UNSIGNED) != 0 ? 255 : 127;
+    case TYPE_INT:  return (type & TYPE_UNSIGNED) != 0 ? 65535L : 32767;
+    case TYPE_LONG: return NARROW_BOUND_LIMIT - 1;
+    default:        return 0;
+    }
+}
+
+/* The type of an object or of an element of it, as `n` names it. */
+static int narrow_object_type(const struct AstNode *n)
+{
+    int is_element = n->kind == AST_INDEX;
+    const struct Sym *symbol;
+
+    if (is_element)
+        n = n->a;
+    symbol = n != NULL && n->kind == AST_IDENT ? ast_ident_symbol(n) : NULL;
+    if (symbol == NULL)
+        return TYPE_VOID;
+    return is_element && !symbol->is_array ? type_decay_ptr(symbol->type) : symbol->type;
+}
+
+/* Whether a block declares `n` extern, so that other code can write it; only
+ * its type can bound it then. */
+static int narrow_is_open_extern(const struct AstNode *n, int is_array)
+{
+    const struct AstBoundDecl *bound = ast_bind_decl(n->decl_id);
+
+    return bound != NULL && bound->r.is_extern &&
+           !narrow_dep_is_unsigned_byte(&bound->view, is_array);
+}
+
+/* Proves that the value of `n` is in [0, *bound], if every member of the group
+ * is in [0, 255] where its size matters and not negative elsewhere. */
+static int narrow_expr_bound(const struct AstNode *n, struct NarrowGroup *g, long *bound)
+{
+    long ab, bb;
     int idx;
 
     if (n == NULL)
@@ -170,127 +218,76 @@ static int narrow_expr_bound(const struct AstNode *n, struct NarrowGroup *g,
     case AST_INT_LIT:
         if (n->ival < 0)
             return 0;
-        *out_nonneg = 1;
-        *out_bound = (int)n->ival;
+        *bound = narrow_bound_clip(n->ival);
         return 1;
 
     case AST_IDENT:
         idx = narrow_group_index(g, n->sval);
-        if (idx < 0)
-            return 0;
-        /* Hypothesized (or already-proven) member of the dependency group:
-         * trust the target property we are trying to establish for the
-         * whole group. */
-        *out_nonneg = 1;
-        *out_bound = NARROW_TARGET_BOUND;
-        return 1;
+        *bound = NARROW_TARGET_BOUND;
+        return idx >= 0 && !g->is_array[idx] && !narrow_is_open_extern(n, 0);
 
     case AST_INDEX:
-        /* name[idx]: only trusted when the base is a plain identifier that
-         * is itself a member of the group (an array already hypothesized
-         * nonneg-and-bounded); the index expression itself does not need
-         * to be bounded to read from it. */
+        /* The index does not matter to the value that is read. */
         if (n->a == NULL || n->a->kind != AST_IDENT)
             return 0;
         idx = narrow_group_index(g, n->a->sval);
-        if (idx < 0 || !g->is_array[idx])
-            return 0;
-        *out_nonneg = 1;
-        *out_bound = NARROW_TARGET_BOUND;
-        return 1;
+        *bound = NARROW_TARGET_BOUND;
+        return idx >= 0 && g->is_array[idx] && !narrow_is_open_extern(n->a, 1);
 
     case AST_BINARY:
-        if (n->op == '+') {
-            if (!narrow_expr_bound(n->a, g, &an, &ab) ||
-                !narrow_expr_bound(n->b, g, &bn, &bb))
+        if (n->op == '+' || n->op == '*') {
+            if (!narrow_expr_bound(n->a, g, &ab) || !narrow_expr_bound(n->b, g, &bb))
                 return 0;
-            *out_nonneg = 1;
-            *out_bound = ab + bb;
-            return 1;
-        }
-        if (n->op == '*') {
-            if (!narrow_expr_bound(n->a, g, &an, &ab) ||
-                !narrow_expr_bound(n->b, g, &bn, &bb))
-                return 0;
-            *out_nonneg = 1;
-            *out_bound = ab * bb;
+            *bound = narrow_bound_clip(n->op == '+' ? (long long)ab + bb : (long long)ab * bb);
             return 1;
         }
         if (n->op == '/') {
-            /* Integer division only shrinks a nonneg dividend toward zero;
-             * the dividend's own bound is always a safe (if loose) bound
-             * for the quotient. The divisor just needs to be positive. */
-            if (!narrow_expr_bound(n->a, g, &an, &ab))
-                return 0;
-            if (n->b == NULL || n->b->kind != AST_IDENT)
-                return 0;
-            idx = narrow_group_index(g, n->b->sval);
-            if (idx < 0)
-                return 0;
-            *out_nonneg = 1;
-            *out_bound = ab;
-            return 1;
+            /* A division only shrinks a dividend that is not negative; the
+             * divisor is a member, so not negative, and not 0 either. */
+            return n->b != NULL && n->b->kind == AST_IDENT &&
+                   narrow_expr_bound(n->b, g, &bb) && narrow_expr_bound(n->a, g, bound);
         }
         if (n->op == '%') {
-            /* Bounded by the divisor's own bound minus one, but only valid
-             * (per C's truncating division) when the dividend is nonneg -
-             * a negative dividend can make the result negative regardless
-             * of the divisor. */
-            if (!narrow_expr_nonneg_only(n->a, g))
+            /* Less than the divisor, and not negative if the dividend is not. */
+            if (!narrow_expr_bound(n->a, g, &ab) || !narrow_expr_bound(n->b, g, &bb) || bb <= 0)
                 return 0;
-            if (!narrow_expr_bound(n->b, g, &bn, &bb) || !bn || bb <= 0)
-                return 0;
-            *out_nonneg = 1;
-            *out_bound = bb - 1;
+            *bound = bb - 1;
             return 1;
         }
         if (n->op == '-' && n->a != NULL && n->a->kind == AST_IDENT &&
             n->b != NULL && n->b->kind == AST_INT_LIT) {
-            /* A group member's own bound/nonneg hypothesis alone is too
-             * weak to bound a subtraction (it could be exactly 0). Only
-             * recognized when g_narrow_active_facts has a numeric fact for
-             * the identifier - e.g. a sequential "just assigned from this
-             * literal" fact (see narrow_walk_seq) or a loop guard - strong
-             * enough that subtracting the literal cannot go negative. */
+            /* Needs a fact that the member is at least as large as the literal:
+             * a loop guard, or the constant it was just set to. */
             int fmin;
-            if (g_narrow_active_facts == NULL)
+
+            if (g_narrow_active_facts == NULL || !narrow_expr_bound(n->a, g, bound))
                 return 0;
             fmin = narrow_facts_min(g_narrow_active_facts, n->a->sval);
-            if (fmin < 0 || n->b->ival < 0 || n->b->ival > fmin + 1)
-                return 0;
-            *out_nonneg = 1;
-            *out_bound = (fmin + 1) - (int)n->b->ival;
-            return 1;
+            return fmin >= 0 && n->b->ival >= 0 && n->b->ival <= (long)fmin + 1;
         }
         return 0;
 
     case AST_CALL: {
         struct Sym *fn;
+        struct NarrowGroup empty;
         int i;
         int bounded;
 
         if (n->a == NULL || n->a->kind != AST_IDENT || n->list_len != 0)
             return 0;
         fn = narrow_get_noarg_function(n->a->sval);
-        if (fn == NULL || g_narrow_call_depth >= MAX_NARROW_CALL_DEPTH)
+        if (fn == NULL || ast_ident_symbol(n->a) != fn || g_narrow_call_depth >= MAX_NARROW_CALL_DEPTH)
             return 0;
         for (i = 0; i < g_narrow_call_depth; ++i)
             if (g_narrow_call_stack[i] == fn)
                 return 0;
-        /* The callee's own body is analyzed with an EMPTY group of its
-         * own - it has no parameters, so nothing in the caller's group
-         * could leak in incorrectly, and the callee's return expression
-         * must stand on its own (its own literals/operators/further
-         * no-arg calls). */
-        {
-            struct NarrowGroup empty;
-            empty.n = 0;
-            g_narrow_call_stack[g_narrow_call_depth++] = fn;
-            bounded = narrow_expr_bound(fn->narrow_return_expr, &empty,
-                                        out_nonneg, out_bound);
-            g_narrow_call_depth--;
-            return bounded;
-        }
+        /* No name of the caller means anything in the callee, which has no
+         * parameters: its result must stand on its own. */
+        empty.n = 0;
+        g_narrow_call_stack[g_narrow_call_depth++] = fn;
+        bounded = narrow_expr_bound(fn->narrow_return_expr, &empty, bound);
+        g_narrow_call_depth--;
+        return bounded && *bound <= narrow_type_max(fn->type);
     }
 
     default:
@@ -308,13 +305,13 @@ static int narrow_cond_lower_bounds(const struct AstNode *cond, const char *name
         return 0;
     if (cond->op == '>' && cond->a != NULL && cond->a->kind == AST_IDENT &&
         !strcmp(cond->a->sval, name) && cond->b != NULL && cond->b->kind == AST_INT_LIT &&
-        cond->b->ival >= 0) {
+        cond->b->ival >= 0 && cond->b->ival <= 32767) {
         *out_min = (int)cond->b->ival;
         return 1;
     }
     if (cond->op == '<' && cond->b != NULL && cond->b->kind == AST_IDENT &&
         !strcmp(cond->b->sval, name) && cond->a != NULL && cond->a->kind == AST_INT_LIT &&
-        cond->a->ival >= 0) {
+        cond->a->ival >= 0 && cond->a->ival <= 32767) {
         *out_min = (int)cond->a->ival;
         return 1;
     }
@@ -338,13 +335,13 @@ static int narrow_cond_upper_bounds_lt(const struct AstNode *cond, const char *n
         return 0;
     if (cond->op == '<' && cond->a != NULL && cond->a->kind == AST_IDENT &&
         !strcmp(cond->a->sval, name) && cond->b != NULL && cond->b->kind == AST_INT_LIT &&
-        cond->b->ival > 0) {
+        cond->b->ival > 0 && cond->b->ival <= 32767) {
         *out_max = (int)cond->b->ival;
         return 1;
     }
     if (cond->op == '>' && cond->b != NULL && cond->b->kind == AST_IDENT &&
         !strcmp(cond->b->sval, name) && cond->a != NULL && cond->a->kind == AST_INT_LIT &&
-        cond->a->ival > 0) {
+        cond->a->ival > 0 && cond->a->ival <= 32767) {
         *out_max = (int)cond->a->ival;
         return 1;
     }
@@ -388,7 +385,8 @@ static const char *narrow_increment_target(const struct AstNode *n)
 struct NarrowWrite {
     char name[64];
     int is_array;
-    const struct AstNode *rhs; /* NULL for a plain self-decrement (X-- / --X) */
+    int type;                  /* of the object */
+    const struct AstNode *rhs;
     struct NarrowFacts facts;  /* snapshot of facts active when recorded, for
                                 * narrow_expr_bound's '-' rule during final
                                 * verification (see g_narrow_active_facts) */
@@ -396,8 +394,11 @@ struct NarrowWrite {
 
 struct NarrowWalkState {
     struct NarrowGroup *group;
+    const struct AstNode *scope;
     struct NarrowWrite writes[MAX_NARROW_WRITES];
+    int has_entry;  /* the scope has a label or a case */
     int nwrites;
+    int nseen;      /* writes to members this walk understands, see narrow_count_writes */
     int ok;
     /* Discovery-phase walks (the group is still growing) must not fail
      * just because some name isn't a group member yet or lacks a guard
@@ -412,7 +413,8 @@ struct NarrowWalkState {
 };
 
 static void narrow_record_write(struct NarrowWalkState *st, const char *name, int is_array,
-                                const struct AstNode *rhs, const struct NarrowFacts *facts)
+                                int type, const struct AstNode *rhs,
+                                const struct NarrowFacts *facts)
 {
     if (st->nwrites >= MAX_NARROW_WRITES) {
         NARROW_FAIL(st);
@@ -420,6 +422,7 @@ static void narrow_record_write(struct NarrowWalkState *st, const char *name, in
     }
     narrow_copy_name(st->writes[st->nwrites].name, sizeof(st->writes[st->nwrites].name), name);
     st->writes[st->nwrites].is_array = is_array;
+    st->writes[st->nwrites].type = type;
     st->writes[st->nwrites].rhs = rhs;
     st->writes[st->nwrites].facts = *facts;
     st->nwrites++;
@@ -427,6 +430,101 @@ static void narrow_record_write(struct NarrowWalkState *st, const char *name, in
 
 static void narrow_walk_seq(struct NarrowWalkState *st, const struct AstNode *body,
                             struct NarrowFacts *facts);
+
+/* The member that `target` of a write is, or an element of; -1 if none. */
+static int narrow_write_target(struct NarrowGroup *g, const struct AstNode *target)
+{
+    while (target != NULL && target->kind == AST_INDEX)
+        target = target->a;
+    return target != NULL && target->kind == AST_IDENT ? narrow_group_index(g, target->sval) : -1;
+}
+
+/* `a[i]++`, `a[i] += V` and the like, inside an expression. No rule bounds
+ * them, but they do not stop the narrowing of an array yet: BUG-376. */
+static int narrow_is_element_update(const struct AstNode *n)
+{
+    return n->a != NULL && n->a->kind == AST_INDEX &&
+           (n->kind == AST_ASSIGN ? n->op != '='
+                                  : (n->kind == AST_UNARY || n->kind == AST_POSTFIX) &&
+                                    (n->op == TOK_INC || n->op == TOK_DEC));
+}
+
+/* Counts all writes to members in a tree. The walk understands few shapes; a
+ * proof holds only if it has met every write. */
+static int narrow_count_writes(const struct AstNode *n, struct NarrowGroup *g)
+{
+    int count;
+    int i;
+
+    if (n == NULL)
+        return 0;
+    count = (n->kind == AST_ASSIGN ||
+             ((n->kind == AST_UNARY || n->kind == AST_POSTFIX) &&
+              (n->op == TOK_INC || n->op == TOK_DEC))) && !narrow_is_element_update(n) &&
+            narrow_write_target(g, n->a) >= 0;
+    count += narrow_count_writes(n->a, g) + narrow_count_writes(n->b, g) +
+             narrow_count_writes(n->c, g) + narrow_count_writes(n->d, g);
+    for (i = 0; i < n->list_len; ++i)
+        count += narrow_count_writes(n->list[i], g);
+    return count;
+}
+
+/* Can a jump from outside reach the inside of a statement? The cases of a switch
+ * in it do not count, except with NARROW_ANY_CASE. */
+enum { NARROW_IN_SWITCH = 1, NARROW_ANY_CASE = 2 };
+
+static int narrow_has_entry(const struct AstNode *n, int in_switch)
+{
+    int i;
+
+    if (n == NULL)
+        return 0;
+    if (n->kind == AST_LABEL ||
+        (in_switch != NARROW_IN_SWITCH && (n->kind == AST_CASE || n->kind == AST_DEFAULT)))
+        return 1;
+    if (n->kind == AST_SWITCH && in_switch == 0)
+        in_switch = NARROW_IN_SWITCH;
+    if (narrow_has_entry(n->a, in_switch) || narrow_has_entry(n->b, in_switch) ||
+        narrow_has_entry(n->c, in_switch) || narrow_has_entry(n->d, in_switch))
+        return 1;
+    for (i = 0; i < n->list_len; ++i)
+        if (narrow_has_entry(n->list[i], in_switch))
+            return 1;
+    return 0;
+}
+
+static int narrow_count_name(const struct AstNode *n, const char *name)
+{
+    int count;
+    int i;
+
+    if (n == NULL)
+        return 0;
+    count = (n->kind == AST_IDENT && !strcmp(n->sval, name)) +
+            narrow_count_name(n->a, name) + narrow_count_name(n->b, name) +
+            narrow_count_name(n->c, name) + narrow_count_name(n->d, name);
+    for (i = 0; i < n->list_len; ++i)
+        count += narrow_count_name(n->list[i], name);
+    return count;
+}
+
+/* Whether a declaration in the tree names `name`: its text is not in the tree. */
+static int narrow_span_names(const struct AstNode *n, const char *name)
+{
+    int i;
+
+    if (n == NULL)
+        return 0;
+    if (n->kind == AST_DECL)
+        return ast_decl_span_names(n, name);
+    if (narrow_span_names(n->a, name) || narrow_span_names(n->b, name) ||
+        narrow_span_names(n->c, name) || narrow_span_names(n->d, name))
+        return 1;
+    for (i = 0; i < n->list_len; ++i)
+        if (narrow_span_names(n->list[i], name))
+            return 1;
+    return 0;
+}
 
 /* Is fmin (a min_exclusive fact, or -1 if none) strong enough to guarantee
  * strictly positive (> 0), as opposed to merely nonneg (>= 0)? Only used to
@@ -439,7 +537,7 @@ static int narrow_is_strictly_positive_fact(int fmin)
 
 /* A bare expression that is not itself a statement - a for-loop's init or
  * post clause, or an ordinary expression-statement's expression. Handles
- * exactly three shapes for a group member:
+ * these shapes for a group member:
  *   - `X--` / `--X`: a guarded decrement (needs a lower-bound fact in scope
  *     for X already, from an enclosing while/for condition).
  *   - `X = Y--;` / `X = --Y;`: X takes Y's value (pre- or post-decrement
@@ -448,7 +546,8 @@ static int narrow_is_strictly_positive_fact(int fmin)
  *     requirement as the bare-decrement case above).
  *   - `X = EXPR;` (any other RHS): recorded for later verification via
  *     narrow_expr_bound.
- * Anything else touching a group member is declined. */
+ *   - `X = Y = EXPR` and `A, B`: each part in turn.
+ * Any other write to a member is not counted in nseen, so the proof fails. */
 static void narrow_walk_bare_expr(struct NarrowWalkState *st, const struct AstNode *e,
                                   struct NarrowFacts *facts)
 {
@@ -457,6 +556,13 @@ static void narrow_walk_bare_expr(struct NarrowWalkState *st, const struct AstNo
 
     if (e == NULL || !st->ok)
         return;
+
+    if (e->kind == AST_COMMA) {
+        narrow_walk_bare_expr(st, e->a, facts);
+        narrow_facts_forget(facts, e->a);
+        narrow_walk_bare_expr(st, e->b, facts);
+        return;
+    }
 
     dec_name = narrow_decrement_target(e);
     if (dec_name != NULL) {
@@ -468,6 +574,7 @@ static void narrow_walk_bare_expr(struct NarrowWalkState *st, const struct AstNo
              * show this decrement stays nonneg. */
             NARROW_FAIL(st);
         }
+        st->nseen++;
         return;
     }
 
@@ -515,8 +622,11 @@ static void narrow_walk_bare_expr(struct NarrowWalkState *st, const struct AstNo
         }
 
         idx = narrow_group_index(st->group, target_name);
-        if (idx < 0)
+        if (idx < 0) {
+            if (e->b != NULL && !narrow_is_element_update(e->b))
+                narrow_walk_bare_expr(st, e->b, facts);
             return; /* assignment to something outside our group */
+        }
         if (st->group->is_array[idx] != is_array) {
             NARROW_FAIL(st);
             return;
@@ -546,18 +656,52 @@ static void narrow_walk_bare_expr(struct NarrowWalkState *st, const struct AstNo
                         return;
                     }
                 }
-                narrow_record_write(st, target_name, is_array, e->b->a, facts);
+                st->nseen += 1 + (ridx >= 0);
+                narrow_record_write(st, target_name, is_array, narrow_object_type(e->a), e->b->a, facts);
                 return;
             }
         }
 
-        narrow_record_write(st, target_name, is_array, e->b, facts);
+        st->nseen++;
+        if (e->b != NULL && e->b->kind == AST_ASSIGN)
+            narrow_walk_bare_expr(st, e->b, facts);
+        /* The value of `Y = V` is that of V if Y can hold it: then Y is a
+         * member whose own write proves this, or V is a small constant. */
+        {
+            const struct AstNode *value = e->b;
+            int holds = 1;
+
+            while (value != NULL && value->kind == AST_ASSIGN && value->op == '=' &&
+                   value->a != NULL) {
+                holds &= narrow_type_max(narrow_object_type(value->a)) >= NARROW_TARGET_BOUND ||
+                         (value->b != NULL && value->b->kind == AST_INT_LIT &&
+                          value->b->ival >= 0 && value->b->ival <= narrow_type_max(narrow_object_type(value->a)));
+                value = value->b;
+            }
+            narrow_record_write(st, target_name, is_array, narrow_object_type(e->a), holds ? value : e->b, facts);
+        }
         return;
     }
 
     /* Any other bare expression: only a concern if it references a group
      * member's address; the escape scan (run separately, see
      * try_narrow_int_array) already covers that across the whole scope. */
+}
+
+/* Adds what the condition of a loop says about a member. */
+static void narrow_facts_guard(struct NarrowWalkState *st, struct NarrowFacts *facts,
+                               const struct AstNode *cond)
+{
+    int min_ex;
+    int i;
+
+    for (i = 0; i < st->group->n; ++i)
+        if (!st->group->shared[i] &&
+            narrow_cond_lower_bounds(cond, st->group->names[i], &min_ex)) {
+            if (min_ex > narrow_facts_min(facts, st->group->names[i]))
+                narrow_facts_set(facts, st->group->names[i], min_ex);
+            return;
+        }
 }
 
 /* A single statement, with access to its immediate predecessor in the same
@@ -575,14 +719,39 @@ static void narrow_walk_stmt(struct NarrowWalkState *st, const struct AstNode *s
         narrow_walk_seq(st, stmt, facts);
         return;
 
-    case AST_IF:
+    case AST_IF: {
+        struct NarrowFacts saved;
+
+        narrow_facts_forget(facts, stmt->a);
+        saved = *facts;
         narrow_walk_stmt(st, stmt->b, NULL, facts);
+        *facts = saved;
         narrow_walk_stmt(st, stmt->c, NULL, facts);
+        *facts = saved;
+        narrow_facts_forget(facts, stmt);
+        return;
+    }
+
+    case AST_DOWHILE:
+    case AST_SWITCH: {
+        struct NarrowFacts saved;
+
+        narrow_facts_forget(facts, stmt);
+        saved = *facts;
+        narrow_walk_stmt(st, stmt->b, NULL, facts);
+        *facts = saved;
+        return;
+    }
+
+    case AST_LABEL:
+    case AST_CASE:
+    case AST_DEFAULT:
+        facts->n = 0;
+        narrow_walk_stmt(st, stmt->b, NULL, facts);
         return;
 
     case AST_WHILE: {
         const char *dec_name;
-        int min_ex;
         struct NarrowFacts saved;
 
         dec_name = narrow_decrement_target(stmt->a);
@@ -597,7 +766,7 @@ static void narrow_walk_stmt(struct NarrowWalkState *st, const struct AstNode *s
              * discovery they only skip re-verification (still walking the
              * body, so nested writes are found) rather than failing the
              * whole analysis - the final strict pass enforces them. */
-            int nonneg, bound;
+            long bound;
             int prev_min;
             const struct AstNode *rhs_for_bound;
             const char *prev_dec;
@@ -610,6 +779,19 @@ static void narrow_walk_stmt(struct NarrowWalkState *st, const struct AstNode *s
                 NARROW_FAIL(st);
                 return;
             }
+            /* Nothing else may set the counter in the loop, by a write or by a
+             * jump into it. `while (X--)` leaves -1, so nothing may read it. */
+            if (!st->group->counts[narrow_group_index(st->group, dec_name)] ||
+                narrow_name_modified_in(stmt->b, dec_name) ||
+                (st->has_entry && narrow_has_entry(stmt, 0)) ||
+                (stmt->a->kind == AST_POSTFIX &&
+                 (narrow_span_names(st->scope, dec_name) ||
+                  narrow_count_name(st->scope, dec_name) !=
+                      narrow_count_name(stmt, dec_name) + narrow_count_name(prev, dec_name)))) {
+                NARROW_FAIL(st);
+                return;
+            }
+            st->nseen++;
 
             /* prev->a->b (the preceding assignment's RHS) may itself be a
              * bundled decrement (`n = N--;`) rather than a plain
@@ -620,7 +802,7 @@ static void narrow_walk_stmt(struct NarrowWalkState *st, const struct AstNode *s
             prev_dec = narrow_decrement_target(prev->a->b);
             rhs_for_bound = (prev_dec != NULL) ? prev->a->b->a : prev->a->b;
 
-            guard_ok = narrow_expr_bound(rhs_for_bound, st->group, &nonneg, &bound) && nonneg;
+            guard_ok = narrow_expr_bound(rhs_for_bound, st->group, &bound);
             if (guard_ok) {
                 /* The preceding assignment's RHS must itself be known
                  * strictly positive, not merely nonneg - a bare
@@ -635,7 +817,7 @@ static void narrow_walk_stmt(struct NarrowWalkState *st, const struct AstNode *s
                 else if (prev_dec != NULL)
                     prev_min = narrow_facts_min(facts, prev_dec);
                 else if (prev->a->b->kind == AST_INT_LIT)
-                    prev_min = (int)prev->a->b->ival - 1;
+                    prev_min = bound > 0 ? 0 : -1;
                 else
                     prev_min = -1;
                 guard_ok = narrow_is_strictly_positive_fact(prev_min);
@@ -647,33 +829,25 @@ static void narrow_walk_stmt(struct NarrowWalkState *st, const struct AstNode *s
             /* Either validated, or still discovering (dependencies not
              * fully known this pass) - walk the body regardless, so
              * writes/dependencies inside it still get found. */
+            narrow_facts_forget(facts, stmt);
+            saved = *facts;
             narrow_walk_stmt(st, stmt->b, NULL, facts);
+            *facts = saved;
             return;
         }
 
-        {
-            int handled = 0;
-            int i;
-            for (i = 0; i < st->group->n && !handled; ++i) {
-                if (narrow_cond_lower_bounds(stmt->a, st->group->names[i], &min_ex)) {
-                    narrow_facts_push(facts, st->group->names[i], min_ex, &saved);
-                    narrow_walk_stmt(st, stmt->b, NULL, facts);
-                    *facts = saved;
-                    handled = 1;
-                }
-            }
-            if (!handled)
-                narrow_walk_stmt(st, stmt->b, NULL, facts);
-        }
+        narrow_facts_forget(facts, stmt);
+        saved = *facts;
+        narrow_facts_guard(st, facts, stmt->a);
+        narrow_walk_stmt(st, stmt->b, NULL, facts);
+        *facts = saved;
         return;
     }
 
     case AST_FOR: {
         struct NarrowFacts saved;
-        int min_ex;
+        struct NarrowFacts top;
         int max_ex;
-        int handled;
-        int i;
         int inc_bounded;
 
         narrow_walk_bare_expr(st, stmt->a, facts);
@@ -692,29 +866,31 @@ static void narrow_walk_stmt(struct NarrowWalkState *st, const struct AstNode *s
             const char *inc_name = narrow_increment_target(stmt->c);
             if (inc_name != NULL) {
                 int idx = narrow_group_index(st->group, inc_name);
-                if (idx >= 0 && !st->group->is_array[idx] &&
+                if (idx >= 0 && !st->group->is_array[idx] && st->group->counts[idx] &&
                     narrow_cond_upper_bounds_lt(stmt->b, inc_name, &max_ex) &&
-                    max_ex <= NARROW_TARGET_BOUND)
+                    max_ex <= NARROW_TARGET_BOUND &&
+                    max_ex <= narrow_type_max(narrow_object_type(stmt->c->a)) &&
+                    !narrow_name_modified_in(stmt->d, inc_name) &&
+                    !(st->has_entry && narrow_has_entry(stmt->d, 0)))
                     inc_bounded = 1;
             }
         }
 
-        handled = 0;
-        for (i = 0; i < st->group->n && !handled; ++i) {
-            if (narrow_cond_lower_bounds(stmt->b, st->group->names[i], &min_ex)) {
-                narrow_facts_push(facts, st->group->names[i], min_ex, &saved);
-                narrow_walk_stmt(st, stmt->d, NULL, facts);
-                if (!inc_bounded)
-                    narrow_walk_bare_expr(st, stmt->c, facts);
-                *facts = saved;
-                handled = 1;
-            }
-        }
-        if (!handled) {
-            narrow_walk_stmt(st, stmt->d, NULL, facts);
-            if (!inc_bounded)
-                narrow_walk_bare_expr(st, stmt->c, facts);
-        }
+        narrow_facts_forget(facts, stmt);
+        saved = *facts;
+        narrow_facts_guard(st, facts, stmt->b);
+        top = *facts;
+        narrow_walk_stmt(st, stmt->d, NULL, facts);
+        /* A `continue` reaches the third clause from any place of the body. */
+        *facts = top;
+        narrow_facts_forget(facts, stmt->d);
+        if (st->has_entry && narrow_has_entry(stmt->d, 0))
+            facts->n = 0;
+        if (inc_bounded)
+            st->nseen++;
+        else
+            narrow_walk_bare_expr(st, stmt->c, facts);
+        *facts = saved;
         return;
     }
 
@@ -727,38 +903,33 @@ static void narrow_walk_stmt(struct NarrowWalkState *st, const struct AstNode *s
     }
 }
 
-/* After walking a statement, record (or invalidate) a sequential fact about
- * a plain assignment to a group member: `X = LITERAL;` establishes "X is
- * exactly LITERAL" (as a min_exclusive fact, LITERAL - 1) for the
- * remainder of this same block, until X is next reassigned to anything
- * else (a plain non-literal assignment, or a decrement) - appending a
- * fresh, weaker (-1) fact for X at that point, which narrow_facts_min's
- * most-recent-first search then correctly prefers over the stale one. This
- * is what lets `N = DIGITS_TO_FIND; ... n = N - 1;` prove N - 1 is nonneg
- * without a general (and generally unsound) subtraction rule. */
-static void narrow_seq_update_literal_fact(struct NarrowWalkState *st, const struct AstNode *stmt,
-                                           struct NarrowFacts *facts)
+/* Updates the facts after a statement of a block: `X = LITERAL;` says what X is
+ * until its next write, so `N = 209; n = N - 1;` proves n not negative, and a
+ * decrement lowers what is known by one. */
+static void narrow_seq_update_facts(struct NarrowWalkState *st, const struct AstNode *stmt,
+                                    struct NarrowFacts *facts)
 {
-    const struct AstNode *e;
-    const char *dec_name;
+    const struct AstNode *e = stmt != NULL && stmt->kind == AST_EXPR_STMT ? stmt->a : NULL;
+    const char *dec_name = narrow_decrement_target(e);
+    int dec_min = -1;
+    int idx;
 
-    if (stmt == NULL || stmt->kind != AST_EXPR_STMT || stmt->a == NULL)
-        return;
-    e = stmt->a;
-
-    dec_name = narrow_decrement_target(e);
-    if (dec_name != NULL) {
-        if (narrow_group_index(st->group, dec_name) >= 0)
-            narrow_facts_append(facts, dec_name, -1);
-        return;
-    }
-
-    if (e->kind == AST_ASSIGN && e->a != NULL && e->a->kind == AST_IDENT &&
-        narrow_group_index(st->group, e->a->sval) >= 0) {
-        if (e->op == '=' && e->b != NULL && e->b->kind == AST_INT_LIT && e->b->ival >= 0)
-            narrow_facts_append(facts, e->a->sval, (int)e->b->ival - 1);
-        else
-            narrow_facts_append(facts, e->a->sval, -1);
+    if (dec_name == NULL && e != NULL && e->kind == AST_ASSIGN && e->op == '=')
+        dec_name = narrow_decrement_target(e->b);
+    if (dec_name != NULL)
+        dec_min = narrow_facts_min(facts, dec_name);
+    narrow_facts_forget(facts, stmt);
+    if (st->has_entry && narrow_has_entry(stmt, 0))
+        facts->n = 0;
+    if (dec_min > 0)
+        narrow_facts_set(facts, dec_name, dec_min - 1);
+    if (e != NULL && e->kind == AST_ASSIGN && e->op == '=' && e->a != NULL &&
+        e->a->kind == AST_IDENT) {
+        idx = narrow_group_index(st->group, e->a->sval);
+        if (idx >= 0 && !st->group->shared[idx])
+            narrow_facts_set(facts, e->a->sval,
+                             e->b != NULL && e->b->kind == AST_INT_LIT && e->b->ival > 0 &&
+                             e->b->ival <= 32767 ? (int)e->b->ival - 1 : -1);
     }
 }
 
@@ -770,83 +941,53 @@ static void narrow_walk_seq(struct NarrowWalkState *st, const struct AstNode *bo
         return;
     for (i = 0; i < body->list_len && st->ok; ++i) {
         narrow_walk_stmt(st, body->list[i], (i > 0) ? body->list[i - 1] : NULL, facts);
-        narrow_seq_update_literal_fact(st, body->list[i], facts);
+        narrow_seq_update_facts(st, body->list[i], facts);
     }
 }
 
-/* Does `name` appear as the divisor (b operand) of a '%' anywhere in this
- * subtree? A '%' result is bounded by its divisor, so a group member used
- * this way needs its OWN value kept within the target bound - unlike a
- * member used only as a '%'/'/' dividend (needs just nonneg) or in further
- * arithmetic that never itself gets stored raw into a group member (e.g.
- * e.c's `x` in `x = 10 * a[n-1] + x / n;` - x's own magnitude is never read
- * into an array or copied into another member, so it never needs to be
- * byte-sized, only nonneg - a real regression when this was briefly made
- * unconditional, see below). */
-static int narrow_name_used_as_percent_divisor(const struct AstNode *n, const char *name)
+/* Whether `n` is computed in signed words, where a value out of range cannot
+ * occur in a valid program. */
+static int narrow_is_word_value(const struct AstNode *n)
 {
-    int i;
+    switch (n->kind) {
+    case AST_INT_LIT:
+        return (n->type & 15) == TYPE_INT && (n->type & TYPE_UNSIGNED) == 0 && n->ival <= 32767;
+    case AST_IDENT:
+    case AST_INDEX:
+        return narrow_type_max(narrow_object_type(n)) <= 32767;
+    case AST_BINARY:
+        return narrow_is_word_value(n->a) && narrow_is_word_value(n->b);
+    default:
+        return 0;
+    }
+}
+
+/* Marks the members whose size, not only whose sign, goes into the value of
+ * `n`: all but the dividend of a '%'. e.c's `x` in `a[n] = x % n;` and
+ * `x = 10 * a[n-1] + x / n;` grows without a limit and is not marked. With
+ * `wide_only`, for a value that is not narrowed itself, a signed word is left
+ * out: it cannot exceed what the object holds, unless the arithmetic is wider. */
+static int narrow_mark_needed(const struct AstNode *n, struct NarrowGroup *g, int wide_only)
+{
+    int idx;
+
     if (n == NULL)
         return 0;
-    if (n->kind == AST_BINARY && n->op == '%' && n->b != NULL && n->b->kind == AST_IDENT &&
-        !strcmp(n->b->sval, name))
+    if (n->kind == AST_IDENT) {
+        idx = narrow_group_index(g, n->sval);
+        if (idx < 0 || g->needed[idx] || (wide_only && narrow_type_max(narrow_object_type(n)) <= 32767))
+            return 0;
+        g->needed[idx] = 1;
         return 1;
-    if (narrow_name_used_as_percent_divisor(n->a, name) ||
-        narrow_name_used_as_percent_divisor(n->b, name) ||
-        narrow_name_used_as_percent_divisor(n->c, name) ||
-        narrow_name_used_as_percent_divisor(n->d, name))
-        return 1;
-    for (i = 0; i < n->list_len; ++i)
-        if (narrow_name_used_as_percent_divisor(n->list[i], name))
-            return 1;
-    return 0;
-}
-
-/* Does this group member's own value need to stay within the target bound,
- * as opposed to merely nonneg? Always true for the narrowing target itself
- * (idx 0 - narrow_is_byte_safe_impl adds it to the group before any
- * dependency is discovered - and for an array, the entire point). For any
- * other (dependency) member, true only if it is ever used as a '%' divisor
- * (whose result's bound depends on the divisor's own bound) or copied raw
- * (unwrapped) into ANY other group member, scalar or array - the two ways a
- * dependency's own magnitude, not just its sign, can flow into something
- * whose bound matters.
- *
- * Both real-world gaps found in this check share the same shape - a
- * dependency's own magnitude flowing raw into something bound-sensitive
- * without being one of the two patterns above:
- *   - idx 0 (the actual narrowing target) used to be exempt when it wasn't
- *     also independently a %-divisor or array-store source elsewhere - so a
- *     plain `unsigned ui; ui = 60000U;` (idx 0, no other use) was wrongly
- *     approved (tests/tfloat4.c).
- *   - the "copied raw into another member" check used to require the
- *     destination be specifically an array - so `u16 = e;` (e a dependency
- *     copied raw into another SCALAR member) let e's own out-of-range
- *     `e = 123456L;` go completely unchecked (tests/tpromo32.c).
- * Both are fixed below; the %-divisor case (e.c's `n`) and the "only ever
- * a dividend, never copied raw" case (e.c's `x`) are unchanged from this
- * function's original design - skipping either check can only ever miss a
- * real out-of-range write, never invent one, so declining more is always
- * safe, but declining unconditionally (as a first attempt at fixing the two
- * gaps above did) cost e.c its own narrowing as collateral damage: `x` is
- * never bounded (it grows without limit computing digits of e), so
- * requiring its own bound unconditionally made array `a[]`'s narrowing
- * decline entirely. */
-static int narrow_member_needs_bound(struct NarrowGroup *g, struct NarrowWalkState *st, int idx)
-{
-    int i;
-    if (idx == 0 || g->is_array[idx])
-        return 1;
-    for (i = 0; i < st->nwrites; ++i) {
-        if (st->writes[i].rhs == NULL)
-            continue;
-        if (narrow_name_used_as_percent_divisor(st->writes[i].rhs, g->names[idx]))
-            return 1;
-        if (st->writes[i].rhs->kind == AST_IDENT &&
-            !strcmp(st->writes[i].rhs->sval, g->names[idx]))
-            return 1;
     }
-    return 0;
+    if (n->kind != AST_BINARY)
+        return 0;
+    if (n->op == '%')
+        return narrow_mark_needed(n->b, g, wide_only);
+    if (n->op == '/')
+        return narrow_mark_needed(n->a, g, wide_only);
+    wide_only = wide_only && narrow_is_word_value(n);
+    return narrow_mark_needed(n->a, g, wide_only) | narrow_mark_needed(n->b, g, wide_only);
 }
 
 /* Does `name` appear anywhere at all in this subtree? Used only to check
@@ -867,10 +1008,40 @@ static int narrow_tree_references_name(const struct AstNode *n, const char *name
     return 0;
 }
 
+/* Whether all uses of `name` in the tree mean one object, which goes to
+ * *symbol: the group and the facts are kept by name. */
+static int narrow_is_one_object(const struct AstNode *n, const char *name,
+                                const struct Sym **symbol, int *found)
+{
+    int i;
+
+    if (n == NULL)
+        return 1;
+    if (n->kind == AST_IDENT && !strcmp(n->sval, name)) {
+        const struct Sym *named = ast_ident_symbol(n);
+
+        if (*found && named != *symbol)
+            return 0;
+        *symbol = named;
+        *found = 1;
+        return 1;
+    }
+    if (!narrow_is_one_object(n->a, name, symbol, found) ||
+        !narrow_is_one_object(n->b, name, symbol, found) ||
+        !narrow_is_one_object(n->c, name, symbol, found) ||
+        !narrow_is_one_object(n->d, name, symbol, found))
+        return 0;
+    for (i = 0; i < n->list_len; ++i)
+        if (!narrow_is_one_object(n->list[i], name, symbol, found))
+            return 0;
+    return 1;
+}
+
 /* Does `name` ever escape as a writable alias this analysis cannot see -
  * `&name` anywhere (scalars and arrays alike), or (arrays only) a bare
  * occurrence not immediately indexed, which decays to a pointer? A nested
- * declaration's initializer is not in the tree: its text answers. */
+ * declaration's initializer, and that of a compound literal, is not in the tree:
+ * its text answers. */
 static int narrow_name_escapes(const struct AstNode *n, const char *name, int is_array)
 {
     int i;
@@ -879,6 +1050,8 @@ static int narrow_name_escapes(const struct AstNode *n, const char *name, int is
 
     if (n->kind == AST_DECL)
         return ast_decl_span_may_write(n, name, is_array);
+    if (n->kind == AST_COMPOUND_LITERAL)
+        return ast_compound_literal_names(n, name);
 
     if (n->kind == AST_UNARY && n->op == '&' && narrow_tree_references_name(n->a, name))
         return 1;
@@ -953,8 +1126,9 @@ int narrow_dep_is_unsigned_byte(const struct Sym *s, int is_array)
 
     if (is_array && !s->is_array)
         type = type_decay_ptr(type);
-    return (type & 15) == TYPE_CHAR && (type & TYPE_UNSIGNED) != 0 &&
-           type_ptr_depth(type) == 0;
+    return type_ptr_depth(type) == 0 &&
+           ((type & 15) == TYPE_BOOL ||
+            ((type & 15) == TYPE_CHAR && (type & TYPE_UNSIGNED) != 0));
 }
 
 enum NarrowTextHit {
@@ -1061,6 +1235,22 @@ static enum NarrowTextHit narrow_scan_text(const char *name, long from, long to,
     return NARROW_TEXT_NONE;
 }
 
+/* Can a local be used outside the window: between its declaration and the start,
+ * or, if the window is in a nested block, in the rest of the local's block? */
+static int narrow_is_named_outside(const struct Sym *local, const char *name,
+                                   const struct NarrowWindow *win)
+{
+    int depth = 0;
+
+    if (local->decl_pos <= 0 || win == NULL || win->start <= local->decl_pos)
+        return 0;
+    if (narrow_scan_text(name, local->decl_pos, win->start, &depth, 0, 0) != NARROW_TEXT_NONE)
+        return 1;
+    if (depth <= 0)
+        return depth < 0;
+    return narrow_scan_text(name, win->end, -1, &depth, 1, 1) != NARROW_TEXT_END;
+}
+
 /* The speculative scan sees only writes inside its own window, so a local that
  * flows into the narrowed object is trusted only if every use of its name lies
  * in that window: an earlier assignment (`e = 300;` above the block), a later
@@ -1070,25 +1260,23 @@ static enum NarrowTextHit narrow_scan_text(const char *name, long from, long to,
 static int narrow_dep_has_unseen_write(const struct Sym *dep, const char *name, int is_array,
                                        const struct NarrowWindow *win)
 {
-    int depth = 0;
-
     if (narrow_dep_is_unsigned_byte(dep, is_array))
         return 0;
     if (dep->storage != SC_LOCAL)
         return 1;
     if (dep->is_const_value)
         return dep->const_value > 255;
-    if (dep->init_over_byte)
-        return 1;
-    if (dep->decl_pos <= 0 || win == NULL || win->start <= dep->decl_pos)
-        return 0;
-    if (narrow_scan_text(name, dep->decl_pos, win->start, &depth, 0, 0) != NARROW_TEXT_NONE)
-        return 1;
-    if (depth <= 0)
-        return depth < 0;
-    /* The site is in a nested block of the dependency's block: the rest of
-     * that block is not part of the window. */
-    return narrow_scan_text(name, win->end, -1, &depth, 1, 1) != NARROW_TEXT_END;
+    return dep->init_over_byte || narrow_is_named_outside(dep, name, win);
+}
+
+/* Can the object change where the walk sees no write: in a call, through a
+ * pointer taken outside the window, or by a longjmp? A _Bool does not hold the
+ * constant that it is set to. */
+static int narrow_is_shared(const struct Sym *symbol, const char *name,
+                            const struct NarrowWindow *win)
+{
+    return symbol->storage != SC_LOCAL || symbol->is_volatile || type_is_bool(symbol->type) ||
+           narrow_is_named_outside(symbol, name, win);
 }
 
 /* Shared engine for both narrow_array_is_byte_safe and
@@ -1106,6 +1294,8 @@ static int narrow_is_byte_safe_impl(const struct AstNode *scope, const char *nam
     struct NarrowGroup group;
     struct NarrowWalkState st;
     struct NarrowFacts facts;
+    int checked = 0;
+    int marked;
     int pass;
     int i;
 
@@ -1113,6 +1303,8 @@ static int narrow_is_byte_safe_impl(const struct AstNode *scope, const char *nam
         return 0;
 
     group.n = 0;
+    st.scope = scope;
+    st.has_entry = narrow_has_entry(scope, NARROW_ANY_CASE);
     if (narrow_group_add(&group, name, is_array) < 0)
         return 0;
 
@@ -1124,7 +1316,20 @@ static int narrow_is_byte_safe_impl(const struct AstNode *scope, const char *nam
         int group_grew;
 
         st.group = &group;
+        for (; checked < group.n; ++checked) {
+            const struct Sym *symbol = NULL;
+            int found = 0;
+
+            if (!narrow_is_one_object(scope, group.names[checked], &symbol, &found))
+                return 0;
+            group.shared[checked] = symbol != NULL &&
+                                    narrow_is_shared(symbol, group.names[checked], win);
+            /* A step of an unsigned byte stays a byte wherever it starts. */
+            group.counts[checked] = !group.shared[checked] ||
+                                    narrow_dep_is_unsigned_byte(symbol, 0);
+        }
         st.nwrites = 0;
+        st.nseen = 0;
         st.ok = 1;
         st.discovery = 1;
         facts.n = 0;
@@ -1183,36 +1388,42 @@ static int narrow_is_byte_safe_impl(const struct AstNode *scope, const char *nam
 
     st.group = &group;
     st.nwrites = 0;
+    st.nseen = 0;
     st.ok = 1;
     st.discovery = 0;
     facts.n = 0;
     narrow_walk_seq(&st, scope, &facts);
-    if (!st.ok)
+    if (!st.ok || st.nseen != narrow_count_writes(scope, &group))
         return 0;
 
-    for (i = 0; i < st.nwrites; ++i) {
-        int nonneg, bound;
-        int member_idx;
-        if (st.writes[i].rhs == NULL)
-            continue; /* pure guarded decrement, already validated during the walk */
-        g_narrow_active_facts = &st.writes[i].facts;
-        if (!narrow_expr_bound(st.writes[i].rhs, &group, &nonneg, &bound)) {
-            g_narrow_active_facts = NULL;
-            return 0;
-        }
-        if (!nonneg) {
-            g_narrow_active_facts = NULL;
-            return 0;
-        }
-        member_idx = narrow_group_index(&group, st.writes[i].name);
-        if (member_idx >= 0 && narrow_member_needs_bound(&group, &st, member_idx) &&
-            bound > NARROW_TARGET_BOUND) {
-            g_narrow_active_facts = NULL;
-            return 0;
-        }
-    }
-    g_narrow_active_facts = NULL;
+    for (i = 0; i < group.n; ++i)
+        group.needed[i] = i == 0 || group.is_array[i];
+    do {
+        marked = 0;
+        for (i = 0; i < st.nwrites; ++i) {
+            int idx = narrow_group_index(&group, st.writes[i].name);
 
+            marked |= narrow_mark_needed(st.writes[i].rhs, &group,
+                                         idx >= 0 && !group.needed[idx]);
+        }
+    } while (marked);
+
+    for (i = 0; i < st.nwrites; ++i) {
+        int idx = narrow_group_index(&group, st.writes[i].name);
+        long limit = narrow_type_max(st.writes[i].type);
+        long bound;
+        int bounded;
+
+        if (type_is_bool(st.writes[i].type))
+            continue;
+        if (idx >= 0 && group.needed[idx] && limit > NARROW_TARGET_BOUND)
+            limit = NARROW_TARGET_BOUND;
+        g_narrow_active_facts = &st.writes[i].facts;
+        bounded = narrow_expr_bound(st.writes[i].rhs, &group, &bound);
+        g_narrow_active_facts = NULL;
+        if (!bounded || bound > limit)
+            return 0;
+    }
     return 1;
 }
 

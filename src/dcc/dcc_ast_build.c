@@ -2760,6 +2760,47 @@ void ast_decl_span_restore(const struct DeclSpanSave *save)
     g_lex.tok = save->tok;
 }
 
+/* Whether the text of declaration n names `name`. */
+int ast_decl_span_names(const struct AstNode *n, const char *name)
+{
+    struct DeclSpanSave save;
+    int depth = 0;
+    int found = 0;
+
+    if (!ast_decl_span_seek_any(n, &save))
+        return 1;
+    while (!found && g_lex.tok.kind != TOK_EOF && (depth > 0 || g_lex.tok.kind != ';')) {
+        depth += (g_lex.tok.kind == '{') - (g_lex.tok.kind == '}');
+        found = g_lex.tok.kind == TOK_ID && !strcmp(g_lex.tok.text, name);
+        next_token();
+    }
+    ast_decl_span_restore(&save);
+    return found;
+}
+
+/* Whether the initializer of a compound literal, which is read again when it is
+ * lowered, names `name`. */
+int ast_compound_literal_names(const struct AstNode *n, const char *name)
+{
+    const struct AstCompoundLitSpan *sp = (const struct AstCompoundLitSpan *)n->aux;
+    LexState lex = lex_save();
+    int depth = 0;
+    int found = 0;
+
+    g_lex.posi = sp->posi;
+    g_lex.tok_start_pos = sp->tok_start_pos;
+    g_lex.line_no = sp->line_no;
+    g_lex.tok_line = sp->tok_line;
+    g_lex.tok = sp->tok;
+    do {
+        depth += (g_lex.tok.kind == '{') - (g_lex.tok.kind == '}');
+        found = g_lex.tok.kind == TOK_ID && !strcmp(g_lex.tok.text, name);
+        next_token();
+    } while (!found && depth > 0 && g_lex.tok.kind != TOK_EOF);
+    lex_restore(&lex);
+    return found;
+}
+
 /* Can the declaration n, whose initializers are not built yet, write to name
  * or let its address out, or does it give name a first value over a byte? An element read is what an array may be named for;
  * with any operator that writes or takes an address, assume the worst. */

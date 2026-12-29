@@ -105,6 +105,10 @@
 - An `int` that takes the value of an initialized variable or of a constant, as in
   `int e = 700; register int r; r = e;`, is no longer kept in a byte (BUG-374).
 - A constant stored to a byte of a local array is read back right in a function with a loop (BUG-378).
+- A `register int` or an `int` array is kept in bytes only if every write to it is
+  proved to fit, also in a `do`, a `switch`, after a label and in an expression (BUG-375).
+- A `register int` can take the value of a block `extern` that is defined later in the
+  file (BUG-379).
 - A block object is found by its declaration in every stage of the compiler, no
   longer by its spelling.
 
