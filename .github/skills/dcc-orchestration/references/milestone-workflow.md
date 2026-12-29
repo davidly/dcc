@@ -27,7 +27,7 @@ short name you choose, `<scratch>` your scratch folder. All worktrees and scratc
 2. Check with gh that the last CI run on `main` passed. A real failure is fixed first.
 3. Check free memory, `/dev/shm`, disk, and that the remote machines answer.
 4. Create `<wt>` on a new branch and `<parent>` detached, both at `main`, and `<scratch>`. Build both.
-5. Look at the dead-code count (limit 103). At the limit, a function you stop using must be deleted in the same landing.
+5. Look at the dead-code count (limit 103). A function you stop using must be deleted in the same landing.
 
 ## Order of the work
 
@@ -49,6 +49,10 @@ Wrong-code fixes go first, each in its own commit.
   cannot see what is needed, and say why. Every program must be right with dccpeep off.
 - **Concise code.** Delete more than you add. Prefer one general rule to special cases, and no kernel for a single function.
   Report the lines added and removed under `src`.
+- **Dead code** goes. The limit is a ceiling that stops growth, not a target: old dead code may be removed too, in commits of
+  its own. Look at what a host test checks before you delete a helper that only tests call: keep a useful test by moving the
+  helper into the test code. Then lower the limit to what is left (`prove.py`, `verify-batch.py`, their README and this skill).
+  It never goes up.
 - **Better Z80 code.** If a known type or constant allows a shorter or faster sequence, such as a byte operation, no
   needless extension or a cheaper comparison, dcc should emit it. Give cycles and bytes before and after. No test may get
   slower or larger.
