@@ -678,21 +678,21 @@ the regression suite, set the app's `stack_size` in
 ## `dccprof.py`
 
 Builds an app (peep-optimized, the real shipped build), runs it under
-`ntvcm`'s per-PC execution-count profiler (`-g:<file>`), and correlates the
+`ntvcm`'s per-PC cycle profiler (`-g:<file>`), and correlates the
 result against the build's `.PRN`/`.SYM` listings into a hot-function
 summary plus per-line annotated listings you can open directly in an
 editor - no manual address correlation required.
 
 ### Purpose
 
-`ntvcm -g:<file>` writes a raw `pc,count,asm` CSV of every executed
-address, but a dcc build links two separately-assembled modules (the app
-and the stripped runtime, `RTLMIN.MAC`) at final addresses that differ from
-each module's own standalone `.PRN` listing by a different offset per
-module - and a `.PRN` listing's address column is the address *after* each
+`ntvcm -g:<file>` writes a raw `pc,count,runs,taken,asm` CSV of every
+executed address (cycles, executions, and taken conditional branches), but
+a dcc build links two separately-assembled modules (the app and the
+stripped runtime, `RTLMIN.MAC`) at final addresses that differ from each
+module's own standalone `.PRN` listing by a different offset per module - and a `.PRN` listing's address column is the address *after* each
 line's own emitted bytes, not its start (see `dccprof.py`'s own module
 docstring for how this was confirmed against known Z80 instruction
-encodings). Getting either of these wrong silently shifts hit counts to
+encodings). Getting either of these wrong silently shifts the counts to
 the wrong function or line with no crash to reveal the mistake.
 `dccprof.py` formalizes the correlation once, correctly, instead of
 requiring it be re-derived by hand for every profiling investigation - it
@@ -723,15 +723,21 @@ python scripts/dccprof.py mm -BuildDir /tmp/profmm
 
 Written to `-OutDir` (default: same as `-BuildDir`):
 
-- `<app>_profile_summary.md` — ranked hot-function table (hits, % of
+- `<app>_profile_summary.md` — ranked hot-function table (cycles, % of
   total, module, function name). Open directly, or in VS Code's Markdown
   preview.
 - `<app>_profile_app.txt` — the app's own `.MAC`, with every instruction
-  line prefixed by its own hit count, in original `.PRN` address/line-
-  number order.
+  line prefixed by its own cycle count, in original `.PRN` address/line-
+  number order. The next two columns give how often the instruction ran and,
+  for a conditional branch, the share of runs that branched.
 - `<app>_profile_rtl.txt` — the same, for whichever `DCCRTL.MAC` routines
   were actually hit (routines never reached are omitted - the full runtime
   is large and a given run typically touches only a small slice of it).
+- `<app>_profile_app.html` and `<app>_profile_rtl.html` — the same listings
+  with each cycle count color-coded.
+
+An `ntvcm` that writes the older `pc,count,asm` format still works, but the
+listings then omit the run and branch columns.
 
 Open an annotated listing directly in any editor and use search / go-to-
 line to jump to a specific hot address or line called out in the summary.

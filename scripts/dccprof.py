@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 """
-dccprof.py - correlate an ntvcm "-g:<file>" per-PC execution-count profile
+dccprof.py - correlate an ntvcm "-g:<file>" per-PC cycle profile
 with dcc-generated .PRN/.SYM listings, producing:
   - a Markdown summary ranking the hottest functions
   - annotated listings (app + touched RTL routines), each in two forms:
       .txt  - a per-line cycle count and opcode bytes prefixed onto every
-              instruction line, directly viewable/searchable in any editor
+              instruction line, directly viewable/searchable in any editor;
+              with a profile that records them, also how often the
+              instruction ran and how often a conditional branch was taken
       .html - the same content, self-contained, with each line's cycle count
               cell color-coded on a log-scaled heatmap (open in a browser)
 
@@ -223,24 +225,42 @@ def attribute_functions(listing):
 
 
 # ---------------------------------------------------------------------- #
-# Profile CSV ("pc,count,asm" - see ntvcm's -g:<file> option).
+# Profile CSV - see ntvcm's -g:<file> option. Current emulators write
+# "pc,count,runs,taken,asm"; older ones wrote only "pc,count,asm". `count` is
+# cycles in both. Columns are found by name; the disassembly is the last one
+# because it can contain commas itself ("jp nz, 0123h").
 # ---------------------------------------------------------------------- #
+_CONDITIONAL_RE = re.compile(
+    r'\s*(?:djnz\b|(?:jr|jp|call)\s+(?:nz|z|nc|c|po|pe|p|m)\s*,'
+    r'|ret\s+(?:nz|z|nc|c|po|pe|p|m)\b)', re.IGNORECASE)
+
+
 def parse_profile_csv(path):
+    """Returns (counts, executions). counts: {pc: cycles}. executions:
+    {pc: (runs, taken)}, where taken is None unless the instruction is a
+    conditional branch - or None if the emulator is too old to record it."""
     counts = {}
+    executions = {}
     with open(path, 'r') as f:
-        header = f.readline()
+        header = f.readline().strip()
         if not header.startswith('pc,count'):
             raise ValueError("%s does not look like an ntvcm -g profile CSV "
-                              "(expected a 'pc,count,asm' header)" % path)
+                              "(expected a 'pc,count,...' header)" % path)
+        columns = header.split(',')
+        has_runs = 'runs' in columns and 'taken' in columns and 'asm' in columns
         for line in f:
             line = line.rstrip('\n')
             if not line:
                 continue
-            parts = line.split(',', 2)
+            parts = line.split(',', len(columns) - 1)
             pc = int(parts[0])
-            count = int(parts[1])
-            counts[pc] = count
-    return counts
+            counts[pc] = int(parts[1])
+            if has_runs:
+                row = dict(zip(columns, parts))
+                conditional = _CONDITIONAL_RE.match(row['asm'])
+                executions[pc] = (int(row['runs']),
+                                  int(row['taken']) if conditional else None)
+    return counts, executions if has_runs else None
 
 
 # ---------------------------------------------------------------------- #
@@ -260,10 +280,10 @@ COM_LOAD_ADDR = 0x0100
 
 class CorrelatedLine:
     __slots__ = ('module', 'lineno', 'text', 'addr', 'is_instr', 'count',
-                 'func', 'opcode_bytes')
+                 'func', 'opcode_bytes', 'runs', 'taken')
 
     def __init__(self, module, lineno, text, addr, is_instr, count, func,
-                 opcode_bytes):
+                 opcode_bytes, runs=0, taken=None):
         self.module = module
         self.lineno = lineno
         self.text = text
@@ -272,11 +292,13 @@ class CorrelatedLine:
         self.count = count
         self.func = func
         self.opcode_bytes = opcode_bytes  # bytes, or None if unavailable
+        self.runs = runs    # times executed, or None if not recorded
+        self.taken = taken  # times branched, or None if not conditional
 
 
 def correlate(app_listing, app_offset, app_module_name,
               rtl_listing, rtl_offset, rtl_module_name,
-              profile_counts, com_data):
+              profile_counts, com_data, executions=None):
     """Returns (correlated_lines, uncorrelated_pcs).
     correlated_lines: list of CorrelatedLine, one per .PRN line across both
     modules, in (module, original-file-order) groups.
@@ -284,7 +306,9 @@ def correlate(app_listing, app_offset, app_module_name,
     address range at all - diagnostic only, should normally be empty.
     com_data: the linked .COM file's raw bytes (for pulling each
     instruction's own encoded opcode bytes), or None if unavailable - in
-    which case every line's opcode_bytes is None."""
+    which case every line's opcode_bytes is None.
+    executions: parse_profile_csv()'s second result; None leaves every
+    line's runs as None."""
     remaining = dict(profile_counts)
     correlated = []
 
@@ -299,6 +323,8 @@ def correlate(app_listing, app_offset, app_module_name,
             is_instr = end != start
             count = 0
             opcode_bytes = None
+            runs = None if executions is None else 0
+            taken = None
             if is_instr:
                 # A multi-byte instruction is only ever recorded once, at
                 # its own first byte's address (ntvcm increments the count
@@ -306,6 +332,8 @@ def correlate(app_listing, app_offset, app_module_name,
                 # an exact match at `start` is the correct (and only)
                 # lookup, not a range scan over [start, end).
                 count = remaining.pop(start, 0)
+                if executions is not None:
+                    runs, taken = executions.get(start, (0, None))
                 if com_data is not None:
                     file_start = start - COM_LOAD_ADDR
                     file_end = end - COM_LOAD_ADDR
@@ -315,7 +343,7 @@ def correlate(app_listing, app_offset, app_module_name,
                             opcode_bytes = chunk
             correlated.append(CorrelatedLine(
                 module_name, line['lineno'], line['text'], start, is_instr,
-                count, func, opcode_bytes))
+                count, func, opcode_bytes, runs, taken))
 
     uncorrelated_pcs = remaining
     return correlated, uncorrelated_pcs
@@ -372,10 +400,12 @@ def write_summary_md(out_path, app_name, correlated_lines, uncorrelated_pcs,
         for label, path in annotated_paths:
             f.write("- [%s](%s)\n" % (label, os.path.basename(path)))
         f.write("\nEach annotated listing prefixes every instruction line "
-                "with its own cycle count, in original .PRN address/line-"
+                "with its own cycle count%s, in original .PRN address/line-"
                 "number order - open one directly and use your editor's "
                 "search/go-to-line to jump to a specific address or line "
-                "number called out above.\n")
+                "number called out above.\n"
+                % (", execution count and branch-taken rate"
+                   if _has_runs(correlated_lines) else ""))
 
 
 # A real instruction is at most 4 bytes; this cap is for the occasional
@@ -401,20 +431,39 @@ def format_opcode_bytes(opcode_bytes, max_bytes=MAX_DISPLAY_BYTES):
     return shown
 
 
+def _has_runs(lines):
+    return any(cl.runs is not None for cl in lines)
+
+
+def format_taken(cl):
+    """Share of a conditional branch's executions that branched, e.g.
+    '93.8%' - or '' for anything else, or a branch that never ran."""
+    if cl.taken is None or not cl.runs:
+        return ''
+    return '%.1f%%' % (100.0 * cl.taken / cl.runs)
+
+
+def _write_listing_lines(f, module_lines):
+    """The execution columns appear only if the profile recorded them."""
+    has_runs = _has_runs(module_lines)
+    f.write("; format: <cycles> %s| <addr> <opcode bytes>  <line#>  <original .PRN line>\n"
+            % ('<runs> <branch taken> ' if has_runs else ''))
+    f.write("\n")
+    for cl in module_lines:
+        count_field = "%10d" % cl.count if cl.is_instr else " " * 10
+        bytes_field = format_opcode_bytes(cl.opcode_bytes) if cl.is_instr else ''
+        if has_runs:
+            count_field += (" %10d %6s" % (cl.runs, format_taken(cl))
+                            if cl.is_instr else " " * 18)
+        f.write("%s | %04X %-34s %6d  %s\n" % (
+            count_field, cl.addr, bytes_field, cl.lineno, cl.text))
+
+
 def write_annotated_listing(out_path, module_name, correlated_lines):
     module_lines = [cl for cl in correlated_lines if cl.module == module_name]
     with open(out_path, 'w') as f:
         f.write("; dccprof annotated listing for %s\n" % module_name)
-        f.write("; format: <cycles> | <addr> <opcode bytes>  <line#>  <original .PRN line>\n\n")
-        for cl in module_lines:
-            if cl.is_instr:
-                count_field = "%10d" % cl.count
-                bytes_field = format_opcode_bytes(cl.opcode_bytes)
-            else:
-                count_field = " " * 10
-                bytes_field = ''
-            f.write("%s | %04X %-34s %6d  %s\n" % (
-                count_field, cl.addr, bytes_field, cl.lineno, cl.text))
+        _write_listing_lines(f, module_lines)
 
 
 def write_filtered_rtl_listing(out_path, correlated_lines, rtl_module_name):
@@ -427,20 +476,10 @@ def write_filtered_rtl_listing(out_path, correlated_lines, rtl_module_name):
     with open(out_path, 'w') as f:
         f.write("; dccprof annotated listing for %s "
                 "(functions with at least one hit only)\n" % rtl_module_name)
-        f.write("; format: <cycles> | <addr> <opcode bytes>  <line#>  <original .PRN line>\n\n")
-        for cl in correlated_lines:
-            if cl.module != rtl_module_name:
-                continue
-            if (cl.func or '(top level)') not in hot_funcs:
-                continue
-            if cl.is_instr:
-                count_field = "%10d" % cl.count
-                bytes_field = format_opcode_bytes(cl.opcode_bytes)
-            else:
-                count_field = " " * 10
-                bytes_field = ''
-            f.write("%s | %04X %-34s %6d  %s\n" % (
-                count_field, cl.addr, bytes_field, cl.lineno, cl.text))
+        _write_listing_lines(f, [
+            cl for cl in correlated_lines
+            if cl.module == rtl_module_name
+            and (cl.func or '(top level)') in hot_funcs])
 
 
 # ---------------------------------------------------------------------- #
@@ -518,7 +557,7 @@ _HTML_STYLE = """<style>
     border-bottom: 1px solid var(--border);
   }
   td { padding: 1px 10px; white-space: pre; }
-  td.cycles { text-align: right; color: var(--ink-secondary); }
+  td.cycles, td.runs { text-align: right; color: var(--ink-secondary); }
   td.addr { color: var(--ink-muted); }
   td.bytes { color: var(--ink-secondary); }
   td.lineno { text-align: right; color: var(--ink-muted); }
@@ -546,6 +585,11 @@ def _write_html_listing(out_path, title, subtitle, module_lines):
     total_hits = sum(cl.count for cl in module_lines if cl.is_instr)
     instr_counts = [cl.count for cl in module_lines if cl.is_instr and cl.count > 0]
     max_count = max(instr_counts) if instr_counts else 0
+    has_runs = _has_runs(module_lines)
+    runs_meta = ''
+    if has_runs:
+        runs_meta = ' in %s instruction executions' % format(
+            sum(cl.runs for cl in module_lines if cl.is_instr), ',d')
 
     with open(out_path, 'w') as f:
         f.write("<!doctype html>\n<html>\n<head>\n<meta charset=\"utf-8\">\n")
@@ -553,10 +597,10 @@ def _write_html_listing(out_path, title, subtitle, module_lines):
         f.write(_HTML_STYLE)
         f.write("</head>\n<body>\n")
         f.write("<h1>%s</h1>\n" % html.escape(title))
-        f.write('<div class="meta">%s &mdash; %s instruction executions counted, '
+        f.write('<div class="meta">%s &mdash; %s cycles counted%s, '
                 'hottest line %s</div>\n' % (
                     html.escape(subtitle), format(total_hits, ',d'),
-                    format(max_count, ',d')))
+                    runs_meta, format(max_count, ',d')))
         if max_count > 0:
             f.write('<div class="legend"><span>cold</span>')
             for i in range(1, 7):
@@ -564,13 +608,19 @@ def _write_html_listing(out_path, title, subtitle, module_lines):
                          % _HEAT_COLORS[i][0])
             f.write('<span>hot &mdash; log-scaled by cycle count</span></div>\n')
         f.write('<table>\n<thead><tr>'
-                '<th>Cycles</th><th>Addr</th><th>Bytes</th><th>Line#</th><th>Source</th>'
-                '</tr></thead>\n<tbody>\n')
+                '<th>Cycles</th>%s<th>Addr</th><th>Bytes</th><th>Line#</th><th>Source</th>'
+                '</tr></thead>\n<tbody>\n'
+                % ('<th>Runs</th><th>Taken</th>' if has_runs else ''))
         for cl in module_lines:
             bucket = 0
             cycles_text = ''
             bytes_text = ''
             bytes_title = ''
+            runs_cells = ''
+            if has_runs:
+                runs_cells = '<td class="runs">%s</td><td class="runs">%s</td>' % (
+                    format(cl.runs, ',d') if cl.is_instr else '',
+                    format_taken(cl) if cl.is_instr else '')
             if cl.is_instr:
                 bucket = _heat_bucket(cl.count, max_count)
                 cycles_text = format(cl.count, ',d')
@@ -579,10 +629,10 @@ def _write_html_listing(out_path, title, subtitle, module_lines):
                     bytes_title = ' title="%s"' % html.escape(
                         format_opcode_bytes(cl.opcode_bytes, max_bytes=len(cl.opcode_bytes)))
             row_class = ' class="heat%d"' % bucket if bucket else ''
-            f.write('<tr%s><td class="cycles">%s</td><td class="addr">%04X</td>'
+            f.write('<tr%s><td class="cycles">%s</td>%s<td class="addr">%04X</td>'
                      '<td class="bytes"%s>%s</td><td class="lineno">%d</td>'
                      '<td class="src">%s</td></tr>\n' % (
-                         row_class, cycles_text, cl.addr, bytes_title,
+                         row_class, cycles_text, runs_cells, cl.addr, bytes_title,
                          html.escape(bytes_text), cl.lineno, html.escape(cl.text)))
         f.write('</tbody>\n</table>\n</body>\n</html>\n')
 
@@ -740,7 +790,7 @@ def main(argv=None):
               file=sys.stderr)
         sys.exit(1)
 
-    profile_counts = parse_profile_csv(args.profile_csv)
+    profile_counts, executions = parse_profile_csv(args.profile_csv)
     total_hits = sum(profile_counts.values())
 
     com_data = None
@@ -754,7 +804,7 @@ def main(argv=None):
     correlated_lines, uncorrelated_pcs = correlate(
         app_listing, app_offset, app_upper + '.MAC',
         rtl_listing, rtl_offset, 'RTLMIN.MAC',
-        profile_counts, com_data)
+        profile_counts, com_data, executions)
 
     app_out = os.path.join(out_dir, '%s_profile_app.txt' % args.app)
     rtl_out = os.path.join(out_dir, '%s_profile_rtl.txt' % args.app)

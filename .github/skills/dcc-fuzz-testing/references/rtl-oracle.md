@@ -22,4 +22,6 @@ python3 scripts/rtl-oracle-fuzz.py --seeds 1-10 --jobs 2 --work build/fuzz-rtl
   generation command emits the main program.
 - Use `--rtl-coverage` when auditing runtime label reach. It requires an
   emulator that writes per-PC profiles and produces `rtl-coverage.tsv`.
+  Its last column is `executions`, or `cycles` if the emulator is too old to
+  record executions.
   Confirm correctness by comparing expected and actual behavior.

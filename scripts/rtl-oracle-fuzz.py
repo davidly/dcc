@@ -1560,9 +1560,17 @@ def runtime_label_lines():
             for match in [re.match(r'([_a-zA-Z]\w*):', line)] if match}
 
 
-def runtime_label_hits(build):
+def profile_count_column(build):
+    """'runs' (executions), or 'count' (cycles) from an emulator too old to
+    write executions. None for an empty profile."""
     with (build / 'rtl-pc.csv').open(newline='') as profile:
-        counts = {int(row['pc']): int(row['count']) for row in csv.DictReader(profile)}
+        columns = next(csv.reader(profile), None)
+    return columns and ('runs' if 'runs' in columns else 'count')
+
+
+def runtime_label_hits(build, column):
+    with (build / 'rtl-pc.csv').open(newline='') as profile:
+        counts = {int(row['pc']): int(row[column]) for row in csv.DictReader(profile)}
     with (build / 'RTLMIN.SYM').open(encoding='latin-1') as symbols:
         for line in symbols:
             fields = line.split()
@@ -1579,19 +1587,22 @@ def report_rtl_coverage(work, seeds):
     labels = runtime_label_lines()
     builds_hit, counts = Counter(), Counter()
     builds = 0
+    column = None
     for seed in seeds:
         for profile in (Path(work) / str(seed)).glob('**/rtl-pc.csv'):
             if not (profile.parent / 'RTLMIN.SYM').is_file():
                 continue
             builds += 1
-            for name, count in runtime_label_hits(profile.parent):
+            column = column or profile_count_column(profile.parent)
+            for name, count in runtime_label_hits(profile.parent, column):
                 if name in labels:
                     builds_hit[name] += 1
                     counts[name] += count
     path = Path(work) / 'rtl-coverage.tsv'
     with path.open('w', newline='') as report:
         writer = csv.writer(report, delimiter='\t', lineterminator='\n')
-        writer.writerow(('source_line', 'label', 'builds_hit', 'executions'))
+        writer.writerow(('source_line', 'label', 'builds_hit',
+                         'cycles' if column == 'count' else 'executions'))
         for name in sorted(counts, key=labels.get):
             writer.writerow((labels[name], name, builds_hit[name], counts[name]))
     print('%d DCCRTL labels reached across %d emulator profiles (%s)' % (len(counts), builds, path))
