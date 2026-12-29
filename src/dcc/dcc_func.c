@@ -3821,6 +3821,8 @@ void parse_function_or_global(int base_type)
         if (is_funcret_funcptr_decl || (g_funcptr_decl_array_len == 0 && accept('('))) {
             s = declare_function_declarator(name, type, is_funcret_funcptr_decl,
                                             pointee_is_volatile, volatile_mask, 0);
+            if (ct_audit_enabled())
+                ct_audit("function", name, ct_target(ctype), type, s->dims, s->dim_count);
 
             /* Snapshot nlocals after prototype params are registered but before
              * K&R declarations: used to detect main() with no parameters. */

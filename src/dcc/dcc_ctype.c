@@ -286,6 +286,17 @@ static int ct_read_function(int result)
     return ct_function(result, params, n, variadic, 1);
 }
 
+/* `[*]`: a run-time bound that a prototype does not name. */
+static int ct_skip_star_bound(void)
+{
+    LexState start = lex_save();
+
+    if (accept('*') && accept(']'))
+        return 1;
+    lex_restore(&start);
+    return 0;
+}
+
 /* The suffixes of a direct declarator. The first one is the outermost. */
 static int ct_read_suffixes(int type)
 {
@@ -293,8 +304,11 @@ static int ct_read_suffixes(int type)
 
     if (accept('[')) {
         count = 0;
+        skip_parameter_array_qualifiers();
         if (g_lex.tok.kind == ']') {
             next_token();
+        } else if (ct_skip_star_bound()) {
+            count = -1;
         } else if (array_dim_has_runtime_identifier()) {
             skip_array_dim_to_close();
             count = -1;
@@ -340,9 +354,8 @@ static int ct_read_declarator(int type)
     return ct_read_suffixes(type);
 }
 
-/* A struct body in a parameter list or a bound: reading it would define the
- * struct a second time. */
-static int ct_defines_struct(void)
+/* Is there a struct or enum body in a parameter list or a bound? */
+static int ct_has_body(void)
 {
     LexState start = lex_save();
     int depth = 0;
@@ -368,16 +381,27 @@ int ct_declarator(int base)
     LexState start = lex_save();
     DeclState decl = g_decl;
     TypedefParseState typedef_state;
+    FrameState frame = g_frame;     /* a compound literal in a bound takes a slot */
+    FunctionPassState pass = g_func_pass;
     int long_suffix = g_tok_long_suffix;
     int unsigned_suffix = g_tok_unsigned_suffix;
     int base_calls = g_base_type_calls;
     int was_enum = g_parse_type_was_enum;
     int diagnostics = g_diag_error_count;
     int base_ctype = g_base_ctype;
+    int structs = nstruct_defs;
+    int fields = nfield_defs;
+    int enums = nenum_consts;
+    struct StructDef *defs = NULL;
     int type;
 
-    if (base == 0 || ct_defines_struct())
+    if (base == 0)
         return 0;
+    /* The parser defines the struct again, under the same number. */
+    if (ct_has_body()) {
+        defs = (struct StructDef *)xmalloc(sizeof(struct_defs));
+        memcpy(defs, struct_defs, sizeof(struct_defs));
+    }
     typedef_parse_save(&typedef_state);
     asm_suppress_depth++;
     type = ct_read_declarator(base);
@@ -385,12 +409,21 @@ int ct_declarator(int base)
     typedef_parse_restore(&typedef_state);
     lex_restore(&start);
     g_decl = decl;
+    g_frame = frame;
+    g_func_pass = pass;
     g_tok_long_suffix = long_suffix;
     g_tok_unsigned_suffix = unsigned_suffix;
     g_base_type_calls = base_calls;
     g_parse_type_was_enum = was_enum;
     g_diag_error_count = diagnostics;
     g_base_ctype = base_ctype;
+    if (defs != NULL) {
+        memcpy(struct_defs, defs, sizeof(struct_defs));
+        nstruct_defs = structs;
+        nfield_defs = fields;
+        nenum_consts = enums;
+        free(defs);
+    }
     return type;
 }
 
