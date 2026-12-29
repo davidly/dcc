@@ -3566,6 +3566,7 @@ static int mir_lower_compound_value(const struct AstNode *target,
         left_definition->type == 0 && left_definition->opcode != MIR_PHI;
     int deferred_operands = deferred_rhs;
     int low_bits;
+    int stores_low_byte = 0;
     int value;
 
     /* Extraction and arithmetic have different types: an unsigned field
@@ -3582,21 +3583,21 @@ static int mir_lower_compound_value(const struct AstNode *target,
         if (stride > 1)
             right = mir_emit_scaled_offset(right, stride)->dst;
     } else if (operation == TOK_SHL || operation == TOK_SHR) {
-        /* Signed word counts already establish the promoted computation
-         * during repair. Byte counts do not widen it, and unsigned word
-         * counts would give it the wrong signedness: materialize promotion
-         * and narrowing for those discarded shifts as for used results. */
+        /* A byte is shifted as an int. With a signed word count, a discarded
+         * shift widens its operand itself and the store keeps the low byte;
+         * the other forms materialize promotion and narrowing. */
         right_definition = mir_mutable_definition(right);
         if (type_size(target_type) == 1 &&
-            type_ptr_depth(target_type) == 0 &&
-            (type_is_bool(target_type) || result_used ||
-             (right_definition != NULL &&
-              type_ptr_depth(right_definition->type) == 0 &&
-              (type_size(right_definition->type) == 1 ||
-               (type_size(right_definition->type) == 2 &&
-                (right_definition->type & TYPE_UNSIGNED) != 0))))) {
+            type_ptr_depth(target_type) == 0) {
             computation_type = promote_int_type(target_type);
-            left = mir_lower_conversion(left, computation_type);
+            stores_low_byte = !type_is_bool(target_type) && !result_used &&
+                (right_definition == NULL ||
+                 type_ptr_depth(right_definition->type) != 0 ||
+                 type_size(right_definition->type) == 4 ||
+                 (type_size(right_definition->type) == 2 &&
+                  (right_definition->type & TYPE_UNSIGNED) == 0));
+            if (!stores_low_byte)
+                left = mir_lower_conversion(left, computation_type);
         }
         right = mir_lower_shift_count(right, computation_type);
     } else {
@@ -3667,7 +3668,7 @@ static int mir_lower_compound_value(const struct AstNode *target,
         insn->immediate = 0;
         return result;
     }
-    return mir_lower_conversion(value, target_type);
+    return stores_low_byte ? value : mir_lower_conversion(value, target_type);
 }
 
 /* An access whose lvalue is still untyped has the type its address points to. */
