@@ -4936,7 +4936,9 @@ static int mir_lower_expr_impl(const struct AstNode *node)
             value = mir_lower_lvalue_address(node->a);
             if (value >= 0) {
                 struct MirInsn *address = mir_mutable_definition(value);
-                if (address != NULL)
+                /* Flag 1024 marks the address of a whole object; `&*x` is x. */
+                if (address != NULL &&
+                    !(node->a->kind == AST_UNARY && node->a->op == '*'))
                     address->memory_flags |= 1024;
                 return value;
             }
