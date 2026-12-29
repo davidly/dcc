@@ -1,0 +1,6 @@
+fuzzsplit: mint, bee busy; splitting over local
+CENSUS (measured weights): local shard 0/1 (w=19.3, 100%)
+    local 4605 compiles 300s rc=0
+CENSUS merged: never hit (28): A13.unique_field A13.unique_field_ambiguous A3.is_array_hit A6.unresolved_arith A9.names_overflow_may_declare D.member_address D.pointer_difference M2.retype_address M2.retype_unary M2.retype_untyped M2.struct_load_addr M4.apply_member_metadata M4.member_address M4.member_opaque M4.member_retry M4.retry_metadata M5.array_subscript M5.index_address M5.index_load_type M6.deferred_const_extend M6.refresh_args M6.widening M7.pointer_difference MX.call_arg_types MX.funcptr_call OM.hider_ineligible OM.id_unbound P5.rewound |   FAIL tests/default/tgnuexpr.c: dcc: 3 error(s) |   FAIL tests/stackcheck/tgnuexpr.c: dcc: 3 error(s) |   FAIL tests/nonarrow/tgnuexpr.c: dcc: 3 error(s) |   FAIL extended/default/00081.c: dcc: 1 error(s) |   FAIL extended/default/00082.c: dcc: 1 error(s) |   FAIL extended/default/00104.c: dcc: 4 error(s) |   FAIL extended/default/00119.c: dcc: 1 error(s) (full table: /home/dave/dcc-wt/s6/build/fuzzsplit/cov-now-CENSUS-merged.txt)
+speed CENSUS: local 1.081 seeds/s/job (x1.00 of local), 17.3 seeds/s, 100% share
+fuzzsplit cov-now: PASS in 309s (logs: /home/dave/dcc-wt/s6/build/fuzzsplit)

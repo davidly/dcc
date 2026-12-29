@@ -716,3 +716,25 @@ crx02 re-review of f5136b68 (cr-crx02): VERDICT BLOCKING on ONE item D1 (debug n
 - Landed: final code commit d60dccc3, report `reports/s6a.md`, census `reports/ast-coverage-s6a/`. MIR host tests in the full gate, M1 pair as bookkeeping, BUG-296 fixed, BUG-295 and 297 to 302 recorded. Repair-free 49.6% (unchanged).
 - PARKED: `sizeof` settled at lowering, local branch `s6-sizeof-parked` (01ab4709), blocked twice on BUG-295. The report says what is wrong and how to fix it.
 - NEXT: count omitted array lengths correctly (BUG-295 with BUG-301) as its own task, then the parked `sizeof` commit on top, then the rest of S6 with S5d. Record or fix `repro-s6/sza.c` and `szb.c`, then BUG-297 to 300 and 302. BUG-281 after S6.
+2026-12-29 S6 first part pushed as 64c5c93d. CI run 52399598699: Ubuntu, Windows green; macOS job still running when Dave reported testing macOS by hand: works. Next: BUG-295 with BUG-301 (branch s6-extent)
+2026-12-29 Handoff for a new session: execute-s6-extent.md. Found: the flattened reading of struct rows is behind BUG-164 and BUG-301; no code edited yet
+2026-12-29 CI run 52399598699 (64c5c93d): Ubuntu, Windows and macOS all success
+2026-12-29 S6 extent: BUG-164 and BUG-301 fixed (98fed631): flattened reading dropped everywhere, 72/72 row shapes as clang; too.c got row braces, same code
+2026-12-29 S6 extent: BUG-303 found and fixed (be2d772e): unbraced string in a char array of 3+ dimensions stored its address
+2026-12-29 S6 extent: BUG-295 fixed (027356e8); no existing test changes output (plain)
+2026-12-29 S6 extent: parked sizeof step cherry-picked (162da593); output identical in 8 option sets, -g smaller only for tszmdim.c and 00205.c; starting the older bugs
+2026-12-29 S6 extent: BUG-304 (sza.c) and BUG-305 (szb.c) fixed (23ac99a4)
+2026-12-29 S6 extent: BUG-297 and BUG-300 fixed (5f49ffbe): constant sizeof uses the expression tree, token walk deleted; output unchanged in 7 option sets, with -g and -gline five programs lose duplicate debug records of a twice-parsed tag (BUG-305)
+2026-12-29 S6 extent: BUG-306 to 308 recorded (73b60822); BUG-298, 299, 302 left open; starting the landing checks
+2026-12-29 S6 extent: proof s6ext PASS 9/9 on 154b25ff; sanitizers and review running
+2026-12-29 S6 extent: sanitizers PASS on 154b25ff; review 1 BLOCKING: run-time sizeof of a name hidden by a barrier (enum/_Static_assert span) falls back to int; wide string size; typedef state after the extent scan; trailing comma in an elided member array. Fixing
+2026-12-29 S6 extent: review findings fixed: BUG-309 (cause of the blocking sizeof one), 310 to 314; BUG-315 recorded; head f8f9fe2d, second proof and review next
+2026-12-29 S6 extent: proof of f8f9fe2d PASS 9/9, sanitizers done; review 2 BLOCKING on the same item as review 1 (sizeof at lowering: a name hidden by a barrier has no declaration, now from a _Static_assert that defines a tag). By the rule the sizeof step comes out onto local branch s6-sizeof-parked2; the rest is reviewed again
+2026-12-29 S6 extent: branch reordered: s6-extent 6ee1fc3a (Parts 1 and 3, 13 commits; BUG-309 also covers a _Static_assert that defines a tag; BUG-315 to 318 recorded), sizeof step on s6-sizeof-parked2 (193b0084), reviewed head kept as s6-review2 until the end; all landing checks run again
+2026-12-29 S6 extent: proof of 6ee1fc3a PASS 9/9, sanitizers PASS; parked step rebased on it (s6-sizeof-parked2, ba9c80af); review 3 and census running
+2026-12-29 S6 extent: review 3 of 6ee1fc3a NON-BLOCKING ONLY; census done (82304 events, 2112 repair-free); scaling running
+
+## CURRENT STATE / WHERE TO RESUME (2026-12-29, S6 second part; supersedes the S6 first part entry; the session resumes from THIS entry)
+- Landed: final code commit 6ee1fc3a, report `reports/s6b.md`, census `reports/ast-coverage-s6b/`. BUG-164, 295, 297, 300, 301, 303, 304, 305 and 309 to 314 fixed; BUG-306 to 308 and 315 to 318 recorded. Repair-free 49.6% (unchanged).
+- PARKED: `sizeof` settled at lowering, local branch `s6-sizeof-parked2` (ba9c80af, one commit on 6ee1fc3a), blocked twice in review on names hidden by a skipped declaration. The cause is fixed on the branch; it needs its own proof and review. With it repair-free is 56.1% (measured).
+- NEXT: answer to the questions in the report; prove and review the parked step; BUG-316 and 317 (wrong code); then the rest of S6 with S5d. BUG-281 after S6.
