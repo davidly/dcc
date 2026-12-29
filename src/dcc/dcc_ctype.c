@@ -184,6 +184,14 @@ int ct_target(int t)
 }
 
 
+/* What a parameter declared with the type has: arrays and functions become pointers. */
+int ct_parameter(int t)
+{
+    if (ct_kind(t) == CT_ARRAY)
+        return ct_pointer(ct_target(t));
+    return ct_kind(t) == CT_FUNCTION ? ct_pointer(t) : t;
+}
+
 /* The type code: an array has that of its innermost element, a function that of
  * its result, and more than two pointer levels are two. */
 int ct_code(int t)
@@ -267,11 +275,7 @@ static int ct_read_function(int result)
             break;
         }
         parse_base_type();
-        type = ct_read_declarator(g_base_ctype);
-        if (ct_kind(type) == CT_ARRAY)
-            type = ct_pointer(ct_target(type));
-        else if (ct_kind(type) == CT_FUNCTION)
-            type = ct_pointer(type);
+        type = ct_parameter(ct_read_declarator(g_base_ctype));
         if (n == 0 && g_lex.tok.kind == ')' && ct_code(type) == TYPE_VOID)
             break;
         if (n < MAX_PROTO_PARAMS)

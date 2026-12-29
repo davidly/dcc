@@ -3758,6 +3758,7 @@ int ast_lookahead_siblings(struct AstArena *ar, const char *name, int type, int 
     const struct AstBoundDecl *rec;
     int has_vla = 0;
     int ok = 1;
+    int dim;
 
     memset(sp, 0, sizeof(*sp));
     memset(&r, 0, sizeof(r));
@@ -3768,7 +3769,10 @@ int ast_lookahead_siblings(struct AstArena *ar, const char *name, int type, int 
     r.total_elems = total_elems;
     r.s3p1_pos = g_lex.tok_start_pos - 1;
     decl_snapshot_globals(&r);
-    g_base_ctype = ct_from_code(type);      /* only a plain int is looked ahead for */
+    /* Only an int is looked ahead for, or an array typedef of it. */
+    g_base_ctype = ct_from_code(type);
+    for (dim = g_typedef_array_dim_count; dim-- > 0;)
+        g_base_ctype = ct_array(g_base_ctype, g_typedef_array_dims[dim]);
     decl_base_capture(&base, type);
     ast_bind_begin(bind_mark);
     sp->bound = ast_bind_record_new(0, &r, DECL_RESOLVE_OBJECT, 0, 0);

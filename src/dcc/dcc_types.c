@@ -873,6 +873,7 @@ void parse_struct_definition(int struct_id)
     int bit_next;
     int bit_unit_offset;
     int decl_type;
+    int base_ctype;
     int td_dim_count;
     int td_base_depth;
     int td_dims[MAX_ARRAY_DIMS];
@@ -905,6 +906,7 @@ void parse_struct_definition(int struct_id)
          * the first `*` to the shared declaration type incorrectly turns n
          * and a into pointer-valued fields. */
         decl_type = parse_base_type();
+        base_ctype = g_base_ctype;
         td_dim_count = g_typedef_array_dim_count;
         td_base_depth = type_ptr_depth(g_typedef_base_type);
         memcpy(td_dims, g_typedef_array_dims, sizeof(td_dims));
@@ -917,6 +919,8 @@ void parse_struct_definition(int struct_id)
             int is_anonymous_field;
             int is_unnamed_bitfield;
             int field_index;
+            int ctype = ct_audit_enabled() ? ct_declarator(base_ctype) : 0;
+
             ftype = decl_type;
             g_decl.is_volatile = field_base_is_volatile;
             g_decl.pointee_is_volatile = field_base_pointee_is_volatile;
@@ -1083,6 +1087,8 @@ void parse_struct_definition(int struct_id)
                 }
             }
 
+            if (ct_audit_enabled())
+                ct_audit("member", fname, ctype, ftype, field.dims, field.dim_count);
             field.size = bytes;
             field.is_anonymous = is_anonymous_field;
             if (nfield_defs >= MAX_FIELDS)

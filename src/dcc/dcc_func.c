@@ -2022,6 +2022,7 @@ void parse_old_style_param_declarations(void)
 void parse_param_list(void)
 {
     int type;
+    int ctype;
     int direct_funcptr;
     char name[64];
     int unnamed_id;
@@ -2063,6 +2064,7 @@ void parse_param_list(void)
         }
 
         type = parse_type();
+        ctype = ct_audit_enabled() ? ct_parameter(ct_declarator(ct_base(type))) : 0;
         bank_base_const = g_decl.is_const || g_decl.bank_typedef_const;
         bank_function_parameter = 0;
         direct_funcptr = 0;
@@ -2160,6 +2162,8 @@ void parse_param_list(void)
                         sizeof(ps->runtime_stride_name) - 1);
                 ps->runtime_stride_name[sizeof(ps->runtime_stride_name) - 1] = 0;
             }
+            if (ps != NULL && ct_audit_enabled())
+                ct_audit("parameter", name, ctype, type, ps->dims, ps->dim_count);
             g_ptr_array_dim_count = 0;
             g_ptr_array_elem_size = 0;
             g_ptr_array_runtime_stride_name[0] = 0;

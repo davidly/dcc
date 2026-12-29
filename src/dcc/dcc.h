@@ -945,6 +945,7 @@ int ct_target(int t);
 int ct_code(int t);
 int ct_size(int t);
 int ct_declarator(int base);
+int ct_parameter(int t);
 int ct_audit_enabled(void);
 void ct_audit(const char *what, const char *name, int t, int code, const int *dims, int dim_count);
 int type_decay_ptr(int type);
