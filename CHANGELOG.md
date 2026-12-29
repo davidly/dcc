@@ -38,6 +38,8 @@
 - A bound such as `sizeof (*e).m` is a constant (BUG-314).
 - A nested block may declare an `int` array or a `register int` before an inner
   block that defines a tag or declares a function (BUG-319, BUG-320).
+- A variable-length array of a function with more than 128 bytes of locals keeps
+  its address (BUG-326).
 - A block object is found by its declaration in every stage of the compiler, no
   longer by its spelling.
 

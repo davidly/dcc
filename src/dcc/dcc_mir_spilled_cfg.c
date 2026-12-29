@@ -786,12 +786,16 @@ static int mir_emit_named_address_root_to_hl(MirStream *out,
             mir_extrn_should_emit(global))
             mir_stream_printf(out, "\textrn %s\n", assembly_name);
         mir_stream_printf(out, "\tld hl,%s\n", assembly_name);
-    } else if (mir_declared_is_vla_object(insn->name)) {
+    } else if (mir_declared_is_vla_object(insn->name) &&
+               memory_offset >= -128 && memory_offset + 1 <= 127) {
         mir_stream_printf(out, "\tld l,(ix%+d)\n\tld h,(ix%+d)\n",
                 memory_offset, memory_offset + 1);
     } else {
         mir_stream_puts("\tpush ix\n\tpop hl\n", out);
         mir_emit_hl_offset_from_ix(out, memory_offset);
+        /* The frame slot of a VLA holds its address. */
+        if (mir_declared_is_vla_object(insn->name))
+            mir_stream_puts("\tld e,(hl)\n\tinc hl\n\tld d,(hl)\n\tex de,hl\n", out);
     }
     return 1;
 }
