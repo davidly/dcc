@@ -1785,25 +1785,25 @@ static void mir_emit_object_merges(void)
     int object;
 
     for (object = 0; object < mir.object_count; ++object) {
-        struct MirInsn *merge = mir_emit(MIR_OBJECT_MERGE);
+        struct MirInsn *merge;
+        int kind = 0, for_init = 0;
+        int hider = om_hider_id(mir.objects[object].name, &kind, &for_init);
+
+        if (bind_stats_enabled()) {
+            bind_stat("OM.merge");
+            if (hider < 0) {
+                bind_stat("OM.hider_ineligible");
+                bind_stat_join("OM.hider_ineligible", om_kind_name(kind, for_init), NULL);
+            }
+        }
+        /* Nothing in the loop can name a hidden object, so it does not change. */
+        if (hider > 0)
+            continue;
+        merge = mir_emit(MIR_OBJECT_MERGE);
         merge->dst = mir_new_value();
         merge->type = mir.objects[object].type;
         merge->object = object;
         mir_copy_name(merge->name, mir.objects[object].name);
-        {
-            int kind = 0, for_init = 0;
-            int hider = om_hider_id(mir.objects[object].name, &kind, &for_init);
-
-            if (bind_stats_enabled()) {
-                bind_stat("OM.merge");
-                if (hider < 0) {
-                    bind_stat("OM.hider_ineligible");
-                    bind_stat_join("OM.hider_ineligible", om_kind_name(kind, for_init), NULL);
-                }
-            }
-            if (hider > 0)
-                snprintf(merge->name, sizeof(merge->name), "#d%d", hider);
-        }
     }
 }
 
@@ -2127,6 +2127,7 @@ static void mir_emit_symbol_store(struct Sym *symbol, int value)
     ident.sym = symbol;
     ident.sval = symbol->name;
     mir_emit_ident_store(&ident, value);
+    mir.insns[mir.count - 1].memory_size = type_size(symbol->type);
 }
 
 static int mir_plan_inline_arg_temps(const struct AstNode *call,
@@ -7166,7 +7167,10 @@ void mir_capture_init_constant(struct Sym *symbol, int offset, int type,
     constant->immediate = value;
     store = mir_emit(MIR_STORE);
     store->src1 = result;
-    store->type = type;
+    /* The first store stands for the object: bytes of a string or of zero
+     * fill take the signedness of its elements. */
+    store->type = offset == 0 && type_size(type) == 1 &&
+                  type_size(symbol->type) == 1 ? symbol->type : type;
     store->immediate = offset;
     store->memory_size = type_size(type);
     mir_copy_name(store->name, symbol->name);
@@ -7186,9 +7190,6 @@ void mir_capture_init_char_array(struct Sym *symbol, const char *bytes,
             ? (unsigned char)bytes[offset] : 0;
         mir_capture_init_constant(symbol, offset,
                                   TYPE_CHAR | TYPE_UNSIGNED, value);
-        /* The first store stands for the object and has its type. */
-        if (offset == 0 && type_size(symbol->type) == 1)
-            mir.insns[mir.count - 1].type = symbol->type;
     }
 }
 
@@ -11899,24 +11900,10 @@ void mir_resolve_deferred_metadata(void)
         int bind_old_opcode;
         int bind_old_type;
         int bind_old_size;
-        /* The initializer types every access to a compound literal. */
-        if (insn->name[0] == 0 || strncmp(insn->name, "#clit", 5) == 0)
+        /* Compound literals and inline argument slots (#clit, #itmp) have
+         * no declaration of their own: each access is typed when made. */
+        if (insn->name[0] == 0 || insn->name[0] == '#')
             continue;
-        /* #itmpN inline-call-argument slots (dcc_ast_capture.c's
-         * prepare_inline_arg_temps) are a fixed pool of 16 names reused,
-         * with a fresh type stamped per call, across every unrelated
-         * static-inline call site in the function - unlike a real C99
-         * declaration, the same name legitimately holds different types
-         * across these disjoint, non-overlapping lifetimes, and each
-         * instruction below already recorded the correct type for its own
-         * call site when it was built. mir_named_type() has no notion of
-         * "which call site" and would return whichever type the *last*
-         * call site to reuse this slot happened to stamp, silently
-         * retyping every earlier call's already-correct load/param/merge
-         * to match it - found via tests/a1.c's get_word_pagewrap(), where
-         * a later call site reusing the same #itmp slot with a narrower
-         * (uint8_t) parameter retroactively truncated an earlier, still-
-         * live-in-this-loop uint16_t argument load to a byte. */
         if (mir_declared_type_is_unstable(insn->name)) {
             /* A block local's name can have been declared with two types;
              * the object it was bound to is still the right one. */

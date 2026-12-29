@@ -16,8 +16,8 @@ Regenerating the data (after a lowering change that disabled a view, or to add o
      dump call of the parent, TCALL that of the typed dump, default CALL). All records are written sorted by
      (function, site, digest), so the order of the arguments does not matter. Rebuild dcc afterwards.
      --append keeps the records the include already has, but for one of the same function, site and digest, so a change
-     that loses a few functions needs the dumps of those only. --replace does the same and drops every older record of
-     the functions named: use it when all their configurations are in the dumps.
+     that loses a few functions needs the dumps of those only. --replace also drops the records that fired in the
+     parent for the functions named: their digests are in its dump.
   4. --check re-generates and compares with the checked-in include instead of writing: exit 1 on any difference.
 --table FILE also writes the text table that DCC_MIR_KVIEW_TABLE=FILE loads in place of the compiled-in data.
 With no FUNCTION arguments the include has no records. D may have more insns,
@@ -348,20 +348,20 @@ def main(argv):
             if current is None or "parent" not in current or "typed" not in current:
                 fail("--parent and --typed must precede %s" % token)
             current.setdefault("specs", []).append(token)
-    records = []
+    records, old = [], set()
     for group in groups:
         d_blocks, t_blocks = parse_dump(group["parent"]), parse_dump(group["typed"])
         for spec in group.get("specs", []):
             function, site, call, tcall = parse_spec(spec)
+            if replace:
+                old |= {(function, site, b["digest"]) for b in d_blocks if (b["function"], b["site"]) == (function, site)}
             records.append(build(function, site, select(d_blocks, group["parent"], function, site, call),
                                  select(t_blocks, group["typed"], function, site, tcall)))
     if append:
         if not inc:
             fail("--append needs --inc")
         new = {(r["function"], r["site"], r["digest"]) for r in records}
-        named = {(r["function"], r["site"]) for r in records} if replace else ()
-        records += [r for r in parse_inc(inc) if (r["function"], r["site"], r["digest"]) not in new
-                    and (r["function"], r["site"]) not in named]
+        records += [r for r in parse_inc(inc) if (r["function"], r["site"], r["digest"]) not in new | old]
     # Builds that differ only in options the digest leaves out give one record.
     records = [r for n, r in enumerate(records) if r not in records[:n]]
     records.sort(key=lambda r: (r["function"], r["site"], r["digest"]))
