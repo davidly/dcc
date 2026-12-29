@@ -794,3 +794,4 @@ Probes and generators for the parked sizeof step: repro-s6/probes (362 programs)
 - NEXT 1: branch `s6-deadcode` (worktree s6-dead): code that nothing reaches, about 2190 lines, output identical, limit 103 -> 2. Needs its review and landing.
 - NEXT 2: branch `s6-m2` (worktree s6-m2, on top of it): M2 passes deleted, BUG-360 and 361 fixed, BUG-362 recorded, faster merge copies, byte shifts and null tests. Needs census, full checks and review.
 - PARKED as before: `s6-sizeof-parked3`, `s6-callee-parked`, `s6-sizeof-elem-parked`. Next free bug number: BUG-363.
+- 2026-12-29: `s6-operands` pushed as 55364f3b, CI green on all three systems. `s6-deadcode` (d7045a27) proved and reviewed, landing. `s6-m2`: M2 counters gone, BUG-363 fixed, next free number BUG-364.
