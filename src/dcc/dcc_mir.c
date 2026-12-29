@@ -4785,6 +4785,17 @@ static int mir_lower_expr_impl(const struct AstNode *node)
             insn->immediate = enum_const_values[enum_index];
             return value;
         }
+        if (metadata != NULL && metadata->is_const_value) {
+            value = mir_new_value();
+            insn = mir_emit(type_is_float(metadata->type)
+                                ? MIR_FLOAT_CONST : MIR_CONST);
+            insn->dst = value;
+            insn->type = metadata->type;
+            insn->immediate = (long)metadata->const_value;
+            /* The exact kernels match the name. */
+            mir_copy_ident_name(insn->name, node, name);
+            return value;
+        }
         value = mir_new_value();
         insn = mir_emit(metadata != NULL &&
                 ((metadata->is_array && !metadata->is_vla) ||
@@ -7175,6 +7186,9 @@ void mir_capture_init_char_array(struct Sym *symbol, const char *bytes,
             ? (unsigned char)bytes[offset] : 0;
         mir_capture_init_constant(symbol, offset,
                                   TYPE_CHAR | TYPE_UNSIGNED, value);
+        /* The first store stands for the object and has its type. */
+        if (offset == 0 && type_size(symbol->type) == 1)
+            mir.insns[mir.count - 1].type = symbol->type;
     }
 }
 
