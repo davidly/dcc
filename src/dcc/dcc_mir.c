@@ -3197,6 +3197,7 @@ static int mir_lower_lvalue_address(const struct AstNode *node)
         int element_type = node->type;
         int element_type_resolved;
         int dereferenced_pointer_array = 0;
+        const struct AstNode *row;
         if (node->a != NULL && node->b != NULL &&
             (node->a->kind == AST_INT_LIT ||
              (node->a->kind == AST_IDENT && node->a->sval != NULL &&
@@ -3303,6 +3304,10 @@ static int mir_lower_lvalue_address(const struct AstNode *node)
         }
         insn->type = type_add_ptr(element_type);
         insn->immediate = mir_index_stride(node);
+        /* A row behind a comma has decayed: it steps by its element. */
+        for (row = node->a; row->kind == AST_COMMA; row = row->b)
+            dereferenced_pointer_array = ast_row_is_object(row->b) &&
+                                         row->b->row_ndims == 1;
         if (node->a != NULL && node->a->kind != AST_IDENT &&
             node->a->kind != AST_MEMBER && node->a->kind != AST_INDEX &&
             ast_row_stride(node->a) > type_size(node->a->row_type))
@@ -13302,7 +13307,9 @@ void mir_resolve_deferred_metadata(void)
                 if ((mir.insns[i].memory_flags &
                      MIR_MEMORY_FLAG_DEREFERENCED_POINTER_ARRAY) != 0)
                     stride = type_index_elem_size(base->type);
-                else if (named_base && base->name[0] != 0 &&
+                else if (named_base &&
+                         (mir.insns[i].memory_flags &
+                          MIR_MEMORY_FLAG_ROW_STRIDE) == 0 &&
                          !mir_declared_has_dynamic_stride(base->name))
                     stride = mir_declared_elem_size(base->name);
                 if (stride <= 0 && global != NULL &&

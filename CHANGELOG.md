@@ -68,6 +68,8 @@
 - `sizeof ++c` is the size of `c`, not its size after promotion (BUG-308).
 - The difference of two pointers is right when one is read through a pointer to an
   array or is stepped from a subscripted row (BUG-336, BUG-348).
+- A subscript of a row behind a comma, `(0, *r)[1]`, takes an element of the row
+  (BUG-340).
 - A block object is found by its declaration in every stage of the compiler, no
   longer by its spelling.
 

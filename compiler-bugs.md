@@ -212,6 +212,7 @@ remaining case needs suppression to survive argument substitution.
 | Found reviewing BUG-347 (BUG-349) | With `-gline`, block variables could get the debug location of another variable when the address of an earlier one is taken | [test_debug_block_locations.py](scripts/tests/test_debug_block_locations.py) |
 | Found reviewing constant `sizeof` (BUG-308) | `sizeof ++c` and `sizeof --c` gave the size after promotion | [tsizupd.c](tests/tsizupd.c) |
 | Found reviewing BUG-316 and BUG-338 (BUG-336, BUG-348) | A difference of pointers read through a pointer to an array, or stepped from a subscripted row, was divided by the wrong size | [tptrdif2.c](tests/tptrdif2.c) |
+| Found reviewing BUG-337 (BUG-340) | A subscript of a row behind a comma (`(0, *r)[1]`) stepped by a row | [tcomrow.c](tests/tcomrow.c) |
 | AST-binding fuzzing (s4ex11) | `(k ? p->v : la)[i]` with an array `la` of a nested block read the wrong element | [tcondarr.c](tests/tcondarr.c) |
 | Testing the volatile slots | A local function pointer named like a function was ignored: a `static inline` function was expanded instead of the call through the pointer, and struct results were rejected | [tfphide.c](tests/tfphide.c) |
 | Hunt review of the typed stores | dccpeep removed a frame store that a pointer still read when the address was formed later in a loop or the read was a block copy, and all but the last of several stores to a `volatile` local, and merged two reads of one | [tframeal.c](tests/tframeal.c), [test_dccpeep_dead_stores.py](scripts/tests/test_dccpeep_dead_stores.py) |
@@ -554,12 +555,6 @@ an operator (`p = **++r`, `(*r++)[1]`, `*(&*m)[1]`) loses a pointer level and is
 rejected. Found reviewing BUG-322. Reproducer:
 [bug337.c](tests/known-bugs/bug337.c).
 
-## BUG-340
-
-`(0, *r)[1]` of a pointer to an array steps by a row and not by an element, in reads,
-stores and `&`. Found reviewing BUG-337. Reproducer:
-[bug340.c](tests/known-bugs/bug340.c).
-
 ## BUG-351
 
 `sizeof` of an element behind an array of pointers (`long *t[2]`: `sizeof t[1][0]`) gives
@@ -648,7 +643,6 @@ the bug ID to its section and use `—` for an issue number that has yet to be a
 | [BUG-333](#bug-333) | — | compile error | Three spellings of a callee that addresses a function pointer are rejected |
 | [BUG-335](#bug-335) | — | wrong result | A run-time array bound that measures the array it hides counts it as empty |
 | [BUG-337](#bug-337) | — | compile error | An element through a step of a pointer to an array of pointers is rejected |
-| [BUG-340](#bug-340) | — | wrong result | A subscript of a row behind a comma steps by a row |
 | [BUG-351](#bug-351) | — | wrong result | `sizeof` of an element behind an array of pointers gives the size of the pointer |
 | [BUG-352](#bug-352) | — | compile error | The bound of a pointer to an array cannot measure a member of the variable that the pointer hides |
 | [BUG-353](#bug-353) | — | compile error | In a nested block the bound of a pointer to an array cannot measure an earlier declarator |
