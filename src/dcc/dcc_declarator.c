@@ -40,6 +40,7 @@
 void decl_base_capture(struct DeclBase *base, int type)
 {
     base->type = type;
+    base->ctype = ct_base(type);
     base->is_volatile = g_decl.is_volatile;
     base->pointee_is_volatile = g_decl.pointee_is_volatile;
     base->pointee_volatile_mask = g_decl.pointee_volatile_mask;
@@ -453,6 +454,14 @@ void decl_snapshot_globals(struct LocalDeclResult *r)
     r->pointee_volatile_mask = g_decl.pointee_volatile_mask;
 }
 
+static void decl_audit(const char *what, int ctype, int type, const struct LocalDeclResult *r)
+{
+    if (r->dim_count > 0)
+        ct_audit(what, r->source_name, ctype, type, r->dims, r->dim_count);
+    else
+        ct_audit(what, r->source_name, ctype, type, r->ptr_dims, r->ptr_dim_count);
+}
+
 /* Decide the declarator's final type and whether it needs a new frame slot.
  * Effects on top of decl_parse_declarator, all through env except the lexer:
  * the three narrowing look-aheads (speculative AST builds that restore the
@@ -471,6 +480,7 @@ enum DeclResolveStatus decl_resolve_declarator(const struct DeclEnv *env,
     enum DeclResolveStatus status;
     int capturing = mode != DECL_MODE_SCAN;
     int type;
+    int ctype = 0;
     int bytes = 0;
     int has_array;
     struct Sym *s;
@@ -479,6 +489,8 @@ enum DeclResolveStatus decl_resolve_declarator(const struct DeclEnv *env,
     int s3_declared;
 
     memset(r, 0, sizeof(*r));
+    if (ct_audit_enabled())
+        ctype = ct_declarator(base->ctype);
     status = decl_parse_declarator(env, base, mode, r);
     s3_end = g_lex.tok_start_pos;
     s3_init = g_lex.tok.kind == '=';
@@ -546,6 +558,8 @@ enum DeclResolveStatus decl_resolve_declarator(const struct DeclEnv *env,
     r->bytes = bytes;
     r->existing = s;
     decl_snapshot_globals(r);
+    if (ct_audit_enabled())
+        decl_audit("local", ctype, s3_declared, r);
 
     /* Pruning is decided here, at the position the caller reaches it from: no
      * initializer follows, so nothing has consumed tokens since. */
@@ -571,12 +585,15 @@ enum DeclResolveStatus decl_resolve_static_declarator(const struct DeclEnv *env,
     const char *renamed;
     struct Sym *l;
     int type;
+    int ctype = 0;
     int arrlen;
     int bytes;
     long s3_end;
     int s3_init;
 
     memset(r, 0, sizeof(*r));
+    if (ct_audit_enabled())
+        ctype = ct_declarator(base->ctype);
     status = decl_parse_static_declarator(base, r);
     if (status != DECL_RESOLVE_OBJECT)
         return status;
@@ -607,6 +624,8 @@ enum DeclResolveStatus decl_resolve_static_declarator(const struct DeclEnv *env,
     r->name[sizeof(r->name) - 1] = 0;
     r->existing = env->find_local(r->name);
     decl_snapshot_globals(r);
+    if (ct_audit_enabled())
+        decl_audit("static", ctype, type, r);
     s3p1_decl(-1, 1, 0, type, r, s3_end, s3_init);
     return DECL_RESOLVE_OBJECT;
 }

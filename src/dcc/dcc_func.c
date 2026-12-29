@@ -3685,6 +3685,8 @@ void parse_function_or_global(int base_type)
     int base_is_volatile;
     int base_pointee_is_volatile;
     unsigned int base_volatile_mask;
+    int base_ctype = g_base_ctype;
+    int first_ctype = ct_base(base_type);
 
     done = 0;
     base_is_volatile = g_decl.is_volatile;
@@ -3693,6 +3695,7 @@ void parse_function_or_global(int base_type)
 
     while (!done && g_lex.tok.kind != TOK_EOF) {
         int type;
+        int ctype;
         char name[64];
         int arrlen;
         struct Sym *s;
@@ -3715,6 +3718,9 @@ void parse_function_or_global(int base_type)
         unsigned int volatile_mask;
 
         g_frame.nlocals = 0;
+        /* The caller has read the pointers of the first declarator. */
+        ctype = ct_audit_enabled() ? ct_declarator(first_ctype) : 0;
+        first_ctype = base_ctype;
         type = base_type;
         object_is_volatile = base_is_volatile;
         pointee_is_volatile = base_pointee_is_volatile;
@@ -4138,6 +4144,15 @@ void parse_function_or_global(int base_type)
                 }
             }
 
+            if (ct_audit_enabled()) {
+                if (dim_count > 0)
+                    ct_audit("global", name, ctype, type, dims, dim_count);
+                else if (pointer_over_array_typedef)
+                    ct_audit("global", name, ctype, type, g_typedef_array_dims, g_typedef_array_dim_count);
+                else
+                    ct_audit("global", name, ctype, type, g_ptr_array_dims, g_ptr_array_dim_count);
+            }
+
             inner_count = 1;
             if (dim_count > 1) {
                 for (i = 1; i < dim_count; ++i) {
@@ -4407,6 +4422,7 @@ void parse_translation_unit(void)
             g_decl.is_inline = 0;
             g_decl.is_noreturn = 0;
             g_decl.is_const = 0;
+            g_base_ctype = ct_from_code(TYPE_INT);
             parse_function_or_global(TYPE_INT);
         } else {
             error_here("external declaration expected");

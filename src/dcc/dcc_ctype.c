@@ -161,6 +161,18 @@ int ct_from_code(int code)
     return t;
 }
 
+/* The entry of the base type read last, with the pointers that the caller read
+ * after it and that `code` holds. */
+int ct_base(int code)
+{
+    int t = g_base_ctype;
+    int levels = type_ptr_depth(code) - type_ptr_depth(ct_code(t));
+
+    while (levels-- > 0)
+        t = ct_pointer(t);
+    return t;
+}
+
 int ct_kind(int t)
 {
     return t > 0 ? ctypes[t].kind : CT_NONE;

@@ -3768,6 +3768,7 @@ int ast_lookahead_siblings(struct AstArena *ar, const char *name, int type, int 
     r.total_elems = total_elems;
     r.s3p1_pos = g_lex.tok_start_pos - 1;
     decl_snapshot_globals(&r);
+    g_base_ctype = ct_from_code(type);      /* only a plain int is looked ahead for */
     decl_base_capture(&base, type);
     ast_bind_begin(bind_mark);
     sp->bound = ast_bind_record_new(0, &r, DECL_RESOLVE_OBJECT, 0, 0);

@@ -939,6 +939,7 @@ int ct_pointer(int target);
 int ct_array(int element, int count);
 int ct_function(int result, const int *params, int nparams, int variadic, int has_proto);
 int ct_from_code(int code);
+int ct_base(int code);
 int ct_kind(int t);
 int ct_target(int t);
 int ct_code(int t);
@@ -1154,6 +1155,7 @@ enum DeclResolveStatus {
  * the list starts from (a declarator may change g_decl). */
 struct DeclBase {
     int type;
+    int ctype;              /* its entry in the type table */
     int is_volatile;
     int pointee_is_volatile;
     unsigned int pointee_volatile_mask;
