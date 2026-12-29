@@ -632,9 +632,11 @@ int ast_sizeof_expr_value(const struct AstNode *n)
         if (root != NULL &&
             (root->kind == AST_IDENT || root->kind == AST_COMPOUND_LITERAL)) {
             s = root->kind == AST_IDENT ? ast_ident_symbol(root) : root->sym;
-            /* A further subscript goes through an element that is a pointer. */
+            /* One more subscript goes through an element that is a pointer. The
+             * type of any other one has lost a row or a pointer level. */
             if (s != NULL && s->is_array &&
-                index_count <= (s->dim_count > 0 ? s->dim_count : 1)) {
+                (index_count != (s->dim_count > 0 ? s->dim_count : 1) + 1 ||
+                 type_ptr_depth(s->type) != 1 || s->pointee_dim_count > 0)) {
                 total = sym_array_elems_from_level(s, index_count);
                 if (total <= 0)
                     total = 1;

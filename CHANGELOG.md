@@ -61,8 +61,8 @@
 - With `-gline`, each block variable has its own debug locations (BUG-349).
 - An update of a variable right after an `if` in a function with a variable-length
   array reads the value of the branch taken (BUG-350).
-- `sizeof t[1][0]` of an array of pointers is the size of the element pointed to
-  (BUG-351).
+- `sizeof t[1][0]` of an array of one-level pointers, such as `long *t[2]`, is the size
+  of the element pointed to (BUG-351).
 - A block object is found by its declaration in every stage of the compiler, no
   longer by its spelling.
 
