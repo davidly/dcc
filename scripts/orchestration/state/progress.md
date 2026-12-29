@@ -821,3 +821,11 @@ Probes and generators for the parked sizeof step: repro-s6/probes (362 programs)
 - NEXT: Part B and C on the local branch `s6-lookahead` (worktree s6b): look-aheads bind their declarations (BUG-373), A12, conversions to a struct type, and BUG-374 (`int e = 700; register int r; r = e;` kept r in a byte). It needs its own checks, review (`reports/s6l-review.md`), census and report `reports/s6l.md`. Rebase it on main first.
 - THEN the type representation, prompt `execute-type-representation.md`, which now also has BUG-366 to 371 and the parked branch.
 - Dead-code limit 2. Next free bug number: BUG-375. Parked: `s6-sizeof-parked3`, `s6-callee-parked`, `s6-sizeof-elem-parked`, `s6-rowstep-parked`, `s6-declarators-parked`.
+- 2026-12-30 Part A (part 4a) landed and pushed as 17b23f56, CI green.
+- 2026-12-30 s6-lookahead: look-aheads bind, A12, struct conversions, BUG-373, 374, 378. The reworked narrowing proof (BUG-375) was BLOCKING in two reviews: local branch `s6-narrow-proof-parked` with all findings fixed, not reviewed since. `s6-narrow-elements` (BUG-376) sits on top of it and waits for Dave, because two performance rows go up. Final code of the rest: c098eeb2.
+
+## CURRENT STATE / WHERE TO RESUME (2026-12-30, S6 part 4b; supersedes the entry above; the session resumes from THIS entry)
+- Part 4 (hidden names) is done: report `reports/s6h.md` (4a) and `reports/s6l.md` (4b, final code e45b0a61). Repair-free compiles 84.7% to 97.5%.
+- Dave decides on the questions in both reports. Suggested next: review and land `s6-narrow-proof-parked` (BUG-375), then the type representation, prompt `execute-type-representation.md`, which starts with BUG-368 to 370.
+- Dead-code limit 2. Next free bug number: BUG-379, meant for the block extern crash in `reports/s6l.md`. Parked: `s6-sizeof-parked3`, `s6-callee-parked`, `s6-sizeof-elem-parked`, `s6-rowstep-parked`, `s6-declarators-parked`, `s6-narrow-proof-parked`, `s6-narrow-elements`.
+- Generators and forms of the reviews: `repro-s6/hidden-names/` and `repro-s6/narrowing/`.
