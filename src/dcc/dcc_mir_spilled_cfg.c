@@ -2154,6 +2154,11 @@ static int mir_match_local_constant_byte_store(
             address, &memory_type, &memory_storage, &memory_offset) ||
         memory_storage != SC_LOCAL)
         return 0;
+    /* Their definitions are not emitted, so nothing else may read them. */
+    if (mir_value_use_count(address->dst) != 1 ||
+        mir_value_use_count(index_constant->dst) != 1 ||
+        mir_value_use_count(index->dst) != 1 || mir_value_use_count(value->dst) != 1)
+        return 0;
     displacement = memory_offset +
         (int)(index_constant->immediate * index->immediate);
     if (displacement < -128 || displacement > 127)

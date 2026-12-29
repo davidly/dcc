@@ -104,6 +104,7 @@
   declared after it in the block, when an outer constant has the same name (BUG-373).
 - An `int` that takes the value of an initialized variable or of a constant, as in
   `int e = 700; register int r; r = e;`, is no longer kept in a byte (BUG-374).
+- A constant stored to a byte of a local array is read back right in a function with a loop (BUG-378).
 - A block object is found by its declaration in every stage of the compiler, no
   longer by its spelling.
 
