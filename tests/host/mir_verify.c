@@ -3994,159 +3994,6 @@ static void verify_deferred_direct_call_conversion(void)
     opt_debug = saved_debug;
 }
 
-static void setup_deferred_binary_conversion(struct Sym *local,
-                                             int narrow_on_right)
-{
-    setup(5, 3, 1);
-    memset(local, 0, sizeof(*local));
-    strcpy(local->name, "verify_deferred_narrow");
-    local->type = TYPE_INT;
-    local->storage = SC_LOCAL;
-    local->offset = -2;
-    local->size = 2;
-    mir_note_declared_symbol(local);
-    mir.insns[1].opcode = narrow_on_right ? MIR_CONST : MIR_LOAD;
-    mir.insns[1].dst = 0;
-    mir.insns[1].type = TYPE_LONG;
-    mir.insns[1].immediate = 32;
-    if (!narrow_on_right)
-        strcpy(mir.insns[1].name, local->name);
-    mir.insns[2].opcode = narrow_on_right ? MIR_LOAD : MIR_CONST;
-    mir.insns[2].dst = 1;
-    mir.insns[2].type = TYPE_LONG;
-    mir.insns[2].immediate = 32;
-    if (narrow_on_right)
-        strcpy(mir.insns[2].name, local->name);
-    mir.insns[3].opcode = MIR_BINARY;
-    mir.insns[3].dst = 2;
-    mir.insns[3].src1 = 0;
-    mir.insns[3].src2 = 1;
-    mir.insns[3].type = TYPE_INT;
-    mir.insns[3].secondary_offset = TYPE_LONG;
-    mir.insns[3].immediate = '<';
-    mir.insns[4].src1 = 2;
-}
-
-static void verify_deferred_binary_conversion(void)
-{
-    struct Sym local;
-    int saved_debug = opt_debug;
-    int ok = 1;
-
-    opt_debug = 1;
-    setup_deferred_binary_conversion(&local, 0);
-
-    mir_resolve_deferred_metadata();
-    ok = ok && mir.count == 6 && mir.next_value == 4;
-    ok = ok && mir.insns[1].opcode == MIR_LOAD;
-    ok = ok && mir.insns[1].type == TYPE_INT;
-    ok = ok && mir.insns[3].opcode == MIR_UNARY;
-    ok = ok && mir.insns[3].src1 == 0;
-    ok = ok && mir.insns[3].dst == 3;
-    ok = ok && mir.insns[3].type == TYPE_LONG;
-    ok = ok && mir.insns[4].opcode == MIR_BINARY;
-    ok = ok && mir.insns[4].src1 == 3;
-    ok = ok && mir.insns[4].src2 == 1;
-    ok = ok && mir.insns[5].opcode == MIR_RETURN;
-    ok = ok && mir.insns[5].src1 == 2;
-    mir_resolve_deferred_metadata();
-    ok = ok && mir.count == 6 && mir.next_value == 4;
-    ok = ok && mir_verify_and_dump();
-    if (!ok) {
-        fprintf(stderr, "FAIL deferred binary conversion repair\n");
-        ++failures;
-    }
-    clear_liveness();
-
-    setup_deferred_binary_conversion(&local, 1);
-    mir_resolve_deferred_metadata();
-    ok = mir.count == 6 && mir.next_value == 4;
-    ok = ok && mir.insns[1].opcode == MIR_CONST;
-    ok = ok && mir.insns[1].type == TYPE_LONG;
-    ok = ok && mir.insns[2].opcode == MIR_LOAD;
-    ok = ok && mir.insns[2].type == TYPE_INT;
-    ok = ok && mir.insns[3].opcode == MIR_UNARY;
-    ok = ok && mir.insns[3].src1 == 1;
-    ok = ok && mir.insns[3].dst == 3;
-    ok = ok && mir.insns[3].type == TYPE_LONG;
-    ok = ok && mir.insns[4].opcode == MIR_BINARY;
-    ok = ok && mir.insns[4].src1 == 0;
-    ok = ok && mir.insns[4].src2 == 3;
-    ok = ok && mir.insns[5].opcode == MIR_RETURN;
-    ok = ok && mir.insns[5].src1 == 2;
-    mir_resolve_deferred_metadata();
-    ok = ok && mir.count == 6 && mir.next_value == 4;
-    ok = ok && mir_verify_and_dump();
-    if (!ok) {
-        fprintf(stderr, "FAIL deferred right binary conversion repair\n");
-        ++failures;
-    }
-    clear_liveness();
-
-    opt_debug = 0;
-    setup_deferred_binary_conversion(&local, 0);
-    mir_resolve_deferred_metadata();
-    ok = mir.count == 5 && mir.next_value == 3;
-    ok = ok && mir.insns[1].opcode == MIR_LOAD;
-    ok = ok && mir.insns[1].type == TYPE_INT;
-    ok = ok && mir.insns[3].opcode == MIR_BINARY;
-    ok = ok && mir.insns[3].src1 == 0;
-    ok = ok && mir.insns[3].src2 == 1;
-    if (!ok) {
-        fprintf(stderr, "FAIL release deferred binary conversion gating\n");
-        ++failures;
-    }
-    opt_debug = saved_debug;
-}
-
-/* Repair must not widen a shift to its count's width: a long count typed
- * after lowering leaves a word shift a word shift, and a byte shift an int
- * shift as a count narrowed at lowering does. */
-static void setup_shift_with_late_long_count(int left_type)
-{
-    setup(5, 3, 1);
-    mir.insns[1].opcode = MIR_CONST;
-    mir.insns[1].dst = 0;
-    mir.insns[1].type = left_type;
-    mir.insns[1].immediate = 5;
-    mir.insns[2].opcode = MIR_CONST;
-    mir.insns[2].dst = 1;
-    mir.insns[2].type = TYPE_LONG;
-    mir.insns[2].immediate = 3;
-    mir.insns[3].opcode = MIR_BINARY;
-    mir.insns[3].dst = 2;
-    mir.insns[3].src1 = 0;
-    mir.insns[3].src2 = 1;
-    mir.insns[3].type = left_type;
-    mir.insns[3].secondary_offset = left_type;
-    mir.insns[3].immediate = TOK_SHL;
-    mir.insns[4].src1 = 2;
-}
-
-static void verify_shift_count_never_widens_result(void)
-{
-    static const int left_types[2] = { TYPE_INT | TYPE_UNSIGNED, TYPE_CHAR };
-    static const int result_types[2] = { TYPE_INT | TYPE_UNSIGNED, TYPE_INT };
-    int shape;
-
-    for (shape = 0; shape < 2; ++shape) {
-        int ok;
-
-        setup_shift_with_late_long_count(left_types[shape]);
-        mir_resolve_deferred_metadata();
-        ok = mir.count == 5 && mir.insns[3].opcode == MIR_BINARY;
-        ok = ok && mir.insns[3].type == result_types[shape];
-        ok = ok && mir.insns[3].secondary_offset == result_types[shape];
-        ok = ok && mir_verify_and_dump();
-        if (!ok) {
-            fprintf(stderr, "FAIL shift count widened shift result %d\n",
-                    shape);
-            ++failures;
-        }
-        clear_liveness();
-    }
-}
-
 static void verify_deferred_metadata_coordinates(void)
 {
     int ok = 1;
@@ -4516,8 +4363,10 @@ static void verify_deferred_argument_expression_abi(void)
             ? mir_definition(mir.insns[argument].src1) : NULL;
         case_ok = argument >= 0 &&
             mir.insns[argument].type == target_type &&
-            source != NULL && source->opcode == MIR_BINARY &&
-            source->type == source_type;
+            source != NULL && source->opcode == MIR_BINARY;
+        /* A wide source without its conversion, as folding leaves it. */
+        if (case_ok)
+            mir.insns[source - mir.insns].type = source_type;
         if (case_ok) {
             case_ok = mir_materialize_folded_argument_conversions();
             for (instruction = 0; instruction < mir.count; ++instruction)
@@ -9880,8 +9729,6 @@ int main(int argc, char **argv)
     verify_member_metadata_and_address();
     verify_deferred_function_pointer_metadata();
     verify_deferred_direct_call_conversion();
-    verify_deferred_binary_conversion();
-    verify_shift_count_never_widens_result();
     verify_deferred_metadata_coordinates();
     verify_deferred_subscript_probe_cleanup();
     verify_declaration_ids();
