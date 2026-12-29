@@ -201,6 +201,7 @@ static int mir_value_has_phi_use(int value);
 static int mir_pointer_value_has_single_safe_named_home_use(int value);
 static void mir_emit_hl_offset_from_ix(MirStream *out, int offset);
 static int mir_narrow_store_preserves_hl_value(int instruction);
+static int mir_next_binary_reading_left(int value, int instruction);
 static int mir_phi_copies_are_empty(int predecessor, int successor);
 static int mir_byte_phi_steps_in_place(int index, int *home_offset);
 struct MirLowByteIndexLoop;
@@ -3407,38 +3408,21 @@ int mir_mul_const_fast_path_eligible(unsigned long multiplier, int dst)
 static int mir_multiply_by_small_constant(int value)
 {
     const struct MirInsn *definition = mir_definition(value);
-    int uses = 0;
+    const struct MirInsn *use;
     int instruction;
 
     if (definition == NULL || definition->opcode != MIR_CONST ||
         type_size(definition->type) > 2)
         return 0;
-    for (instruction = 0; instruction < mir.count; ++instruction) {
-        const struct MirInsn *insn = &mir.insns[instruction];
-        if (insn->src1 == value)
-            return 0;
-        if (insn->src2 != value)
-            continue;
-        if (insn->opcode != MIR_BINARY || insn->immediate != '*' ||
-            type_size(insn->secondary_offset) > 2)
-            return 0;
-        ++uses;
-    }
-    if (uses != 1)
+    instruction = mir_next_use(value, -1);
+    if (instruction < 0 || mir_next_use(value, instruction) >= 0)
         return 0;
-    {
-        unsigned long multiplier =
-            (unsigned long)definition->immediate & 0xffffUL;
-        int multiply_instruction;
-        int multiply_dst = -1;
-        for (multiply_instruction = 0; multiply_instruction < mir.count;
-             ++multiply_instruction)
-            if (mir.insns[multiply_instruction].src2 == value) {
-                multiply_dst = mir.insns[multiply_instruction].dst;
-                break;
-            }
-        return mir_mul_const_fast_path_eligible(multiplier, multiply_dst);
-    }
+    use = &mir.insns[instruction];
+    return use->src1 != value && use->src2 == value &&
+           use->opcode == MIR_BINARY && use->immediate == '*' &&
+           type_size(use->secondary_offset) <= 2 &&
+           mir_mul_const_fast_path_eligible(
+               (unsigned long)definition->immediate & 0xffffUL, use->dst);
 }
 
 /* HL = HL * uv via a fully unrolled left-to-right binary-method shift/add
@@ -16740,8 +16724,6 @@ static int mir_emit_virtual_slot_load(MirStream *out, int value)
     return 1;
 }
 
-static int mir_next_binary_reading_left(int value, int instruction);
-
 /* The only reader follows directly and takes the value from HL. */
 static int mir_value_needs_no_slot(const struct MirInsn *definition)
 {
@@ -17322,13 +17304,19 @@ static int mir_can_forward_stack_to_indirect_store_value(int value)
     return !mir_direct_indirect_store_constant(value);
 }
 
-/* The bitwise operation that takes `value` from HL past its constant right
+/* The operation that takes `value` from HL past its constant right
  * operand, which becomes an immediate; -1 when there is none. */
 static int mir_hl_forward_to_binary_const(int value)
 {
-    int target = mir_can_forward_stack_to_binary_const(value);
+    int target = mir_next_binary_reading_left(value, mir_emit_instruction_index);
     long operation = target >= 0 ? mir.insns[target].immediate : 0;
 
+    if (operation == '*')
+        return mir_value_use_count(value) == 1 &&
+               type_size(mir_definition(value)->type) == 2 &&
+               mir_multiply_by_small_constant(mir.insns[target].src2) ? target : -1;
+    target = mir_can_forward_stack_to_binary_const(value);
+    operation = target >= 0 ? mir.insns[target].immediate : 0;
     return (operation == '|' || operation == '^') &&
            mir_binary_only_constant(mir.insns[target].src2) ? target : -1;
 }
@@ -17763,7 +17751,8 @@ static int mir_next_binary_reading_left(int value, int instruction)
     int next = mir_forward_skip_target(instruction);
 
     if (next >= 0 && next < mir.count && mir.insns[next].opcode == MIR_CONST &&
-        mir_binary_only_constant(mir.insns[next].dst))
+        (mir_binary_only_constant(mir.insns[next].dst) ||
+         mir_multiply_by_small_constant(mir.insns[next].dst)))
         next = mir_forward_skip_target(next);
     return next >= 0 && next < mir.count &&
            mir.insns[next].opcode == MIR_BINARY &&
