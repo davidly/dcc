@@ -4190,6 +4190,19 @@ static int mir_emit_homed_immediate_value(MirStream *out,const struct MirInsn *i
     return 1;
 }
 
+static int mir_emit_homed_byte_compare(MirStream *out,const struct MirInsn *c,int target);
+
+/* Whether c is a byte equality that only a branch reads, so that a constant
+ * operand is an immediate and needs no register. */
+static int mir_homed_byte_compare_branches(const struct MirInsn *c)
+{
+    int branch=mir_next_use(c->dst,-1);
+    return (c->immediate==TOK_EQ || c->immediate==TOK_NE) && branch>=0 && mir_next_use(c->dst,branch)<0 &&
+        mir.insns[branch].opcode==MIR_BRANCH_FALSE &&
+        mir_compare_definition_for_branch(branch)==(int)(c-mir.insns) &&
+        mir_emit_homed_byte_compare(NULL,c,0);
+}
+
 int mir_homed_immediate_compare_component(int value)
 {
     const struct MirInsn *d=mir_definition(value);
@@ -4198,7 +4211,8 @@ int mir_homed_immediate_compare_component(int value)
         return 0;
     for (i=mir_next_use(value,-1); i>=0; i=mir_next_use(value,i)) {
         const struct MirInsn *c=&mir.insns[i];
-        if (c->opcode!=MIR_BINARY || !mir_emit_homed_immediate_flags(NULL,c))
+        if (c->opcode!=MIR_BINARY || (!mir_emit_homed_immediate_flags(NULL,c) &&
+            (d->opcode!=MIR_CONST || !mir_homed_byte_compare_branches(c))))
             return 0;
         if (d->opcode==MIR_CONST ? c->src2!=value :
             (c->src1!=value || !mir_homed_immediate_compare_load_offset(c,&offset)))
@@ -4241,6 +4255,7 @@ static int mir_emit_homed_byte_compare(MirStream *out,const struct MirInsn *c,in
             snprintf(operands[i],sizeof(operands[i]),"(ix%+d)",offset);
         }
     }
+    if(out==NULL) return 1;
     if(op=='>' || op==TOK_LE) {
         mir_stream_printf(out,"\tld a,%s\n\tcp %s\n",operands[1],operands[0]);
         op=op=='>'?'<':TOK_GE;
