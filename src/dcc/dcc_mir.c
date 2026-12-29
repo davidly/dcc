@@ -10012,7 +10012,8 @@ static int mir_named_pointer_has_unique_array_address(const char *name)
             source = mir_definition(source->src1);
         if (source != NULL && source->opcode == MIR_ADDRESS &&
             (source->memory_flags & 1024) != 0 && source->name[0] != 0) {
-            struct Sym *global = find_global(source->name);
+            const struct Sym *global = mir_declared_index(source->name) < 0
+                ? find_global(source->name) : NULL;
             if ((global != NULL && global->is_array) ||
                 mir_declared_is_array_object(source->name))
                 array_source = 1;
