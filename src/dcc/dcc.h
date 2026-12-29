@@ -1423,6 +1423,8 @@ unsigned long ast_bind_tables_digest(void);
  * enum bodies are skipped, as the tags pass registered them already. The
  * hooks return the registered struct id (0 on doubt) and 1/0 for an enum. */
 extern int g_bind_tag_skip;
+void ast_bind_probe_enter(void);
+void ast_bind_probe_leave(void);
 extern int g_base_type_calls;
 int ast_bind_skip_struct_body(const char *name, int is_union);
 int ast_bind_skip_enum_body(void);

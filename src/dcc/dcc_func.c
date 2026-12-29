@@ -2764,7 +2764,9 @@ static struct AstNode *narrow_build_speculative_scope(struct AstArena *ar, const
     struct AstNode *seq;
 
     g_s3p1_narrow++;
+    ast_bind_probe_enter();
     seq = narrow_build_rest_of_block(ar, name, base, is_array);
+    ast_bind_probe_leave();
     g_s3p1_narrow--;
     if (seq != NULL) {
         LexState end = lex_save();

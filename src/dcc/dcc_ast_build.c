@@ -2934,16 +2934,48 @@ struct AstBodyProof {
     int was_enum;
 };
 
-static struct {
+static struct AstTagProof {
     const struct AstNode *owner;
     int n;
     int in_initializer;         /* an initializer, which the bind skips, has a body */
     int failed;
+    int probed;                 /* a probe registered the tags of later declarations */
     int capacity;
     struct AstBodyProof *e;
 } s_proof;
 
 int g_bind_tag_skip;
+
+/* A narrowing probe that runs while a span is bound builds later declarations:
+ * it must parse their tag bodies, leave the proof of the span alone, and forget
+ * the functions they declare, which their own spans declare again. Probes do not
+ * nest. */
+static struct AstTagProof s_probed_proof;
+static int s_probed_tag_skip;
+static int s_probed_nglobals;
+static int s_probed_overlay;
+
+void ast_bind_probe_enter(void)
+{
+    s_probed_proof = s_proof;
+    s_probed_tag_skip = g_bind_tag_skip;
+    s_probed_nglobals = nglobals;
+    s_probed_overlay = g_bind_overlay_on;
+    memset(&s_proof, 0, sizeof(s_proof));
+    g_bind_tag_skip = 0;
+}
+
+void ast_bind_probe_leave(void)
+{
+    free(s_proof.e);
+    s_proof = s_probed_proof;
+    s_proof.probed = 1;
+    g_bind_tag_skip = s_probed_tag_skip;
+    /* Binding the tags of a declaration turns the overlay off. */
+    g_bind_overlay_on = s_probed_overlay;
+    if (g_bind_overlay_on)
+        drop_globals_from(s_probed_nglobals);
+}
 
 static void ast_proof_note(long pos, int kind, int clean,
                            int type, int first, int count, int type_names,
@@ -3410,6 +3442,7 @@ static void ast_decl_span_bind(struct AstArena *ar, const struct AstNode *n, int
         tag_pre = ast_bind_scope_mark();
         enum_span = s_proof.e[0].kind == 2;
         s_proof.failed = 0;
+        s_proof.probed = 0;
     }
     /* The narrowing probes build statements while this block is still being
      * built; replay runs them with no block open, so hide the open block state
@@ -3473,7 +3506,8 @@ static void ast_decl_span_bind(struct AstArena *ar, const struct AstNode *n, int
     }
     if (tag_pre >= 0) {
         g_bind_tag_skip = 0;
-        if (ast_bind_audit_enabled() && digest != ast_bind_tables_digest())
+        if (ast_bind_audit_enabled() && !s_proof.probed &&
+            digest != ast_bind_tables_digest())
             fatal("bind audit: skipping a tag body changed the tag, field or enum tables");
         if (s_proof.failed) {
             ok = 0;
