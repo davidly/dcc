@@ -3362,7 +3362,8 @@ static void ast_decl_span_note_enum_uses(struct AstArena *ar, const struct AstNo
             --depth;
         else if (kind == TOK_ID && prev_kind != '.' && prev_kind != TOK_ARROW &&
                  ast_span_enum_value(g_lex.tok.text, g_lex.tok_start_pos, &value) &&
-                 find_sym(g_lex.tok.text) != NULL &&
+                 (find_sym(g_lex.tok.text) != NULL ||
+                  ast_bind_overlay_find(g_lex.tok.text) != NULL) &&
                  !decl_span_binds(sp, g_lex.tok.text, g_lex.tok_start_pos)) {
             struct DeclEnumUse *use = ast_arena_alloc(ar, sizeof(*use));
 
