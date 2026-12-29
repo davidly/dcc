@@ -72,7 +72,7 @@ sansplit.py   python3 sansplit.py <cur> <task> --extra DIR [--tests] [--modes "p
 
 verify-batch.py   python3 verify-batch.py check <worktree> [--deadcode] | land <worktree> --verdict clean|non-blocking
   Question: is a batch branch fit to merge (clean tree, descends from main, gate history has `full PASS clean` for HEAD, no
-  perf-baseline row changed, no .vscode/.github/copilot files, dead-code limit) and, with `land`, fast-forward it. Use it as
+  perf-baseline row removed or raised, no .vscode/.github/copilot files, dead-code limit) and, with `land`, fast-forward it. Use it as
   the last step before merging any batch instead of checking those items by hand.
 
 hosts-status.py   python3 hosts-status.py [--clean] [--top]
@@ -98,10 +98,14 @@ ddmin.py   python3 ddmin.py <input.c> --pred 'CMD with {}' [--out reduced.c] [--
   weak gates reduce to undefined behaviour). Prints final size and predicate-run count. It cannot remove a function together
   with its call sites; do that by hand if needed.
 
+perf_rows.py   python3 perf_rows.py <repo> <base> [--head]
+  Question: may the changes to tests/perf_baselines.csv land? Rows may go down or be appended. gate.sh, remote-gate.sh, prove.py
+  and verify-batch.py use it.
+
 prove.py   python3 prove.py <worktree> <parent-worktree> <task> --type fix|refactor [--focus a,b] [--fuzz BLK1,BLK2,FLT,FRONT] [--env-runs 'DCC_BIND_AUDIT=1'] [--extra DIR] [--deadcode] [--resume] [--dry-run]
   Question: run the worker's whole proof pipeline in one command. pre (clean tree, main ancestor, ./dcc built from HEAD) ->
-  gate-auto full -> rgsplit (+ env runs, + extra dir, --leak-check) -> fuzzsplit windows vs parent tallies -> perf rows (no
-  removed line) -> deadcode (<=103) -> verify-batch check, one heavy step at a time, each step a call of the existing tool.
+  gate-auto full -> rgsplit (+ env runs, + extra dir, --leak-check) -> fuzzsplit windows vs parent tallies -> perf rows
+  (perf_rows.py) -> deadcode (<=103) -> verify-batch check, one heavy step at a time, each step a call of the existing tool.
   Records <worktree>/build/prove/<task>.json, writes reports/<task>-proof.md, prints `PROOF PASS|FAIL <task> head=<sha>
   steps=n/m` and a DONE fragment. --type refactor fails on any rg DIFF, fix only lists them. --resume skips PASSed steps of the same HEAD.
 

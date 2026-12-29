@@ -3,8 +3,8 @@
 #
 # Runs the plan's standard gate (section 0.4) in a repo or worktree and prints a SHORT summary.
 # Full logs: <repo>/build/gate/<stage>.log ; history: <repo>/build/gate/history.txt
-#   fast: build, unit tests, diagnostics, known-bugs, diff --check, perf-rows (no existing perf row
-#         may change or be removed vs the merge-base with $GATE_BASE), optional strict focus apps
+#   fast: build, unit tests, diagnostics, known-bugs, diff --check, perf-rows (perf_rows.py: a perf
+#         row may go down or be appended vs the merge-base with $GATE_BASE, never up or away), optional strict focus apps
 #   full: fast + MIR host tests + strict runall --mode full --extended (stack-check, then --no-stack-check)
 # runall is "heavy": it takes /tmp/dcc-heavy.lock so only ONE heavy job runs machine-wide
 # (runall and fuzz each use every core). Waiting for the lock counts toward a stage's seconds.
@@ -55,7 +55,7 @@ run unit light "bash $(dirname "$(readlink -f "$0")")/unit-par.sh ${UNIT_JOBS:-8
 run diagnostics light "python3 scripts/run-diagnostics.py --jobs $JOBS"
 run known-bugs light "python3 scripts/run-known-bugs.py"
 run diff-check light "git diff --check && git diff --check $BASE...HEAD"
-run perf-rows light "! git diff \$(git merge-base $BASE HEAD) -- tests/perf_baselines.csv | grep -E '^-[^-]'"
+run perf-rows light "python3 $(dirname "$(readlink -f "$0")")/perf_rows.py . $BASE"
 if [ -n "$FOCUS" ]; then
   run focus heavy "env $STRICT python3 scripts/runall.py --apps $FOCUS --mode full --timeout 30 --failures-only"
 fi

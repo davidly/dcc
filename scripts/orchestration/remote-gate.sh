@@ -74,7 +74,7 @@ rsync -a "$RHOST:$RDIR/build/gate/" "$LOGDIR/$RHOST/" 2>/dev/null
 
 # local git-based stages (the remote tree has no .git)
 if git diff --check && git diff --check "$BASE"...HEAD; then echo "PASS diff-check"; else echo "FAIL diff-check"; overall=1; fi
-if git diff "$(git merge-base "$BASE" HEAD)" -- tests/perf_baselines.csv | grep -E '^-[^-]'; then echo "FAIL perf-rows (existing row changed)"; overall=1; else echo "PASS perf-rows"; fi
+if python3 "$(dirname "$(readlink -f "$0")")/perf_rows.py" . "$BASE"; then echo "PASS perf-rows"; else echo "FAIL perf-rows"; overall=1; fi
 
 echo "$SHA $TIER $([ $overall -eq 0 ] && echo PASS || echo FAIL) $dirty $(date -Is) $RHOST" >> "$LOGDIR/history.txt"
 [ $overall -eq 0 ] && ssh "$RHOST" "rm -rf ~/$RDIR"

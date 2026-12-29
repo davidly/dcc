@@ -19,12 +19,12 @@ always redone); a new commit changes the sha, so nothing stale is reused. Steps,
             match prove-parent-tallies.json (next to this script: per window the programs and, per label, the allowed
             [min, max]; BLK1 ok 171-173 + 0-1 INVALID / 27-29 limit-only, BLK2 182-184 ok / 16-18 limit-only, FLT 118 ok / 2 INVALID,
             FRONT 34 ok); an unknown label (WRONG, MISMATCH, ...) or a count outside its range fails
-  perf      `git diff <base>...HEAD -- tests/perf_baselines.csv` has no removed/changed (`-`) line; the appended rows are listed
+  perf      perf_rows.py: no row of tests/perf_baselines.csv is removed or raised; the lowered and appended rows are listed
   deadcode  (with --deadcode) deadcode.sh <wt> count <= 103
   verify    verify-batch.py check <wt> [--base B] [--deadcode], last
 Writes $DCC_ORCH_HOME/reports/<task>-proof.md (default ~/dcc-plan/reports; table: step, result, secs, sha, evidence, log) and prints
 `PROOF PASS|FAIL <task> head=<sha8> steps=<passed>/<total>` plus, on PASS, the DONE-line fragment
-`full-gate=PASS@<sha8> fuzz=<tallies> perf-rows-changed=0`. Exit 0 only on PASS. --dry-run prints the plan and the commands only.
+`full-gate=PASS@<sha8> fuzz=<tallies> perf-rows-raised=0`. Exit 0 only on PASS. --dry-run prints the plan and the commands only.
 Tools are taken from this script's directory.
 """
 import argparse
@@ -37,6 +37,9 @@ import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PLAN = os.environ.get('DCC_ORCH_HOME') or os.path.expanduser('~/dcc-plan')
+sys.path.insert(0, HERE)
+import perf_rows  # noqa: E402
+
 TALLIES = os.path.join(HERE, 'prove-parent-tallies.json')
 REPORTS = os.path.join(PLAN, 'reports')
 DEAD_LIMIT = 103
@@ -136,14 +139,6 @@ def history_ok(lines, sha):
     return verdict
 
 
-def perf_rows(diff_text):
-    """git diff -U0 text of perf_baselines.csv -> (removed lines, appended rows)."""
-    lines = diff_text.splitlines()
-    removed = [l for l in lines if l.startswith('-') and not l.startswith('---')]
-    added = [l[1:] for l in lines if l.startswith('+') and not l.startswith('+++')]
-    return removed, added
-
-
 def rg_verdict(text, rc, kind):
     """(result, evidence) of one rgsplit run. kind: 'fix' lists DIFFs and passes; 'refactor' fails on any."""
     diffs = [l for l in text.splitlines() if l.startswith('DIFF ')]
@@ -205,8 +200,7 @@ def selftest():
     check('history none', history_ok(hist, 'eee1234567'), None)
     check('history later fail', history_ok(hist + ['abc1234 full FAIL clean y'], 'abc1234567'), None)
     check('history dirty', history_ok(['abc1234 full PASS DIRTY y'], 'abc1234567'), None)
-    removed, added = perf_rows('--- a\n+++ b\n+row1,2\n+row2,3\n-old,1\n')
-    check('perf', (len(removed), added), (1, ['row1,2', 'row2,3']))
+    check('perf', perf_rows.selftest(), False)
     check('rg pass', rg_verdict('RG PASS: 5 files', 0, 'refactor')[0], 'PASS')
     fail = 'DIFF tests/a.c plain mac\nRG FAIL: 1 difference(s) in 5 files'
     check('rg refactor diff', rg_verdict(fail, 1, 'refactor')[0], 'FAIL')
@@ -259,7 +253,7 @@ class Prove:
         if self.windows:
             steps.append(('fuzz', 'fuzzsplit.py %s %s %s; tallies vs prove-parent-tallies.json' % (
                 self.wt, self.task, ' '.join(self.windows)), self.step_fuzz))
-        steps.append(('perf', 'no `-` line in tests/perf_baselines.csv %s...HEAD' % a.base, self.step_perf))
+        steps.append(('perf', 'no perf row removed or raised since %s (perf_rows.py)' % a.base, self.step_perf))
         if a.deadcode:
             steps.append(('deadcode', 'deadcode.sh <= %d entries' % DEAD_LIMIT, self.step_deadcode))
         steps.append(('verify', 'verify-batch.py check %s%s' % (self.wt, ' --deadcode' if a.deadcode else ''), self.step_verify))
@@ -354,14 +348,13 @@ class Prove:
         return 'PASS', compact
 
     def step_perf(self):
-        _, diff = git(self.wt, 'diff', '-U0', '%s...HEAD' % self.args.base, '--', 'tests/perf_baselines.csv')
-        removed, added = perf_rows(diff)
+        errors, summary = perf_rows.check(self.wt, self.args.base, head=True)
         with open(self.log_path('perf'), 'w') as handle:
-            handle.write(diff)
-        self.perf_changed = len(removed)
-        if removed:
-            return 'FAIL', '%d removed/changed row(s): %s' % (len(removed), removed[0][:80])
-        return 'PASS', '0 changed, %d appended%s' % (len(added), ': ' + ' '.join(r.split(',')[0] for r in added[:6]) if added else '')
+            handle.write('\n'.join(errors + [summary]) + '\n')
+        self.perf_changed = len(errors)
+        if errors:
+            return 'FAIL', '%d bad row(s): %s' % (len(errors), errors[0][:80])
+        return 'PASS', summary
 
     def step_deadcode(self):
         out = os.path.join(self.dir, '%s-deadcode.txt' % self.task)
@@ -439,7 +432,7 @@ class Prove:
         line = 'PROOF %s %s head=%s steps=%d/%d' % ('PASS' if ok else 'FAIL', self.task, self.sha[:8], passed, total)
         print(line)
         if ok:
-            print('DONE-fragment: full-gate=PASS@%s fuzz=%s perf-rows-changed=0' % (
+            print('DONE-fragment: full-gate=PASS@%s fuzz=%s perf-rows-raised=0' % (
                 self.sha[:8], tally_text(self.tallies, self.windows) if self.windows else 'none'))
         else:
             print('failed: %s (report %s)' % (', '.join(failed) or 'incomplete', path))

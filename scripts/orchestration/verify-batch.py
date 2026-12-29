@@ -8,7 +8,8 @@ check prints PASS/FAIL/WARN per item, then `VERIFY OK` (exit 0) or `VERIFY FAIL:
   clean     the worktree has no uncommitted changes
   descends  <base> is an ancestor of HEAD, so `git merge --ff-only` works
   gate      build/gate/history.txt has `<HEAD sha> full PASS clean` (a later line for the same sha is shown)
-  perf      tests/perf_baselines.csv (base...HEAD) has no removed or changed row; appended rows are listed
+  perf      tests/perf_baselines.csv (base...HEAD) has no removed or raised row (perf_rows.py); lowered and
+            appended rows are listed
   files     no .vscode/ or .github/copilot/ path in the diff, `git diff --check` clean; WARN when a BUG-nnn subject
             adds no tests/*.c
   deadcode  (with --deadcode) bin/deadcode.sh entry count <= --limit
@@ -25,6 +26,8 @@ import subprocess
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import perf_rows  # noqa: E402
 
 
 def main_tree():
@@ -75,13 +78,11 @@ def check_gate(rep, wt, sha):
 
 
 def check_perf(rep, wt, base):
-    rc, out, _ = git(wt, 'diff', '-U0', '%s...HEAD' % base, '--', 'tests/perf_baselines.csv')
-    removed = [l for l in out.splitlines() if l.startswith('-') and not l.startswith('---')]
-    added = [l for l in out.splitlines() if l.startswith('+') and not l.startswith('+++')]
-    if removed:
-        rep.item('perf', 'FAIL', '%d removed/changed row(s): %s' % (len(removed), removed[0]))
+    errors, summary = perf_rows.check(wt, base, head=True)
+    if errors:
+        rep.item('perf', 'FAIL', '%d bad row(s): %s' % (len(errors), errors[0]))
     else:
-        rep.item('perf', 'PASS', '%d appended row(s)%s' % (len(added), ': ' + ' '.join(l[1:].split(',')[0] for l in added) if added else ''))
+        rep.item('perf', 'PASS', summary)
 
 
 def check_files(rep, wt, base):
