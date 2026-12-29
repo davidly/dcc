@@ -640,6 +640,36 @@ the parser knows about the type of the declaration. Two declarations are right.
 Found testing the steps of row pointers. Reproducer:
 [bug368.c](tests/known-bugs/bug368.c).
 
+## BUG-369
+
+At file scope the pointers of the first declarator belong to every later one:
+`char *a, b;` makes `b` a pointer, and `row *p, x;` with `typedef int16_t row[3];`
+gives `x` the room of a pointer, so `x[2]` writes over another variable. Separate
+declarations and declarations in a function are right. A fix is on the local
+branch `s6-declarators-parked`: the wrong rule hides what the parser forgets
+about typedefs between declarators (BUG-368, BUG-370). Reproducer:
+[bug369.c](tests/known-bugs/bug369.c).
+
+## BUG-370
+
+An object of a typedef of a pointer to an array (`typedef row *Rp; Rp p;`) is taken
+for an array, so `p = q` is rejected. `row *p` works. Found testing declaration lists. Reproducer:
+[bug370.c](tests/known-bugs/bug370.c).
+
+## BUG-371
+
+A step of a cast to a row pointer in an argument (`last((row *)a + 1)` with
+`typedef int16_t row[3];`) counts elements, not rows. Stepping a variable of the
+type is right. Found reviewing BUG-369. Reproducer:
+[bug371.c](tests/known-bugs/bug371.c).
+
+## BUG-372
+
+A call of an inlined function whose body is an `if` with a `return` and a second
+`return` keeps the type of the returned expression: a `uint8_t` function gives 300.
+A single `return` is right (BUG-360). Found reviewing BUG-369. Reproducer:
+[bug372.c](tests/known-bugs/bug372.c).
+
 ## Tracking new bugs
 
 Use the [known-bug workflow](tests/known-bugs/README.md) to park a reproducer
@@ -696,3 +726,7 @@ the bug ID to its section and use `—` for an issue number that has yet to be a
 | [BUG-366](#bug-366) | — | compile error | An array of pointers to a function type from a typedef is rejected |
 | [BUG-367](#bug-367) | — | wrong result | A parameter that is an array of pointers to rows steps by a row |
 | [BUG-368](#bug-368) | — | wrong result | A pointer declared after a function pointer with an array type parameter steps by a row |
+| [BUG-369](#bug-369) | — | wrong result | At file scope a declarator after a pointer is a pointer too |
+| [BUG-370](#bug-370) | — | compile error | An object of a typedef of a pointer to an array is taken for an array |
+| [BUG-371](#bug-371) | — | wrong result | A step of a cast to a row pointer in an argument counts elements |
+| [BUG-372](#bug-372) | — | wrong result | An inlined `if`/`return` chain does not convert its result |
