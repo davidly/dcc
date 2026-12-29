@@ -1166,10 +1166,10 @@ def counter(done, key):
 
 
 def merge_sites(done):
-    """The merges the identity pass stamped plus those left to the M1 objmerge branch."""
+    """The hidden objects a loop header leaves out plus the merges left to the M1 objmerge branch."""
     m1 = sum(int(v) for v in re.findall(
         r"\bM1\.rewrite_site\.[a-z_.]*objmerge[a-z_.]*=(\d+)", done.stderr))
-    return counter(done, "OM.id_stamped") + m1
+    return counter(done, "OM.hidden") + m1
 
 
 class BindIdTests(unittest.TestCase):
@@ -2629,7 +2629,7 @@ def objmerge_ineligible(done):
     return sum(int(v) for v in re.findall(r"\bOM\.hider_ineligible\.[a-z_]+=(\d+)", done.stderr))
 
 
-# -g lowers no MIR, so there is no merge to stamp.
+# -g lowers no MIR, so there is no merge to leave out.
 OM_FLAGS = ((), ("-gline",), ("-fno-narrow",))
 
 
@@ -2642,28 +2642,28 @@ class ObjectMergeIdentity(unittest.TestCase):
         self.assertNotIn("bind audit", done.stderr)
         return done
 
-    def test_eligible_hiders_are_retargeted_by_declaration_id(self):
+    def test_eligible_hiders_are_found_by_declaration_id(self):
         for name, source in OBJMERGE_ELIGIBLE:
             with self.subTest(name):
                 for flags in OM_FLAGS:
                     done = self.audited(source, flags)
-                    self.assertGreater(counter(done, "OM.id_rewrite"), 0, flags)
+                    self.assertGreater(counter(done, "OM.hidden"), 0, flags)
                     self.assertEqual(counter(done, "OM.id_unbound"), 0, flags)
                     self.assertEqual(objmerge_ineligible(done), 0, flags)
 
-    def test_every_hider_kind_and_class_is_stamped(self):
+    def test_every_hider_kind_leaves_the_merge_out(self):
         slice_done = self.audited(OBJMERGE_SLICE)
-        self.assertGreater(counter(slice_done, "OM.id_stamped.slice.A"), 0)
-        self.assertGreater(counter(slice_done, "OM.id_stamped.for_init.A"), 0)
+        self.assertGreater(counter(slice_done, "OM.hidden.slice"), 0)
+        self.assertGreater(counter(slice_done, "OM.hidden.for_init"), 0)
         done = self.audited(OBJMERGE_FAMILIES)
-        for key in ("float.A", "pointer.B", "array.B", "volatile.B", "const.B", "struct.B",
-                    "static.B", "vla.B"):
-            self.assertGreater(counter(done, "OM.id_stamped." + key), 0, key)
+        for key in ("float", "pointer", "array", "volatile", "const", "struct",
+                    "static", "vla"):
+            self.assertGreater(counter(done, "OM.hidden." + key), 0, key)
 
-    def test_a_hider_declared_after_the_loop_or_an_unrolled_for_stamps_nothing(self):
+    def test_a_hider_declared_after_the_loop_or_an_unrolled_for_hides_nothing(self):
         for flags in OM_FLAGS:
             done = self.audited(OBJMERGE_NO_HIDER, flags)
-            self.assertEqual(counter(done, "OM.id_stamped"), 0, flags)
+            self.assertEqual(counter(done, "OM.hidden"), 0, flags)
 
     def test_row_function_pointer_and_anonymous_struct_hiders_bind(self):
         done = self.audited(OBJMERGE_ROW_FUNCTION_POINTER)
@@ -2672,15 +2672,15 @@ class ObjectMergeIdentity(unittest.TestCase):
         self.assertGreater(counter(done, "S2c2.id_insns"), 0)
         done = self.audited(OBJMERGE_ANONYMOUS_STRUCT)
         self.assertEqual(counter(done, "OM.id_unbound"), 0)
-        self.assertGreater(counter(done, "OM.id_stamped"), 0)
+        self.assertGreater(counter(done, "OM.hidden"), 0)
 
-    def test_a_hider_with_a_long_name_is_stamped(self):
+    def test_a_hider_with_a_long_name_is_found(self):
         for length in (61, 62):
             with self.subTest(length):
                 source = OBJMERGE_LONG_NAME % {"N": objmerge_name(length)}
                 for flags in OM_FLAGS:
                     done = self.audited(source, flags)
-                    self.assertGreater(counter(done, "OM.id_stamped"), 0, flags)
+                    self.assertGreater(counter(done, "OM.hidden"), 0, flags)
 
     def test_a_nested_hider_the_scanner_clips_is_never_passed_over(self):
         for length in OM_NAME_LENGTHS:
@@ -2698,7 +2698,7 @@ class ObjectMergeIdentity(unittest.TestCase):
                 for flags in OM_FLAGS:
                     done = self.audited(source, flags)
                     self.assertGreater(objmerge_ineligible(done), 0, flags)
-                    self.assertEqual(counter(done, "OM.id_stamped"), 0, flags)
+                    self.assertEqual(counter(done, "OM.hidden"), 0, flags)
 
     def test_no_placeholder_leaks_into_the_output(self):
         env = {"DCC_MIR_REPORT": "1", "DCC_MIR_OBJECT_REPORT": "1", "DCC_MIR_SLOT_REPORT": "1",

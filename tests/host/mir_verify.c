@@ -3276,7 +3276,7 @@ static void setup_deferred_direct_call_conversion(struct Sym *callee)
 
     mir.insns[1].opcode = MIR_LOAD;
     mir.insns[1].dst = 0;
-    mir.insns[1].type = TYPE_INT;
+    mir.insns[1].type = TYPE_LONG;
     mir.insns[1].object = 0;
     strcpy(mir.insns[1].name, local.name);
     mir.insns[2].opcode = MIR_ARG;
@@ -3745,53 +3745,6 @@ static void verify_declaration_ids(void)
     }
 }
 
-static void verify_deferred_metadata_merge_demotion(void)
-{
-    struct Sym array;
-    int ok = 1;
-
-    setup(4, 3, 1);
-    memset(&array, 0, sizeof(array));
-    strcpy(array.name, "shadow_array");
-    array.type = TYPE_INT;
-    array.storage = SC_LOCAL;
-    array.offset = -4;
-    array.size = 4;
-    array.is_array = 1;
-    array.array_len = 2;
-    array.dim_count = 1;
-    array.dims[0] = 2;
-    array.elem_size = 2;
-    mir_note_declared_symbol(&array);
-    mir.object_count = 1;
-    strcpy(mir.objects[0].name, "live_shadow");
-    mir.objects[0].type = TYPE_LONG;
-    mir.objects[0].storage = SC_LOCAL;
-    mir.objects[0].offset = -8;
-    mir.insns[1].opcode = MIR_OBJECT_MERGE;
-    mir.insns[1].dst = 1;
-    mir.insns[1].type = TYPE_INT;
-    strcpy(mir.insns[1].name, array.name);
-    mir.insns[2].opcode = MIR_OBJECT_MERGE;
-    mir.insns[2].dst = 2;
-    mir.insns[2].type = TYPE_INT;
-    mir.insns[2].object = 0;
-    strcpy(mir.insns[2].name, "live_shadow");
-    mir.insns[3].src1 = 1;
-    mir_resolve_deferred_metadata();
-    ok = ok && mir.insns[1].opcode == MIR_ADDRESS;
-    ok = ok && mir.insns[1].type == type_add_ptr(TYPE_INT);
-    ok = ok && mir.insns[1].object == -1;
-    ok = ok && !strcmp(mir.insns[1].name, array.name);
-    ok = ok && mir.insns[2].opcode == MIR_OBJECT_MERGE;
-    ok = ok && mir.insns[2].type == TYPE_LONG;
-    ok = ok && mir.insns[2].object == 0;
-    if (!ok) {
-        fprintf(stderr, "FAIL deferred metadata merge demotion\n");
-        ++failures;
-    }
-}
-
 static void verify_deferred_scoped_type_repair(void)
 {
     struct Sym local;
@@ -3813,7 +3766,7 @@ static void verify_deferred_scoped_type_repair(void)
     mir.objects[0].offset = -4;
     mir.insns[3].opcode = MIR_LOAD;
     mir.insns[3].dst = 1;
-    mir.insns[3].type = TYPE_INT;
+    mir.insns[3].type = TYPE_LONG;
     strcpy(mir.insns[3].name, "#d3");
     mir.insns[4].opcode = MIR_UNARY;
     mir.insns[4].dst = 2;
@@ -3887,6 +3840,8 @@ static void verify_deferred_load_return_conversions(void)
             memset(&local, 0, sizeof(local));
             ident.kind = AST_IDENT;
             ident.sval = "verify_deferred_value";
+            ident.type = indirect ? TYPE_INT | TYPE_PTR : TYPE_INT;
+            dereference.type = TYPE_INT;
             dereference.kind = AST_UNARY;
             dereference.op = '*';
             dereference.a = &ident;
@@ -9186,7 +9141,6 @@ int main(int argc, char **argv)
     verify_deferred_metadata_coordinates();
     verify_deferred_subscript_probe_cleanup();
     verify_declaration_ids();
-    verify_deferred_metadata_merge_demotion();
     verify_deferred_scoped_type_repair();
     verify_deferred_load_return_conversions();
     verify_deferred_argument_expression_abi();

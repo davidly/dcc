@@ -14,14 +14,14 @@ DATA = ROOT / "src" / "dcc" / "dcc_mir_kview_data.inc"
 # app: (recorded function, ...); every app is compiled plain and in the runall
 # performance configuration, which share a record, and those in SEPARATE also with -c.
 MANIFEST = {
-    "attnc11": ("check_sequence", "count_predictions", "softmax"),
+    "attnc11": ("backward_pass", "check_sequence", "count_predictions", "softmax"),
     "bint": ("next", "run", "split_lines"),
     "catalan": ("div_small", "main"),
     "cint": ("preprocess",),
     "cobint": ("tokenize_stmt",),
     "cpmenumd": ("file_size",),
     "fint": ("next", "run_at"),
-    "forint": ("bump_sym_val",),
+    "forint": ("assign_pre", "bump_sym_val"),
     "ln2": ("add", "main", "mul_div"),
     "mir-clobber/direnum3": ("enumerate",),
     "mir-clobber/direnum9": ("enumerate",),

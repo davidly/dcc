@@ -1789,12 +1789,12 @@ static void mir_emit_object_merges(void)
         int kind = 0, for_init = 0;
         int hider = om_hider_id(mir.objects[object].name, &kind, &for_init);
 
-        if (bind_stats_enabled()) {
-            bind_stat("OM.merge");
-            if (hider < 0) {
-                bind_stat("OM.hider_ineligible");
-                bind_stat_join("OM.hider_ineligible", om_kind_name(kind, for_init), NULL);
-            }
+        if (bind_stats_enabled() && hider > 0) {
+            bind_stat("OM.hidden");
+            bind_stat_join("OM.hidden", om_kind_name(kind, for_init), NULL);
+        } else if (bind_stats_enabled() && hider < 0) {
+            bind_stat("OM.hider_ineligible");
+            bind_stat_join("OM.hider_ineligible", om_kind_name(kind, for_init), NULL);
         }
         /* Nothing in the loop can name a hidden object, so it does not change. */
         if (hider > 0)
@@ -11824,17 +11824,6 @@ static void mir_resolve_decl_ids(void)
                 insn->object = mir_find_replayed_object(slot->internal);
             if (insn->opcode == MIR_VLA_SIZE)
                 insn->immediate = slot->vla_size_offset;
-            if (insn->opcode == MIR_OBJECT_MERGE && bind_stats_enabled()) {
-                char key[40];
-
-                bind_stat("OM.id_stamped");
-                if (slot->renamed)
-                    bind_stat("OM.id_rewrite");
-                snprintf(key, sizeof(key), "%s.%s",
-                         om_kind_name(slot->kind, slot->for_init),
-                         !slot->renamed ? "U" : insn->object >= 0 ? "A" : "B");
-                bind_stat_join("OM.id_stamped", key, NULL);
-            }
         }
         base_slot = mir_resolve_decl_id_field(insn->base_name);
         if (base_slot != NULL)

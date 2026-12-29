@@ -37,14 +37,14 @@ def compile_source(env_value):
 class ParseTests(unittest.TestCase):
     def test_parse_sums_counters_across_functions(self):
         text = (
-            "; BIND-STATS fn=f M2.retype_untyped=1 A5.ident_type_int=3\n"
+            "; BIND-STATS fn=f M5.array_subscript=1 A5.ident_type_int=3\n"
             "; BIND-STATS fn=g A5.ident_type_int=4\n"
             "; BIND-STATS fn=<unit>\n"
             "unrelated diagnostic A5.ident_type_int=9\n"
         )
         self.assertEqual(
             bind_stats.parse_stats(text),
-            {"M2.retype_untyped": 1, "A5.ident_type_int": 7})
+            {"M5.array_subscript": 1, "A5.ident_type_int": 7})
 
     def test_aggregate_reports_total_and_apps(self):
         result = bind_stats.aggregate({
@@ -65,7 +65,7 @@ class ParseTests(unittest.TestCase):
                 path.read_text(encoding="utf-8", errors="replace")))
         keys = bind_stats.known_keys(source_dir)
         self.assertEqual(sorted(literals), keys)
-        self.assertIn("M2.retype_address", keys)
+        self.assertIn("M5.array_subscript", keys)
 
     def test_generator_failure_is_recorded_not_dropped(self):
         with tempfile.TemporaryDirectory(dir=str(ROOT / "build")) as name:
