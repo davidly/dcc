@@ -2611,6 +2611,15 @@ static struct MirInsn *mir_emit_scaled_offset(int count, int stride)
                            TYPE_INT, TYPE_INT);
 }
 
+/* A long value where only its low word matters, as a word. */
+static int mir_lower_word(int value)
+{
+    const struct MirInsn *definition = mir_definition(value);
+
+    return definition != NULL && type_is_long(definition->type)
+        ? mir_lower_conversion(value, TYPE_INT) : value;
+}
+
 static int mir_deferred_conversion_type(int value, int target_type)
 {
     const struct MirInsn *source;
@@ -3427,15 +3436,6 @@ static int mir_lvalue_type(const struct AstNode *node)
     return node->type != 0 ? node->type : ast_expr_type_for_sizeof(node);
 }
 
-/* A long value where only its low word matters, as a word. */
-static int mir_lower_word(int value)
-{
-    const struct MirInsn *definition = mir_definition(value);
-
-    return definition != NULL && type_is_long(definition->type)
-        ? mir_lower_conversion(value, TYPE_INT) : value;
-}
-
 /* A shift count may be any integer type, but the word shift emitters read
  * only its low byte from a word. A count of 32 or more is undefined, so a
  * long count narrows to int without changing any defined result. Long
@@ -3599,6 +3599,7 @@ static int mir_lower_compound_value(const struct AstNode *target,
     if (type_ptr_depth(target_type) > 0 &&
         (operation == '+' || operation == '-')) {
         int stride = mir_lvalue_step(target, target_type);
+        right = mir_lower_word(right);
         if (stride > 1)
             right = mir_emit_scaled_offset(right, stride)->dst;
     } else if (operation == TOK_SHL || operation == TOK_SHR) {

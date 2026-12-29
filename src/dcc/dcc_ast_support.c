@@ -386,6 +386,13 @@ static int ast_integer_compound_supported(const struct AstNode *n)
            ast_value_is_float_word(n->b);
 }
 
+/* The offset of `ptr += n` and `ptr -= n`. */
+static int ast_pointer_step_supported(const struct AstNode *n)
+{
+    return ast_expr_supported(n) &&
+           (ast_value_is_plain_int(n) || ast_value_is_long_word(n));
+}
+
 static int ast_assign_supported_uncached(const struct AstNode *n)
 {
     switch (n->kind) {
@@ -482,8 +489,7 @@ static int ast_assign_supported_uncached(const struct AstNode *n)
                     return type_size(elem) == 2 &&
                            expr_result_dead &&
                            (n->op == TOK_ADDEQ || n->op == TOK_SUBEQ) &&
-                           ast_expr_supported(n->b) &&
-                           ast_value_is_plain_int(n->b);
+                           ast_pointer_step_supported(n->b);
                 }
             }
             /* The common lvalue query above already returns for every long
@@ -658,7 +664,7 @@ static int ast_assign_supported_uncached(const struct AstNode *n)
                            ast_pointer_assign_rhs_supported(n->b);
                 if (type_size(field_type) == 2 &&
                     (n->op == TOK_ADDEQ || n->op == TOK_SUBEQ))
-                    return ast_value_is_plain_int(n->b);
+                    return ast_pointer_step_supported(n->b);
                 return 0;
             }
             if (!ast_value_is_plain_int(n->b)) {
@@ -701,8 +707,7 @@ static int ast_assign_supported_uncached(const struct AstNode *n)
                 return type_size(deref_type) == 2 &&
                        expr_result_dead &&
                        (n->op == TOK_ADDEQ || n->op == TOK_SUBEQ) &&
-                       ast_expr_supported(n->b) &&
-                       ast_value_is_plain_int(n->b);
+                       ast_pointer_step_supported(n->b);
             }
             if (ast_is_plain_int_type(deref_type) &&
                 (type_size(deref_type) == 1 || type_size(deref_type) == 2)) {
@@ -808,7 +813,7 @@ static int ast_assign_supported_uncached(const struct AstNode *n)
                  * decline only when the rhs isn't a supported plain int. */
                 if ((n->op == TOK_ADDEQ || n->op == TOK_SUBEQ) &&
                     expr_result_dead && type_ptr_depth(s->type) > 0)
-                    return ast_expr_supported(n->b) && ast_value_is_plain_int(n->b);
+                    return ast_pointer_step_supported(n->b);
                 return 0;
             }
             if (type_ptr_depth(s->type) > 0)
@@ -837,7 +842,7 @@ static int ast_assign_supported_uncached(const struct AstNode *n)
              * pointer, whose rhs 'inc16' local no longer fit), even though
              * the general path handles any plain-int rhs. */
             if (type_ptr_depth(s->type) > 0)
-                return ast_expr_supported(n->b) && ast_value_is_plain_int(n->b);
+                return ast_pointer_step_supported(n->b);
             if (n->b->kind == AST_INT_LIT)
                 return 1;
             if (n->b->kind == AST_IDENT) {
