@@ -2579,6 +2579,38 @@ static int mir_lower_conversion(int value, int target_type)
     return result;
 }
 
+static int mir_emit_constant(int type, long immediate)
+{
+    struct MirInsn *insn = mir_emit(MIR_CONST);
+
+    insn->dst = mir_new_value();
+    insn->type = type;
+    insn->immediate = immediate;
+    return insn->dst;
+}
+
+/* A binary operation of the given result type, computed in operand_type. */
+static struct MirInsn *mir_emit_binary(int operation, int left, int right,
+                                       int type, int operand_type)
+{
+    struct MirInsn *insn = mir_emit(MIR_BINARY);
+
+    insn->dst = mir_new_value();
+    insn->src1 = left;
+    insn->src2 = right;
+    insn->type = type;
+    insn->secondary_offset = operand_type;
+    insn->immediate = operation;
+    return insn;
+}
+
+/* A count of elements as a word count of bytes. */
+static struct MirInsn *mir_emit_scaled_offset(int count, int stride)
+{
+    return mir_emit_binary('*', count, mir_emit_constant(TYPE_INT, stride),
+                           TYPE_INT, TYPE_INT);
+}
+
 static int mir_deferred_conversion_type(int value, int target_type)
 {
     const struct MirInsn *source;
@@ -3384,13 +3416,17 @@ static int mir_lvalue_type(const struct AstNode *node)
 /* A shift count may be any integer type, but the word shift emitters read
  * only its low byte from a word. A count of 32 or more is undefined, so a
  * long count narrows to int without changing any defined result. Long
- * shifts already take a long count; leave their shape alone. */
+ * shifts already take a long count; leave their shape alone, and give a
+ * constant count the type of the shift. */
 static int mir_lower_shift_count(int count, int shifted_type)
 {
-    const struct MirInsn *definition = mir_definition(count);
+    struct MirInsn *definition = mir_mutable_definition(count);
 
-    if (type_size(shifted_type) > 2)
+    if (type_size(shifted_type) > 2) {
+        if (definition != NULL && definition->opcode == MIR_CONST)
+            definition->type = shifted_type;
         return count;
+    }
     if (definition != NULL && type_size(definition->type) == 4 &&
         !type_is_float(definition->type) &&
         type_ptr_depth(definition->type) == 0)
@@ -3543,22 +3579,8 @@ static int mir_lower_compound_value(const struct AstNode *target,
     if (type_ptr_depth(target_type) > 0 &&
         (operation == '+' || operation == '-')) {
         int stride = mir_lvalue_step(target, target_type);
-        if (stride > 1) {
-            int scale = mir_new_value();
-            int scaled = mir_new_value();
-            insn = mir_emit(MIR_CONST);
-            insn->dst = scale;
-            insn->type = TYPE_INT;
-            insn->immediate = stride;
-            insn = mir_emit(MIR_BINARY);
-            insn->dst = scaled;
-            insn->src1 = right;
-            insn->src2 = scale;
-            insn->type = TYPE_INT;
-            insn->secondary_offset = TYPE_INT;
-            insn->immediate = '*';
-            right = scaled;
-        }
+        if (stride > 1)
+            right = mir_emit_scaled_offset(right, stride)->dst;
     } else if (operation == TOK_SHL || operation == TOK_SHR) {
         /* Signed word counts already establish the promoted computation
          * during repair. Byte counts do not widen it, and unsigned word
@@ -3627,14 +3649,9 @@ static int mir_lower_compound_value(const struct AstNode *target,
             mir_mutable_definition(converted)->deferred_operand_types = 1;
         right = converted;
     }
-    value = mir_new_value();
-    insn = mir_emit(MIR_BINARY);
-    insn->dst = value;
-    insn->src1 = left;
-    insn->src2 = right;
-    insn->type = computation_type;
-    insn->secondary_offset = computation_type;
-    insn->immediate = operation;
+    insn = mir_emit_binary(operation, left, right, computation_type,
+                           computation_type);
+    value = insn->dst;
     /* A nested-block local's type is unknown until repair (0 here). */
     insn->deferred_operand_types = target_type == 0 || deferred_operands;
     /* Repair may widen the operation past the target (`(long)(a[i] -= kl)`),
@@ -3680,6 +3697,7 @@ static int mir_lower_incdec(const struct AstNode *operand, int operation,
     int operand_type;
     int lvalue_type;
     int narrow_result;
+    int computation_type;
     long step = 1;
 
     if (operand == NULL)
@@ -3726,24 +3744,20 @@ static int mir_lower_incdec(const struct AstNode *operand, int operation,
             mir_set_node_memory(insn, operand);
         mir_type_access_from_address(insn);
     }
+    computation_type = type_is_bool(operand_type) ? TYPE_INT : operand_type;
     one = mir_new_value();
     insn = mir_emit(type_is_float(operand_type) ? MIR_FLOAT_CONST : MIR_CONST);
     insn->dst = one;
-    insn->type = operand_type;
+    insn->type = computation_type;
     insn->immediate = type_is_float(operand_type) ? 0x3f800000L : step;
     /* A prefix ++/-- yields the stored value. For a nested-block local, whose
      * type is unknown until repair, the operation is typed by repair and its
      * value converted back to the local's type, so it wraps as the stored
      * value does. Known types keep the form existing matchers expect. */
     narrow_result = result_used && !postfix && operand_type == 0;
-    new_value = mir_new_value();
-    insn = mir_emit(MIR_BINARY);
-    insn->dst = new_value;
-    insn->src1 = old_value;
-    insn->src2 = one;
-    insn->type = operand_type;
-    insn->secondary_offset = operand_type;
-    insn->immediate = operation == TOK_INC ? '+' : '-';
+    insn = mir_emit_binary(operation == TOK_INC ? '+' : '-', old_value, one,
+                           computation_type, computation_type);
+    new_value = insn->dst;
     insn->deferred_operand_types = narrow_result;
     insn->deferred_incdec_type = operand_type == 0;
     if (operand->kind == AST_IDENT) {
@@ -3753,11 +3767,8 @@ static int mir_lower_incdec(const struct AstNode *operand, int operation,
     }
     if (narrow_result && operand->kind == AST_IDENT)
         new_value = mir_lower_ident_assignment_conversion(new_value, operand);
-    if (type_is_bool(operand_type)) {
-        insn->type = TYPE_INT;
-        insn->secondary_offset = TYPE_INT;
+    if (type_is_bool(operand_type))
         new_value = mir_lower_conversion(new_value, operand_type);
-    }
     if (operand->kind == AST_IDENT) {
         mir_emit_ident_store(operand, new_value);
     } else {
@@ -4533,22 +4544,8 @@ static void mir_va_cursor_store(const struct AstNode *cursor, int address,
 
 static int mir_va_advance(int cursor_value, int type, long step)
 {
-    struct MirInsn *insn;
-    int amount = mir_new_value();
-    int next = mir_new_value();
-
-    insn = mir_emit(MIR_CONST);
-    insn->dst = amount;
-    insn->type = type;
-    insn->immediate = step;
-    insn = mir_emit(MIR_BINARY);
-    insn->dst = next;
-    insn->src1 = cursor_value;
-    insn->src2 = amount;
-    insn->type = type;
-    insn->secondary_offset = type;
-    insn->immediate = '+';
-    return next;
+    return mir_emit_binary('+', cursor_value, mir_emit_constant(type, step),
+                           type, type)->dst;
 }
 
 /* Lowers va_start, va_arg, va_end and va_copy. An aggregate va_arg yields
@@ -5032,21 +5029,9 @@ static int mir_lower_expr_impl(const struct AstNode *node)
                 type_is_long(offset_definition->type))
                 right = mir_lower_conversion(right, TYPE_INT);
             if (stride > 1) {
-                int scale = mir_new_value();
-                int scaled = mir_new_value();
-                insn = mir_emit(MIR_CONST);
-                insn->dst = scale;
-                insn->type = TYPE_INT;
-                insn->immediate = stride;
-                insn = mir_emit(MIR_BINARY);
-                insn->dst = scaled;
-                insn->src1 = right;
-                insn->src2 = scale;
-                insn->type = TYPE_INT;
-                insn->secondary_offset = TYPE_INT;
-                insn->immediate = '*';
+                insn = mir_emit_scaled_offset(right, stride);
                 insn->pointer_offset_scale = 1;
-                right = scaled;
+                right = insn->dst;
             }
         } else if (node->op == '+' && node->b != NULL &&
                    right_is_pointer && !left_is_pointer) {
@@ -5076,22 +5061,10 @@ static int mir_lower_expr_impl(const struct AstNode *node)
                 }
             }
             if (stride > 1) {
-                int scale = mir_new_value();
-                int scaled = mir_new_value();
-                insn = mir_emit(MIR_CONST);
-                insn->dst = scale;
-                insn->type = TYPE_INT;
-                insn->immediate = stride;
-                insn = mir_emit(MIR_BINARY);
-                insn->dst = scaled;
-                insn->src1 = left;
-                insn->src2 = scale;
-                insn->type = TYPE_INT;
-                insn->secondary_offset = TYPE_INT;
-                insn->immediate = '*';
+                insn = mir_emit_scaled_offset(left, stride);
                 insn->pointer_offset_scale = 1;
                 left = right;
-                right = scaled;
+                right = insn->dst;
             }
         }
         if (node->operand_type != 0 &&
@@ -5198,23 +5171,13 @@ static int mir_lower_expr_impl(const struct AstNode *node)
                 stride = type_index_elem_size(left_pointer_type);
             mir.has_pointer_difference = 1;
             if (stride > 1) {
-                int divisor = mir_new_value();
-                int difference = mir_new_value();
                 insn->type = TYPE_INT;
                 insn->secondary_offset = TYPE_INT;
-                insn = mir_emit(MIR_CONST);
-                insn->dst = divisor;
-                insn->type = TYPE_INT;
-                insn->immediate = stride;
-                insn = mir_emit(MIR_BINARY);
-                insn->dst = difference;
-                insn->src1 = value;
-                insn->src2 = divisor;
-                insn->type = TYPE_INT;
-                insn->secondary_offset = TYPE_INT;
-                insn->immediate = '/';
+                insn = mir_emit_binary('/', value,
+                                       mir_emit_constant(TYPE_INT, stride),
+                                       TYPE_INT, TYPE_INT);
                 insn->pointer_difference_stride = 1;
-                value = difference;
+                value = insn->dst;
             }
         }
         return value;
@@ -6083,13 +6046,14 @@ static void mir_lower_stmt(const struct AstNode *node)
     int top_label;
     int continue_label;
     int next_label;
-    int case_value;
+    int switch_type;
     int compare_value;
     int counter_proof;
     int constant_trips;
     int init_declaration;
     int truth_budget;
     struct MirSwitchContext *switch_context;
+    const struct MirInsn *definition;
     int i;
 
     if (node == NULL)
@@ -6195,6 +6159,11 @@ static void mir_lower_stmt(const struct AstNode *node)
         if (mir.switch_depth >= MAX_FLOW || mir.flow_depth >= MAX_FLOW)
             break;
         condition = mir_lower_expr(node->a);
+        definition = mir_definition(condition);
+        /* The cases are compared in the promoted type of the condition. A
+         * constant without a type is an int, as the exact kernels expect. */
+        switch_type = promote_int_type(definition != NULL && definition->type != 0
+            ? definition->type : ast_expr_type_for_sizeof(node->a));
         switch_context = &mir.switches[mir.switch_depth++];
         memset(switch_context, 0, sizeof(*switch_context));
         switch_context->default_label = -1;
@@ -6202,18 +6171,12 @@ static void mir_lower_stmt(const struct AstNode *node)
         mir_collect_switch_labels(node->b, switch_context);
         for (i = 0; i < switch_context->count; ++i) {
             next_label = mir_new_label();
-            case_value = mir_new_value();
-            insn = mir_emit(MIR_CONST);
-            insn->dst = case_value;
-            insn->type = node->a != NULL ? node->a->type : TYPE_INT;
-            insn->immediate = switch_context->values[i];
-            compare_value = mir_new_value();
-            insn = mir_emit(MIR_BINARY);
-            insn->dst = compare_value;
-            insn->src1 = condition;
-            insn->src2 = case_value;
-            insn->type = TYPE_INT;
-            insn->immediate = TOK_EQ;
+            compare_value = mir_emit_binary(
+                TOK_EQ, condition,
+                mir_emit_constant(type_size(node->a->type) < type_size(switch_type)
+                                      ? switch_type : node->a->type,
+                                  switch_context->values[i]),
+                TYPE_INT, switch_type)->dst;
             insn = mir_emit(MIR_BRANCH_FALSE);
             insn->src1 = compare_value;
             insn->label = next_label;
@@ -7298,6 +7261,7 @@ static void mir_mark_body_initializer(struct MirInsn *store, int start)
 void mir_capture_initializer(const struct AstNode *expr)
 {
     struct MirInsn *store;
+    const struct MirInsn *definition;
     int value;
 
     if (!mir.active)
@@ -7337,19 +7301,15 @@ void mir_capture_initializer(const struct AstNode *expr)
         mir.vla_target = NULL;
         value = mir_lower_expr(expr);
         if (target->elem_size > 1) {
-            int scale = mir_new_value();
-            int bytes = mir_new_value();
-            struct MirInsn *insn = mir_emit(MIR_CONST);
-            insn->dst = scale;
-            insn->type = TYPE_INT;
-            insn->immediate = target->elem_size;
-            insn = mir_emit(MIR_BINARY);
-            insn->dst = bytes;
-            insn->src1 = value;
-            insn->src2 = scale;
-            insn->type = TYPE_INT;
-            insn->immediate = '*';
-            value = bytes;
+            struct MirInsn *bytes;
+
+            definition = mir_definition(value);
+            if (definition != NULL && type_is_long(definition->type))
+                value = mir_lower_conversion(value, TYPE_INT);
+            bytes = mir_emit_scaled_offset(value, target->elem_size);
+            /* The exact kernels expect no operand type here. */
+            bytes->secondary_offset = 0;
+            value = bytes->dst;
         }
         store = mir_emit(MIR_VLA_ALLOC);
         store->src1 = value;

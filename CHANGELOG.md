@@ -62,6 +62,9 @@
 - An update of a variable right after an `if` in a function with a variable-length
   array reads the value of the branch taken (BUG-350).
 - A word multiplied by a constant with shifts is no longer stored and read back first.
+- The types of `switch`, shifts, `++` and `--` are settled when they are lowered, and
+  the pass that corrected them later is gone. A variable-length array with a `long`
+  bound computes its size in 16 bits.
 - A block object is found by its declaration in every stage of the compiler, no
   longer by its spelling.
 
