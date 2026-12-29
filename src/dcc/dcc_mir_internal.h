@@ -367,6 +367,7 @@ struct MirFunction {
     /* The object lowering chose for each nested-block local's name. */
     char (*block_binding_names)[64];
     int *block_binding_objects;
+    int *block_binding_ids;     /* the binding's declaration id, 0 while unknown */
     int block_binding_count;
     int block_binding_capacity;
     int has_declared_register_object;

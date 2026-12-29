@@ -381,6 +381,7 @@ void mir_reserve_block_binding(int index)
         return;
     MIR_GROW_COLUMN(mir.block_binding_names);
     MIR_GROW_COLUMN(mir.block_binding_objects);
+    MIR_GROW_COLUMN(mir.block_binding_ids);
     mir.block_binding_capacity = column_capacity_after(capacity, index);
 }
 
@@ -477,8 +478,10 @@ void mir_free_function_tables(void)
     mir.alias_capacity = 0;
     free(mir.block_binding_names);
     free(mir.block_binding_objects);
+    free(mir.block_binding_ids);
     mir.block_binding_names = NULL;
     mir.block_binding_objects = NULL;
+    mir.block_binding_ids = NULL;
     mir.block_binding_capacity = 0;
     free(mir.scope_points);
     mir.scope_points = NULL;
@@ -1424,6 +1427,7 @@ static void mir_add_block_binding(int object, const char *name)
 {
     mir_reserve_block_binding(mir.block_binding_count);
     mir_copy_name(mir.block_binding_names[mir.block_binding_count], name);
+    mir.block_binding_ids[mir.block_binding_count] = 0;
     mir.block_binding_objects[mir.block_binding_count++] = object;
 }
 
@@ -1542,6 +1546,21 @@ static const struct MirDeclId *mir_renamed_declaration(const char *internal)
     return NULL;
 }
 
+/* The declaration of a block binding. A published one never changes, so it is
+ * looked up once: every block that reuses a name asks for all of its bindings. */
+static const struct MirDeclId *mir_binding_declaration(int binding)
+{
+    if (mir.block_binding_ids[binding] == 0) {
+        const struct MirDeclId *slot =
+            mir_renamed_declaration(mir.block_binding_names[binding]);
+
+        if (slot == NULL)
+            return NULL;
+        mir.block_binding_ids[binding] = (int)(slot - mir_decl_ids) + 1;
+    }
+    return &mir_decl_ids[mir.block_binding_ids[binding] - 1];
+}
+
 static int mir_spans_overlap(int declaration, int other)
 {
     return other < 0 || declaration < 0 ||
@@ -1567,7 +1586,7 @@ static int mir_object_scope_overlaps(int object, const char *name)
                 mir.declaration_scope_ends[slot->declaration] < 0)
                 return 0;
         }
-        other = mir_renamed_declaration(mir.block_binding_names[binding]);
+        other = mir_binding_declaration(binding);
         if (other != NULL && other != slot && other->declaration >= 0 &&
             mir_spans_overlap(slot->declaration, other->declaration))
             return 1;
