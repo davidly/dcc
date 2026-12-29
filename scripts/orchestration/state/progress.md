@@ -829,3 +829,9 @@ Probes and generators for the parked sizeof step: repro-s6/probes (362 programs)
 - Dave decides on the questions in both reports. Suggested next: review and land `s6-narrow-proof-parked` (BUG-375), then the type representation, prompt `execute-type-representation.md`, which starts with BUG-368 to 370.
 - Dead-code limit 2. Next free bug number: BUG-379, meant for the block extern crash in `reports/s6l.md`. Parked: `s6-sizeof-parked3`, `s6-callee-parked`, `s6-sizeof-elem-parked`, `s6-rowstep-parked`, `s6-declarators-parked`, `s6-narrow-proof-parked`, `s6-narrow-elements`.
 - Generators and forms of the reviews: `repro-s6/hidden-names/` and `repro-s6/narrowing/`.
+
+## CURRENT STATE / WHERE TO RESUME (2026-12-30, narrowing proof; supersedes the entry above; the session resumes from THIS entry)
+- BUG-375, 376 and 379 are fixed: report `reports/s6nar.md`, final code 2dc20f64. Dave agreed to the raised rows of tcaslv and tqsort. Repair-free compiles stay at 97.5%.
+- Next: the type representation, prompt `execute-type-representation.md`. It starts with a written design, then BUG-368 to 370.
+- Dead-code limit 2. Next free bug number: BUG-381. Parked: `s6-sizeof-parked3`, `s6-callee-parked`, `s6-sizeof-elem-parked`, `s6-rowstep-parked`, `s6-declarators-parked`. The branches `s6-narrow-proof-parked` and `s6-narrow-elements` have landed in a newer form.
+- ssh name of the host bee is `dgbee`; `bee` is an old address.
