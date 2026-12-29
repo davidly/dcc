@@ -258,6 +258,7 @@ const struct DeclEnv DECL_ENV_LIVE = {
     try_narrow_local_int_array,
     try_narrow_register_scalar,
     try_narrow_for_counter,
+    local_name_used_ahead,
     declare_block_function
 };
 
@@ -382,7 +383,7 @@ static enum DeclResolveStatus decl_parse_static_declarator(const struct DeclBase
 
 /* Copy the parser globals the install reads. Runs at the end of resolve, the
  * point where the installers read them live. */
-static void decl_snapshot_globals(struct LocalDeclResult *r)
+void decl_snapshot_globals(struct LocalDeclResult *r)
 {
     r->elem_stride = current_field_array_elem_size;
     r->dim_count = g_last_array_dim_count;
@@ -504,7 +505,7 @@ enum DeclResolveStatus decl_resolve_declarator(const struct DeclEnv *env,
         int is_vla = capturing ? (r->vla_pending && (r->arrlen > 0 || r->dim_count > 0))
                                : r->vla_pending;
 
-        r->pruned = !is_vla && !local_name_used_ahead(r->source_name);
+        r->pruned = !is_vla && !env->used_ahead(r->source_name);
     }
     s3p1_decl((int)mode, 0, 0, s3_declared, r, s3_end, s3_init);
     return DECL_RESOLVE_OBJECT;

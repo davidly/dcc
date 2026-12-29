@@ -2948,28 +2948,25 @@ int g_bind_tag_skip;
 static struct AstTagProof s_probed_proof;
 static int s_probed_tag_skip;
 static int s_probed_nglobals;
-static int s_probed_overlay;
 
-void ast_bind_probe_enter(void)
+void ast_bind_probe_enter(const struct AstArena *ar)
 {
     s_probed_proof = s_proof;
     s_probed_tag_skip = g_bind_tag_skip;
     s_probed_nglobals = nglobals;
-    s_probed_overlay = g_bind_overlay_on;
     memset(&s_proof, 0, sizeof(s_proof));
     g_bind_tag_skip = 0;
+    ast_bind_session_open(ar);
 }
 
 void ast_bind_probe_leave(void)
 {
+    ast_bind_session_close();
     free(s_proof.e);
     s_proof = s_probed_proof;
     s_proof.probed = 1;
     g_bind_tag_skip = s_probed_tag_skip;
-    /* Binding the tags of a declaration turns the overlay off. */
-    g_bind_overlay_on = s_probed_overlay;
-    if (g_bind_overlay_on)
-        drop_globals_from(s_probed_nglobals);
+    drop_globals_from(s_probed_nglobals);
 }
 
 static void ast_proof_note(long pos, int kind, int clean,
@@ -3383,6 +3380,47 @@ static void ast_decl_span_note_enum_uses(struct AstArena *ar, const struct AstNo
     ast_decl_span_restore(&save);
 }
 
+/* Skips the initializer of a declarator, if any, up to the ',' or ';' after it. */
+static void ast_skip_declarator_tail(void)
+{
+    int depth = 0;
+
+    while (g_lex.tok.kind != TOK_EOF &&
+           !(depth == 0 && (g_lex.tok.kind == ',' || g_lex.tok.kind == ';'))) {
+        depth += (g_lex.tok.kind == '(' || g_lex.tok.kind == '[' || g_lex.tok.kind == '{') -
+                 (g_lex.tok.kind == ')' || g_lex.tok.kind == ']' || g_lex.tok.kind == '}');
+        next_token();
+    }
+}
+
+/* Binds the declarators from the current token to the ';' and adds their records
+ * to the span. Returns 0 when one could not be read. */
+static int ast_bind_declarators(struct DeclSpan *sp, const struct DeclBase *base,
+                                int is_static, int for_init, int *has_vla)
+{
+    struct AstBoundDecl **tail = &sp->bound;
+    struct LocalDeclResult r;
+    int index = 0;
+
+    while (*tail != NULL) {
+        tail = &(*tail)->next;
+        index++;
+    }
+    do {
+        enum DeclResolveStatus status = is_static
+            ? decl_resolve_static_declarator(ast_bind_env(), base, &r)
+            : decl_resolve_declarator(ast_bind_env(), base, DECL_MODE_BIND, &r);
+
+        if (status == DECL_RESOLVE_ABORT || status == DECL_RESOLVE_STOP)
+            return 0;
+        *tail = ast_bind_record_new(index++, &r, status, is_static, for_init);
+        *has_vla |= (*tail)->view.is_vla;
+        tail = &(*tail)->next;
+        ast_skip_declarator_tail();
+    } while (accept(','));
+    return g_lex.tok.kind == ';';
+}
+
 /* Resolves the declarators of a block or for-init declaration once, at AST
  * build, and keeps the results on the span for the replay to publish under
  * their ids (dcc_ast_bind_audit.c). The parser state, the lexer and the
@@ -3396,10 +3434,7 @@ static void ast_decl_span_bind(struct AstArena *ar, const struct AstNode *n, int
 {
     struct DeclSpan *sp;
     struct DeclSpanSave save;
-    struct AstBoundDecl **tail;
     struct DeclBase decl_base;
-    struct LocalDeclResult r;
-    int index = 0;
     int is_static;
     int ok = 1;
     int base;
@@ -3457,7 +3492,6 @@ static void ast_decl_span_bind(struct AstArena *ar, const struct AstNode *n, int
     ast_block_decl_count = 0;
     ast_block_enum_floor = -1;
     ast_bind_begin(scope_mark);
-    tail = &sp->bound;
     g_decl.is_extern = 0;
     is_static = g_lex.tok.kind == TOK_STATIC;
     if (tag_pre >= 0) {
@@ -3472,35 +3506,7 @@ static void ast_decl_span_bind(struct AstArena *ar, const struct AstNode *n, int
     }
     if (ok && g_lex.tok.kind != ';') {
         decl_base_capture(&decl_base, base);
-        for (;;) {
-            enum DeclResolveStatus status = is_static
-                ? decl_resolve_static_declarator(&DECL_ENV_BIND, &decl_base, &r)
-                : decl_resolve_declarator(&DECL_ENV_BIND, &decl_base, DECL_MODE_BIND, &r);
-            struct AstBoundDecl *rec;
-            int depth = 0;
-
-            if (status == DECL_RESOLVE_ABORT || status == DECL_RESOLVE_STOP) {
-                ok = 0;
-                break;
-            }
-            rec = ast_bind_record_new(index++, &r, status, is_static, for_init);
-            has_vla |= rec->view.is_vla;
-            *tail = rec;
-            tail = &rec->next;
-            while (g_lex.tok.kind != TOK_EOF &&
-                   !(depth == 0 && (g_lex.tok.kind == ',' || g_lex.tok.kind == ';'))) {
-                if (g_lex.tok.kind == '(' || g_lex.tok.kind == '[' || g_lex.tok.kind == '{')
-                    depth++;
-                else if (g_lex.tok.kind == ')' || g_lex.tok.kind == ']' ||
-                         g_lex.tok.kind == '}')
-                    depth--;
-                next_token();
-            }
-            if (!accept(',')) {
-                ok = g_lex.tok.kind == ';';
-                break;
-            }
-        }
+        ok = ast_bind_declarators(sp, &decl_base, is_static, for_init, &has_vla);
     }
     if (tag_pre >= 0) {
         g_bind_tag_skip = 0;
@@ -3666,61 +3672,81 @@ static void ast_decl_span_add_binding(struct AstArena *ar, struct DeclSpan *sp,
     sp->bindings = binding;
 }
 
-/* A look-ahead over the rest of a block walks declarations without entering
- * them. These two keep their names and types for the statements that follow:
- * the first for the declaration at the lexer, the second for `name` and the
- * declarators after it, of base type `base`. ast_lookahead_decls_end drops them. */
-int ast_lookahead_decl(struct AstArena *ar)
+/* Binds the declaration that was just read into `child`, a span of an open block. */
+static void ast_decl_span_enter(struct AstArena *ar, struct AstNode *child, int bind_mark)
 {
-    const struct AstNode *decl = ast_build_decl_span(ar);
+    ast_decl_span_bind_tags(ar, child);
+    ast_decl_span_note_enum_uses(ar, child);
+    ast_decl_span_bind_names(child, 1);
+    ast_decl_span_bind(ar, child, bind_mark, 0);
+}
+
+/* A look-ahead over the rest of a block binds the declarations it reads for the
+ * statements that follow: the first function the one at the lexer, the second
+ * `name`, whose declarator was just read, and the declarators after it.
+ * ast_lookahead_decls_end drops them. */
+int ast_lookahead_decl(struct AstArena *ar, int bind_mark)
+{
+    struct AstNode *decl = ast_build_decl_span(ar);
 
     if (decl == NULL)
         return 0;
-    ast_decl_span_bind_names(decl, 0);
     ast_block_decl_push(decl);
+    ast_decl_span_enter(ar, decl, bind_mark);
     return 1;
 }
 
-void ast_lookahead_siblings(struct AstArena *ar, const char *name, int base, int is_array)
+int ast_lookahead_siblings(struct AstArena *ar, const char *name, int type, int arrlen,
+                           int total_elems, int bind_mark)
 {
     struct AstNode *decl = ast_new(ar, AST_DECL);
     struct DeclSpan *sp = (struct DeclSpan *)ast_arena_alloc(ar, sizeof(*sp));
-    int depth = 0;
+    struct LocalDeclResult r;
+    struct DeclBase base;
+    const struct AstBoundDecl *rec;
+    int has_vla = 0;
+    int ok = 1;
 
     memset(sp, 0, sizeof(*sp));
+    memset(&r, 0, sizeof(r));
     decl->aux = sp;
-    /* The lexer is just past `name`. */
-    ast_decl_span_add_binding(ar, sp, name, g_lex.tok_start_pos - 1, base, is_array);
-    while (g_lex.tok.kind != TOK_EOF && !(depth == 0 && g_lex.tok.kind == ';')) {
-        if (depth == 0 && accept(',')) {
-            int type = base;
-
-            while (accept('*'))
-                type = type_add_ptr(type);
-            if (g_lex.tok.kind == TOK_ID) {
-                char *sibling = cur_text(ar);
-                long pos = g_lex.tok_start_pos;
-
-                next_token();
-                ast_decl_span_add_binding(ar, sp, sibling, pos, type, g_lex.tok.kind == '[');
-            }
-            continue;
-        }
-        depth += (g_lex.tok.kind == '(' || g_lex.tok.kind == '[' || g_lex.tok.kind == '{') -
-                 (g_lex.tok.kind == ')' || g_lex.tok.kind == ']' || g_lex.tok.kind == '}');
-        next_token();
-    }
-    next_token();
+    snprintf(r.source_name, sizeof(r.source_name), "%s", name);
+    r.type = type;
+    r.arrlen = arrlen;
+    r.total_elems = total_elems;
+    r.s3p1_pos = g_lex.tok_start_pos - 1;
+    decl_snapshot_globals(&r);
+    decl_base_capture(&base, type);
+    ast_bind_begin(bind_mark);
+    sp->bound = ast_bind_record_new(0, &r, DECL_RESOLVE_OBJECT, 0, 0);
+    ast_skip_declarator_tail();
+    if (accept(','))
+        ok = ast_bind_declarators(sp, &base, 0, 0, &has_vla);
+    ast_bind_end();
+    sp->bind_state = ok ? 1 : 2;
+    for (rec = sp->bound; rec != NULL; rec = rec->next)
+        ast_decl_span_add_binding(ar, sp, ast_arena_strdup(ar, rec->r.source_name),
+                                  rec->r.s3p1_pos, 0, rec->view.is_array);
     ast_block_decl_push(decl);
+    if (ok)
+        next_token();
+    return ok;
 }
+
+/* The enumerators of the look-ahead are those of a block of its own. */
+static int s_lookahead_enum_floor;
 
 int ast_lookahead_decls_begin(void)
 {
+    s_lookahead_enum_floor = ast_block_enum_floor;
+    if (ast_block_enum_floor < 0)
+        ast_block_enum_floor = nenum_consts;
     return ast_block_decl_count;
 }
 
 void ast_lookahead_decls_end(int mark)
 {
+    ast_block_enum_floor = s_lookahead_enum_floor;
     ast_block_decl_count = mark;
 }
 
@@ -3774,10 +3800,7 @@ static struct AstNode *ast_build_compound_stmt(struct AstArena *ar)
                 ast_scan_decl_span(child);
                 g_decl = saved_decl;
             } else {
-                ast_decl_span_bind_tags(ar, child);
-                ast_decl_span_note_enum_uses(ar, child);
-                ast_decl_span_bind_names(child, 1);
-                ast_decl_span_bind(ar, child, bind_mark, 0);
+                ast_decl_span_enter(ar, child, bind_mark);
             }
             ast_list_push(ar, n, child);
             continue;

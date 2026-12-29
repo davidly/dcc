@@ -100,6 +100,8 @@
 - A bit-field on the left of a compound assignment with a `float` is converted to `float` (BUG-363).
 - A function no longer stops the compiler with "restored MIR failed verification" when a rewrite of it is declined (BUG-364).
 - A pointer can be returned from a function of type `_Bool` (BUG-365).
+- An `int` array keeps values above 255 that come from an enumeration constant
+  declared after it in the block, when an outer constant has the same name (BUG-373).
 - A block object is found by its declaration in every stage of the compiler, no
   longer by its spelling.
 

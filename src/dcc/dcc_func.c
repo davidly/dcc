@@ -2704,9 +2704,10 @@ static int narrow_skip_declaration_statement(void)
  * AST builder). `name`, of type `base`, is the declarator being proven.
  * A typedef, or any other construct ast_build_stmt itself declines, still
  * aborts the whole speculative parse (returns NULL) rather than guessing. */
-static struct AstNode *narrow_build_rest_of_block(struct AstArena *ar, const char *name, int base,
-                                                  int is_array)
+static struct AstNode *narrow_build_rest_of_block(struct AstArena *ar, const char *name, int type,
+                                                  int arrlen, int total_elems)
 {
+    int bind_mark = ast_bind_scope_mark();
     struct AstNode *seq;
     LexState lex;
 
@@ -2727,7 +2728,8 @@ static struct AstNode *narrow_build_rest_of_block(struct AstArena *ar, const cha
     if (!narrow_skip_declaration_statement())
         return NULL;
     lex_restore(&lex);
-    ast_lookahead_siblings(ar, name, base, is_array);
+    if (!ast_lookahead_siblings(ar, name, type, arrlen, total_elems, bind_mark))
+        return NULL;
 
     seq = ast_new(ar, AST_COMPOUND);
     while (g_lex.tok.kind != '}' && g_lex.tok.kind != TOK_EOF) {
@@ -2738,7 +2740,7 @@ static struct AstNode *narrow_build_rest_of_block(struct AstArena *ar, const cha
             if (!narrow_skip_declaration_statement())
                 return NULL;
             lex_restore(&lex);
-            if (!ast_lookahead_decl(ar))
+            if (!ast_lookahead_decl(ar, bind_mark))
                 return NULL;
             continue;
         }
@@ -2782,15 +2784,17 @@ static int narrow_sizeof_names(const char *name, const LexState *end)
 }
 
 static struct AstNode *narrow_build_speculative_scope(struct AstArena *ar, const char *name,
-                                                      int base, int is_array)
+                                                      int type, int arrlen, int total_elems)
 {
     int mark = ast_lookahead_decls_begin();
     LexState start = lex_save();
     struct AstNode *seq;
 
     g_s3p1_narrow++;
-    ast_bind_probe_enter();
-    seq = narrow_build_rest_of_block(ar, name, base, is_array);
+    ast_bind_probe_enter(ar);
+    enter_tag_scope();
+    seq = narrow_build_rest_of_block(ar, name, type, arrlen, total_elems);
+    leave_tag_scope();
     ast_bind_probe_leave();
     g_s3p1_narrow--;
     if (seq != NULL) {
@@ -2937,6 +2941,44 @@ static void spec_parse_restore(const SpecParseState *s)
     g_vla_dim_tok = s->vla_bound.tok;
 }
 
+/* The common part of the three look-aheads below: builds the rest of the block
+ * and asks dcc_array_narrow.c for the proof. Later declarations are bound but not
+ * installed, so a reference to one can trip a false diagnostic: the parse is
+ * inert (asm_suppress_depth). Probes do not nest (see DECL_ENV_PROBE), so one
+ * arena serves all. */
+enum NarrowProof { NARROW_ARRAY, NARROW_REGISTER, NARROW_COUNTER };
+
+static int narrow_prove(const char *name, int type, int arrlen, int total_elems,
+                        enum NarrowProof proof)
+{
+    static struct AstArena arena;
+    static int inited;
+    LexState lex = lex_save();
+    SpecParseState parser = spec_parse_save();
+    struct NarrowWindow win;
+    struct AstNode *seq;
+    int result = 0;
+
+    if (!inited) {
+        ast_arena_init(&arena);
+        inited = 1;
+    }
+    ast_arena_reset(&arena);
+    win.start = g_lex.tok_start_pos;
+    asm_suppress_depth++;
+    seq = narrow_build_speculative_scope(&arena, name, type, arrlen, total_elems);
+    asm_suppress_depth--;
+    win.end = g_lex.tok_start_pos;
+    if (seq != NULL)
+        result = proof == NARROW_ARRAY ? narrow_array_is_byte_safe(seq, name, &win)
+               : proof == NARROW_REGISTER ? narrow_scalar_is_byte_safe(seq, name, &win)
+               : narrow_for_counter_is_byte_safe(seq, name, (type & TYPE_UNSIGNED) != 0);
+    ast_bind_session_drop();
+    lex_restore(&lex);
+    spec_parse_restore(&parser);
+    return result;
+}
+
 /* Speculatively parses the rest of the enclosing block (from the current
  * position, which must be right after an eligible array declarator with no
  * initializer) into an AST, then asks dcc_array_narrow.c whether every
@@ -2953,45 +2995,12 @@ static void spec_parse_restore(const SpecParseState *s)
  * cannot handle at all - rather than guess. */
 int try_narrow_local_int_array(const char *name, int type, int arrlen, int total_elems)
 {
-    LexState _ls;
-    SpecParseState _sp;
-    static struct AstArena narrow_scratch_arena;
-    static int narrow_scratch_inited;
-    struct AstNode *seq;
-    struct NarrowWindow win;
-    int result;
-
     if (opt_no_narrow)
         return 0;
     if ((type & 15) != TYPE_INT || type_ptr_depth(type) != 0 || type_is_struct_object(type) ||
         (arrlen <= 0 && total_elems <= 0) || g_lex.tok.kind == '=' || g_last_array_dim_count > 1)
         return 0;
-
-    if (!narrow_scratch_inited) {
-        ast_arena_init(&narrow_scratch_arena);
-        narrow_scratch_inited = 1;
-    }
-    ast_arena_reset(&narrow_scratch_arena);
-
-    _ls = lex_save();
-    _sp = spec_parse_save();
-    win.start = g_lex.tok_start_pos;
-
-    /* Same rationale as record_narrow_return_expr_if_simple: this walks
-     * forward through code whose later declarations (if any follow) have
-     * not been (re-)entered into the symbol table for this pass, so a
-     * reference to one can misresolve and trip a false-positive diagnostic;
-     * asm_suppress_depth marks the parse as inert so dcc_error_at drops it. */
-    asm_suppress_depth++;
-    seq = narrow_build_speculative_scope(&narrow_scratch_arena, name, type, 1);
-    asm_suppress_depth--;
-    win.end = g_lex.tok_start_pos;
-    result = (seq != NULL) ? narrow_array_is_byte_safe(seq, name, &win) : 0;
-
-    lex_restore(&_ls);
-    spec_parse_restore(&_sp);
-
-    return result;
+    return narrow_prove(name, type, arrlen, total_elems, NARROW_ARRAY);
 }
 
 /* Scalar counterpart of try_narrow_local_int_array: proves a plain
@@ -3052,40 +3061,12 @@ int try_narrow_local_int_array(const char *name, int type, int arrlen, int total
 int try_narrow_register_scalar(const char *name, int type, int is_register,
                                int arrlen, int total_elems)
 {
-    LexState _ls;
-    SpecParseState _sp;
-    static struct AstArena narrow_scalar_scratch_arena;
-    static int narrow_scalar_scratch_inited;
-    struct AstNode *seq;
-    struct NarrowWindow win;
-    int result;
-
     if (opt_no_narrow)
         return 0;
     if (!is_register || (type & 15) != TYPE_INT || type_ptr_depth(type) != 0 ||
         type_is_struct_object(type) || arrlen > 0 || total_elems > 0 || g_lex.tok.kind == '=')
         return 0;
-
-    if (!narrow_scalar_scratch_inited) {
-        ast_arena_init(&narrow_scalar_scratch_arena);
-        narrow_scalar_scratch_inited = 1;
-    }
-    ast_arena_reset(&narrow_scalar_scratch_arena);
-
-    _ls = lex_save();
-    _sp = spec_parse_save();
-    win.start = g_lex.tok_start_pos;
-
-    asm_suppress_depth++;
-    seq = narrow_build_speculative_scope(&narrow_scalar_scratch_arena, name, type, 0);
-    asm_suppress_depth--;
-    win.end = g_lex.tok_start_pos;
-    result = (seq != NULL) ? narrow_scalar_is_byte_safe(seq, name, &win) : 0;
-
-    lex_restore(&_ls);
-    spec_parse_restore(&_sp);
-
-    return result;
+    return narrow_prove(name, type, arrlen, total_elems, NARROW_REGISTER);
 }
 
 /* Third narrowing trigger, independent of both of the above: proves a plain
@@ -3100,37 +3081,12 @@ int try_narrow_register_scalar(const char *name, int type, int is_register,
  * smaller in scope than that attempt, so it carries none of that risk. */
 int try_narrow_for_counter(const char *name, int type, int arrlen, int total_elems)
 {
-    LexState _ls;
-    SpecParseState _sp;
-    static struct AstArena narrow_for_scratch_arena;
-    static int narrow_for_scratch_inited;
-    struct AstNode *seq;
-    int result;
-
     if (opt_no_narrow)
         return 0;
     if ((type & 15) != TYPE_INT || type_ptr_depth(type) != 0 ||
         type_is_struct_object(type) || arrlen > 0 || total_elems > 0 || g_lex.tok.kind == '=')
         return 0;
-
-    if (!narrow_for_scratch_inited) {
-        ast_arena_init(&narrow_for_scratch_arena);
-        narrow_for_scratch_inited = 1;
-    }
-    ast_arena_reset(&narrow_for_scratch_arena);
-
-    _ls = lex_save();
-    _sp = spec_parse_save();
-
-    asm_suppress_depth++;
-    seq = narrow_build_speculative_scope(&narrow_for_scratch_arena, name, type, 0);
-    asm_suppress_depth--;
-    result = (seq != NULL) ? narrow_for_counter_is_byte_safe(seq, name, (type & TYPE_UNSIGNED) != 0) : 0;
-
-    lex_restore(&_ls);
-    spec_parse_restore(&_sp);
-
-    return result;
+    return narrow_prove(name, type, arrlen, total_elems, NARROW_COUNTER);
 }
 
 void scan_local_decl_after_type(int base)

@@ -315,8 +315,9 @@ int ast_expr_type_for_sizeof(const struct AstNode *n);
 /* ---- names of the declarations a narrowing look-ahead walks past ---- */
 int ast_lookahead_decls_begin(void);
 void ast_lookahead_decls_end(int mark);
-int ast_lookahead_decl(struct AstArena *ar);
-void ast_lookahead_siblings(struct AstArena *ar, const char *name, int base, int is_array);
+int ast_lookahead_decl(struct AstArena *ar, int bind_mark);
+int ast_lookahead_siblings(struct AstArena *ar, const char *name, int type, int arrlen,
+                           int total_elems, int bind_mark);
 struct Sym *ast_ident_symbol(const struct AstNode *n);
 /* The enum_const_values index an identifier names, -1 when it names none or a
  * nested declaration hides the constant. */

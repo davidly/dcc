@@ -35,6 +35,14 @@ def workloads():
                       ''.join(f's += v{i};\n' for i in range(count)) + '}\nreturn s; }\n')
                      for count in (30, 60, 120)]
 
+    # Every plain int gets a narrowing look-ahead over the rest of the block,
+    # which binds the later declarations. The first use comes after them all.
+    yield 'lookahead', [(count, 'int g(int);\nint probe(void) {\n' +
+                         ''.join(f'int v{i};\n' for i in range(count)) +
+                         ''.join(f'v{i} = g(v{i * 7 % count});\n' for i in range(count)) +
+                         'return v0; }\n')
+                        for count in (50, 100, 200)]
+
     # Each group recomputes a nested indexed address for several field stores.
     # Updating the index array between groups prevents reuse across groups.
     yield 'indexcse', [(count, 'struct Cell { char a,b,c,d; };\n'

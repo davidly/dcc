@@ -80,6 +80,7 @@ static struct AstBoundDecl **s_overlay;
 static int s_overlay_n;
 static int s_overlay_cap;
 static struct AstBindCursor s_cursor;
+static int s_probing;          /* inside a narrowing look-ahead */
 
 /* Tables a bind pass must leave exactly as it found them. A first mention of a
  * tag (`struct Foo *p;`) registers it in the struct table, which the pass
@@ -234,6 +235,86 @@ void ast_bind_function_end(void)
 
 /* Only the statement the generate pass replays right after building it is
  * bound: speculative look-ahead builds use scratch arenas, never this one. */
+/* A narrowing probe binds the declarations it reads as the real build does, in a
+ * session of its own inside the one it interrupts. Its tree dies with the probe,
+ * so the records and the ids go too, and the struct table is rewound. */
+static struct BindSession {
+    const struct AstArena *arena;
+    int busy;
+    int scope_mark;
+    int placeholder_id;
+    int overlay_n;
+    int overlay_on;
+    int next_id;
+    int nstruct_defs;
+    int nfield_defs;
+    int nenum_consts;
+    int has_vla;
+    struct AstBoundDecl *all;
+    struct BindTagSnap *snaps;
+    struct BindTagSnap *cur_snap;
+    struct BindParserState saved;
+} s_outer;
+
+void ast_bind_session_open(const struct AstArena *ar)
+{
+    s_outer.arena = s_arena;
+    s_outer.busy = s_busy;
+    s_outer.scope_mark = s_scope_mark;
+    s_outer.placeholder_id = s_placeholder_id;
+    s_outer.overlay_n = s_overlay_n;
+    s_outer.overlay_on = g_bind_overlay_on;
+    s_outer.next_id = s_next_id;
+    s_outer.nstruct_defs = nstruct_defs;
+    s_outer.nfield_defs = nfield_defs;
+    s_outer.nenum_consts = nenum_consts;
+    s_outer.has_vla = current_function_has_vla;
+    s_outer.all = s_all;
+    s_outer.snaps = s_snaps;
+    s_outer.cur_snap = s_cur_snap;
+    s_outer.saved = s_saved;
+    s_arena = ar;
+    s_busy = 0;
+    g_bind_overlay_on = 0;
+    s_probing = 1;
+}
+
+/* The end of the parse. The records stay for the analysis of the tree. */
+void ast_bind_session_close(void)
+{
+    s_probing = 0;
+    s_arena = s_outer.arena;
+    s_busy = s_outer.busy;
+    s_scope_mark = s_outer.scope_mark;
+    s_placeholder_id = s_outer.placeholder_id;
+    s_overlay_n = s_outer.overlay_n;
+    g_bind_overlay_on = s_outer.overlay_on;
+    nenum_consts = s_outer.nenum_consts;
+    current_function_has_vla = s_outer.has_vla;
+    s_cur_snap = s_outer.cur_snap;
+    s_saved = s_outer.saved;
+}
+
+void ast_bind_session_drop(void)
+{
+    while (s_all != s_outer.all) {
+        struct AstBoundDecl *next = s_all->all;
+
+        free(s_all);
+        s_all = next;
+    }
+    while (s_snaps != s_outer.snaps) {
+        struct BindTagSnap *next = s_snaps->next;
+
+        free(s_snaps->e);
+        free(s_snaps);
+        s_snaps = next;
+    }
+    s_next_id = s_outer.next_id;
+    nstruct_defs = s_outer.nstruct_defs;
+    nfield_defs = s_outer.nfield_defs;
+}
+
 struct AstNode *ast_build_stmt_bound(struct AstArena *ar)
 {
     struct AstNode *n;
@@ -834,8 +915,51 @@ const struct DeclEnv DECL_ENV_BIND = {
     try_narrow_local_int_array,
     try_narrow_register_scalar,
     try_narrow_for_counter,
+    local_name_used_ahead,
     bind_declare_function
 };
+
+/* Probes do not nest: a declaration that a probe reads keeps its declared type. */
+static int probe_narrow_array(const char *name, int type, int arrlen, int total_elems)
+{
+    (void)name;
+    (void)type;
+    (void)arrlen;
+    (void)total_elems;
+    return 0;
+}
+
+static int probe_narrow_register(const char *name, int type, int is_register,
+                                 int arrlen, int total_elems)
+{
+    (void)is_register;
+    return probe_narrow_array(name, type, arrlen, total_elems);
+}
+
+/* Asking for each declaration of each probe would scan the block cubically. */
+static int probe_used_ahead(const char *name)
+{
+    (void)name;
+    return 1;
+}
+
+static const struct DeclEnv DECL_ENV_PROBE = {
+    bind_find_local,
+    bind_rename_local,
+    bind_rename_static,
+    bind_static_backing_name,
+    decide_const_fold_local,
+    probe_narrow_array,
+    probe_narrow_register,
+    probe_narrow_array,
+    probe_used_ahead,
+    bind_declare_function
+};
+
+const struct DeclEnv *ast_bind_env(void)
+{
+    return s_probing ? &DECL_ENV_PROBE : &DECL_ENV_BIND;
+}
 
 /* ---- records ------------------------------------------------------------ */
 
@@ -882,7 +1006,9 @@ struct AstBoundDecl *ast_bind_record_new(int declarator, const struct LocalDeclR
     s_all = rec;
     rec->decl_id = ++s_next_id;
     s_ids[rec->decl_id - 1] = rec;
-    if (mir_is_active()) /* the sizing scan binds the same declarations first */
+    /* The sizing scan binds the same declarations first, and the ids of a probe
+     * go with its tree. */
+    if (mir_is_active() && !s_probing)
         bind_stat("S2c2.ids");
     rec->declarator = declarator;
     rec->tags = s_cur_snap;

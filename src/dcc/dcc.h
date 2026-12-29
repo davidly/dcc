@@ -1178,12 +1178,16 @@ struct DeclEnv {
     int (*narrow_register_scalar)(const char *name, int type, int is_register,
                                   int arrlen, int total_elems);
     int (*narrow_for_counter)(const char *name, int type, int arrlen, int total_elems);
+    /* Whether the rest of the block names it (local_name_used_ahead). */
+    int (*used_ahead)(const char *name);
     /* A block-scope function declarator (declare_block_function). */
     void (*declare_function)(const char *name, int type, int is_funcret);
 };
 
 extern const struct DeclEnv DECL_ENV_LIVE;
 extern const struct DeclEnv DECL_ENV_BIND;
+/* DECL_ENV_BIND, or its form without narrowing look-aheads inside one. */
+const struct DeclEnv *ast_bind_env(void);
 
 /* One resolved declarator. Parsing and resolving are NOT read-only: they
  * consume tokens and write the parser globals, in this order:
@@ -1236,6 +1240,7 @@ struct LocalDeclResult {
 };
 
 void decl_base_capture(struct DeclBase *base, int type);
+void decl_snapshot_globals(struct LocalDeclResult *r);
 enum DeclResolveStatus decl_resolve_declarator(const struct DeclEnv *env,
                                                const struct DeclBase *base,
                                                enum DeclMode mode,
@@ -1415,8 +1420,12 @@ unsigned long ast_bind_tables_digest(void);
  * enum bodies are skipped, as the tags pass registered them already. The
  * hooks return the registered struct id (0 on doubt) and 1/0 for an enum. */
 extern int g_bind_tag_skip;
-void ast_bind_probe_enter(void);
+struct AstArena;
+void ast_bind_probe_enter(const struct AstArena *ar);
 void ast_bind_probe_leave(void);
+void ast_bind_session_open(const struct AstArena *ar);
+void ast_bind_session_close(void);
+void ast_bind_session_drop(void);
 extern int g_base_type_calls;
 int ast_bind_skip_struct_body(const char *name, int is_union);
 int ast_bind_skip_enum_body(void);

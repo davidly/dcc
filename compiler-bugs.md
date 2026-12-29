@@ -220,6 +220,7 @@ remaining case needs suppression to survive argument substitution.
 | Review of the operand types (BUG-363) | A compound assignment of a `float` to a bit-field used the bits of the field as a `float`: `g.b += h` gave 7 for 75 + 7.0 | [tbitflt.c](tests/tbitflt.c) |
 | Review of the M2 removal (BUG-364) | A pointer parameter tested twice could stop the compiler: "restored MIR failed verification" | [tnormobj.c](tests/tnormobj.c) |
 | Review of the M2 removal (BUG-365) | `return p;` of a pointer in a function of type `_Bool` was rejected | [tboolptr.c](tests/tboolptr.c) |
+| Comparing look-aheads (BUG-373) | An `int` array was narrowed to bytes when its values are a constant that the block declares after it, `enum { K = 1000 };`, and an outer constant `K` fits in a byte | [tnarenum.c](tests/tnarenum.c) |
 | AST-binding fuzzing (s4ex11) | `(k ? p->v : la)[i]` with an array `la` of a nested block read the wrong element | [tcondarr.c](tests/tcondarr.c) |
 | Testing the volatile slots | A local function pointer named like a function was ignored: a `static inline` function was expanded instead of the call through the pointer, and struct results were rejected | [tfphide.c](tests/tfphide.c) |
 | Hunt review of the typed stores | dccpeep removed a frame store that a pointer still read when the address was formed later in a loop or the read was a block copy, and all but the last of several stores to a `volatile` local, and merged two reads of one | [tframeal.c](tests/tframeal.c), [test_dccpeep_dead_stores.py](scripts/tests/test_dccpeep_dead_stores.py) |
