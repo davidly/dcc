@@ -153,6 +153,10 @@ seeds, for generators of its own, and for programs written by hand: blocking fau
 BLOCKING means that the change adds wrong code, the rejection of a valid program, or superlinear compile time. A fault that
 the parent has too does not block; it is fixed or recorded.
 
+A fix that accepts more programs has one more duty. If a program that the parent rejects now compiles but gives a wrong value,
+the change is BLOCKING, also when the cause is another bug that is already recorded. Turn that case into a clear error message
+again, and the change can land. Check that any advice in the message gives the right value.
+
 ## Deciding without asking
 
 - Merge and push without asking only if the prompt allows it and every check that can run before a push has passed. If not, do
