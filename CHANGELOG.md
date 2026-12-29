@@ -75,6 +75,8 @@
 - A `switch` on a 32-bit value stops comparing once the result is known.
 - A byte compared for equality with a constant leaves no unused constant in a register.
 - A comma expression with a `float` result can be an operand and be assigned (BUG-359).
+- An inlined call converts its result to the type of the function (BUG-360).
+- A file-scope array of function pointers can take its length from the initializer (BUG-361).
 - A block object is found by its declaration in every stage of the compiler, no
   longer by its spelling.
 

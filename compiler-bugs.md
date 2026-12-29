@@ -215,6 +215,8 @@ remaining case needs suppression to survive argument substitution.
 | Found reviewing BUG-337 (BUG-340) | A subscript of a row behind a comma (`(0, *r)[1]`) stepped by a row | [tcomrow.c](tests/tcomrow.c) |
 | Testing operand types (BUG-358) | `p += k` and `p -= k` with a 32-bit `k` were rejected | [tptrlstp.c](tests/tptrlstp.c) |
 | Testing operand types (BUG-359) | A comma expression with a `float` result was rejected as an operand, a condition of `&&` or an assigned value (`i = (a, f)`) | [tfltcom.c](tests/tfltcom.c) |
+| Review of the operand types (BUG-360) | An inlined call kept the type of the returned expression: `static inline unsigned char low(int a) { return a; }` gave 300 for `low(300)` | [tinlret.c](tests/tinlret.c) |
+| Testing BUG-360 (BUG-361) | A call through a file-scope array of function pointers without a length (`int (*ops[])(int) = { f, g };`) was rejected as an unsupported expression | [tfptab.c](tests/tfptab.c) |
 | AST-binding fuzzing (s4ex11) | `(k ? p->v : la)[i]` with an array `la` of a nested block read the wrong element | [tcondarr.c](tests/tcondarr.c) |
 | Testing the volatile slots | A local function pointer named like a function was ignored: a `static inline` function was expanded instead of the call through the pointer, and struct results were rejected | [tfphide.c](tests/tfphide.c) |
 | Hunt review of the typed stores | dccpeep removed a frame store that a pointer still read when the address was formed later in a loop or the read was a block copy, and all but the last of several stores to a `volatile` local, and merged two reads of one | [tframeal.c](tests/tframeal.c), [test_dccpeep_dead_stores.py](scripts/tests/test_dccpeep_dead_stores.py) |
@@ -600,6 +602,14 @@ A function that declares an array of pointers to arrays and then a variable-leng
 stops the compiler with an internal error (`more locals than its frame scan counted`).
 Found reviewing `sizeof`. Reproducer: [bug357.c](tests/known-bugs/bug357.c).
 
+## BUG-362
+
+A two-dimensional array of function pointers (`int (*grid[2][2])(int)`) stops
+with "identifier expected". The declarator of a function pointer reads one array
+length. A typedef of the function pointer works.
+
+Reproducer: [bug362.c](tests/known-bugs/bug362.c)
+
 ## Tracking new bugs
 
 Use the [known-bug workflow](tests/known-bugs/README.md) to park a reproducer
@@ -652,3 +662,4 @@ the bug ID to its section and use `—` for an issue number that has yet to be a
 | [BUG-355](#bug-355) | — | wrong result | `sizeof` of a row behind an array of pointers to arrays gives the size of a pointer or an element |
 | [BUG-356](#bug-356) | — | compile error | An element of a row behind an array of pointers to arrays is rejected |
 | [BUG-357](#bug-357) | — | compile error | An array of pointers to arrays before a variable-length array stops the compiler with an internal error |
+| [BUG-362](#bug-362) | — | compile error | A two-dimensional array of function pointers is rejected |

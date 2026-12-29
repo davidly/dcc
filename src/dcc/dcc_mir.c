@@ -2444,6 +2444,12 @@ static int mir_try_lower_inline_call_expr(const struct AstNode *call,
     /* The clone is fresh per call site: refine it for this site's context. */
     ast_sizeof_demote_expr(expr, fn_sym != NULL ? fn_sym->type : TYPE_INT);
     *out_value = mir_lower_expr(expr);
+    /* As `return` does: the caller sees a value of the function's type. */
+    if (fn_sym != NULL && type_ptr_depth(fn_sym->type) == 0 &&
+        !type_is_struct_object(fn_sym->type) &&
+        (fn_sym->type & 15) != TYPE_VOID &&
+        !(type_is_bool(fn_sym->type) && ast_expr_yields_bool01(expr)))
+        *out_value = mir_lower_conversion(*out_value, fn_sym->type);
     if (fn_sym != NULL && type_ptr_depth(fn_sym->type) > 0 &&
         (fn_sym->pointee_volatile_mask != 0 || fn_sym->pointee_is_volatile)) {
         int result = mir_new_value();
