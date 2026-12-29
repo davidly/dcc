@@ -738,3 +738,41 @@ crx02 re-review of f5136b68 (cr-crx02): VERDICT BLOCKING on ONE item D1 (debug n
 - Landed: final code commit 6ee1fc3a, report `reports/s6b.md`, census `reports/ast-coverage-s6b/`. BUG-164, 295, 297, 300, 301, 303, 304, 305 and 309 to 314 fixed; BUG-306 to 308 and 315 to 318 recorded. Repair-free 49.6% (unchanged).
 - PARKED: `sizeof` settled at lowering, local branch `s6-sizeof-parked2` (ba9c80af, one commit on 6ee1fc3a), blocked twice in review on names hidden by a skipped declaration. The cause is fixed on the branch; it needs its own proof and review. With it repair-free is 56.1% (measured).
 - NEXT: answer to the questions in the report; prove and review the parked step; BUG-316 and 317 (wrong code); then the rest of S6 with S5d. BUG-281 after S6.
+2026-12-29 S6 second part landed and pushed as 7b7d199e; CI run 52414086311 running
+Probes and generators for the parked sizeof step: repro-s6/probes (362 programs), repro-s6/generators
+2026-12-29 Prompt for the next session: execute-s6-types.md (parked sizeof, BUG-316/317, operand types)
+2026-12-29 CI run 52414086311 (7b7d199e) finished: Standard regressions (ubuntu-latest) success, Standard regressions (macos-latest) cancelled, Standard regressions (windows-latest) success
+2026-12-29 CI run 52414086311 (7b7d199e): Ubuntu and Windows success; macOS had no runner; Dave tested macOS by hand: works. S6 second part is done
+2026-12-29 S6 types: started Parts 1 and 2 only (Dave's instruction); worktrees s6, s6-parent; parked step cherry-picked
+2026-12-29 S6 types: sizeof step on s6-types with an 'undeclared identifier' message; its argument checked with 2900 programs (816 declaration forms x scopes, 2200 hidden-name mixes), no valid program without a declaration; BUG-319, BUG-320 (narrowing look-ahead inside the bind) found and fixed
+2026-12-29 S6 types: machine ran out of memory: an own probe script captured the endless output of two BUG-317 programs (not /tmp). Output and memory are capped now; nothing lost
+2026-12-29 S6 types: BUG-316, 317 fixed; BUG-321 (&*a), BUG-322 (*v of void**) found and fixed; BUG-323 to 325 recorded; output of all existing tests unchanged in 8 option sets, -g smaller for tszmdim.c and 00205.c; head 2981c6d7; starting the proof (bee is offline, Dave moves it to ethernet)
+2026-12-29 S6 types: head 3fc24785; bee commented out in hosts.conf while Dave moves it to ethernet (put it back); proof and review started
+2026-12-29 S6 types: proof of 3fc24785 PASS 9/9 (local, mint; bee offline); 6 probes changed, all wrong before and as clang now; sanitizers and review running
+2026-12-29: review 1 of 3fc24785 was BLOCKING (BUG-317 callee spellings). Fixed: 097cda38, 32a9ede3; also BUG-326 (70625ef2, far VLA slot); BUG-327 to 330 recorded. bee is back as dgbee (hosts.conf). Landing checks start again on the new head.
+2026-12-29: head 0248ebd2: proof PROOF PASS s6types head=0248ebd2 steps=9/9; sanitizers PASS 5948; census 26403 / 56.1%; review 2 running
+2026-12-29 S6 types: scaling: standard shapes as the parent (mint, 2 runs each, plus blocking-wait timing); an own shape (long i + ... callee) was quadratic, fixed in 34d6da90; checks repeat on the final head after review 2
+2026-12-29: review 3 of 5b5a0c6f BLOCKING on BUG-317 again ((e - b) + t, from 34d6da90): by the rule BUG-317 goes to the local branch s6-callee-parked and the rest is proved and reviewed again
+2026-12-29: s6-types rebuilt without BUG-317, head 14891ceb; BUG-317 work complete on s6-callee-parked (ede9394b), needs its own review; landing checks running
+2026-12-29: proof 9/9, sanitizers, scaling, census PASS on 14891ceb (26403 events, 56.1%); origin/main (2 test commits of David Lee) merged, three new tests marked non-MSVC; waiting for review 4
+2026-12-29 S6 types: review 4 of 14891ceb BLOCKING, first time for each item (void * elements after BUG-322, rows of a 2-D VLA after BUG-316, sizeof of a hidden array); fixed in 2d267581 (BUG-334) and b33cdaaf; BUG-335, 336 recorded; head fcec038c, batches running, then all landing checks again
+2026-12-29 S6 types: found by the wide batches after review 4: BUG-337 (elements of a row through an operator, f9073fb6) and BUG-338 (steps from the address of a row of a local array, wrong code since before) fixed; review 5 running
+2026-12-29 S6 types: BUG-330 fixed too (prototype of a row of function pointers); head aa0dd887; landing checks start on it
+2026-12-29: aa0dd887: proof 9/9, sanitizers, scaling, census, prepush PASS, but review 5 BLOCKING: second time on sizeof (enum { z = sizeof z + 1 } is evaluated again at replay: memory overwritten), BUG-316 and BUG-322. By the rule they are taken out; what stands alone is rebuilt, proved and reviewed again
+2026-12-29 S6 types: s6-types rebuilt from origin/main without the blocked items: e9a3614f has BUG-319/320, 321, 326, 338 and records 322 to 340. Everything else (sizeof step, BUG-316, 322, 330, 334, 337) is on local branch s6-sizeof-parked3 (aa0dd887)
+2026-12-29 S6 types: e9a3614f: proof 9/9, sanitizers, scaling, census (unchanged, 49.6%), prepush PASS; review 6 running
+2026-12-29 S6 types: Dave: fix BUG-339 and BUG-334 in this milestone, then try the sizeof step again (its review count starts again with that)
+2026-12-29 S6 types: BUG-339 (30f03b3c) and BUG-334 (edde5272) fixed with tests; next the sizeof step goes back on top
+2026-12-29 S6 types: sizeof step back on top (3b4c2cd2); found and fixed four more older bugs with hidden names: BUG-341 to 344; 2700 random programs all equal clang; head f209f2a2, landing checks start
+2026-12-29 S6 types: review 6 of e9a3614f NON-BLOCKING ONLY; its leftovers led to BUG-345, 346, 347 (all on main, wrong code; 347 = nested same-named variables shared storage), fixed; BUG-348 recorded; 3200 random programs right; head 7617616c, landing checks restart
+2026-12-29 S6 types: 7617616c passed proof 9/9 and sanitizers; classifying its -gline differences found BUG-349 (stale object numbers, on main too), fixed in 9abb9942; all checks run again on it
+- 2026-12-29 s6types: fixed the blocking finding of review 7 (BUG-347 in the lowering lookup), BUG-350 and BUG-351; recorded BUG-352 to 354.
+- 2026-12-29 s6types: scaling on 2152debb showed a slow-down in the BUG-347 fix (1000 blocks 0.26 s to 0.61 s); fixed in 46e0dee2, output identical; all checks start again on it.
+- 2026-12-29 s6types: review 8 BLOCKING on BUG-351 only, first time (sizeof through *** and row elements); the rest, BUG-347 and BUG-350 included, without a fault. Fix narrowed in fa29ae7d, BUG-355 to 357 recorded; checks run on it, then review 9.
+- 2026-12-29 s6types: review 9 BLOCKING on BUG-351, second time (a row of 2 bytes); by the rule the fix is on local branch s6-sizeof-elem-parked and BUG-351 is recorded as open. Nothing else was faulted. New head d10751b6, all landing checks and review 10 on it.
+- 2026-12-29 s6types: d10751b6: proof 9/9, sanitizers, scaling, census and review 10 (CLEAN) passed. VS Code crashed; /dev/shm had 11 GB of my stopped test runs, which also made prepush fail with 'write failed'. Removed them; prepush runs again.
+
+## CURRENT STATE / WHERE TO RESUME (2026-12-29, S6 third part; supersedes the S6 second part entry; the session resumes from THIS entry)
+- Landed: final code commit d10751b6, report `reports/s6c.md`, census `reports/ast-coverage-s6c/`. `sizeof` is settled at lowering (D.sizeof and M3 deleted). Repair-free 56.1% (2390), 26403 events. BUG-319 to 321, 326, 327, 334, 338, 339, 341 to 347, 349 and 350 fixed; BUG-322 to 325, 328 to 333, 335 to 337, 340, 348 and 351 to 357 recorded. Next free number: BUG-358.
+- PARKED on local branches: BUG-316 with 322, 330, 337 (`s6-sizeof-parked3`), BUG-317 (`s6-callee-parked`), BUG-351 (`s6-sizeof-elem-parked`). Common cause: a type cannot hold a third pointer level or a row behind a pointer element.
+- NEXT: Part 3 of `execute-s6-types.md`: M6.binary_types (64.6% when cleared), then D.incdec_type (69.6%), then M2 (84.3%). The questions are in the report.
