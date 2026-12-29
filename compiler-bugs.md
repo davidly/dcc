@@ -682,6 +682,13 @@ The initializer of a `const` local that names a variable takes the value of an
 outer enumerator which that variable hides. Without `const` the value is right.
 Found reviewing BUG-374. Reproducer: [bug377.c](tests/known-bugs/bug377.c).
 
+## BUG-380
+
+The counter of a `for` loop is kept in a byte although a `goto` from behind the
+loop enters it again after the last step, or a compound literal in the loop writes
+the counter or takes its address (`narrow_for_counter_is_byte_safe`). Found
+reviewing BUG-375. Reproducer: [bug380.c](tests/known-bugs/bug380.c).
+
 ## Tracking new bugs
 
 Use the [known-bug workflow](tests/known-bugs/README.md) to park a reproducer
@@ -743,3 +750,4 @@ the bug ID to its section and use `—` for an issue number that has yet to be a
 | [BUG-371](#bug-371) | — | wrong result | A step of a cast to a row pointer in an argument counts elements |
 | [BUG-372](#bug-372) | — | wrong result | An inlined `if`/`return` chain does not convert its result |
 | [BUG-377](#bug-377) | — | wrong result | A `const` local takes the value of an enumerator that a variable hides |
+| [BUG-380](#bug-380) | — | wrong result | A loop counter is kept in a byte although a `goto` or a compound literal takes it over 255 |
