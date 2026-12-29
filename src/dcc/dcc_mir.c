@@ -3577,16 +3577,22 @@ static int mir_lower_compound_value(const struct AstNode *target,
                                     int deferred_rhs)
 {
     struct MirInsn *insn;
-    const struct MirInsn *right_definition;
-    const struct MirInsn *left_definition = mir_mutable_definition(left);
+    const struct MirInsn *right_definition = mir_mutable_definition(right);
+    struct MirInsn *left_definition = mir_mutable_definition(left);
     int computation_type = target_type;
     int right_type;
-    int deferred_lhs = left_definition != NULL &&
-        left_definition->type == 0 && left_definition->opcode != MIR_PHI;
+    int deferred_lhs;
     int deferred_operands = deferred_rhs;
     int low_bits;
     int stores_low_byte = 0;
     int value;
+
+    /* The conversion of a bit-field to float needs the type it is read in. */
+    if (left_definition != NULL && left_definition->bit_width > 0 &&
+        right_definition != NULL && type_is_float(right_definition->type))
+        left_definition->type = target_type;
+    deferred_lhs = left_definition != NULL &&
+        left_definition->type == 0 && left_definition->opcode != MIR_PHI;
 
     /* Extraction and arithmetic have different types: an unsigned field
      * narrower than int zero-extends, then promotes to signed int. Only

@@ -77,6 +77,7 @@
 - A comma expression with a `float` result can be an operand and be assigned (BUG-359).
 - An inlined call converts its result to the type of the function (BUG-360).
 - A file-scope array of function pointers can take its length from the initializer (BUG-361).
+- A bit-field on the left of a compound assignment with a `float` is converted to `float` (BUG-363).
 - A block object is found by its declaration in every stage of the compiler, no
   longer by its spelling.
 
