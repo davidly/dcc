@@ -2614,7 +2614,7 @@ static struct MirInsn *mir_emit_scaled_offset(int count, int stride)
 /* A long value where only its low word matters, as a word. */
 static int mir_lower_word(int value)
 {
-    const struct MirInsn *definition = mir_definition(value);
+    const struct MirInsn *definition = mir_mutable_definition(value);
 
     return definition != NULL && type_is_long(definition->type)
         ? mir_lower_conversion(value, TYPE_INT) : value;
@@ -2626,7 +2626,7 @@ static int mir_deferred_conversion_type(int value, int target_type)
 
     if (value < 0 || target_type == 0)
         return 0;
-    source = mir_definition(value);
+    source = mir_mutable_definition(value);
     if (source == NULL || source->type != 0 ||
         type_is_struct_object(target_type))
         return 0;

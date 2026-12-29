@@ -62,6 +62,11 @@ def workloads():
         f'void probe{i}(int n, int v, int w) {{\n' + cursor_body
         for i in range(count))) for count in (6, 12, 24)]
 
+    # Pointer comparisons and steps ask for the type of their operands.
+    yield 'pointers', [(count, 'int probe(int *p, int n) {\n' +
+                        'if (p != 0) p += n;\n' * count + 'return *p; }\n')
+                       for count in (150, 300, 600)]
+
     # Vary only the repeated body. Keep declarations, setup and final
     # consumers constant so all sizes exercise the same lowering paths.
     for name, pattern in (
