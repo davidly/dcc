@@ -214,6 +214,7 @@ remaining case needs suppression to survive argument substitution.
 | Found reviewing BUG-316 and BUG-338 (BUG-336, BUG-348) | A difference of pointers read through a pointer to an array, or stepped from a subscripted row, was divided by the wrong size | [tptrdif2.c](tests/tptrdif2.c) |
 | Found reviewing BUG-337 (BUG-340) | A subscript of a row behind a comma (`(0, *r)[1]`) stepped by a row | [tcomrow.c](tests/tcomrow.c) |
 | Testing operand types (BUG-358) | `p += k` and `p -= k` with a 32-bit `k` were rejected | [tptrlstp.c](tests/tptrlstp.c) |
+| Testing operand types (BUG-359) | A comma expression with a `float` result was rejected as an operand, a condition of `&&` or an assigned value (`i = (a, f)`) | [tfltcom.c](tests/tfltcom.c) |
 | AST-binding fuzzing (s4ex11) | `(k ? p->v : la)[i]` with an array `la` of a nested block read the wrong element | [tcondarr.c](tests/tcondarr.c) |
 | Testing the volatile slots | A local function pointer named like a function was ignored: a `static inline` function was expanded instead of the call through the pointer, and struct results were rejected | [tfphide.c](tests/tfphide.c) |
 | Hunt review of the typed stores | dccpeep removed a frame store that a pointer still read when the address was formed later in a loop or the read was a block copy, and all but the last of several stores to a `volatile` local, and merged two reads of one | [tframeal.c](tests/tframeal.c), [test_dccpeep_dead_stores.py](scripts/tests/test_dccpeep_dead_stores.py) |

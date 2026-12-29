@@ -1904,6 +1904,8 @@ static int ast_value_is_float_word_uncached(const struct AstNode *arg)
     }
     if (arg->kind == AST_COND)
         return ast_cond_result_is_float(arg);
+    if (arg->kind == AST_COMMA)
+        return ast_value_is_float_word(arg->b);
     if (arg->kind == AST_BINARY && is_float_arith_op(arg->op)) {
         int lhs_float = ast_value_is_float_word(arg->a);
         int rhs_float = ast_value_is_float_word(arg->b);
