@@ -5795,6 +5795,10 @@ void mir_end_function(void)
         int *original_debug_points = NULL;
         int *original_declaration_points = NULL;
         int *original_scope_ends = NULL;
+        struct MirObject *original_objects = NULL;
+        int *original_binding_objects = NULL;
+        int object_count = mir.object_count;
+        int binding_count = mir.block_binding_count;
         int debug_count = mir.debug_event_count;
         int declaration_count = mir.declaration_count;
         int metadata_index;
@@ -5854,6 +5858,23 @@ void mir_end_function(void)
                 fatal("out of memory saving MIR normalization candidate");
             memcpy(original_insns, mir.insns,
                    (size_t)original_count * sizeof(*original_insns));
+        }
+        /* Verifying the candidate can drop objects and renumber the rest. */
+        if (object_count > 0) {
+            original_objects = (struct MirObject *)malloc(
+                (size_t)object_count * sizeof(*original_objects));
+            if (original_objects == NULL)
+                fatal("out of memory saving MIR normalization objects");
+            memcpy(original_objects, mir.objects,
+                   (size_t)object_count * sizeof(*original_objects));
+        }
+        if (binding_count > 0) {
+            original_binding_objects = (int *)malloc(
+                (size_t)binding_count * sizeof(int));
+            if (original_binding_objects == NULL)
+                fatal("out of memory saving MIR normalization objects");
+            memcpy(original_binding_objects, mir.block_binding_objects,
+                   (size_t)binding_count * sizeof(int));
         }
         if (normalization_pass == 0) {
             mir_reset_boolean_phi_branch_simplification_count();
@@ -5986,6 +6007,13 @@ void mir_end_function(void)
                 if (original_count > 0)
                     memcpy(mir.insns, original_insns,
                            (size_t)original_count * sizeof(*original_insns));
+                mir.object_count = object_count;
+                if (object_count > 0)
+                    memcpy(mir.objects, original_objects,
+                           (size_t)object_count * sizeof(*original_objects));
+                if (binding_count > 0)
+                    memcpy(mir.block_binding_objects, original_binding_objects,
+                           (size_t)binding_count * sizeof(int));
                 mir_invalidate_debug_event_index();
                 for (metadata_index = 0; metadata_index < debug_count; ++metadata_index)
                     mir.debug_events[metadata_index].point = original_debug_points[metadata_index];
@@ -6007,6 +6035,8 @@ void mir_end_function(void)
         free(original_declaration_points);
         free(original_scope_ends);
         free(original_insns);
+        free(original_objects);
+        free(original_binding_objects);
     }
     if (failure_reason == NULL && generated != NULL && !opt_debug) {
         mir_refine_selected_homed_candidate(
