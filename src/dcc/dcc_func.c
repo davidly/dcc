@@ -1886,23 +1886,7 @@ static void recompute_param_offsets(void)
  * enclosing function's frame and local table stay untouched. */
 static int g_prototype_params_only;
 
-/* The base-type typedef facts a declaration's later declarators read; the
- * parameter types of a block-scope prototype overwrite them. */
-typedef struct TypedefParseState {
-    int array_len;
-    int array_dim_count;
-    int array_dims[MAX_ARRAY_DIMS];
-    int base_type;
-    int is_func;
-    int has_proto;
-    int funcptr_return_type;
-    struct Sym *funcptr_result_prototype;
-    int proto_nargs;
-    int proto_variadic;
-    int proto_types[MAX_PROTO_PARAMS];
-} TypedefParseState;
-
-static void typedef_parse_save(TypedefParseState *t)
+void typedef_parse_save(TypedefParseState *t)
 {
     t->array_len = g_typedef_array_len;
     t->array_dim_count = g_typedef_array_dim_count;
@@ -1917,7 +1901,7 @@ static void typedef_parse_save(TypedefParseState *t)
     memcpy(t->proto_types, g_typedef_proto_types, sizeof(t->proto_types));
 }
 
-static void typedef_parse_restore(const TypedefParseState *t)
+void typedef_parse_restore(const TypedefParseState *t)
 {
     g_typedef_array_len = t->array_len;
     g_typedef_array_dim_count = t->array_dim_count;
@@ -3259,6 +3243,7 @@ void scan_function_body(void)
 void parse_typedef_decl(void)
 {
     int base_type;
+    int base_ctype;
     int base_is_func;
     int bank_base_const;
     int base_is_volatile;
@@ -3274,6 +3259,7 @@ void parse_typedef_decl(void)
      *     typedef int A4[4], FN(int), (*PF)(int);
      */
     base_type = parse_base_type();
+    base_ctype = g_base_ctype;
     base_is_func = g_typedef_is_func;
     bank_base_const = g_decl.is_const || g_decl.bank_typedef_const;
     base_is_volatile = g_decl.is_volatile;
@@ -3283,6 +3269,7 @@ void parse_typedef_decl(void)
 
     while (!done && g_lex.tok.kind != TOK_EOF) {
         int type;
+        int ctype;
         int typedef_array_len;
         int typedef_dim_count;
         int typedef_dims[MAX_ARRAY_DIMS];
@@ -3295,6 +3282,7 @@ void parse_typedef_decl(void)
         char name[64];
         long typedef_name_pos;
 
+        ctype = ct_audit_enabled() ? ct_declarator(base_ctype) : 0;
         type = base_type;
         typedef_array_len = 0;
         typedef_dim_count = 0;
@@ -3380,6 +3368,10 @@ void parse_typedef_decl(void)
             s3p1_typedef(name, type, typedef_name_pos);
             ti = find_typedef(name);
             if (ti >= 0) {
+                if (ct_audit_enabled()) {
+                    typedefs[ti].ctype = ctype;
+                    ct_audit("typedef", name, ctype, type, typedef_dims, typedef_dim_count);
+                }
                 typedefs[ti].bank_is_const = bank_base_const;
                 typedefs[ti].pointee_volatile_mask = volatile_mask;
                 typedefs[ti].dim_count = typedef_dim_count;

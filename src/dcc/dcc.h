@@ -283,6 +283,24 @@ typedef struct DeclState {
     int is_register;
 } DeclState;
 
+/* The base-type typedef facts a declaration's later declarators read; the
+ * parameter types of a block-scope prototype overwrite them. */
+typedef struct TypedefParseState {
+    int array_len;
+    int array_dim_count;
+    int array_dims[MAX_ARRAY_DIMS];
+    int base_type;
+    int is_func;
+    int has_proto;
+    int funcptr_return_type;
+    struct Sym *funcptr_result_prototype;
+    int proto_nargs;
+    int proto_variadic;
+    int proto_types[MAX_PROTO_PARAMS];
+} TypedefParseState;
+void typedef_parse_save(TypedefParseState *t);
+void typedef_parse_restore(const TypedefParseState *t);
+
 /* Destination role for final output or a deferred, already-generated body. */
 enum EmitSinkPurpose {
     EMIT_SINK_FINAL,
@@ -436,6 +454,7 @@ struct AsmName {
 };
 
 struct TypeDef {
+    int ctype;              /* its entry in the type table */
     long pos;               /* source position of its declaration */
     int gen;                /* and the source generation of that position */
     int maybe_hidden;       /* an object of the same name was declared since */
@@ -912,6 +931,21 @@ int object_array_size(int type, int count);
 int target_size_multiply(int left, int right, int *result);
 int type_ptr_depth(int type);
 int type_add_ptr(int type);
+
+/* The table of derived types (dcc_ctype.c). */
+enum CTypeKind { CT_NONE, CT_BASE, CT_POINTER, CT_ARRAY, CT_FUNCTION };
+extern int g_base_ctype;    /* the type that parse_base_type() read last */
+int ct_pointer(int target);
+int ct_array(int element, int count);
+int ct_function(int result, const int *params, int nparams, int variadic, int has_proto);
+int ct_from_code(int code);
+int ct_kind(int t);
+int ct_target(int t);
+int ct_code(int t);
+int ct_size(int t);
+int ct_declarator(int base);
+int ct_audit_enabled(void);
+void ct_audit(const char *what, const char *name, int t, int code, const int *dims, int dim_count);
 int type_decay_ptr(int type);
 int type_index_elem_size(int type);
 int sym_array_inner_count_from(struct Sym *s, int from_dim);

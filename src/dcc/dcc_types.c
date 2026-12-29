@@ -1229,10 +1229,12 @@ void add_typedef_name(const char *name, int type, int array_len)
 }
 
 int g_base_type_calls;
+int g_base_ctype;
 
 int parse_base_type(void)
 {
     int t;
+    int ctype = 0;
     int td;
     int saw_any;
     int saw_unsigned;
@@ -1549,6 +1551,7 @@ int parse_base_type(void)
 
         if (!saw_any && g_lex.tok.kind == TOK_ID && (td = find_type_name(g_lex.tok.text)) >= 0) {
             t = typedefs[td].type;
+            ctype = typedefs[td].ctype;
             g_typedef_base_type = t;
             g_decl.bank_typedef_const = typedefs[td].bank_is_const;
             g_decl.is_volatile |= typedefs[td].is_volatile;
@@ -1604,6 +1607,7 @@ int parse_base_type(void)
     }
     if (skip_type_qualifiers_volatile())
         g_decl.is_volatile = 1;
+    g_base_ctype = ctype != 0 ? ctype : ct_from_code(t);
     return t;
 }
 

@@ -66,6 +66,7 @@ set(DCC_SOURCES
     dcc_pp_expr.c      # preprocessor #if/#elif expression evaluator
     dcc_global_scan.c  # whole-file global write/address pre-scan
     dcc_types.c
+    dcc_ctype.c         # the table of derived types and its declarator reader
     dcc_constexpr.c
     dcc_symbols.c
     dcc_fold.c

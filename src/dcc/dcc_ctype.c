@@ -1,0 +1,446 @@
+/**
+ * @file dcc_ctype.c
+ * @brief The table of derived types.
+ *
+ * A C type of any depth is an index into this table: a scalar or struct, or a
+ * pointer, array or function over another entry. Each distinct type has one
+ * entry, so two types are the same exactly if their indices are equal. The int
+ * that the rest of the compiler calls a type (see TYPE_* in dcc.h) is computed
+ * from an entry by ct_code(); it cannot say a third pointer level or a row
+ * behind a pointer.
+ *
+ * Entries are never removed: a look-ahead that parses the same text again finds
+ * the same ones. Index 0 is no type.
+ */
+#include "dcc.h"
+
+struct CType {
+    int kind;
+    int target;     /* pointee, element or result; the type code of a CT_BASE */
+    int count;      /* CT_ARRAY: elements, 0 unknown, -1 known only at run time */
+    int proto;      /* CT_FUNCTION: first parameter list entry of ct_params, or -1 without a prototype */
+    int nparams;
+    int variadic;
+    int next;       /* next entry of the same hash bucket */
+};
+
+static struct CType *ctypes;
+static int nctypes;
+static int cap_ctypes;
+static int *ct_buckets;     /* cap_ctypes of them, a power of two */
+static int *ct_params;
+static int nct_params;
+static int cap_ct_params;
+
+static unsigned ct_hash(const struct CType *t, const int *params)
+{
+    unsigned h = (unsigned)t->kind;
+    int i;
+
+    h = h * 31u + (unsigned)t->target;
+    h = h * 31u + (unsigned)t->count;
+    h = h * 31u + (unsigned)t->nparams;
+    h = h * 31u + (unsigned)t->variadic;
+    for (i = 0; i < t->nparams; ++i)
+        h = h * 31u + (unsigned)params[i];
+    return h ^ (h >> 15);
+}
+
+static int *ct_grow_ints(int *old, int used, int cap)
+{
+    int *grown = (int *)xmalloc((size_t)cap * sizeof(*grown));
+
+    if (used > 0)
+        memcpy(grown, old, (size_t)used * sizeof(*grown));
+    free(old);
+    return grown;
+}
+
+static void ct_grow(void)
+{
+    int cap = cap_ctypes ? cap_ctypes * 2 : 256;
+    struct CType *grown = (struct CType *)xmalloc((size_t)cap * sizeof(*grown));
+    int i;
+
+    if (nctypes > 0)
+        memcpy(grown, ctypes, (size_t)nctypes * sizeof(*grown));
+    else
+        memset(&grown[0], 0, sizeof(grown[0]));
+    free(ctypes);
+    ctypes = grown;
+    cap_ctypes = cap;
+    if (nctypes == 0)
+        nctypes = 1;
+    ct_buckets = ct_grow_ints(ct_buckets, 0, cap);
+    memset(ct_buckets, 0, (size_t)cap * sizeof(*ct_buckets));
+    for (i = 1; i < nctypes; ++i) {
+        unsigned slot = ct_hash(&ctypes[i], ct_params + ctypes[i].proto * (ctypes[i].nparams > 0)) &
+                        (unsigned)(cap - 1);
+
+        ctypes[i].next = ct_buckets[slot];
+        ct_buckets[slot] = i;
+    }
+}
+
+static int ct_find(struct CType *t, const int *params)
+{
+    unsigned slot;
+    int i;
+
+    if (nctypes == cap_ctypes)
+        ct_grow();
+    slot = ct_hash(t, params) & (unsigned)(cap_ctypes - 1);
+    for (i = ct_buckets[slot]; i != 0; i = ctypes[i].next)
+        if (ctypes[i].kind == t->kind && ctypes[i].target == t->target &&
+            ctypes[i].count == t->count && ctypes[i].nparams == t->nparams &&
+            ctypes[i].variadic == t->variadic && (ctypes[i].proto < 0) == (t->proto < 0) &&
+            (t->nparams == 0 ||
+             memcmp(ct_params + ctypes[i].proto, params, (size_t)t->nparams * sizeof(*params)) == 0))
+            return i;
+    if (t->nparams > 0) {
+        while (nct_params + t->nparams > cap_ct_params) {
+            cap_ct_params = cap_ct_params ? cap_ct_params * 2 : 256;
+            ct_params = ct_grow_ints(ct_params, nct_params, cap_ct_params);
+        }
+        t->proto = nct_params;
+        memcpy(ct_params + nct_params, params, (size_t)t->nparams * sizeof(*params));
+        nct_params += t->nparams;
+    }
+    t->next = ct_buckets[slot];
+    ctypes[nctypes] = *t;
+    ct_buckets[slot] = nctypes;
+    return nctypes++;
+}
+
+static int ct_derived(int kind, int target, int count)
+{
+    struct CType t;
+
+    if (target == 0)
+        return 0;
+    memset(&t, 0, sizeof(t));
+    t.kind = kind;
+    t.target = target;
+    t.count = count;
+    return ct_find(&t, NULL);
+}
+
+int ct_pointer(int target)
+{
+    return ct_derived(CT_POINTER, target, 0);
+}
+
+int ct_array(int element, int count)
+{
+    return ct_derived(CT_ARRAY, element, count);
+}
+
+int ct_function(int result, const int *params, int nparams, int variadic, int has_proto)
+{
+    struct CType t;
+
+    if (result == 0)
+        return 0;
+    memset(&t, 0, sizeof(t));
+    t.kind = CT_FUNCTION;
+    t.target = result;
+    t.proto = has_proto ? 0 : -1;
+    t.nparams = nparams;
+    t.variadic = variadic;
+    return ct_find(&t, params);
+}
+
+/* The entry of a type code: its pointer levels over a scalar or struct. */
+int ct_from_code(int code)
+{
+    int depth = type_ptr_depth(code);
+    int t = ct_derived(CT_BASE, code & ~(TYPE_PTR | TYPE_PTR2), 0);
+
+    while (depth-- > 0)
+        t = ct_pointer(t);
+    return t;
+}
+
+int ct_kind(int t)
+{
+    return t > 0 ? ctypes[t].kind : CT_NONE;
+}
+
+int ct_target(int t)
+{
+    return t > 0 && ctypes[t].kind != CT_BASE ? ctypes[t].target : 0;
+}
+
+
+/* The type code: an array has that of its innermost element, a function that of
+ * its result, and more than two pointer levels are two. */
+int ct_code(int t)
+{
+    int levels = 0;
+
+    while (t > 0 && ctypes[t].kind != CT_BASE) {
+        if (ctypes[t].kind == CT_POINTER)
+            ++levels;
+        t = ctypes[t].target;
+    }
+    if (t <= 0)
+        return 0;
+    t = ctypes[t].target;
+    return levels == 0 ? t : t | TYPE_PTR | (levels > 1 ? TYPE_PTR2 : 0);
+}
+
+/* Bytes of an object; 0 for void, a function, an incomplete type or an array
+ * whose length is not known. */
+int ct_size(int t)
+{
+    int count = 1;
+
+    for (; ct_kind(t) == CT_ARRAY; t = ctypes[t].target) {
+        if (ctypes[t].count <= 0 || !target_size_multiply(count, ctypes[t].count, &count))
+            return 0;
+    }
+    if (ct_kind(t) == CT_POINTER)
+        return 2;
+    if (ct_kind(t) != CT_BASE || !target_size_multiply(count, type_size(ctypes[t].target), &count))
+        return 0;
+    return count;
+}
+
+/* The declarator reader. It follows the grammar, so it takes any nesting that C
+ * allows, and it returns the type of the whole declarator. */
+
+static int ct_read_pointers(int type)
+{
+    while (accept('*')) {
+        skip_type_qualifiers();
+        type = ct_pointer(type);
+    }
+    return type;
+}
+
+static int ct_read_declarator(int type);
+
+/* Skips to the token after the ')' that closes an open '('. */
+static void ct_skip_parenthesis(void)
+{
+    int depth = 1;
+
+    while (depth > 0 && g_lex.tok.kind != TOK_EOF) {
+        if (g_lex.tok.kind == '(')
+            ++depth;
+        else if (g_lex.tok.kind == ')')
+            --depth;
+        next_token();
+    }
+}
+
+/* A parameter list after its '(', up to and with the ')'. */
+static int ct_read_function(int result)
+{
+    int params[MAX_PROTO_PARAMS];
+    int n = 0;
+    int variadic = 0;
+
+    if (accept(')'))
+        return ct_function(result, NULL, 0, 0, 0);
+    if (!starts_type() && g_lex.tok.kind != TOK_ELLIPSIS) {
+        ct_skip_parenthesis();      /* names only: no prototype */
+        return ct_function(result, NULL, 0, 0, 0);
+    }
+    do {
+        int type;
+
+        if (accept(TOK_ELLIPSIS)) {
+            variadic = 1;
+            break;
+        }
+        parse_base_type();
+        type = ct_read_declarator(g_base_ctype);
+        if (ct_kind(type) == CT_ARRAY)
+            type = ct_pointer(ct_target(type));
+        else if (ct_kind(type) == CT_FUNCTION)
+            type = ct_pointer(type);
+        if (n == 0 && g_lex.tok.kind == ')' && ct_code(type) == TYPE_VOID)
+            break;
+        if (n < MAX_PROTO_PARAMS)
+            params[n++] = type;
+    } while (accept(','));
+    if (!accept(')'))
+        ct_skip_parenthesis();
+    return ct_function(result, params, n, variadic, 1);
+}
+
+/* The suffixes of a direct declarator. The first one is the outermost. */
+static int ct_read_suffixes(int type)
+{
+    int count;
+
+    if (accept('[')) {
+        count = 0;
+        if (g_lex.tok.kind == ']') {
+            next_token();
+        } else if (array_dim_has_runtime_identifier()) {
+            skip_array_dim_to_close();
+            count = -1;
+        } else {
+            count = parse_typed_array_bound_expr();
+            expect(']');
+        }
+        return ct_array(ct_read_suffixes(type), count);
+    }
+    return accept('(') ? ct_read_function(type) : type;
+}
+
+/* Does the '(' just read open a declarator, not a parameter list? */
+static int ct_groups(void)
+{
+    return g_lex.tok.kind == '*' || g_lex.tok.kind == '(' || g_lex.tok.kind == '[' ||
+           (g_lex.tok.kind == TOK_ID && !starts_type());
+}
+
+static int ct_read_declarator(int type)
+{
+    LexState start;
+
+    type = ct_read_pointers(type);
+    accept(TOK_FASTCALL);
+    if (accept(TOK_ID))
+        return ct_read_suffixes(type);
+    start = lex_save();
+    if (accept('(') && ct_groups()) {
+        LexState inside = lex_save();
+        LexState end;
+
+        /* What follows the ')' applies to the type before the '('. */
+        ct_skip_parenthesis();
+        type = ct_read_suffixes(type);
+        end = lex_save();
+        lex_restore(&inside);
+        type = ct_read_declarator(type);
+        lex_restore(&end);
+        return type;
+    }
+    lex_restore(&start);
+    return ct_read_suffixes(type);
+}
+
+/* A struct body in a parameter list or a bound: reading it would define the
+ * struct a second time. */
+static int ct_defines_struct(void)
+{
+    LexState start = lex_save();
+    int depth = 0;
+    int found = 0;
+
+    while (g_lex.tok.kind != TOK_EOF && !found) {
+        int kind = g_lex.tok.kind;
+
+        if (depth == 0 && (kind == ',' || kind == ';' || kind == '=' || kind == '{' || kind == ')'))
+            break;
+        found = kind == '{';
+        depth += (kind == '(' || kind == '[') - (kind == ')' || kind == ']');
+        next_token();
+    }
+    lex_restore(&start);
+    return found;
+}
+
+/* The type of the declarator at the lexer over the type `base`; 0 if it is not
+ * known. Changes nothing: the lexer and the parser's globals are put back. */
+int ct_declarator(int base)
+{
+    LexState start = lex_save();
+    DeclState decl = g_decl;
+    TypedefParseState typedef_state;
+    int long_suffix = g_tok_long_suffix;
+    int unsigned_suffix = g_tok_unsigned_suffix;
+    int base_calls = g_base_type_calls;
+    int was_enum = g_parse_type_was_enum;
+    int diagnostics = g_diag_error_count;
+    int base_ctype = g_base_ctype;
+    int type;
+
+    if (base == 0 || ct_defines_struct())
+        return 0;
+    typedef_parse_save(&typedef_state);
+    asm_suppress_depth++;
+    type = ct_read_declarator(base);
+    asm_suppress_depth--;
+    typedef_parse_restore(&typedef_state);
+    lex_restore(&start);
+    g_decl = decl;
+    g_tok_long_suffix = long_suffix;
+    g_tok_unsigned_suffix = unsigned_suffix;
+    g_base_type_calls = base_calls;
+    g_parse_type_was_enum = was_enum;
+    g_diag_error_count = diagnostics;
+    g_base_ctype = base_ctype;
+    return type;
+}
+
+int ct_audit_enabled(void)
+{
+    static int enabled = -1;
+
+    if (enabled < 0)
+        enabled = getenv("DCC_CTYPE_AUDIT") != NULL;
+    return enabled;
+}
+
+static void ct_print(int t)
+{
+    int i;
+
+    switch (ct_kind(t)) {
+    case CT_POINTER:
+        fputs("pointer to ", stderr);
+        break;
+    case CT_ARRAY:
+        fprintf(stderr, "array %d of ", ctypes[t].count);
+        break;
+    case CT_FUNCTION:
+        fputs("function(", stderr);
+        for (i = 0; i < ctypes[t].nparams; ++i) {
+            fputs(i ? ", " : "", stderr);
+            ct_print(ct_params[ctypes[t].proto + i]);
+        }
+        fputs(") to ", stderr);
+        break;
+    case CT_BASE:
+        fprintf(stderr, "%d", ctypes[t].target);
+        return;
+    default:
+        fputs("none", stderr);
+        return;
+    }
+    ct_print(ctypes[t].target);
+}
+
+/* Compares a declaration's table type with what the older fields say: its type
+ * code and the dimensions of the array, or of the row that a pointer points to. */
+void ct_audit(const char *what, const char *name, int t, int code, const int *dims, int dim_count)
+{
+    int array = t;
+    int i;
+    int same = t == 0 || ct_code(t) == code;
+
+    if (dim_count > 0) {
+        if (ct_kind(array) != CT_ARRAY)
+            array = ct_target(array);
+        for (i = 0; t != 0 && i < dim_count; ++i, array = ct_target(array))
+            same &= ct_kind(array) == CT_ARRAY &&
+                    (ctypes[array].count == dims[i] || ctypes[array].count <= 0 || dims[i] <= 0);
+        same &= t == 0 || ct_kind(array) != CT_ARRAY;
+    } else {
+        same &= ct_kind(t) != CT_ARRAY && (ct_kind(t) != CT_POINTER || ct_kind(ct_target(t)) != CT_ARRAY);
+    }
+    if (t != 0 && same)
+        return;
+    fprintf(stderr, "CTYPE %s %s:%d %s: ", t == 0 ? "unknown" : "differs", g_lex.tok.file, g_lex.tok_line, what);
+    fprintf(stderr, "%s code %d dims", name, code);
+    for (i = 0; i < dim_count; ++i)
+        fprintf(stderr, " %d", dims[i]);
+    fputs("; table: ", stderr);
+    ct_print(t);
+    fputc('\n', stderr);
+}
