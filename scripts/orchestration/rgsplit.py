@@ -302,7 +302,7 @@ class RgHost(fz.Host):
         driver = 'bash %s %s %s %s %s %s %d %s >%s.log 2>&1' % (
             script, self.cur, self.parent + '/dcc', self.cur + '/dcc', self.work, self.list, self.jobs, args, base)
         # seconds are counted once the host's heavy lock is held, so queueing is not billed as slowness
-        inner = ('export PATH=$HOME/GitHub/ntvcm:$PATH; ' + self.exports
+        inner = ('unset DCC_RUNTIME; export PATH=$HOME/GitHub/ntvcm:$PATH; ' + self.exports
                  + 's=$(date +%%s); %s; rc=$?; '
                  'echo "$rc $(( $(date +%%s) - s ))" >%s.rc.tmp && mv %s.rc.tmp %s.rc' % (driver, base, base, base))
         launch = ('cd %s && rm -f %s.rc && nohup flock %s bash -c %s >/dev/null 2>&1 & echo started'

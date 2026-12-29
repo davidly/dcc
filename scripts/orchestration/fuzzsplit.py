@@ -174,7 +174,7 @@ class Host:
         proc = subprocess.run(['bash', '-c', sync], capture_output=True, text=True)
         if proc.returncode:
             raise RuntimeError('%s: sync failed: %s' % (self.name, proc.stderr[-300:]))
-        self.sh('export PATH=$HOME/GitHub/ntvcm:$PATH; cd %s && python3 scripts/build-dcc.py '
+        self.sh('unset DCC_RUNTIME; export PATH=$HOME/GitHub/ntvcm:$PATH; cd %s && python3 scripts/build-dcc.py '
                 '--skip-debug-host --jobs %d >build-fz.log 2>&1' % (self.root, self.jobs), check=True)
 
     def run_window(self, window, share):
@@ -190,7 +190,7 @@ class Host:
             driver = ('python3 scripts/clang-oracle-fuzz.py --seeds %s %s --jobs %d --work %s >%s.log 2>&1'
                       % (compress(share), extra, self.jobs, base, base))
         # seconds are counted once the host's heavy lock is held, so queueing is not billed as slowness
-        inner = ('export PATH=$HOME/GitHub/ntvcm:$PATH; %ss=$(date +%%s); %s; rc=$?; '
+        inner = ('unset DCC_RUNTIME; export PATH=$HOME/GitHub/ntvcm:$PATH; %ss=$(date +%%s); %s; rc=$?; '
                  'echo "$rc $(( $(date +%%s) - s ))" >%s.rc.tmp && mv %s.rc.tmp %s.rc'
                  % (self.exports, driver, base, base, base))
         launch = ('cd %s && rm -f %s.rc && nohup flock %s bash -c %s >/dev/null 2>&1 & echo started'

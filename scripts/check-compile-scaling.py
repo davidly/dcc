@@ -10,6 +10,7 @@ from pathlib import Path
 from statistics import median
 import subprocess
 import tempfile
+import threading
 import time
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -86,8 +87,20 @@ def measure(command):
     samples = []
     for _ in range(3):
         start = time.perf_counter()
-        subprocess.run(command, cwd=ROOT, check=True, timeout=120)
-        samples.append(time.perf_counter() - start)
+        process = subprocess.Popen(command, cwd=ROOT)
+        # wait(timeout=...) polls with pauses of up to 50 ms, which is longer
+        # than most of these runs. Block instead, and let a timer do the kill.
+        timer = threading.Timer(120, process.kill)
+        timer.start()
+        try:
+            status = process.wait()
+            samples.append(time.perf_counter() - start)
+        finally:
+            timer.cancel()
+            if process.poll() is None:
+                process.kill()
+        if status:
+            raise subprocess.CalledProcessError(status, command)
     return median(samples)
 
 

@@ -20,6 +20,7 @@ JOBS=${GATE_JOBS:-4}
 LOGDIR="$REPO/build/gate"
 mkdir -p "$LOGDIR" || exit 2
 cd "$REPO" || exit 2
+unset DCC_RUNTIME  # test the runtime of the tree, not an installed one
 STRICT="DCC_MIR_REQUIRE_COMPLETE=1 DCC_MIR_REQUIRE_EMIT=1"
 overall=0
 

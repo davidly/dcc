@@ -109,7 +109,7 @@ class SplitHost(fz.Host):
         self.kind = kind
         self.remote_dir = 'dcc-sync-orch-%s-%s' % (kind, task)
         self.trees, self.scripts, self.extras = dict(trees), list(scripts), list(extras)
-        self.build_cmd = build_cmd or ('export PATH=$HOME/GitHub/ntvcm:$PATH; python3 scripts/build-dcc.py '
+        self.build_cmd = build_cmd or ('unset DCC_RUNTIME; export PATH=$HOME/GitHub/ntvcm:$PATH; python3 scripts/build-dcc.py '
                                        '--skip-debug-host --jobs %d >build-split.log 2>&1 || '
                                        '{ tail -n 15 build-split.log; exit 1; }')
         self.files = []
@@ -202,7 +202,7 @@ class SplitHost(fz.Host):
         """Run the shell command `driver` (its stdout/stderr go to the log) under the host's heavy lock; returns
         (rc, secs, log text). Seconds start once the lock is held, so queueing is not billed as slowness."""
         base = '%s/%s-%s' % (self.root, self.kind, self.task)
-        inner = ('export PATH=$HOME/GitHub/ntvcm:$PATH; ' + exports
+        inner = ('unset DCC_RUNTIME; export PATH=$HOME/GitHub/ntvcm:$PATH; ' + exports
                  + 's=$(date +%%s); %s >%s.log 2>&1; rc=$?; '
                  'echo "$rc $(( $(date +%%s) - s ))" >%s.rc.tmp && mv %s.rc.tmp %s.rc' % (driver, base, base, base, base))
         self.sh('mkdir -p %s' % self.root, check=True)

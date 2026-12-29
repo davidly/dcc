@@ -41,6 +41,7 @@ ssh "$RHOST" "bash -s -- '$RDIR' '$TIER' '$FOCUS' '$RJOBS'" <<'REMOTE' | tee "$L
 RDIR=$1; TIER=$2; FOCUS=$3; JOBS=$4
 export PATH="$HOME/GitHub/ntvcm:$PATH"
 cd "$HOME/$RDIR" || exit 2
+unset DCC_RUNTIME  # test the runtime of the tree, not an installed one
 mkdir -p build/gate
 STRICT="DCC_MIR_REQUIRE_COMPLETE=1 DCC_MIR_REQUIRE_EMIT=1"
 overall=0

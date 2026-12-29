@@ -35,6 +35,7 @@ import sys
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+os.environ.pop('DCC_RUNTIME', None)  # test the runtime of the tree, not an installed one
 HOME = os.environ.get('DCC_ORCH_HOME') or os.path.expanduser('~/dcc-plan')
 
 

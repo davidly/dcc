@@ -95,8 +95,56 @@ def command(name: str) -> str:
     return COMMANDS[name]
 
 
+# A stopped run ends its commands and removes its build folder, which can be
+# hundreds of megabytes of RAM in /dev/shm.
+STOPPING = False
+RUNNING = {}        # pid -> Popen of every command in progress
+STOP_REMOVES = None  # the build folder to remove when the run is stopped
+
+
+def kill_tree(p):
+    """Kill a command started by run() with its descendants."""
+    if os.name == "nt":
+        # Windows has no killpg equivalent.  taskkill's /T follows
+        # the parent/child tree, which covers dccmake's compiler,
+        # assembler, linker, and emulator descendants.
+        try:
+            subprocess.run(["taskkill", "/PID", str(p.pid), "/T", "/F"],
+                           stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL, timeout=10, check=False)
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+    else:
+        try:
+            os.killpg(p.pid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            pass
+    if p.poll() is None:
+        try:
+            p.kill()
+        except ProcessLookupError:
+            pass
+
+
+def stop_signals():
+    return [getattr(signal, name) for name in ("SIGINT", "SIGTERM", "SIGHUP") if hasattr(signal, name)]
+
+
+def stop_run(number, frame):
+    """Signal handler: end every command, then leave main() by SystemExit."""
+    global STOPPING
+    for each in stop_signals():
+        signal.signal(each, signal.SIG_IGN)
+    STOPPING = True
+    for p in list(RUNNING.values()):
+        kill_tree(p)
+    raise SystemExit(128 + number)
+
+
 def run(argv, cwd: Path, timeout: int, stdin: str = "", env=None):
     """Run a tool, capturing merged output; terminate its process tree on timeout."""
+    if STOPPING:
+        return 1, False, "stopped"
     if os.environ.get("DCC_STRESS_SUPERVISE") == "1":
         try:
             try: from .process_supervision import Process
@@ -104,8 +152,10 @@ def run(argv, cwd: Path, timeout: int, stdin: str = "", env=None):
             child = Process(argv, cwd, environment=env,
                             parent_scope=os.environ.get("DCC_PROCESS_SCOPE"), drain_timeout=1, stdin=stdin + ("\n" if stdin and not stdin.endswith("\n") else ""))
             try:
-                while not child.ready(timeout if timeout > 0 else float("inf")):
+                while not STOPPING and not child.ready(timeout if timeout > 0 else float("inf")):
                     time.sleep(.01)
+                if STOPPING:
+                    return 1, False, "stopped"
                 result = child.complete(0)
                 return result["ExitCode"], result["TimedOut"], result["Output"]
             finally:
@@ -125,33 +175,19 @@ def run(argv, cwd: Path, timeout: int, stdin: str = "", env=None):
             # runner or unrelated children in the caller's process group.
             popen_args["start_new_session"] = True
         p = subprocess.Popen(argv, **popen_args)
+        RUNNING[p.pid] = p
+        if STOPPING:  # the signal came between the check above and RUNNING
+            kill_tree(p)
         try:
             input_text = stdin + ("\n" if stdin and not stdin.endswith("\n") else "")
             out, _ = p.communicate(input_text, timeout=timeout if timeout > 0 else None)
             return p.returncode, False, out
         except subprocess.TimeoutExpired:
-            if os.name == "nt":
-                # Windows has no killpg equivalent.  taskkill's /T follows
-                # the parent/child tree, which covers dccmake's compiler,
-                # assembler, linker, and emulator descendants.
-                try:
-                    subprocess.run(["taskkill", "/PID", str(p.pid), "/T", "/F"],
-                                   stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                                   stderr=subprocess.DEVNULL, timeout=10, check=False)
-                except (OSError, subprocess.TimeoutExpired):
-                    pass
-            else:
-                try:
-                    os.killpg(p.pid, signal.SIGKILL)
-                except ProcessLookupError:
-                    pass
-            if p.poll() is None:
-                try:
-                    p.kill()
-                except ProcessLookupError:
-                    pass
+            kill_tree(p)
             out, _ = p.communicate()
             return -1, True, out
+        finally:
+            RUNNING.pop(p.pid, None)
     except OSError as exc:
         return 1, False, f"ERROR starting {argv[0]}: {exc}"
 
@@ -840,7 +876,13 @@ def main():
     modes = ["peep", "nopeep"] if args.mode == "full" else ["peep" if args.mode == "fast" else "nopeep"]
     build_base = select_build_base(args.build_dir, args.no_ram_disk)
     build_base.mkdir(parents=True, exist_ok=True)
+    global STOP_REMOVES
+    for each in stop_signals():
+        if signal.getsignal(each) != signal.SIG_IGN:  # leave nohup alone
+            signal.signal(each, stop_run)
     runroot = Path(tempfile.mkdtemp(prefix="run-", dir=build_base))
+    if not args.keep_build:
+        STOP_REMOVES = runroot
     began = time.monotonic()
     out("--- stack-check: building every app with -fstack-check (default; use --no-stack-check to disable) ---" if not args.no_stack_check else "--- stack-check disabled (--no-stack-check) ---", "cyan" if not args.no_stack_check else "gray")
     out(f"Found {total_apps} test applications", "cyan")
@@ -981,5 +1023,14 @@ def main():
             out(f"Warning: could not remove {runroot}: {exc}", "yellow")
     return failed_total != 0
 
+def cli():
+    try:
+        return main()
+    finally:
+        # The workers have ended: execute() waits for them on its way out.
+        if STOPPING and STOP_REMOVES is not None:
+            shutil.rmtree(STOP_REMOVES, ignore_errors=True)
+
+
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(cli())

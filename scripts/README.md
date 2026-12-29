@@ -114,7 +114,8 @@ and the fallback families were not streamed. `--force-spilled` selects the
 spilled backend to test it even when normal selection prefers another backend.
 
 Sources and `summary.json` remain in a fresh directory under `build/`;
-failing builds also retain assembly, executables and logs. `--keep-build`
+failing builds also retain assembly, executables and logs. A run stopped by
+Ctrl-C or SIGTERM ends its commands and removes its folder. `--keep-build`
 retains successful builds too. Use `--work` to choose a fresh directory and
 `--control-compiler` to reuse a control compiler produced by an earlier run.
 
