@@ -196,6 +196,7 @@ remaining case needs suppression to survive argument substitution.
 | Found fixing S4fx03 | `*(i++, p)` and other pointer uses of a comma expression were rejected, also `p = (i = 0, b)` with an array `b` | [tcommapt.c](tests/tcommapt.c) |
 | Found typing stores | A struct returned by a call and assigned to a struct of a nested block was rejected | [tstrcall.c](tests/tstrcall.c) |
 | Found reviewing `sizeof` (BUG-319, BUG-320) | In a nested block, an `int` array or `register int` was rejected when its own declaration defines a tag and a later inner block defines another (`enum { K = 5 } k, x[K]; { enum { L } m; }`), or when the inner block declares a new function | [tprobenb.c](tests/tprobenb.c) |
+| Found fixing BUG-316 (BUG-321) | A pointer set once to `&*a` of an array read the address instead of the element | [tbug321.c](tests/tbug321.c) |
 | Found testing arrays of pointers (BUG-326) | In a function with more than 128 bytes of locals, the address of a variable-length array could be read from the wrong frame slot (`memcpy(a, a0, n)`) | [tbug326.c](tests/tbug326.c) |
 | Found testing arrays of pointers (BUG-338) | In a local array of two or more dimensions, a step from the address of a row (`(&m[0])[1][0]`, `**(&m[i] + 1)`) moved by an element of it | [tbug338.c](tests/tbug338.c) |
 | AST-binding fuzzing (s4ex11) | `(k ? p->v : la)[i]` with an array `la` of a nested block read the wrong element | [tcondarr.c](tests/tcondarr.c) |
@@ -456,15 +457,127 @@ Reproducer: [bug316.c](tests/known-bugs/bug316.c).
 
 ## BUG-317
 
-A call through `*` of an array of function pointers (`(*f)(5)`) calls the
-wrong address, and `(**f)(5)` is rejected; `f[0](5)` is right. Found reviewing
-`sizeof`. Reproducer: [bug317.c](tests/known-bugs/bug317.c).
+A call through `*` of an array of function pointers (`(*f)(5)`) or of a pointer to
+a function pointer calls the wrong address, and `(**f)(5)` is rejected; `f[0](5)`
+is right. Found reviewing `sizeof`. Reproducer: [bug317.c](tests/known-bugs/bug317.c).
 
 ## BUG-318
 
 `sizeof` of `*` of a pointer to an array that is a member or a function's
 result gives the size of an element. Found reviewing `sizeof`.
 Reproducer: [bug318.c](tests/known-bugs/bug318.c).
+
+## BUG-322
+
+`*q` of a `void **` is taken for a `char`: a comparison or a condition with it is
+rejected and `sizeof *q` is 1. Found fixing BUG-316. The work so far is on the local
+branch `s6-sizeof-parked3`. Reproducer:
+[bug322.c](tests/known-bugs/bug322.c).
+
+## BUG-323
+
+A type holds two pointer levels, so a third is lost. `***q` of an `int ***q` is
+rejected, as is `***(pp + 1)` of an array of `int **`, and a call through `*` of a
+parameter `struct P *(*a[2])(void)`, or of a pointer to a function pointer whose
+result is a pointer, calls the wrong address. Found fixing BUG-317.
+Reproducer: [bug323.c](tests/known-bugs/bug323.c).
+
+## BUG-324
+
+A member through the value of an assignment to an array element or a
+dereference (`(t[1] = &y)->b`) is rejected; to a variable it works. Found fixing
+BUG-316. Reproducer: [bug324.c](tests/known-bugs/bug324.c).
+
+## BUG-325
+
+Three declarators with function pointers are rejected: a pointer to one
+(`int (**q)(int)`), a two-dimensional array and a variable-length array. A
+typedef of the function pointer avoids the first and the last. Found fixing
+BUG-317. Reproducer: [bug325.c](tests/known-bugs/bug325.c).
+
+## BUG-327
+
+The name of a block enumerator that hides a typedef is still taken for the type
+in parentheses: `(D)` is rejected and `(D) + 1` is a cast. Found reviewing
+BUG-320. Reproducer: [bug327.c](tests/known-bugs/bug327.c).
+
+## BUG-328
+
+In an inlined `static inline` function, `sizeof *&h` of a global array and
+`sizeof *p` of a parameter that points to a row give the size of an element.
+Found reviewing `sizeof`. Reproducer: [bug328.c](tests/known-bugs/bug328.c).
+
+## BUG-329
+
+`*g` of a function pointer, used as a value, reads the code of the function when
+the result is a pointer (`h = *g;`) and is rejected when it is an integer. This
+also breaks a call whose callee has such a value inside, as in `(0, *g)(1)` and
+`(h = *g)(1)`; `(*g)(1)` itself is right. Found fixing BUG-317. Reproducer:
+[bug329.c](tests/known-bugs/bug329.c).
+
+## BUG-330
+
+A call through a pointer to an array of function pointers (`(*r)[1](3)`) has no
+prototype: a 32-bit result is cut to 16 bits and a `float` argument is wrong.
+Found fixing BUG-317. Reproducer: [bug330.c](tests/known-bugs/bug330.c).
+
+## BUG-331
+
+A cast to a pointer to a function pointer that is written without a typedef,
+`(int (**)(int))v`, loses its outer `*`, so a call through it goes to the wrong
+address. Found fixing BUG-317. Reproducer: [bug331.c](tests/known-bugs/bug331.c).
+
+## BUG-332
+
+In a two-dimensional variable-length array, the difference of two row addresses
+(`&v[2] - v`) counts elements, `*(v[1] + 2)` reads the wrong element, and `**m` of
+an array of pointers gives the address of the row; for `void *` it is rejected.
+Found fixing BUG-326. Reproducer: [bug332.c](tests/known-bugs/bug332.c).
+
+## BUG-333
+
+A call through `*` of a conditional of addresses, through `**&t` of an array or
+through `&**f` is rejected. Found fixing BUG-317. Reproducer:
+[bug333.c](tests/known-bugs/bug333.c).
+
+## BUG-334
+
+In nested blocks, an array whose bound measures the array of the same name that it
+hides (`char x[8]; { char x[sizeof x]; }`) gets the size of an outer one, or is
+rejected. Found reviewing `sizeof`. Reproducer:
+[bug334.c](tests/known-bugs/bug334.c).
+
+## BUG-335
+
+A run-time bound that measures the array it hides (`char x[3]; { char x[n + sizeof x]; }`)
+counts that array as empty. Found reviewing `sizeof`. Reproducer:
+[bug335.c](tests/known-bugs/bug335.c).
+
+## BUG-336
+
+The difference of two struct pointers is not divided by the size of the struct
+when one is read through a pointer to an array of them (`(*r)[1] - g`). Found
+reviewing BUG-316. Reproducer: [bug336.c](tests/known-bugs/bug336.c).
+
+## BUG-337
+
+An element read through a pointer to an array of pointers that is an expression with
+an operator (`p = **++r`, `(*r++)[1]`, `*(&*m)[1]`) loses a pointer level and is
+rejected. Found reviewing BUG-322. Reproducer:
+[bug337.c](tests/known-bugs/bug337.c).
+
+## BUG-339
+
+An enumerator that measures the array it hides (`enum { z = sizeof z + 1 };`) is
+evaluated again when its declaration is replayed, and there it finds itself: an array
+with that bound gets the wrong storage. Found reviewing `sizeof`. Reproducer:
+[bug339.c](tests/known-bugs/bug339.c).
+
+## BUG-340
+
+`(0, *r)[1]` of a pointer to an array steps by a row and not by an element, in reads,
+stores and `&`. Found reviewing BUG-337. Reproducer:
+[bug340.c](tests/known-bugs/bug340.c).
 
 ## Tracking new bugs
 
@@ -500,3 +613,20 @@ the bug ID to its section and use `—` for an issue number that has yet to be a
 | [BUG-316](#bug-316) | — | wrong result | A store through `*` of an array of struct pointers writes the wrong value |
 | [BUG-317](#bug-317) | — | wrong result | A call through `*` of an array of function pointers calls the wrong address |
 | [BUG-318](#bug-318) | — | wrong result | `sizeof` of `*` of a member or result that points to an array gives the size of an element |
+| [BUG-322](#bug-322) | — | compile error | `*q` of a `void **` is taken for a `char` |
+| [BUG-323](#bug-323) | — | wrong result | A third pointer level is lost, which rejects `***q` or calls the wrong address |
+| [BUG-324](#bug-324) | — | compile error | A member through an assignment to an element or a dereference is rejected |
+| [BUG-325](#bug-325) | — | compile error | A pointer to a function pointer and two array forms of them cannot be declared without a typedef |
+| [BUG-327](#bug-327) | — | wrong result | In parentheses, a block enumerator that hides a typedef is taken for the type |
+| [BUG-328](#bug-328) | — | wrong result | `sizeof` of `*&` of a global array or of `*` of a row parameter in an inlined function gives the size of an element |
+| [BUG-329](#bug-329) | — | wrong result | `*` of a function pointer used as a value reads the code or is rejected |
+| [BUG-330](#bug-330) | — | wrong result | A call through a pointer to an array of function pointers has no prototype |
+| [BUG-331](#bug-331) | — | wrong result | A cast to a pointer to a function pointer without a typedef loses its outer `*` |
+| [BUG-332](#bug-332) | — | wrong result | Pointer arithmetic on the rows of a two-dimensional variable-length array uses the wrong size |
+| [BUG-333](#bug-333) | — | compile error | Three spellings of a callee that addresses a function pointer are rejected |
+| [BUG-334](#bug-334) | — | wrong result | A block array whose bound measures the array it hides takes the size of an outer one |
+| [BUG-335](#bug-335) | — | wrong result | A run-time array bound that measures the array it hides counts it as empty |
+| [BUG-336](#bug-336) | — | wrong result | The difference of struct pointers read through a pointer to an array is not divided by the struct size |
+| [BUG-337](#bug-337) | — | compile error | An element through a step of a pointer to an array of pointers is rejected |
+| [BUG-339](#bug-339) | — | wrong result | An array bound uses an enumerator that measures the name it hides, and gets the wrong size |
+| [BUG-340](#bug-340) | — | wrong result | A subscript of a row behind a comma steps by a row |
