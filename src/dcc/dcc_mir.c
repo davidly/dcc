@@ -9489,12 +9489,6 @@ int mir_declared_is_vla_object(const char *name)
     return i < 0 ? 0 : mir.declared_is_vla[i];
 }
 
-static int mir_declared_is_array_object(const char *name)
-{
-    int i = mir_declared_index(name);
-    return i < 0 ? 0 : mir.declared_is_array[i] && !mir.declared_is_vla[i];
-}
-
 static struct MirInsn *mir_insert_instruction_before(int index, int opcode);
 
 /* Scale the integer operand of a pointer-plus-integer sum whose pointer type
