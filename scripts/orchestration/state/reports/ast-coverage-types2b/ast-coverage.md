@@ -1,7 +1,7 @@
 # AST-builder coverage: late-binding repairs after parsing
 
 Baseline `B0`; compared: `OLD`, `now`. 74 counter keys known to the baseline.
-Corpus: the 4261 compiles (file x configuration) that every tree produced; excluded because a tree failed to compile them or lacked them: B0 0, OLD 413, now 437.
+Corpus: the 4261 compiles (file x configuration) that every tree produced; excluded because a tree failed to compile them or lacked them: B0 0, OLD 419, now 479.
 
 ## Headline
 
@@ -13,12 +13,12 @@ Corpus: the 4261 compiles (file x configuration) that every tree produced; exclu
 
 | | B0 | OLD | now |
 |---|---:|---:|---:|
-| revision | d233e20f Add DCC_BIND_STATS counters and the bind-stats census (B0) | a74985b4 Start each file-scope declarator from the type of the declaration (BUG-368, BUG-369) | 84b80ea8 Give every expression the type of the row behind it |
+| revision | d233e20f Add DCC_BIND_STATS counters and the bind-stats census (B0) | b23a5896 Keep a global in BC across what does not read BC (BUG-387) | 05f2e735 Give pointers to pointers to function pointers their type (BUG-393) |
 | repair events | 3368124 | 520 | 520 |
 | change vs baseline | +0% | -100% | -100% |
 | apps (compiles touched, summed over keys) | 66096 | 123 | 123 |
 | repair-free compiles | 273 / 4261 (6.4%) | 4153 / 4261 (97.5%) | 4153 / 4261 (97.5%) |
-| compile failures (whole census) | 87 | 54 | 55 |
+| compile failures (whole census) | 87 | 55 | 55 |
 
 ## By repair family (events)
 

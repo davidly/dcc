@@ -98,6 +98,23 @@ type" was the test for a row. Its review found valid programs that lost the row 
 
 This brought forward BUG-277, 280, 284, 299, 328, 337, 355, 356, 367 and 371. BUG-366 stays open: `Fn *t[]` needs BUG-317 first.
 
+## Better Z80 code with every repair
+
+Required by Dave: each repair also improves the emitted Z80 code where it can. Read the code of the test programs and of every function whose
+output changed. An improvement gets its own commit and test, and lowers the performance rows. Next to a byte-identical landing (3) it is a
+landing of its own. The report of each landing says what was found and what was done.
+
+| Found | Places | State |
+|---|---|---|
+| Two byte constants joined into one pair constant; `ld hl,(X)` + `ld a,l` to `ld a,(X)`; byte loads through HL from a static address to `ld de,(X)` | 174 programs faster, 11 smaller | built on branch `z80-combine`, lands after 2b |
+| A global kept in BC across what does not read BC | - | landed with BUG-387 |
+| `ld de,(_n)`, `ld b,e`, `ld a,b`, `or a` before a shift by a variable | 133 | open |
+| `ld c,l` whose result nobody reads | not counted | open |
+| `ld a,0` to `xor a` where no flag is read afterwards | about 130 | built on `z80-combine` |
+| A 32-bit load through HL read its low word over the stack (96 cycles, now 54) | 1,191 in 159 programs | built on `z80-combine`: 194 programs faster, up to 6.6%, 38 smaller |
+| The difference of two addresses in the same object is computed at run time | 19 in 7 programs | open, low value |
+| `push ix`, `pop hl`, `ld de,n`, `add hl,de` for the address of a local | 4637 | no better sequence found yet |
+
 ## Left for later landings
 
 - `ct_hash` gives array(t, c) and array(t + 1, c - 31) the same hash. No slowdown seen; mix better when the table gets busy.

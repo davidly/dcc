@@ -5,8 +5,8 @@
   "dropped_groups": [],
   "excluded": {
    "B0": 0,
-   "OLD": 413,
-   "now": 437
+   "OLD": 419,
+   "now": 479
   }
  },
  "keys": 74,
@@ -260,7 +260,7 @@
    },
    "compiles": 4261,
    "events": 520,
-   "failures": 54,
+   "failures": 55,
    "free": {
     "extended": [
      609,
@@ -281,7 +281,7 @@
    },
    "free_total": 4153,
    "rev": "unknown",
-   "subject": "a74985b4 Start each file-scope declarator from the type of the declaration (BUG-368, BUG-369)"
+   "subject": "b23a5896 Keep a global in BC across what does not read BC (BUG-387)"
   },
   "now": {
    "apps": 123,
@@ -356,7 +356,7 @@
    },
    "free_total": 4153,
    "rev": "unknown",
-   "subject": "84b80ea8 Give every expression the type of the row behind it"
+   "subject": "05f2e735 Give pointers to pointers to function pointers their type (BUG-393)"
   }
  }
 }
