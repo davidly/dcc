@@ -805,14 +805,14 @@ static int ast_assign_supported_uncached(const struct AstNode *n)
                     return ast_value_is_plain_int(n->b) ||
                            (ast_value_is_long_word(n->b) &&
                             ast_expr_supported(n->b));
-                /* `ptr += n` / `ptr -= n` (dead result) with ptr itself out
+                /* `ptr += n` / `ptr -= n` with ptr itself out
                  * of ix-direct range: mirrors the pointer-lhs case below
                  * (search "Pointer lhs") - ast_gen_dead_expr always emits
                  * this shape through the fully general ast_gen_expr(),
                  * which does not need ptr to be ix-direct addressable, so
                  * decline only when the rhs isn't a supported plain int. */
                 if ((n->op == TOK_ADDEQ || n->op == TOK_SUBEQ) &&
-                    expr_result_dead && type_ptr_depth(s->type) > 0)
+                    type_ptr_depth(s->type) > 0)
                     return ast_pointer_step_supported(n->b);
                 return 0;
             }
@@ -826,7 +826,7 @@ static int ast_assign_supported_uncached(const struct AstNode *n)
             return ast_value_is_plain_int(n->b) ||
                    ast_value_is_long_word(n->b) || ast_value_is_float_word(n->b);
         }
-        if (expr_result_dead &&
+        if ((expr_result_dead || type_ptr_depth(s->type) > 0) &&
             (n->op == TOK_ADDEQ || n->op == TOK_SUBEQ) &&
             !type_is_long(s->type) && !type_is_float(s->type)) {
             /* Pointer lhs (`ptr += n` / `ptr -= n`) checked first, ahead of
@@ -1940,7 +1940,7 @@ int ast_value_is_pointer_word(const struct AstNode *n)
             return ast_address_of_supported(n->a);
         if (n->op == '*')
             return ast_deref_pointer_word_read(n);
-        return 0;
+        return ast_pointer_expr_type(n, &ptr_type, &no_deref);
     case AST_IDENT:
         s = ast_type_symbol(n);
          return s != NULL && !s->is_const_value &&
@@ -1967,8 +1967,8 @@ int ast_value_is_pointer_word(const struct AstNode *n)
         return ast_expr_supported(n) && ast_value_is_pointer_word(n->a);
     case AST_COMMA:
         return ast_value_is_pointer_word(n->b);
-    default:
-        return 0;
+    default:    /* a sum, a cast, a step or a `?:` */
+        return ast_pointer_expr_type(n, &ptr_type, &no_deref);
     }
 }
 

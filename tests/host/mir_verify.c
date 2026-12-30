@@ -1911,14 +1911,14 @@ static void verify_ast_assignment_support(void)
     lhs.type = symbol->type;
     lhs.sval = symbol->name;
     lhs.sym = symbol;
-    /* Pointer identifiers allow dead-result `+=`/`-=` through the general
-     * compound tail, but not when the assignment's result is live. */
+    /* Pointer identifiers allow `+=`/`-=` through the general compound tail,
+     * whether the result is used (`if (p += 1)`, BUG-392) or not. */
     integer.ival = 1;
     ok = expect_ast_assignment_support(
         "pointer ident +=", &assign, &lhs, &integer, TOK_ADDEQ, 1) && ok;
     expr_result_dead = 0;
     ok = expect_ast_assignment_support(
-        "pointer ident live result", &assign, &lhs, &integer, TOK_ADDEQ, 0)
+        "pointer ident live result", &assign, &lhs, &integer, TOK_ADDEQ, 1)
          && ok;
     expr_result_dead = 1;
 

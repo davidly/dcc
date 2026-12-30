@@ -131,7 +131,7 @@
   `void *`. `tt[0] + n - 1` of an array `long *tt[2][3]` steps over pointers.
 - A pointer may have any number of levels: `**v`, `v[i][j]`, `*v + 1`, `++*v` and `sizeof **v` of a `char ***v`
   are right, also through a `void *` argument of an inlined function (BUG-323). So are `*(*v)++` and `*--*v`.
-- `(x, p)` with a pointer `p` works as an operand of `&&` and `||` and as the test of `?:`.
+- Any pointer value is a condition: `if (p + 1)`, `(void *)p && k`, `while (p++)`, `if (p += n)`, `(x, p) ? a : b` (BUG-392).
 - `*q` of a `void **q` is a pointer in a comparison, a condition and `sizeof` (BUG-322).
 - `(p - f()) + 2` steps by elements after the call (BUG-391).
 - `int *p = (int *)&n;` of an array `n` points to its first element, and `*&` works for a compound literal and

@@ -237,6 +237,7 @@ remaining case needs suppression to survive argument substitution.
 | Fixing BUG-317 (BUG-323) | A type code holds two pointer levels, so below a `char ***` a step, a subscript, a read and `sizeof` counted a level too few, and `***q` was rejected | [tptrlev.c](tests/tptrlev.c), [tptrdeep.c](tests/tptrdeep.c), [tptrinc.c](tests/tptrinc.c) |
 | Fixing BUG-316 (BUG-322) | `*q` of a `void **` was taken for a `char`: rejected in a comparison or a condition, and `sizeof *q` was 1 | [tvoidpp.c](tests/tvoidpp.c) |
 | Reviewing the typed rows (BUG-391) | A step from a pointer minus a call, `(p - f()) + 2`, moved by bytes | [tptrsub.c](tests/tptrsub.c) |
+| Fixing the conditions of BUG-323 (BUG-392) | A pointer from a sum, a cast, a step or a `?:` was rejected as a condition: `if (p + 1)`, `(void *)p && k`, `while (p++)`, `if (p += n)` | [tptrtst.c](tests/tptrtst.c) |
 | Counting omitted array lengths (BUG-307) | A cast of an array row was rejected as an argument, in a sum, in a comparison and in a subscript | [tcastrow.c](tests/tcastrow.c) |
 | Testing three pointer levels (BUG-388) | `*s.z[i]` of a member array of `char **` or `int **` read one character or was rejected | [tmemptr.c](tests/tmemptr.c) |
 | Reviewing the type table (BUG-383) | `f(*p++)` of a global pointer could pass what the pointer reads after the step | [tptrstep.c](tests/tptrstep.c) |

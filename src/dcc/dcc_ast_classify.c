@@ -1527,17 +1527,7 @@ int ast_pointer_expr_type(const struct AstNode *n, int *out_type,
         if (s == NULL || s->is_const_value || s->storage == SC_FUNC ||
             s->is_array || type_ptr_depth(s->type) <= 0 || type_size(s->type) != 2)
             return 0;
-        if (n->op != '=') {
-            /* Judge the step like the statement form so the answer does not
-             * depend on whether an enclosing ++/-- statement set the flag. */
-            int old_dead = expr_result_dead;
-            int supported;
-            expr_result_dead = 1;
-            supported = ast_expr_supported(n);
-            expr_result_dead = old_dead;
-            if (!supported)
-                return 0;
-        } else if (!ast_expr_supported(n))
+        if (!ast_expr_supported(n))
             return 0;
         *out_type = s->type;
         *out_no_deref = 0;
