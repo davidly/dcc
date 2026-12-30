@@ -583,6 +583,12 @@ loop enters it again after the last step, or a compound literal in the loop writ
 the counter or takes its address (`narrow_for_counter_is_byte_safe`). Found
 reviewing BUG-375. Reproducer: [bug380.c](tests/known-bugs/bug380.c).
 
+## BUG-390
+
+`sizeof` of a type name that is an array of pointers to arrays (`sizeof(char (*[3])[7])`)
+gives the size of one pointer. The `sizeof` of an object with that type is right.
+Found reviewing BUG-386. Reproducer: [bug390.c](tests/known-bugs/bug390.c).
+
 ## Tracking new bugs
 
 Use the [known-bug workflow](tests/known-bugs/README.md) to park a reproducer
@@ -629,3 +635,4 @@ the bug ID to its section and use `—` for an issue number that has yet to be a
 | [BUG-372](#bug-372) | — | wrong result | An inlined `if`/`return` chain does not convert its result |
 | [BUG-377](#bug-377) | — | wrong result | A `const` local takes the value of an enumerator that a variable hides |
 | [BUG-380](#bug-380) | — | wrong result | A loop counter is kept in a byte although a `goto` or a compound literal takes it over 255 |
+| [BUG-390](#bug-390) | — | wrong result | `sizeof` of the type name of an array of pointers to arrays gives the size of one pointer |
