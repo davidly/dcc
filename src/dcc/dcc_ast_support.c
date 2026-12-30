@@ -1122,7 +1122,7 @@ static int ast_other_supported_uncached(const struct AstNode *n)
             if (ast_node_is_const(n->a))
                 return ast_value_is_plain_int(n->a);
             if (ast_pointer_expr_type(n->a, &pt, &nd))
-                return !nd;
+                return !nd || ast_row_is_object(n->a);
             if (!ast_expr_supported(n->a))
                 return 0;
             return ast_value_is_plain_int(n->a) || ast_value_is_pointer_word(n->a);

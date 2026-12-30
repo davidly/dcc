@@ -2087,8 +2087,9 @@ static struct AstNode *mir_clone_inline_expr(struct AstArena *arena,
             const int is_void = type_ptr_depth(type) > 0 && (type & 15) != TYPE_VOID &&
                                 mir_is_void_pointer(arg);
 
-            if ((src->row_ndims == 0 && src->ctype == 0 && !is_void) ||
+            if ((!ast_has_row_or_levels(src) && !is_void) ||
                 (!is_void && src->ctype == arg->ctype && src->row_type == arg->row_type &&
+                 src->levels == arg->levels &&
                  ast_row_stride(src) == ast_row_stride(arg)))
                 return (struct AstNode *)arg;
             /* The argument has other rows than the parameter it stands for. */
@@ -2147,7 +2148,7 @@ static struct AstNode *mir_clone_inline_expr(struct AstArena *arena,
     dst->file = src->file;
     dst->end_file = src->end_file;
     dst->end_line = src->end_line;
-    if (src->row_ndims != 0)
+    if (ast_has_row_or_levels(src))
         ast_row_copy(dst, src);
 
     dst->a = mir_clone_inline_expr(arena, fn, src->a, call, temp_names);
@@ -2994,11 +2995,13 @@ static void mir_deep_pointer_error(const struct AstNode *node)
  * the size of the wrong one. What it points to is then a pointer. */
 static int mir_deep_step(const struct AstNode *node, int is_pointer, int stride)
 {
-    if (node->levels == 0 || node->ctype != 0 || ast_row_stride(node) != 0)
+    int is_deep = node->ctype != 0 ? ct_kind(ct_element(node->ctype)) == CT_POINTER : node->levels > 1;
+
+    if ((node->levels == 0 && node->ctype == 0) || ast_row_stride(node) != 0)
         return stride;
-    if (!is_pointer)
+    if (!is_pointer && (is_deep || node->ctype == 0))
         mir_deep_pointer_error(node);
-    return node->levels > 1 ? 2 : stride;
+    return is_deep ? 2 : stride;
 }
 
 /* A pointer that is loaded or stored with the type of what it points to. */

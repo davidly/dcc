@@ -234,6 +234,7 @@ remaining case needs suppression to survive argument substitution.
 | Reviewing the typed rows | An inlined call with a row parameter broke other inlined calls that used the same argument slot, an inlined `T *` parameter read a `void *` argument as bytes, a second step from a row of pointers (`tt[0] + n - 1`) had the size of what the pointers point to, and a cast to `T (**)[N]` lost its row | [trowslot.c](tests/trowslot.c) |
 | Reviewing BUG-387 (BUG-389) | `strcpy(d, c ? s : t)`, and other calls with arguments in registers, read a random address in a function of 50 to 96 blocks | [tcondarg.c](tests/tcondarg.c) |
 | Reviewing BUG-386 | `int *p = (int *)&n;` of an array, `*(p = &n)`, and `*&` of a compound literal or a variable-length array read an address instead of the element | [tarrcast.c](tests/tarrcast.c) |
+| Counting omitted array lengths (BUG-307) | A cast of an array row was rejected as an argument, in a sum, in a comparison and in a subscript | [tcastrow.c](tests/tcastrow.c) |
 | Testing three pointer levels (BUG-388) | `*s.z[i]` of a member array of `char **` or `int **` read one character or was rejected | [tmemptr.c](tests/tmemptr.c) |
 | Reviewing the type table (BUG-383) | `f(*p++)` of a global pointer could pass what the pointer reads after the step | [tptrstep.c](tests/tptrstep.c) |
 | Reviewing the typed rows (BUG-198, BUG-370) | An object of a typedef of a pointer to an array was taken for an array or stepped by elements | [trowdecl.c](tests/trowdecl.c) |
@@ -429,13 +430,6 @@ string (`wchar_t r[2][3] = { L"de", L"f" };`, also `wchar_t w[] = L"abc"`), and 
 `static` array without braces is rejected. Found counting omitted array lengths.
 Reproducer: [bug306.c](tests/known-bugs/bug306.c).
 
-## BUG-307
-
-A cast of a row passed as an argument (`printf("%s", (char *)names[1])`) is
-rejected with DCC-E1002. Assigning the cast to a pointer first works. Found
-counting omitted array lengths.
-Reproducer: [bug307.c](tests/known-bugs/bug307.c).
-
 ## BUG-315
 
 In a constant expression a postfix operator after a compound literal is
@@ -612,7 +606,6 @@ the bug ID to its section and use `—` for an issue number that has yet to be a
 | [BUG-298](#bug-298) | — | wrong result | `sizeof` of an inlined parameter gives the size of the argument |
 | [BUG-302](#bug-302) | — | compile error | A parenthesized string in a `static` initializer is rejected |
 | [BUG-306](#bug-306) | — | wrong result | A wide string that initializes an array stores addresses instead of its characters |
-| [BUG-307](#bug-307) | — | compile error | A cast of an array row as an argument is rejected |
 | [BUG-315](#bug-315) | — | compile error | A member of a compound literal under `sizeof` in a constant expression is rejected |
 | [BUG-316](#bug-316) | — | wrong result | A store through `*` of an array of struct pointers writes the wrong value |
 | [BUG-317](#bug-317) | — | wrong result | A call through `*` of an array of function pointers calls the wrong address |

@@ -30,11 +30,16 @@ static int16_t count(char ***a)
     return n;
 }
 
+/* the levels stay with the copy of an inlined body, also for a `void *` */
+static inline char **pick(char ***x, int n) { return x[n] + 1; }
+static inline char ***next(char ***x) { return x + 1; }
+
 int main(void)
 {
     char ***v = &list, ****w = &v, **t;
     int32_t ***l = &wp;
     cp **both[2];
+    void *any;
     int16_t k = 2;
 
     after = &list;
@@ -56,6 +61,10 @@ int main(void)
     printf("%d %d\n", *both[1] + 1 == words + 1, *find() + 1 == words + 1);
     printf("%d %d\n", *(char ***)v + 1 == words + 1, ((k ? *v : *at) + 1) == words + 1);
     printf("%d %d\n", gap(v, 2), count(v));
+    both[0] = words;
+    any = both;
+    printf("%d %d %d\n", pick(any, 0) == words + 1, pick(both, 0) == words + 1, pick(&list, 0) == words + 1);
+    printf("%d %d\n", next(any) == both + 1, next(both) == both + 1);
     t = *v;
     printf("%s %c\n", t[1], t[2][0]);
     return 0;

@@ -134,6 +134,8 @@
 - `int *p = (int *)&n;` of an array `n` points to its first element, and `*&` works for a compound literal and
   a variable-length array.
 - `strcpy(d, c ? s : t)` copies the right string in a function of 50 to 96 blocks (BUG-389).
+- A cast of an array row works everywhere: `printf("%s", (char *)names[1])`, `((int *)m[i])[2]`,
+  `(char *)m[1] - (char *)m` (BUG-307).
 - `*s.z[i]` of a member `char **z[2]` reads the pointer, not one character of it (BUG-388).
 - A long expression that reads through a pointer to rows compiles faster.
 - A block object is found by its declaration in every stage of the compiler, no
