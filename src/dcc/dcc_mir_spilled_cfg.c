@@ -5274,7 +5274,9 @@ static int mir_indirect_load_is_single_stable_pointer_call_argument(
     int value, int size)
 {
     const struct MirInsn *definition = mir_definition(value);
-    int argument_count = 0;
+    const struct MirInsn *root;
+    const struct MirInsn *scan;
+    int argument = -1;
     int instruction;
 
     if (!mir_stable_pointer_argument_rematerialization_enabled ||
@@ -5282,7 +5284,7 @@ static int mir_indirect_load_is_single_stable_pointer_call_argument(
         definition->opcode != MIR_LOAD_INDIRECT ||
         definition->memory_size != 2 || definition->bit_width != 0 ||
         !mir_stable_pointer_argument_address(
-            definition->src1, NULL, NULL, NULL))
+            definition->src1, &root, NULL, NULL))
         return 0;
     for (instruction = 0; instruction < mir.count; ++instruction) {
         const struct MirInsn *insn = &mir.insns[instruction];
@@ -5291,10 +5293,17 @@ static int mir_indirect_load_is_single_stable_pointer_call_argument(
         if (insn->src1 != value)
             continue;
         if (insn->opcode != MIR_ARG || type_size(insn->type) != size ||
-            ++argument_count > 1)
+            argument >= 0)
             return 0;
+        argument = instruction;
     }
-    return argument_count == 1;
+    if (argument < 0)
+        return 0;
+    /* The argument reads the pointer again: `f(*p++)` has stepped it. */
+    for (scan = root + 1; scan < &mir.insns[argument]; ++scan)
+        if (scan->opcode == MIR_STORE && mir_same_scalar_memory_location(root, scan))
+            return 0;
+    return 1;
 }
 
 static int mir_value_only_used_by_stable_pointer_argument(int value)

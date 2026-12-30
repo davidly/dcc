@@ -112,6 +112,7 @@
 - An `int` array that `a[i]++`, or `a[i] += k` inside an expression, can take over 255 is
   no longer kept in bytes (BUG-376).
 - A program with more than 255 structs is refused; the 256th had size 0 (BUG-381).
+- `f(*p++)` of a global pointer `p` no longer passes what `p` reads after the step (BUG-383).
 - A block object is found by its declaration in every stage of the compiler, no
   longer by its spelling.
 

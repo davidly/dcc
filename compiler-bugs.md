@@ -227,6 +227,7 @@ remaining case needs suppression to survive argument substitution.
 | Reviewing BUG-374 (BUG-379) | A `register int` that takes the value of a block `extern` defined later in the file stopped the compiler with "function has more locals than its frame scan counted" | [tlateext.c](tests/tlateext.c) |
 | Reviewing BUG-374 (BUG-376) | An array kept in bytes lost a carry of `a[i]++` or of `a[i] += k` in an expression | [tnarelem.c](tests/tnarelem.c) |
 | Design of the type table (BUG-381) | The 256th struct of a program had size 0, because a type holds the struct number in eight bits | [too-many-structs.c](tests/diagnostics/too-many-structs.c), [tstru255.c](tests/tstru255.c) |
+| Reviewing the type table (BUG-383) | `f(*p++)` of a global pointer could pass what the pointer reads after the step | [tptrstep.c](tests/tptrstep.c) |
 | AST-binding fuzzing (s4ex11) | `(k ? p->v : la)[i]` with an array `la` of a nested block read the wrong element | [tcondarr.c](tests/tcondarr.c) |
 | Testing the volatile slots | A local function pointer named like a function was ignored: a `static inline` function was expanded instead of the call through the pointer, and struct results were rejected | [tfphide.c](tests/tfphide.c) |
 | Hunt review of the typed stores | dccpeep removed a frame store that a pointer still read when the address was formed later in a loop or the read was a block copy, and all but the last of several stores to a `volatile` local, and merged two reads of one | [tframeal.c](tests/tframeal.c), [test_dccpeep_dead_stores.py](scripts/tests/test_dccpeep_dead_stores.py) |
@@ -690,6 +691,19 @@ loop enters it again after the last step, or a compound literal in the loop writ
 the counter or takes its address (`narrow_for_counter_is_byte_safe`). Found
 reviewing BUG-375. Reproducer: [bug380.c](tests/known-bugs/bug380.c).
 
+## BUG-384
+
+A row of structs passed to a function without a prototype (`get(b[1])` with
+`struct P b[2][2];` and `int get(p) struct P *p;`) does not pass the row's address.
+A row of integers is right. Found by the second review of the type table's rows.
+Reproducer: [bug384.c](tests/known-bugs/bug384.c).
+
+## BUG-385
+
+An inlined function that reads an element of a row of `char *` through its
+parameter (`char *(*p)[2]`, `(*p)[1]`) gets the wrong value. Found by the second
+review of the type table's rows. Reproducer: [bug385.c](tests/known-bugs/bug385.c).
+
 ## BUG-382
 
 A parameter that is declared as an array of an array typedef, as in
@@ -759,4 +773,6 @@ the bug ID to its section and use `—` for an issue number that has yet to be a
 | [BUG-372](#bug-372) | — | wrong result | An inlined `if`/`return` chain does not convert its result |
 | [BUG-377](#bug-377) | — | wrong result | A `const` local takes the value of an enumerator that a variable hides |
 | [BUG-380](#bug-380) | — | wrong result | A loop counter is kept in a byte although a `goto` or a compound literal takes it over 255 |
+| [BUG-384](#bug-384) | — | wrong result | A row of structs passed to a function without a prototype does not pass its address |
+| [BUG-385](#bug-385) | — | wrong result | An inlined function reads the wrong element of a row of `char *` |
 | [BUG-382](#bug-382) | — | wrong result | A parameter declared as an array of an array typedef is read as a pointer to a pointer |
