@@ -4777,18 +4777,6 @@ static int mir_lower_va_builtin(const struct AstNode *node)
     return value;
 }
 
-/* The array behind a pointer decays to its first element. Of `*&x` that is x,
- * no longer the address of the whole object. */
-static int mir_lower_row(const struct AstNode *pointer)
-{
-    int value = mir_lower_expr(pointer);
-    struct MirInsn *address = mir_mutable_definition(value);
-
-    if (address != NULL && address->opcode == MIR_ADDRESS)
-        address->memory_flags &= ~1024;
-    return value;
-}
-
 static int mir_lower_expr_impl(const struct AstNode *node)
 {
     struct MirInsn *insn;
@@ -5069,7 +5057,7 @@ static int mir_lower_expr_impl(const struct AstNode *node)
                 node->a, &dereference_depth);
             if (ast_row_is_object(node) && node->a != NULL &&
                 node->a->row_ndims != 0 && !node->a->row_object) {
-                value = mir_lower_row(node->a);
+                value = mir_lower_expr(node->a);
                 insn = mir_mutable_definition(value);
                 if (insn != NULL)
                     insn->type = type_add_ptr(node->row_type);
@@ -5077,7 +5065,7 @@ static int mir_lower_expr_impl(const struct AstNode *node)
             }
             if (pointer_array != NULL &&
                 mir_pointer_array_dim_count(pointer_array) > dereference_depth) {
-                value = mir_lower_row(node->a);
+                value = mir_lower_expr(node->a);
                 insn = mir_mutable_definition(value);
                 if (insn != NULL)
                     insn->type = type_add_ptr(type_decay_ptr(
@@ -5086,7 +5074,7 @@ static int mir_lower_expr_impl(const struct AstNode *node)
             }
             if (ast_pointer_expr_type(node, &pointer_type, &no_deref)) {
                 if (no_deref)
-                    return mir_lower_row(node->a);
+                    return mir_lower_expr(node->a);
                 dereferenced_type = pointer_type;
             }
             dereferenced_type = mir_table_type(node, dereferenced_type);
@@ -9665,34 +9653,6 @@ static int mir_declared_is_pointer_array(const char *name)
     return 0;
 }
 
-static int mir_named_pointer_has_unique_array_address(const char *name)
-{
-    int instruction;
-    int stores = 0;
-    int array_source = 0;
-
-    for (instruction = 0; instruction < mir.count; ++instruction) {
-        const struct MirInsn *store = &mir.insns[instruction];
-        const struct MirInsn *source;
-        if (store->opcode != MIR_STORE || strcmp(store->name, name) != 0)
-            continue;
-        ++stores;
-        source = mir_definition(store->src1);
-        while (source != NULL && source->opcode == MIR_UNARY &&
-               source->immediate == 0)
-            source = mir_definition(source->src1);
-        if (source != NULL && source->opcode == MIR_ADDRESS &&
-            (source->memory_flags & 1024) != 0 && source->name[0] != 0) {
-            const struct Sym *global = mir_declared_index(source->name) < 0
-                ? find_global(source->name) : NULL;
-            if ((global != NULL && global->is_array) ||
-                mir_declared_is_array_object(source->name))
-                array_source = 1;
-        }
-    }
-    return stores == 1 && array_source;
-}
-
 static int mir_declared_is_function_pointer(const char *name)
 {
     int i;
@@ -11206,8 +11166,7 @@ static void mir_infer_indirect_pointee_types(void)
             continue;
         if (insn->opcode == MIR_LOAD_INDIRECT &&
             address->opcode == MIR_LOAD && address->name[0] != 0 &&
-            (mir_declared_is_pointer_array(address->name) ||
-             mir_named_pointer_has_unique_array_address(address->name))) {
+            mir_declared_is_pointer_array(address->name)) {
             mir_replace_value_uses(insn->dst, insn->src1);
             insn->opcode = MIR_NOP;
             insn->dst = -1;

@@ -1182,7 +1182,9 @@ static int ast_reject_address_of_rvalue(const struct AstNode *n)
  * and function pointers keep their decay and call rules. */
 static int ast_deref_address_is_identity(const struct Sym *symbol)
 {
-    return !symbol->is_register && !symbol->is_array && !symbol->is_vla &&
+    if (symbol->is_vla)     /* `&v` has no type that knows the length */
+        return 1;
+    return !symbol->is_register && !symbol->is_array &&
            !symbol->is_funcptr && symbol->storage != SC_FUNC &&
            !type_is_struct_object(symbol->type);
 }
@@ -1520,6 +1522,9 @@ static struct AstNode *p_unary_operand(struct AstArena *ar)
             ast_reverse_subscript(operand, 1);
         if (k == '&' && ast_reject_address_of_rvalue(operand))
             return NULL;
+        if (k == '*' && operand->kind == AST_UNARY && operand->op == '&' &&
+            operand->a->kind == AST_COMPOUND_LITERAL)
+            return operand->a;
         if (k == '*' && operand->kind == AST_UNARY && operand->op == '&' &&
             operand->a->kind == AST_IDENT) {
             struct Sym *symbol = ast_ident_symbol(operand->a);
