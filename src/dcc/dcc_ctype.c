@@ -494,7 +494,7 @@ int ct_deep_levels(int t)
         t = ct_target(t);
     for (; ct_kind(t) == CT_POINTER; t = ct_target(t))
         ++levels;
-    return levels > 2 && ct_kind(t) == CT_BASE ? levels : 0;
+    return levels > 2 && (ct_kind(t) == CT_BASE || ct_kind(t) == CT_FUNCTION) ? levels : 0;
 }
 
 /* Whether a symbol or a member keeps its entry: the type code has no place for

@@ -1751,7 +1751,7 @@ static void verify_ast_assignment_support(void)
     expr_result_dead = 0;
     ok = expect_ast_assignment_support(
         "dereferenced pointer live result", &assign, &dereference, &integer,
-        TOK_SUBEQ, 0) && ok;
+        TOK_SUBEQ, 1) && ok;
     expr_result_dead = 1;
 
     symbol = add_global(

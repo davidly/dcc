@@ -49,7 +49,7 @@ void ast_support_cache_begin(void)
 }
 
 
-/* The plain-int, long and float value classifiers call one another on the
+/* The plain-int, long, float and pointer value classifiers call one another on the
  * same operands, so a long `a + b + c ...` chain revisits each subtree an
  * exponential number of times.  Memoize results for the duration of one
  * outermost classifier call; the tree and scope cannot change inside it. */
@@ -705,7 +705,6 @@ static int ast_assign_supported_uncached(const struct AstNode *n)
                     return type_size(deref_type) == 2 &&
                            ast_pointer_assign_rhs_supported(n->b);
                 return type_size(deref_type) == 2 &&
-                       expr_result_dead &&
                        (n->op == TOK_ADDEQ || n->op == TOK_SUBEQ) &&
                        ast_pointer_step_supported(n->b);
             }
@@ -1923,7 +1922,14 @@ static int ast_value_is_float_word_uncached(const struct AstNode *arg)
     return 0;
 }
 
+static int ast_value_is_pointer_word_uncached(const struct AstNode *n);
+
 int ast_value_is_pointer_word(const struct AstNode *n)
+{
+    return ast_value_class_cached(n, 3, ast_value_is_pointer_word_uncached);
+}
+
+static int ast_value_is_pointer_word_uncached(const struct AstNode *n)
 {
     struct Sym *s;
     int ptr_type;

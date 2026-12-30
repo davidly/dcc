@@ -132,6 +132,8 @@
 - A pointer may have any number of levels: `**v`, `v[i][j]`, `*v + 1`, `++*v` and `sizeof **v` of a `char ***v`
   are right, also through a `void *` argument of an inlined function (BUG-323). So are `*(*v)++` and `*--*v`.
 - Any pointer value is a condition: `if (p + 1)`, `(void *)p && k`, `while (p++)`, `if (p += n)`, `(x, p) ? a : b` (BUG-392).
+- `*w + 1`, `**v`, `(**w)(3)` and `(*w[1])(3)` work for pointers to pointers to function pointers (BUG-393).
+- The value of `*x += n` can be used when `*x` is a pointer: `return *heap += n;`.
 - `*q` of a `void **q` is a pointer in a comparison, a condition and `sizeof` (BUG-322).
 - `(p - f()) + 2` steps by elements after the call (BUG-391).
 - `int *p = (int *)&n;` of an array `n` points to its first element, and `*&` works for a compound literal and
