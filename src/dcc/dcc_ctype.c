@@ -485,7 +485,9 @@ int ct_declarator(int base)
 }
 
 /* The pointer levels of a type that has more than the two its code can hold,
- * or 0. An array has one more than its elements, as a value. */
+ * or 0. An array has one more than its elements, as a value. The code does not
+ * tell a pointer to a function pointer from a function pointer whose result is
+ * a pointer, so two levels are enough there. */
 int ct_deep_levels(int t)
 {
     int levels = ct_kind(t) == CT_ARRAY;
@@ -494,7 +496,9 @@ int ct_deep_levels(int t)
         t = ct_target(t);
     for (; ct_kind(t) == CT_POINTER; t = ct_target(t))
         ++levels;
-    return levels > 2 && (ct_kind(t) == CT_BASE || ct_kind(t) == CT_FUNCTION) ? levels : 0;
+    if (ct_kind(t) == CT_FUNCTION)
+        return levels > 1 ? levels : 0;
+    return levels > 2 && ct_kind(t) == CT_BASE ? levels : 0;
 }
 
 /* Whether a symbol or a member keeps its entry: the type code has no place for
@@ -525,7 +529,7 @@ int ct_declarator_if_needed(int base)
             skip_type_qualifiers();
             ++levels;
         }
-        grouped = g_lex.tok.kind == '(' || levels > 1;
+        grouped = g_lex.tok.kind == '(' || levels > 1 || ct_kind(ct_target(base)) == CT_FUNCTION;
         lex_restore(&start);
         if (!grouped)
             return 0;

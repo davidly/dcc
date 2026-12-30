@@ -239,6 +239,7 @@ remaining case needs suppression to survive argument substitution.
 | Reviewing the typed rows (BUG-391) | A step from a pointer minus a call, `(p - f()) + 2`, moved by bytes | [tptrsub.c](tests/tptrsub.c) |
 | Fixing the conditions of BUG-323 (BUG-392) | A pointer from a sum, a cast, a step or a `?:` was rejected as a condition: `if (p + 1)`, `(void *)p && k`, `while (p++)`, `if (p += n)` | [tptrtst.c](tests/tptrtst.c) |
 | Reviewing BUG-392 (BUG-393) | Below a pointer to a pointer to a function pointer `F **w`, a step moved by the size of what the function returns or was rejected, and `(**w)(3)` called the wrong address | [tfpdeep.c](tests/tfpdeep.c) |
+| Reviewing `sizeof` (BUG-317) | A call through `*` of an array of function pointers, or of a pointer to one, called the wrong address: `(*f)(5)`, `(*p++)(5)`. `(*w)[1](x)` had no prototype, and `(*&f)(x)` crashed | [tfparr.c](tests/tfparr.c) |
 | Counting omitted array lengths (BUG-307) | A cast of an array row was rejected as an argument, in a sum, in a comparison and in a subscript | [tcastrow.c](tests/tcastrow.c) |
 | Testing three pointer levels (BUG-388) | `*s.z[i]` of a member array of `char **` or `int **` read one character or was rejected | [tmemptr.c](tests/tmemptr.c) |
 | Reviewing the type table (BUG-383) | `f(*p++)` of a global pointer could pass what the pointer reads after the step | [tptrstep.c](tests/tptrstep.c) |
@@ -447,12 +448,6 @@ A store through `*` of an array of struct pointers (`*t = &y;`) writes the
 wrong value; `t[0] = &y;` is right. Found reviewing `sizeof`.
 Reproducer: [bug316.c](tests/known-bugs/bug316.c).
 
-## BUG-317
-
-A call through `*` of an array of function pointers (`(*f)(5)`), of a parameter
-`int (*a[2])(int)` or of a pointer to a function pointer calls the wrong address, and `(**f)(5)` is rejected; `f[0](5)`
-is right. Found reviewing `sizeof`. Reproducer: [bug317.c](tests/known-bugs/bug317.c).
-
 ## BUG-324
 
 A member through the value of an assignment to an array element or a
@@ -495,8 +490,8 @@ Found fixing BUG-326. Reproducer: [bug332.c](tests/known-bugs/bug332.c).
 
 ## BUG-333
 
-A call through `*` of a conditional of addresses, through `**&t` of an array or
-through `&**f` is rejected. Found fixing BUG-317. Reproducer:
+A call through `*` of a conditional of addresses, through `**t`, `**&t` or `1[t]`
+of an array, or through `&**f` is rejected. Found fixing BUG-317. Reproducer:
 [bug333.c](tests/known-bugs/bug333.c).
 
 ## BUG-335
@@ -602,7 +597,6 @@ the bug ID to its section and use `—` for an issue number that has yet to be a
 | [BUG-306](#bug-306) | — | wrong result | A wide string that initializes an array stores addresses instead of its characters |
 | [BUG-315](#bug-315) | — | compile error | A member of a compound literal under `sizeof` in a constant expression is rejected |
 | [BUG-316](#bug-316) | — | wrong result | A store through `*` of an array of struct pointers writes the wrong value |
-| [BUG-317](#bug-317) | — | wrong result | A call through `*` of an array of function pointers calls the wrong address |
 | [BUG-324](#bug-324) | — | compile error | A member through an assignment to an element or a dereference is rejected |
 | [BUG-325](#bug-325) | — | compile error | A pointer to a function pointer and two array forms of them cannot be declared without a typedef |
 | [BUG-329](#bug-329) | — | wrong result | `*` of a function pointer used as a value reads the code or is rejected |

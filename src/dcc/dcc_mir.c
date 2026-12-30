@@ -3910,11 +3910,17 @@ static int mir_compound_binary_operator(int assignment_operator)
 static const struct AstNode *mir_call_callee_base(
     const struct AstNode *callee)
 {
-    /* `*f` of a function pointer is f, but a `*` that yields the pointer reads it. */
-    while (callee != NULL && callee->kind == AST_UNARY && callee->op == '*' &&
-           !(ct_kind(callee->ctype) == CT_POINTER &&
-             ct_kind(ct_target(callee->ctype)) == CT_FUNCTION))
-        callee = callee->a;
+    /* `*&x` is x. `*f` of a function pointer is f, but a `*` that yields the pointer reads it. */
+    while (callee != NULL && callee->kind == AST_UNARY && callee->op == '*' && callee->a != NULL) {
+        if (callee->a->kind == AST_UNARY && callee->a->op == '&')
+            callee = callee->a->a;
+        else if (ast_expr_is_array_decay(callee->a) ||
+                 (ct_kind(callee->ctype) == CT_POINTER &&
+                  ct_kind(ct_target(callee->ctype)) == CT_FUNCTION))
+            break;
+        else
+            callee = callee->a;
+    }
     return callee;
 }
 

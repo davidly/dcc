@@ -1620,10 +1620,23 @@ static int ast_callable_expr_prototype(
             return 0;
         }
     }
-    while (callee != NULL && callee->kind == AST_UNARY && callee->op == '*')
-        callee = callee->a;
-    while (callee != NULL && callee->kind == AST_INDEX)
-        callee = callee->a;
+    /* What an element, a step, a sum or an assignment calls has the prototype of its base. */
+    while (callee != NULL &&
+           (callee->kind == AST_INDEX || callee->kind == AST_POSTFIX ||
+            callee->kind == AST_ASSIGN || callee->kind == AST_COMMA ||
+            (callee->kind == AST_UNARY &&
+             (callee->op == '*' || callee->op == '&' || callee->op == TOK_INC ||
+              callee->op == TOK_DEC)) ||
+            (callee->kind == AST_BINARY && (callee->op == '+' || callee->op == '-')))) {
+        int type;
+        int no_deref;
+
+        /* Of a sum, ask the right operand: a long sum nests on the left. */
+        callee = callee->kind == AST_COMMA ||
+                 (callee->kind == AST_BINARY && callee->op == '+' &&
+                  ast_pointer_expr_type(callee->b, &type, &no_deref))
+                     ? callee->b : callee->a;
+    }
     if (callee != NULL && callee->kind == AST_CAST) {
         *prototype = callee->sym;
         return *prototype != NULL;

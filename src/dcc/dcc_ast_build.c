@@ -1617,7 +1617,8 @@ static struct AstNode *p_unary_operand(struct AstArena *ar)
             (unsigned int)(g_decl.pointee_is_volatile != 0);
         prototype = capture_funcptr_prototype(cty, g_funcptr_return_type != 0);
         if (type_ptr_depth(cty) > 0 && (g_typedef_array_dim_count > 0 || g_ptr_array_dim_count > 0 ||
-                                        g_type_name_row || ct_is_kept(g_base_ctype))) {
+                                        g_type_name_row || ct_is_kept(g_base_ctype) ||
+                                        ct_kind(ct_target(g_base_ctype)) == CT_FUNCTION)) {
             LexState end = lex_save();
 
             lex_restore(&type_name);
@@ -1747,7 +1748,8 @@ static struct AstNode *p_binary(struct AstArena *ar, int min_level)
  * -1 for any other `void *`, else 0. */
 static int ast_cond_void_arm(const struct AstNode *n)
 {
-    int is_void = ast_expr_type_for_sizeof(n) == (TYPE_VOID | TYPE_PTR);
+    int is_void = (n->ctype != 0 ? ct_code(ct_value(n->ctype)) : ast_expr_type_for_sizeof(n)) ==
+                  (TYPE_VOID | TYPE_PTR);
 
     if (n->kind == AST_CAST && is_void)
         n = n->a;
