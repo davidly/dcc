@@ -115,6 +115,8 @@
 - `char *a, b;` at file scope declares one pointer, and a declarator after a function
   pointer no longer takes the array type of its parameters (BUG-368, BUG-369).
 - `f(*p++)` of a global pointer `p` no longer passes what `p` reads after the step (BUG-383).
+- `int *p = *&n;` of an array points to its first element (BUG-386), and dccpeep no longer overwrites a
+  string address in BC with a global that is tested three times (BUG-387).
 - A block object is found by its declaration in every stage of the compiler, no
   longer by its spelling.
 

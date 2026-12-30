@@ -2991,6 +2991,78 @@ int peep_call_uses_stack_args_only(const char *s)
  * Shared liveness deliberately treats opaque calls as reading every register.
  * Refine that proof for cache rewrites using the existing call ABI classifier,
  * following every CFG successor and preserving explicit register reads. */
+/* What the instruction at a line reads and writes: registers in the low 16
+ * bits, flags in the high 16. Returns 1 if that is not known. */
+static int peep_value_effects(int at, const PeepLineInfo *info,
+                              unsigned *reads, unsigned *writes)
+{
+    unsigned flag_reads = info->effects.flags_read;
+    unsigned flag_writes = info->effects.flags_written;
+    unsigned register_reads = info->effects.reads;
+    unsigned register_writes = info->effects.writes;
+    int unknown = info->effects.unknown;
+    char condition[16], target[128];
+
+    /* Refine common opaque instructions only for this cache proof. */
+    if (!strcmp(info->mnemonic, "bit")) {
+        register_reads = info->right.registers;
+        register_writes = flag_reads = 0;
+        flag_writes = PEEP_FLAG_Z | PEEP_FLAG_S | PEEP_FLAG_PV;
+        unknown = 0;
+    } else if (eq(at, "rlca") || eq(at, "rrca") ||
+               eq(at, "rla") || eq(at, "rra")) {
+        register_reads = register_writes = PEEP_REG_A;
+        flag_reads = eq(at, "rla") || eq(at, "rra") ? PEEP_FLAG_C : 0;
+        flag_writes = PEEP_FLAG_C;
+        unknown = 0;
+    } else if (eq(at, "ex (sp),hl")) {
+        register_reads = PEEP_REG_HL | PEEP_REG_SP;
+        register_writes = PEEP_REG_HL;
+        flag_reads = flag_writes = 0;
+        unknown = 0;
+    } else if (eq(at, "call __smf")) {
+        /* Fast strcmp reads DE/HL and preserves BC. */
+        register_reads = PEEP_REG_DE | PEEP_REG_HL;
+        register_writes = register_reads | PEEP_REG_A;
+        flag_reads = 0;
+        flag_writes = PEEP_FLAG_C | PEEP_FLAG_Z |
+                      PEEP_FLAG_S | PEEP_FLAG_PV;
+        unknown = 0;
+    } else if (eq(at, "call __scf")) {
+        /* Fast strcpy reads DE/HL and keeps the result in BC. */
+        register_reads = PEEP_REG_DE | PEEP_REG_HL;
+        register_writes = register_reads | PEEP_REG_A | PEEP_REG_BC;
+        flag_reads = 0;
+        flag_writes = PEEP_FLAG_C | PEEP_FLAG_Z |
+                      PEEP_FLAG_S | PEEP_FLAG_PV;
+        unknown = 0;
+    } else if (eq(at, "call __mulu")) {
+        /* Multiply takes DE/HL and saves/restores BC and AF. */
+        register_reads = register_writes = PEEP_REG_DE | PEEP_REG_HL;
+        flag_reads = flag_writes = 0;
+        unknown = 0;
+    } else if (eq(at, "call __sdivmod") || eq(at, "call __mods")) {
+        /* Division takes DE/HL, preserves BC and clobbers AF. */
+        register_reads = PEEP_REG_DE | PEEP_REG_HL;
+        register_writes = register_reads | PEEP_REG_A;
+        flag_reads = 0;
+        flag_writes = PEEP_FLAG_C | PEEP_FLAG_Z |
+                      PEEP_FLAG_S | PEEP_FLAG_PV;
+        unknown = 0;
+    }
+
+    /* The shared effects conservatively read all flags at a jump.
+     * A zero/sign/parity branch does not consume carry. */
+    if (peep_parse_any_cond_jump(lines[at], condition, target) &&
+        (!strcmp(condition, "z") || !strcmp(condition, "nz") ||
+         !strcmp(condition, "m") || !strcmp(condition, "p") ||
+         !strcmp(condition, "pe") || !strcmp(condition, "po")))
+        flag_reads &= ~PEEP_FLAG_C;
+    *reads = register_reads | (flag_reads << 16);
+    *writes = register_writes | (flag_writes << 16);
+    return unknown;
+}
+
 int peep_values_dead_after(int line, unsigned registers, unsigned flags)
 {
     unsigned *visited;
@@ -3043,9 +3115,10 @@ int peep_values_dead_after(int line, unsigned registers, unsigned flags)
             dead = 0;
             break;
         }
-        /* __real is realloc's stack-argument runtime entry. */
+        /* __real and __pchr are the stack-argument entries of realloc and
+         * putchar. */
         if (peep_call_uses_stack_args_only(lines[at]) ||
-            eq(at, "call __real"))
+            eq(at, "call __real") || eq(at, "call __pchr"))
             continue;
         /* C returns expose DE:HL, a word return only HL. A, BC and flags
          * are caller-clobbered. */
@@ -3060,63 +3133,9 @@ int peep_values_dead_after(int line, unsigned registers, unsigned flags)
             if (live & PEEP_REG_L) swapped |= PEEP_REG_E;
             live = swapped;
         } else {
-            unsigned flag_reads = info->effects.flags_read;
-            unsigned flag_writes = info->effects.flags_written;
-            unsigned register_reads = info->effects.reads;
-            unsigned register_writes = info->effects.writes;
-            int unknown = info->effects.unknown;
             unsigned reads, writes;
-            char condition[16], target[128];
+            int unknown = peep_value_effects(at, info, &reads, &writes);
 
-            /* Refine common opaque instructions only for this cache proof. */
-            if (!strcmp(info->mnemonic, "bit")) {
-                register_reads = info->right.registers;
-                register_writes = flag_reads = 0;
-                flag_writes = PEEP_FLAG_Z | PEEP_FLAG_S | PEEP_FLAG_PV;
-                unknown = 0;
-            } else if (eq(at, "rlca") || eq(at, "rrca") ||
-                       eq(at, "rla") || eq(at, "rra")) {
-                register_reads = register_writes = PEEP_REG_A;
-                flag_reads = eq(at, "rla") || eq(at, "rra") ? PEEP_FLAG_C : 0;
-                flag_writes = PEEP_FLAG_C;
-                unknown = 0;
-            } else if (eq(at, "ex (sp),hl")) {
-                register_reads = PEEP_REG_HL | PEEP_REG_SP;
-                register_writes = PEEP_REG_HL;
-                flag_reads = flag_writes = 0;
-                unknown = 0;
-            } else if (eq(at, "call __smf")) {
-                /* Fast strcmp reads DE/HL and preserves BC. */
-                register_reads = PEEP_REG_DE | PEEP_REG_HL;
-                register_writes = register_reads | PEEP_REG_A;
-                flag_reads = 0;
-                flag_writes = PEEP_FLAG_C | PEEP_FLAG_Z |
-                              PEEP_FLAG_S | PEEP_FLAG_PV;
-                unknown = 0;
-            } else if (eq(at, "call __mulu")) {
-                /* Multiply takes DE/HL and saves/restores BC and AF. */
-                register_reads = register_writes = PEEP_REG_DE | PEEP_REG_HL;
-                flag_reads = flag_writes = 0;
-                unknown = 0;
-            } else if (eq(at, "call __sdivmod") || eq(at, "call __mods")) {
-                /* Division takes DE/HL, preserves BC and clobbers AF. */
-                register_reads = PEEP_REG_DE | PEEP_REG_HL;
-                register_writes = register_reads | PEEP_REG_A;
-                flag_reads = 0;
-                flag_writes = PEEP_FLAG_C | PEEP_FLAG_Z |
-                              PEEP_FLAG_S | PEEP_FLAG_PV;
-                unknown = 0;
-            }
-
-            /* The shared effects conservatively read all flags at a jump.
-             * A zero/sign/parity branch does not consume carry. */
-            if (peep_parse_any_cond_jump(lines[at], condition, target) &&
-                (!strcmp(condition, "z") || !strcmp(condition, "nz") ||
-                 !strcmp(condition, "m") || !strcmp(condition, "p") ||
-                 !strcmp(condition, "pe") || !strcmp(condition, "po")))
-                flag_reads &= ~PEEP_FLAG_C;
-            reads = register_reads | (flag_reads << 16);
-            writes = register_writes | (flag_writes << 16);
             if (unknown || (reads & live)) {
                 dead = 0;
                 break;
@@ -3145,6 +3164,81 @@ int peep_values_dead_after(int line, unsigned registers, unsigned flags)
     free(waiting);
     free(visited);
     return dead;
+}
+
+/* The lines of the file after which an instruction may read B or C: what
+ * peep_values_dead_after() answers for one line, by one backward data flow, for
+ * a pass that asks at many lines. NULL without memory. */
+static unsigned char *peep_bc_live_after(void)
+{
+    unsigned char *live = calloc((size_t)nlines + 1, 1);
+    int start = 0;
+    int line;
+
+    if (live == NULL)
+        return NULL;
+    while (start < nlines) {
+        int func_start, func_end;
+        int at, changed;
+
+        find_function_bounds_any(start, &func_start, &func_end);
+        if (func_start > start || func_end <= start ||
+            mask_range_is_user_asm(func_start, func_end)) {
+            /* Not a function: nothing is known. */
+            int end = func_end > start ? func_end : start + 1;
+
+            memset(live + start, 1, (size_t)(end - start));
+            start = end;
+            continue;
+        }
+        do {
+            changed = 0;
+            for (at = func_end - 1; at >= start; --at) {
+                const PeepLineInfo *info = peep_line_info(at);
+                const PeepFlowLine *flow = peep_flow_line(at);
+                unsigned reads, writes;
+                unsigned out = 0;
+                int successor;
+
+                if (live[at] == 3)
+                    continue;
+                if (info == NULL || flow == NULL) {
+                    out = 3;
+                } else if (peep_call_uses_stack_args_only(lines[at]) ||
+                           eq(at, "call __real") || eq(at, "call __pchr") ||
+                           eq(at, "ret")) {
+                    continue;
+                } else {
+                    if (flow->successor_count == 0)
+                        out = 3;
+                    for (successor = 0; successor < flow->successor_count; ++successor) {
+                        int next = flow->successors[successor];
+
+                        out |= next < start || next >= func_end ? 3u : live[next];
+                    }
+                    if (eq(at, "ex de,hl")) {
+                        /* passes B and C on */
+                    } else if (peep_value_effects(at, info, &reads, &writes)) {
+                        out = 3;
+                    } else {
+                        out &= ~(((writes & PEEP_REG_B) != 0 ? 1u : 0u) |
+                                 ((writes & PEEP_REG_C) != 0 ? 2u : 0u));
+                        out |= ((reads & PEEP_REG_B) != 0 ? 1u : 0u) |
+                               ((reads & PEEP_REG_C) != 0 ? 2u : 0u);
+                    }
+                }
+                if ((out | live[at]) != live[at]) {
+                    live[at] |= (unsigned char)out;
+                    changed = 1;
+                }
+            }
+        } while (changed);
+        start = func_end;
+    }
+    for (line = 0; line < nlines; ++line)
+        live[line] = live[line + 1] != 0 &&
+                     !peep_registers_dead_after(line, PEEP_REG_BC);
+    return live;
 }
 
 static int peep_call_uses_long_stack_args(const char *s)
@@ -6558,6 +6652,8 @@ static int pass_cache_global_word_reload(void)
     int i;
     int changed = 0;
     int segstart;
+    unsigned char *bc_live = NULL;
+    int moved = 0;              /* lines this pass has added so far */
 
     segstart = 0;
     for (i = 0; i <= nlines; i++) {
@@ -6671,6 +6767,14 @@ static int pass_cache_global_word_reload(void)
                 if (strcmp(sym, best_sym) != 0) continue;
                 if (noc < 64) occ[noc++] = j;
             }
+            /* A register argument or a string address may sit in BC since
+             * before this segment. */
+            if (bc_live == NULL)
+                bc_live = peep_bc_live_after();
+            if (bc_live == NULL || bc_live[occ[0] - moved]) {
+                segstart = i + 1;
+                continue;
+            }
 
             delta = 0;
             /* Last occurrence first: insert_line only ever shifts indices
@@ -6691,11 +6795,13 @@ static int pass_cache_global_word_reload(void)
             changed = 1;
 
             i += delta;
+            moved += delta;
         }
 
         segstart = i + 1;
     }
 
+    free(bc_live);
     return changed;
 }
 
