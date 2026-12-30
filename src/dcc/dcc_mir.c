@@ -3810,6 +3810,7 @@ static int mir_lower_incdec(const struct AstNode *operand, int operation,
      * result is discarded; untyped array operands otherwise update a word.
      * Keep the established word and pointer matcher shapes. */
     lvalue_type = mir_lvalue_type(operand);
+    operand_type = mir_table_type(operand, operand_type);
     if (type_size(lvalue_type) == 1 || type_size(lvalue_type) > 2 ||
         (result_used && operand_type == 0 && !postfix))
         operand_type = lvalue_type;
@@ -5583,7 +5584,7 @@ static int mir_lower_expr_impl(const struct AstNode *node)
             address_definition = mir_mutable_definition(address);
             if (address_definition != NULL &&
                 type_ptr_depth(address_definition->type) > 0)
-                target_type = type_decay_ptr(address_definition->type);
+                target_type = mir_table_type(node->a, type_decay_ptr(address_definition->type));
             if (node->op == '=') {
                 int converted;
                 value = mir_lower_expr(node->b);

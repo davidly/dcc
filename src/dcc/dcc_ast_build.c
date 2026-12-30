@@ -1465,7 +1465,7 @@ static struct AstNode *p_postfix_tail(struct AstArena *ar, struct AstNode *n)
             next_token();
             ast_note_height(m);
             if (!n->row_object)
-                ast_row_copy(m, n);
+                ast_row_bind_value(m, n);
             n = m;
         } else {
             break;
@@ -1560,7 +1560,7 @@ static struct AstNode *p_unary_operand(struct AstArena *ar)
         else if (k == '&')
             ast_row_bind_address(unary);
         else if ((k == TOK_INC || k == TOK_DEC) && !operand->row_object)
-            ast_row_copy(unary, operand);
+            ast_row_bind_value(unary, operand);
         return unary;
     }
 

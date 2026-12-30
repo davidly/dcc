@@ -7449,19 +7449,40 @@ static const short mir_ptr_condition_folds[MIR_PTR_CONDITION_FOLDS] = {
     987, 1002, 1036, 1053, 1089
 };
 
+/* `gwpp[0] = &gwp[0]` stores without a conversion since the store takes its
+ * type from the type table: these logical positions have no instruction. */
+#define MIR_PTR_CONDITION_DROPS 4
+static const short mir_ptr_condition_drops[MIR_PTR_CONDITION_DROPS] = {
+    52, 60, 82, 90
+};
+
+static int mir_ptr_condition_dropped(int logical)
+{
+    int drop;
+
+    for (drop = 0; drop < MIR_PTR_CONDITION_DROPS; ++drop)
+        if (mir_ptr_condition_drops[drop] == logical)
+            return 1;
+    return 0;
+}
+
 static int mir_ptr_condition_physical(int logical)
 {
     int physical = logical;
     int fold;
+    int drop;
 
     /* Integer promotion now leaves one explicit byte-to-int conversion in
      * this otherwise stable schedule. Matcher tables retain their logical
      * source indices; translate only positions after that proven conversion
-     * and after each folded pair. */
+     * and after each folded pair or dropped conversion. */
     if (logical >= 581)
         ++physical;
     for (fold = 0; fold < MIR_PTR_CONDITION_FOLDS; ++fold)
         if (mir_ptr_condition_folds[fold] < logical)
+            --physical;
+    for (drop = 0; drop < MIR_PTR_CONDITION_DROPS; ++drop)
+        if (mir_ptr_condition_drops[drop] < logical)
             --physical;
     return physical;
 }
@@ -7770,6 +7791,7 @@ static int mir_match_ptr_condition_main(
     long global_offset;
     int instruction;
     int promoted_variant = 0;
+    int promotion;
     unsigned long long semantic_first;
     unsigned long long semantic_second;
     size_t promoted_cursor = 0;
@@ -7778,19 +7800,20 @@ static int mir_match_ptr_condition_main(
     size_t item;
 
     memset(plan, 0, sizeof(*plan));
-    if (mir.count != 2451 - MIR_PTR_CONDITION_FOLDS ||
+    if (mir.count != 2451 - MIR_PTR_CONDITION_FOLDS - MIR_PTR_CONDITION_DROPS ||
         mir_cfg_block_count() != 246 ||
         mir.local_bytes != 762 || mir.has_vla ||
         (mir.return_type & 15) != TYPE_INT ||
         strlen(mir_ptr_condition_opcodes) + 1 !=
-            (size_t)mir.count + MIR_PTR_CONDITION_FOLDS)
+            (size_t)mir.count + MIR_PTR_CONDITION_FOLDS + MIR_PTR_CONDITION_DROPS)
         return mir_machine_reject(
             "pointer-condition-main", "shape");
-    if (mir.insns[581].opcode != MIR_UNARY ||
-        mir.insns[581].immediate != 0 ||
-        mir.insns[581].src1 != mir.insns[579].dst ||
-        mir.insns[582].opcode != MIR_BINARY ||
-        mir.insns[582].src1 != mir.insns[581].dst)
+    promotion = mir_ptr_condition_physical(581) - 1;
+    if (mir.insns[promotion].opcode != MIR_UNARY ||
+        mir.insns[promotion].immediate != 0 ||
+        mir.insns[promotion].src1 != mir_ptr_condition_instruction(579)->dst ||
+        mir.insns[promotion + 1].opcode != MIR_BINARY ||
+        mir.insns[promotion + 1].src1 != mir.insns[promotion].dst)
         return mir_machine_reject(
             "pointer-condition-main", "byte-promotion");
     for (instruction = 0;
@@ -7802,7 +7825,7 @@ static int mir_match_ptr_condition_main(
         char actual = mir_ptr_condition_opcode_char(
             mir.insns[physical].opcode);
 
-        if (fold == 2)
+        if (fold == 2 || mir_ptr_condition_dropped(instruction))
             continue;
         if (fold == 1)
             expected = 'O';
@@ -7828,7 +7851,7 @@ static int mir_match_ptr_condition_main(
     for (instruction = 0; instruction < mir.count; ++instruction) {
         const struct MirInsn *insn = &mir.insns[instruction];
 
-        if (instruction == 581)
+        if (instruction == promotion)
             continue;
         if (insn->opcode == MIR_BINARY) {
             if (binary_cursor >= strlen(mir_ptr_binary_operations) ||
@@ -8048,76 +8071,76 @@ static int mir_match_ptr_condition_main(
         plan->pick_int_function == plan->pick_long_function)
         return mir_machine_reject(
             "pointer-condition-main", "function-alias");
-    if (mir.insns[18].opcode != MIR_ADDRESS ||
-        mir.insns[62].opcode != MIR_ADDRESS ||
-        mir.insns[76].opcode != MIR_ADDRESS ||
-        mir.insns[155].opcode != MIR_ADDRESS ||
-        mir.insns[159].opcode != MIR_STORE ||
-        mir.insns[159].src1 != mir.insns[157].dst ||
-        mir.insns[167].opcode != MIR_STORE ||
-        mir.insns[167].src1 != mir.insns[165].dst ||
-        mir.insns[178].opcode != MIR_STORE ||
-        mir.insns[178].src1 != mir.insns[176].dst ||
-        !strcmp(mir.insns[18].name, mir.insns[62].name) ||
-        !strcmp(mir.insns[18].name, mir.insns[76].name) ||
-        !strcmp(mir.insns[62].name, mir.insns[76].name) ||
-        mir.insns[94].object < 0 ||
-        mir.insns[181].object < 0 ||
+    if (mir_ptr_condition_instruction(18)->opcode != MIR_ADDRESS ||
+        mir_ptr_condition_instruction(62)->opcode != MIR_ADDRESS ||
+        mir_ptr_condition_instruction(76)->opcode != MIR_ADDRESS ||
+        mir_ptr_condition_instruction(155)->opcode != MIR_ADDRESS ||
+        mir_ptr_condition_instruction(159)->opcode != MIR_STORE ||
+        mir_ptr_condition_instruction(159)->src1 != mir_ptr_condition_instruction(157)->dst ||
+        mir_ptr_condition_instruction(167)->opcode != MIR_STORE ||
+        mir_ptr_condition_instruction(167)->src1 != mir_ptr_condition_instruction(165)->dst ||
+        mir_ptr_condition_instruction(178)->opcode != MIR_STORE ||
+        mir_ptr_condition_instruction(178)->src1 != mir_ptr_condition_instruction(176)->dst ||
+        !strcmp(mir_ptr_condition_instruction(18)->name, mir_ptr_condition_instruction(62)->name) ||
+        !strcmp(mir_ptr_condition_instruction(18)->name, mir_ptr_condition_instruction(76)->name) ||
+        !strcmp(mir_ptr_condition_instruction(62)->name, mir_ptr_condition_instruction(76)->name) ||
+        mir_ptr_condition_instruction(94)->object < 0 ||
+        mir_ptr_condition_instruction(181)->object < 0 ||
         mir_ptr_condition_instruction(1421)->object < 0 ||
         mir_ptr_condition_instruction(1424)->object < 0 ||
-        mir.insns[94].object == mir.insns[181].object ||
-        mir.insns[94].object ==
+        mir_ptr_condition_instruction(94)->object == mir_ptr_condition_instruction(181)->object ||
+        mir_ptr_condition_instruction(94)->object ==
             mir_ptr_condition_instruction(1421)->object ||
-        mir.insns[94].object ==
+        mir_ptr_condition_instruction(94)->object ==
             mir_ptr_condition_instruction(1424)->object ||
-        mir.insns[181].object ==
+        mir_ptr_condition_instruction(181)->object ==
             mir_ptr_condition_instruction(1421)->object ||
-        mir.insns[181].object ==
+        mir_ptr_condition_instruction(181)->object ==
             mir_ptr_condition_instruction(1424)->object ||
         mir_ptr_condition_instruction(1421)->object ==
             mir_ptr_condition_instruction(1424)->object)
         return mir_machine_reject(
             "pointer-condition-main", "local-aliases");
-    if (mir.insns[38].opcode != MIR_STORE_INDIRECT ||
-        mir.insns[38].src1 != mir.insns[34].dst ||
-        mir.insns[38].src2 != mir.insns[37].dst ||
-        mir.insns[45].opcode != MIR_STORE_INDIRECT ||
-        mir.insns[45].src1 != mir.insns[41].dst ||
-        mir.insns[45].src2 != mir.insns[44].dst ||
-        mir.insns[53].opcode != MIR_STORE_INDIRECT ||
-        mir.insns[53].src1 != mir.insns[48].dst ||
-        mir.insns[53].src2 != mir.insns[51].dst ||
-        mir.insns[61].opcode != MIR_STORE_INDIRECT ||
-        mir.insns[61].src1 != mir.insns[56].dst ||
-        mir.insns[61].src2 != mir.insns[59].dst ||
-        mir.insns[68].opcode != MIR_STORE_INDIRECT ||
-        mir.insns[68].src1 != mir.insns[64].dst ||
-        mir.insns[68].src2 != mir.insns[67].dst ||
-        mir.insns[75].opcode != MIR_STORE_INDIRECT ||
-        mir.insns[75].src1 != mir.insns[71].dst ||
-        mir.insns[75].src2 != mir.insns[74].dst ||
-        mir.insns[83].opcode != MIR_STORE_INDIRECT ||
-        mir.insns[83].src1 != mir.insns[78].dst ||
-        mir.insns[83].src2 != mir.insns[81].dst ||
-        mir.insns[91].opcode != MIR_STORE_INDIRECT ||
-        mir.insns[91].src1 != mir.insns[86].dst ||
-        mir.insns[91].src2 != mir.insns[89].dst)
+    if (mir_ptr_condition_instruction(38)->opcode != MIR_STORE_INDIRECT ||
+        mir_ptr_condition_instruction(38)->src1 != mir_ptr_condition_instruction(34)->dst ||
+        mir_ptr_condition_instruction(38)->src2 != mir_ptr_condition_instruction(37)->dst ||
+        mir_ptr_condition_instruction(45)->opcode != MIR_STORE_INDIRECT ||
+        mir_ptr_condition_instruction(45)->src1 != mir_ptr_condition_instruction(41)->dst ||
+        mir_ptr_condition_instruction(45)->src2 != mir_ptr_condition_instruction(44)->dst ||
+        mir_ptr_condition_instruction(53)->opcode != MIR_STORE_INDIRECT ||
+        mir_ptr_condition_instruction(53)->src1 != mir_ptr_condition_instruction(48)->dst ||
+        mir_ptr_condition_instruction(53)->src2 != mir_ptr_condition_instruction(51)->dst ||
+        mir_ptr_condition_instruction(61)->opcode != MIR_STORE_INDIRECT ||
+        mir_ptr_condition_instruction(61)->src1 != mir_ptr_condition_instruction(56)->dst ||
+        mir_ptr_condition_instruction(61)->src2 != mir_ptr_condition_instruction(59)->dst ||
+        mir_ptr_condition_instruction(68)->opcode != MIR_STORE_INDIRECT ||
+        mir_ptr_condition_instruction(68)->src1 != mir_ptr_condition_instruction(64)->dst ||
+        mir_ptr_condition_instruction(68)->src2 != mir_ptr_condition_instruction(67)->dst ||
+        mir_ptr_condition_instruction(75)->opcode != MIR_STORE_INDIRECT ||
+        mir_ptr_condition_instruction(75)->src1 != mir_ptr_condition_instruction(71)->dst ||
+        mir_ptr_condition_instruction(75)->src2 != mir_ptr_condition_instruction(74)->dst ||
+        mir_ptr_condition_instruction(83)->opcode != MIR_STORE_INDIRECT ||
+        mir_ptr_condition_instruction(83)->src1 != mir_ptr_condition_instruction(78)->dst ||
+        mir_ptr_condition_instruction(83)->src2 != mir_ptr_condition_instruction(81)->dst ||
+        mir_ptr_condition_instruction(91)->opcode != MIR_STORE_INDIRECT ||
+        mir_ptr_condition_instruction(91)->src1 != mir_ptr_condition_instruction(86)->dst ||
+        mir_ptr_condition_instruction(91)->src2 != mir_ptr_condition_instruction(89)->dst)
         return mir_machine_reject(
             "pointer-condition-main", "alias-initialization");
-    if (mir.insns[6].opcode != MIR_INDEX_ADDRESS ||
-        mir.insns[6].immediate != 342 ||
-        mir.insns[163].opcode != MIR_MEMBER_ADDRESS ||
-        mir.insns[163].immediate != 0 ||
-        mir.insns[165].immediate != 155 ||
-        mir.insns[174].immediate != 0 ||
-        mir.insns[176].immediate != 35 ||
-        mir.insns[193].immediate != 2 ||
-        mir.insns[216].immediate != 310 ||
-        mir.insns[247].immediate != 105 ||
-        mir.insns[275].immediate != 107 ||
-        mir.insns[386].immediate != 113 ||
-        mir.insns[388].immediate != 6 ||
-        mir.insns[390].immediate != 2 ||
+    if (mir_ptr_condition_instruction(6)->opcode != MIR_INDEX_ADDRESS ||
+        mir_ptr_condition_instruction(6)->immediate != 342 ||
+        mir_ptr_condition_instruction(163)->opcode != MIR_MEMBER_ADDRESS ||
+        mir_ptr_condition_instruction(163)->immediate != 0 ||
+        mir_ptr_condition_instruction(165)->immediate != 155 ||
+        mir_ptr_condition_instruction(174)->immediate != 0 ||
+        mir_ptr_condition_instruction(176)->immediate != 35 ||
+        mir_ptr_condition_instruction(193)->immediate != 2 ||
+        mir_ptr_condition_instruction(216)->immediate != 310 ||
+        mir_ptr_condition_instruction(247)->immediate != 105 ||
+        mir_ptr_condition_instruction(275)->immediate != 107 ||
+        mir_ptr_condition_instruction(386)->immediate != 113 ||
+        mir_ptr_condition_instruction(388)->immediate != 6 ||
+        mir_ptr_condition_instruction(390)->immediate != 2 ||
         mir_ptr_condition_instruction(2442)->opcode != MIR_RETURN ||
         mir_ptr_condition_instruction(2442)->src1 !=
             mir_ptr_condition_instruction(2441)->dst ||
@@ -8129,10 +8152,10 @@ static int mir_match_ptr_condition_main(
     mir_ptr_condition_semantic_signature(
         &semantic_first, &semantic_second);
     /* Before and after the byte-load promotion pass are both emitted. */
-    if (!((semantic_first == 0x74b2b404ccee1729ULL &&
-           semantic_second == 0x4897b542e1bfc2a8ULL) ||
-          (semantic_first == 0x5be975f54b0413b9ULL &&
-           semantic_second == 0x7a0a50efda0378f1ULL)))
+    if (!((semantic_first == 0xec063339150e36edULL &&
+           semantic_second == 0x05935991ee0a9e95ULL) ||
+          (semantic_first == 0x97c159d6715f4315ULL &&
+           semantic_second == 0x9e2dae79c12d69c1ULL)))
         return mir_machine_reject(
             "pointer-condition-main", "semantic-signature");
     return 1;

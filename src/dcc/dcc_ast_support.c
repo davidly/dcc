@@ -1965,6 +1965,8 @@ int ast_value_is_pointer_word(const struct AstNode *n)
          * this, an inner pointer-valued chained assignment (`p.next = p.end
          * = y;`) has no way to be recognised as a pointer-word rhs. */
         return ast_expr_supported(n) && ast_value_is_pointer_word(n->a);
+    case AST_COMMA:
+        return ast_value_is_pointer_word(n->b);
     default:
         return 0;
     }
