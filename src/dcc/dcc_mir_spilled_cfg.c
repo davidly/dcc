@@ -518,7 +518,8 @@ static int mir_phi_first_call_argument_candidate(int value)
     }
     if (call_instruction != argument_instruction + 1 ||
         argument_count <= 0 ||
-        argument_index != argument_count - 1)
+        argument_index != argument_count - 1 ||
+        !mir_call_uses_generic_stack_arguments(call_instruction))
         return -1;
     /*
      * A single PHI at this join is load-bearing: each incoming edge may

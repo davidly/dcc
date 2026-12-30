@@ -4777,6 +4777,18 @@ static int mir_lower_va_builtin(const struct AstNode *node)
     return value;
 }
 
+/* The array behind a pointer decays to its first element. Of `*&x` that is x,
+ * which has shorter code without the mark of the address of a whole object. */
+static int mir_lower_row(const struct AstNode *pointer)
+{
+    int value = mir_lower_expr(pointer);
+    struct MirInsn *address = mir_mutable_definition(value);
+
+    if (address != NULL && address->opcode == MIR_ADDRESS)
+        address->memory_flags &= ~1024;
+    return value;
+}
+
 static int mir_lower_expr_impl(const struct AstNode *node)
 {
     struct MirInsn *insn;
@@ -5057,7 +5069,7 @@ static int mir_lower_expr_impl(const struct AstNode *node)
                 node->a, &dereference_depth);
             if (ast_row_is_object(node) && node->a != NULL &&
                 node->a->row_ndims != 0 && !node->a->row_object) {
-                value = mir_lower_expr(node->a);
+                value = mir_lower_row(node->a);
                 insn = mir_mutable_definition(value);
                 if (insn != NULL)
                     insn->type = type_add_ptr(node->row_type);
@@ -5065,7 +5077,7 @@ static int mir_lower_expr_impl(const struct AstNode *node)
             }
             if (pointer_array != NULL &&
                 mir_pointer_array_dim_count(pointer_array) > dereference_depth) {
-                value = mir_lower_expr(node->a);
+                value = mir_lower_row(node->a);
                 insn = mir_mutable_definition(value);
                 if (insn != NULL)
                     insn->type = type_add_ptr(type_decay_ptr(
@@ -5074,7 +5086,7 @@ static int mir_lower_expr_impl(const struct AstNode *node)
             }
             if (ast_pointer_expr_type(node, &pointer_type, &no_deref)) {
                 if (no_deref)
-                    return mir_lower_expr(node->a);
+                    return mir_lower_row(node->a);
                 dereferenced_type = pointer_type;
             }
             dereferenced_type = mir_table_type(node, dereferenced_type);

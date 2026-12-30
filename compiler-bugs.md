@@ -232,6 +232,8 @@ remaining case needs suppression to survive argument substitution.
 | Reviewing the typed rows (BUG-387) | dccpeep kept a global that is tested three times in a row in BC, although BC held a string address that was still needed | [tbccache.c](tests/tbccache.c), [tbcfree.c](tests/tbcfree.c) |
 | Reviewing the typed rows (BUG-384, BUG-385) | A row of structs passed to a function without a prototype passed the struct, and an inlined function read the wrong element of a row of pointers | [trowdeep.c](tests/trowdeep.c) |
 | Reviewing the typed rows | An inlined call with a row parameter broke other inlined calls that used the same argument slot, an inlined `T *` parameter read a `void *` argument as bytes, a second step from a row of pointers (`tt[0] + n - 1`) had the size of what the pointers point to, and a cast to `T (**)[N]` lost its row | [trowslot.c](tests/trowslot.c) |
+| Reviewing BUG-387 (BUG-389) | `strcpy(d, c ? s : t)`, and other calls with arguments in registers, read a random address in a function of 50 to 96 blocks | [tcondarg.c](tests/tcondarg.c) |
+| Reviewing BUG-386 | `int *p = (int *)&n;` of an array, `*(p = &n)`, and `*&` of a compound literal or a variable-length array read an address instead of the element | [tarrcast.c](tests/tarrcast.c) |
 | Testing three pointer levels (BUG-388) | `*s.z[i]` of a member array of `char **` or `int **` read one character or was rejected | [tmemptr.c](tests/tmemptr.c) |
 | Reviewing the type table (BUG-383) | `f(*p++)` of a global pointer could pass what the pointer reads after the step | [tptrstep.c](tests/tptrstep.c) |
 | Reviewing the typed rows (BUG-198, BUG-370) | An object of a typedef of a pointer to an array was taken for an array or stepped by elements | [trowdecl.c](tests/trowdecl.c) |
