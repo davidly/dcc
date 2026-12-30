@@ -79,7 +79,8 @@ and belongs to it.
 
 ## Landing 2 as built
 
-Parked on `types-rows-parked` after two BLOCKING reviews: see `types2.md` for the open findings.
+Two versions were BLOCKED in review (`types2.md`). The third is split: 2a, the declaration lists (`types2a.md`), and 2b, the rows of
+expressions (`types2b.md`).
 
 The first version did without the table: a typedef says which type its dimensions belong to (`array_base_type`), and "one pointer above that
 type" was the test for a row. Its review found valid programs that lost the row behind two pointers, so the second version uses the table.
@@ -90,6 +91,10 @@ type" was the test for a row. Its review found valid programs that lost the row 
 - The declarator is read a second time only if the base type names an array or something is grouped (`ct_declarator_if_needed`).
 - `parse_global_row_address` folds an address constant from the expression if it goes through a row; the token parsers do the rest.
 - The clone of an inlined body copies the rows, and an argument with other rows than its parameter gets a cast.
+- The temporary of an inlined argument has the rows of its parameter (`mir_give_temp_rows`), and MIR asks the table for the type of an
+  element or of `*p` before it takes a level off the type code (`mir_table_type`).
+- A row whose elements are pointers to rows (`Rp (*v)[2]`) gets its dimensions from the table in every scope (`ct_find_row`). The
+  dimensions of the typedef belong to the row behind.
 
 This brought forward BUG-277, 280, 284, 299, 328, 337, 355, 356, 367 and 371. BUG-366 stays open: `Fn *t[]` needs BUG-317 first.
 

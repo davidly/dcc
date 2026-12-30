@@ -22,3 +22,6 @@ Checks: scaling twice, within 4%; proof 9 of 9, only the three new tests differ;
 a wrong value, and the parent rejects it. It is rejected again, and the second look was CLEAN.
 
 BUG-370 and BUG-382 moved to landing 2b: they let in programs that need the rows of expressions.
+
+Found after the landing: `cp *a(grid q), **v;` (`typedef char *cp`) was rejected before 2a and compiles now, and `*v + 1` steps by one byte
+(BUG-323). By the rule for newly accepted programs this should have blocked. The same declaration of `v` alone was wrong before too.
