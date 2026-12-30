@@ -952,6 +952,8 @@ int ct_declarator_if_needed(int base);
 int ct_type_name(void);
 int ct_has_row(int t);
 int ct_row_is_deeper(int t);
+int ct_deep_levels(int t);
+int ct_is_kept(int t);
 int ct_hide_typedef_array(int base, int t);
 void ct_find_row(int t);
 int ct_value(int t);

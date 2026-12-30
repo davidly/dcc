@@ -170,7 +170,9 @@ struct AstNode {
      * (row_dims[0] may be 0 for an array object of unknown length). */
     int row_type;
     unsigned char row_ndims;
-    unsigned char row_object;
+    unsigned char row_object : 1;
+    unsigned char levels : 7;   /* its pointer levels if a declaration had */
+                                /* more than a type code holds, else 0     */
     unsigned short row_dims[AST_ROW_DIMS_MAX];
 
     /* IDENT: the S3p1 record the identifier names, set by the generation pass
@@ -223,12 +225,14 @@ void ast_row_bind_call(struct AstNode *call);
 void ast_row_bind_field(struct AstNode *n, const struct FieldDef *field);
 void ast_row_bind_deref(struct AstNode *n);     /* *a and a[i]: from n->a   */
 void ast_row_bind_address(struct AstNode *n);   /* &a: from n->a            */
+void ast_row_bind_cast(struct AstNode *cast, int ctype);
 void ast_row_bind_arith(struct AstNode *n);     /* a + b, a - b             */
 void ast_row_bind_type(struct AstNode *n, int ctype);
 void ast_row_copy(struct AstNode *n, const struct AstNode *from);
 void ast_row_bind_value(struct AstNode *n, const struct AstNode *from); /* from, decayed */
 int ast_row_bytes(const struct AstNode *n);     /* sizeof the array; 0: n/a */
 int ast_row_stride(const struct AstNode *n);    /* bytes per +1 on n's value */
+int ast_has_row_or_levels(const struct AstNode *n);
 int ast_row_is_object(const struct AstNode *n); /* n designates an array     */
 
 /* Re-emit a captured local-declaration span through declaration codegen so the

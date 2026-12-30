@@ -1,0 +1,3 @@
+<source>:6: error DCC-E1002: unsupported use of a pointer with more than two levels; copy it to a variable with two levels first
+<source>:8: error DCC-E1002: unsupported use of a pointer with more than two levels; copy it to a variable with two levels first
+dcc: 2 error(s)

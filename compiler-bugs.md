@@ -232,6 +232,7 @@ remaining case needs suppression to survive argument substitution.
 | Reviewing the typed rows (BUG-387) | dccpeep kept a global that is tested three times in a row in BC, although BC held a string address that was still needed | [tbccache.c](tests/tbccache.c), [tbcfree.c](tests/tbcfree.c) |
 | Reviewing the typed rows (BUG-384, BUG-385) | A row of structs passed to a function without a prototype passed the struct, and an inlined function read the wrong element of a row of pointers | [trowdeep.c](tests/trowdeep.c) |
 | Reviewing the typed rows | An inlined call with a row parameter broke other inlined calls that used the same argument slot, an inlined `T *` parameter read a `void *` argument as bytes, a second step from a row of pointers (`tt[0] + n - 1`) had the size of what the pointers point to, and a cast to `T (**)[N]` lost its row | [trowslot.c](tests/trowslot.c) |
+| Testing three pointer levels (BUG-388) | `*s.z[i]` of a member array of `char **` or `int **` read one character or was rejected | [tmemptr.c](tests/tmemptr.c) |
 | Reviewing the type table (BUG-383) | `f(*p++)` of a global pointer could pass what the pointer reads after the step | [tptrstep.c](tests/tptrstep.c) |
 | Reviewing the typed rows (BUG-198, BUG-370) | An object of a typedef of a pointer to an array was taken for an array or stepped by elements | [trowdecl.c](tests/trowdecl.c) |
 | Reviewing BUG-381 (BUG-382) | A parameter declared as an array of an array typedef, `A z[2]`, was read as a pointer to a pointer | [trowdecl.c](tests/trowdecl.c) |
@@ -463,9 +464,9 @@ branch `s6-sizeof-parked3`. Reproducer:
 A type holds two pointer levels, so a third is lost. `***q` of an `int ***q` is
 rejected, as is `***(pp + 1)` of an array of `int **`, and a call through `*` of a
 parameter `struct P *(*a[2])(void)`, or of a pointer to a function pointer whose
-result is a pointer, calls the wrong address. `*v + 1` of a `char ***v` steps by one
-byte, also when `v` follows a function in its declaration (`cp *a(grid q), **v;`).
-Found fixing BUG-317.
+result is a pointer, calls the wrong address. For a `char ***v`, `*v + 1`, `v[0]`,
+`&v[0][1]` and `sizeof **v` are right; the value of `**v` or `v[0][1]` is an error,
+and `char **t = *v;` first avoids it. Found fixing BUG-317.
 Reproducer: [bug323.c](tests/known-bugs/bug323.c).
 
 ## BUG-324

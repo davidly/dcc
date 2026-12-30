@@ -2981,6 +2981,38 @@ static int mir_pointer_array_stride(struct Sym *symbol, int depth)
     return sym_pointer_array_index_elem_size(symbol, symbol->type, depth);
 }
 
+/* A type code holds two pointer levels (BUG-323). Below a pointer with more, a
+ * value whose code is no pointer any more cannot be used as one. */
+static void mir_deep_pointer_error(const struct AstNode *node)
+{
+    dcc_error_at(node->file, node->line, -1,
+                 "unsupported use of a pointer with more than two levels; "
+                 "copy it to a variable with two levels first", NULL);
+}
+
+/* The step of a pointer: `stride`, unless its code has lost a level and gives
+ * the size of the wrong one. What it points to is then a pointer. */
+static int mir_deep_step(const struct AstNode *node, int is_pointer, int stride)
+{
+    if (node->levels == 0 || node->ctype != 0 || ast_row_stride(node) != 0)
+        return stride;
+    if (!is_pointer)
+        mir_deep_pointer_error(node);
+    return node->levels > 1 ? 2 : stride;
+}
+
+/* A pointer that is loaded or stored with the type of what it points to. */
+static void mir_check_deep_access(const struct AstNode *node)
+{
+    if (node->levels > 0 && node->ctype == 0 && !ast_row_is_object(node) &&
+        ((node->kind == AST_UNARY && node->op == '*') || node->kind == AST_INDEX)) {
+        int type = mir_lvalue_type(node);
+
+        if (type_is_struct_object(type) || type_size(type) != 2)
+            mir_deep_pointer_error(node);
+    }
+}
+
 static int mir_index_stride(const struct AstNode *node)
 {
     struct Sym *root;
@@ -3356,11 +3388,14 @@ static int mir_lower_lvalue_address(const struct AstNode *node)
                 insn->deferred_operand_types = 1;
         }
         insn->type = type_add_ptr(element_type);
-        insn->immediate = mir_index_stride(node);
+        insn->immediate = mir_deep_step(node->a, 1, mir_index_stride(node));
         /* A row behind a comma has decayed: it steps by its element. */
         for (row = node->a; row->kind == AST_COMMA; row = row->b)
             dereferenced_pointer_array = ast_row_is_object(row->b) &&
                                          row->b->row_ndims == 1;
+        if (node->a != NULL && node->a->levels > 1 && node->a->ctype == 0 &&
+            ast_row_stride(node->a) == 0)
+            insn->memory_flags |= MIR_MEMORY_FLAG_ROW_STRIDE;
         if (node->a != NULL &&
             (node->a->kind != AST_IDENT ||
              /* an inlined parameter, whose temporary knows no rows */
@@ -3660,7 +3695,7 @@ static int mir_lower_compound_value(const struct AstNode *target,
 
     if (type_ptr_depth(target_type) > 0 &&
         (operation == '+' || operation == '-')) {
-        int stride = mir_lvalue_step(target, target_type);
+        int stride = mir_deep_step(target, 1, mir_lvalue_step(target, target_type));
         right = mir_lower_word(right);
         if (stride > 1)
             right = mir_emit_scaled_offset(right, stride)->dst;
@@ -3835,6 +3870,7 @@ static int mir_lower_incdec(const struct AstNode *operand, int operation,
         operand_type = loaded_type;
     if (type_ptr_depth(operand_type) > 0)
         step = mir_lvalue_step(operand, operand_type);
+    step = mir_deep_step(operand, type_ptr_depth(operand_type) > 0, (int)step);
     computation_type = type_is_bool(operand_type) ? TYPE_INT : operand_type;
     one = mir_new_value();
     insn = mir_emit(type_is_float(operand_type) ? MIR_FLOAT_CONST : MIR_CONST);
@@ -4784,6 +4820,7 @@ static int mir_lower_expr_impl(const struct AstNode *node)
         }
     }
 
+    mir_check_deep_access(node);
     switch (node->kind) {
     case AST_INT_LIT:
         value = mir_new_value();
@@ -4920,6 +4957,10 @@ static int mir_lower_expr_impl(const struct AstNode *node)
             element_type = ct_code(node->ctype);
         else if (array_symbol != NULL && array_symbol->is_array)
             element_type = array_symbol->type;
+        else if (ast_row_is_object(node->a) && node->a->row_ndims == 1 &&
+                 type_ptr_depth(node->a->row_type) == 2)
+            /* its address has three levels, one more than a type code holds */
+            element_type = node->a->row_type;
         else if (!ast_index_composite_elem_type(node, &element_type)) {
             const struct MirInsn *address_definition =
                 mir_mutable_definition(left);
@@ -5133,6 +5174,7 @@ static int mir_lower_expr_impl(const struct AstNode *node)
                 if (typed_stride > stride)
                     stride = typed_stride;
             }
+            stride = mir_deep_step(node->a, 1, stride);
             /* Address arithmetic uses the low word of a long offset.
              * Narrow before scaling so type repair keeps the product a word. */
             if (stride > 1) {
@@ -5153,6 +5195,7 @@ static int mir_lower_expr_impl(const struct AstNode *node)
                 if (typed_stride > stride)
                     stride = typed_stride;
             }
+            stride = mir_deep_step(node->b, 1, stride);
             if (offset_definition != NULL &&
                 type_is_long(offset_definition->type)) {
                 if (stride > 1)
@@ -5173,6 +5216,10 @@ static int mir_lower_expr_impl(const struct AstNode *node)
                 left = right;
                 right = insn->dst;
             }
+        }
+        if ((node->op == '+' || node->op == '-') && !left_is_pointer && !right_is_pointer) {
+            mir_deep_step(node->a, 0, 0);
+            mir_deep_step(node->b, 0, 0);
         }
         if (node->operand_type != 0 &&
             !left_is_pointer && !right_is_pointer) {
@@ -5275,6 +5322,7 @@ static int mir_lower_expr_impl(const struct AstNode *node)
             int stride = mir_pointer_arithmetic_stride(node->a, left_pointer_type);
             if (stride <= 1)
                 stride = type_index_elem_size(left_pointer_type);
+            stride = mir_deep_step(node->a, 1, stride);
             mir.has_pointer_difference = 1;
             if (stride > 1) {
                 insn->type = TYPE_INT;
@@ -5444,6 +5492,7 @@ static int mir_lower_expr_impl(const struct AstNode *node)
         int assignment_type;
         if (node->a == NULL)
             break;
+        mir_check_deep_access(node->a);
         assignment_type = mir_lvalue_type(node->a);
         if (type_is_struct_object(assignment_type)) {
             if (node->b != NULL && node->b->kind == AST_CALL &&

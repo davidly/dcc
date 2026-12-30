@@ -609,6 +609,8 @@ int ast_sizeof_expr_value(const struct AstNode *n)
         return 0;
     if (ast_row_is_object(n) && ast_row_bytes(n) > 0)
         return ast_row_bytes(n);
+    if (n->levels > 0 && !ast_row_is_object(n) && n->kind != AST_IDENT && n->kind != AST_MEMBER)
+        return 2;    /* a pointer, also where its type code has run out of levels */
     switch (n->kind) {
     case AST_IDENT:
         s = ast_ident_symbol(n);
@@ -1607,7 +1609,7 @@ static struct AstNode *p_unary_operand(struct AstArena *ar)
             (unsigned int)(g_decl.pointee_is_volatile != 0);
         prototype = capture_funcptr_prototype(cty, g_funcptr_return_type != 0);
         if (type_ptr_depth(cty) > 0 && (g_typedef_array_dim_count > 0 || g_ptr_array_dim_count > 0 ||
-                                        g_type_name_row || ct_has_row(g_base_ctype))) {
+                                        g_type_name_row || ct_is_kept(g_base_ctype))) {
             LexState end = lex_save();
 
             lex_restore(&type_name);
@@ -1624,7 +1626,7 @@ static struct AstNode *p_unary_operand(struct AstArena *ar)
         if (operand == NULL)
             return NULL;
         cast = ast_cast(ar, cty, operand);
-        ast_row_bind_type(cast, ctype);
+        ast_row_bind_cast(cast, ctype);
         cast->pointee_volatile_mask = volatile_mask;
         cast->sym = prototype;
         return cast;
@@ -1780,7 +1782,7 @@ static struct AstNode *p_conditional(struct AstArena *ar)
                 ast_row_bind_value(conditional, else_e);
             else if (ast_cond_void_arm(else_e) > 0 ||
                      (ast_cond_void_arm(then_e) == 0 && ast_cond_void_arm(else_e) == 0))
-                ast_row_bind_value(conditional, then_e->row_ndims != 0 || then_e->ctype != 0 ? then_e : else_e);
+                ast_row_bind_value(conditional, ast_has_row_or_levels(then_e) ? then_e : else_e);
             return conditional;
         }
     }

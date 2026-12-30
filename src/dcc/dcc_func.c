@@ -1979,7 +1979,7 @@ void parse_old_style_param_id_list(void)
 /* Gives a parameter the rows its declarator left, and clears them. */
 static void set_parameter_rows(struct Sym *ps, int ctype)
 {
-    if (ps != NULL && ct_has_row(ctype))
+    if (ps != NULL && ct_is_kept(ctype))
         ps->ctype = ctype;
     if (ps != NULL && g_ptr_array_dim_count > 0 &&
         !(ct_has_row(ctype) && ct_kind(ct_target(ctype)) != CT_ARRAY)) {
@@ -3884,7 +3884,7 @@ void parse_function_or_global(int base_type)
         if (is_funcret_funcptr_decl || (g_funcptr_decl_array_len == 0 && accept('('))) {
             s = declare_function_declarator(name, type, is_funcret_funcptr_decl,
                                             pointee_is_volatile, volatile_mask, 0);
-            if (ct_has_row(ctype))
+            if (ct_is_kept(ctype))
                 s->ctype = ctype;
             if (ct_audit_enabled())
                 ct_audit("function", name, ct_target(ctype), type, s->dims, s->dim_count);
@@ -4245,7 +4245,7 @@ void parse_function_or_global(int base_type)
                 int already_declared = (find_global(name) != NULL);
                 check_global_symbol_kind(name, 0);
                 s = add_global(name, type, SC_EXTERN);
-                s->ctype = ct_has_row(ctype) ? ctype : 0;
+                s->ctype = ct_is_kept(ctype) ? ctype : 0;
                 s->is_volatile = object_is_volatile;
                 s->pointee_is_volatile = pointee_is_volatile;
                 s->pointee_volatile_mask = volatile_mask;
@@ -4298,7 +4298,7 @@ void parse_function_or_global(int base_type)
 
             check_global_symbol_kind(name, 0);
             s = add_global(name, type, SC_GLOBAL);
-            s->ctype = ct_has_row(ctype) ? ctype : 0;
+            s->ctype = ct_is_kept(ctype) ? ctype : 0;
             copy_funcptr_prototype_to_sym(s, direct_funcptr_decl);
             if (s->storage == SC_EXTERN)
                 s->storage = SC_GLOBAL;

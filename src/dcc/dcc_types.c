@@ -1074,7 +1074,7 @@ void parse_struct_definition(int struct_id)
                 }
             }
 
-            field.ctype = ct_has_row(ctype) ? ctype : 0;
+            field.ctype = ct_is_kept(ctype) ? ctype : 0;
 
             if (ct_audit_enabled())
                 ct_audit("member", fname, ctype, ftype, field.dims, field.dim_count);
@@ -1660,6 +1660,7 @@ int parse_type_name_dimensions(int *typep, int *sizep, int *dims)
     int dim_count = 0;
     int open_dim;
     int row = 0;
+    int stars;
     struct Sym *result_prototype;
 
     g_type_name_row = 0;
@@ -1678,9 +1679,11 @@ int parse_type_name_dimensions(int *typep, int *sizep, int *dims)
     if (sz <= 0)
         sz = 1;
 
+    stars = type_ptr_depth(t);
     while (accept('*')) {
         advance_pointer_qualifiers();
         t = type_add_ptr(t);
+        ++stars;
         sz = 2;
     }
 
@@ -1787,7 +1790,8 @@ int parse_type_name_dimensions(int *typep, int *sizep, int *dims)
         }
     }
 
-    g_type_name_row = row;
+    /* the type code of `T ***` has no place for the third level either */
+    g_type_name_row = row || stars + saw_paren_ptr > 2;
     typep[0] = t;
     sizep[0] = sz;
     return dim_count;

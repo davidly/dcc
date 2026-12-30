@@ -555,7 +555,7 @@ enum DeclResolveStatus decl_resolve_declarator(const struct DeclEnv *env,
     r->bytes = bytes;
     r->existing = s;
     decl_snapshot_globals(r);
-    r->ctype = ct_has_row(ctype) ? ctype : 0;
+    r->ctype = ct_is_kept(ctype) ? ctype : 0;
     if (ct_audit_enabled())
         decl_audit("local", ctype, s3_declared, r);
 
@@ -632,7 +632,7 @@ enum DeclResolveStatus decl_resolve_static_declarator(const struct DeclEnv *env,
     r->name[sizeof(r->name) - 1] = 0;
     r->existing = env->find_local(r->name);
     decl_snapshot_globals(r);
-    r->ctype = ct_has_row(ctype) ? ctype : 0;
+    r->ctype = ct_is_kept(ctype) ? ctype : 0;
     if (ct_audit_enabled())
         decl_audit("static", ctype, type, r);
     s3p1_decl(-1, 1, 0, type, r, s3_end, s3_init);

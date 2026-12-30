@@ -129,6 +129,9 @@
   function reads the right element of a row of `char *` or struct pointers (BUG-385).
 - An inlined function with an `int *` parameter reads the right element when the argument is a
   `void *`. `tt[0] + n - 1` of an array `long *tt[2][3]` steps over pointers.
+- `*v + 1`, `++*v`, `&v[0][1]` and `sizeof **v` of a `char ***v` count pointers, not characters. A test
+  such as `!**v`, which read one byte of the pointer, is an error; use `char **t = *v;` first (BUG-323).
+- `*s.z[i]` of a member `char **z[2]` reads the pointer, not one character of it (BUG-388).
 - A long expression that reads through a pointer to rows compiles faster.
 - A block object is found by its declaration in every stage of the compiler, no
   longer by its spelling.
