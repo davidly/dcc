@@ -134,6 +134,8 @@
 - Any pointer value is a condition: `if (p + 1)`, `(void *)p && k`, `while (p++)`, `if (p += n)`, `(x, p) ? a : b` (BUG-392).
 - `*w + 1`, `**v`, `(**w)(3)` and `(*w[1])(3)` work for pointers to pointers to function pointers (BUG-393).
 - `(*table)(x)` of an array of function pointers, `(*p)(x)` and `(*p++)(x)` of a pointer to one call the right function (BUG-317).
+- An assignment to a pointer element, member or `*x` can be compared and used as a condition: `if ((*x = q) == 0)` (BUG-394).
+- `*t = &y;` of an array of struct pointers stores the pointer (BUG-316), and `(t[1] = &y)->b` compiles (BUG-324).
 - The value of `*x += n` can be used when `*x` is a pointer: `return *heap += n;`.
 - `*q` of a `void **q` is a pointer in a comparison, a condition and `sizeof` (BUG-322).
 - `(p - f()) + 2` steps by elements after the call (BUG-391).

@@ -240,6 +240,8 @@ remaining case needs suppression to survive argument substitution.
 | Fixing the conditions of BUG-323 (BUG-392) | A pointer from a sum, a cast, a step or a `?:` was rejected as a condition: `if (p + 1)`, `(void *)p && k`, `while (p++)`, `if (p += n)` | [tptrtst.c](tests/tptrtst.c) |
 | Reviewing BUG-392 (BUG-393) | Below a pointer to a pointer to a function pointer `F **w`, a step moved by the size of what the function returns or was rejected, and `(**w)(3)` called the wrong address | [tfpdeep.c](tests/tfpdeep.c) |
 | Reviewing `sizeof` (BUG-317) | A call through `*` of an array of function pointers, or of a pointer to one, called the wrong address: `(*f)(5)`, `(*p++)(5)`. `(*w)[1](x)` had no prototype, and `(*&f)(x)` crashed | [tfparr.c](tests/tfparr.c) |
+| Reviewing BUG-323 (BUG-394) | The value of `=`, `+=` or `-=` to an element, a member or `*x` was not a pointer: `if ((*x = q) == 0)` and `if (x[1] += k)` were rejected | [tptrasg.c](tests/tptrasg.c) |
+| Known-bug reproducers (BUG-316, BUG-324) | `*t = &y;` of an array of struct pointers was taken for a struct copy; `(t[1] = &y)->b` was rejected | [tptrasg.c](tests/tptrasg.c) |
 | Counting omitted array lengths (BUG-307) | A cast of an array row was rejected as an argument, in a sum, in a comparison and in a subscript | [tcastrow.c](tests/tcastrow.c) |
 | Testing three pointer levels (BUG-388) | `*s.z[i]` of a member array of `char **` or `int **` read one character or was rejected | [tmemptr.c](tests/tmemptr.c) |
 | Reviewing the type table (BUG-383) | `f(*p++)` of a global pointer could pass what the pointer reads after the step | [tptrstep.c](tests/tptrstep.c) |
@@ -442,18 +444,6 @@ In a constant expression a postfix operator after a compound literal is
 rejected (`int8_t c[sizeof (struct A){ { 1 } }.a];`). Found reviewing `sizeof`.
 Reproducer: [bug315.c](tests/known-bugs/bug315.c).
 
-## BUG-316
-
-A store through `*` of an array of struct pointers (`*t = &y;`) writes the
-wrong value; `t[0] = &y;` is right. Found reviewing `sizeof`.
-Reproducer: [bug316.c](tests/known-bugs/bug316.c).
-
-## BUG-324
-
-A member through the value of an assignment to an array element or a
-dereference (`(t[1] = &y)->b`) is rejected; to a variable it works. Found fixing
-BUG-316. Reproducer: [bug324.c](tests/known-bugs/bug324.c).
-
 ## BUG-325
 
 Three declarators with function pointers are rejected: a pointer to one
@@ -572,6 +562,12 @@ reviewing BUG-375. Reproducer: [bug380.c](tests/known-bugs/bug380.c).
 gives the size of one pointer. The `sizeof` of an object with that type is right.
 Found reviewing BUG-386. Reproducer: [bug390.c](tests/known-bugs/bug390.c).
 
+## BUG-395
+
+A call through `*` of a sum, a comma or a `?:` that holds the address of a function
+pointer (`(*(&f + k))(9)`) jumps to the wrong address; `(&f + k)[0](9)` is right.
+Found reviewing BUG-317. Reproducer: [bug395.c](tests/known-bugs/bug395.c).
+
 ## Tracking new bugs
 
 Use the [known-bug workflow](tests/known-bugs/README.md) to park a reproducer
@@ -596,8 +592,6 @@ the bug ID to its section and use `—` for an issue number that has yet to be a
 | [BUG-302](#bug-302) | — | compile error | A parenthesized string in a `static` initializer is rejected |
 | [BUG-306](#bug-306) | — | wrong result | A wide string that initializes an array stores addresses instead of its characters |
 | [BUG-315](#bug-315) | — | compile error | A member of a compound literal under `sizeof` in a constant expression is rejected |
-| [BUG-316](#bug-316) | — | wrong result | A store through `*` of an array of struct pointers writes the wrong value |
-| [BUG-324](#bug-324) | — | compile error | A member through an assignment to an element or a dereference is rejected |
 | [BUG-325](#bug-325) | — | compile error | A pointer to a function pointer and two array forms of them cannot be declared without a typedef |
 | [BUG-329](#bug-329) | — | wrong result | `*` of a function pointer used as a value reads the code or is rejected |
 | [BUG-330](#bug-330) | — | wrong result | A call through a pointer to an array of function pointers has no prototype |
@@ -616,3 +610,4 @@ the bug ID to its section and use `—` for an issue number that has yet to be a
 | [BUG-377](#bug-377) | — | wrong result | A `const` local takes the value of an enumerator that a variable hides |
 | [BUG-380](#bug-380) | — | wrong result | A loop counter is kept in a byte although a `goto` or a compound literal takes it over 255 |
 | [BUG-390](#bug-390) | — | wrong result | `sizeof` of the type name of an array of pointers to arrays gives the size of one pointer |
+| [BUG-395](#bug-395) | — | wrong result | A call through `*(&f + k)` of a function pointer jumps to the wrong address |

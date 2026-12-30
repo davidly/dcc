@@ -487,7 +487,6 @@ static int ast_assign_supported_uncached(const struct AstNode *n)
                         return type_size(elem) == 2 &&
                                ast_pointer_assign_rhs_supported(n->b);
                     return type_size(elem) == 2 &&
-                           expr_result_dead &&
                            (n->op == TOK_ADDEQ || n->op == TOK_SUBEQ) &&
                            ast_pointer_step_supported(n->b);
                 }

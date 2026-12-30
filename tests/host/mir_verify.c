@@ -1605,7 +1605,7 @@ static void verify_ast_assignment_support(void)
     expr_result_dead = 0;
     ok = expect_ast_assignment_support(
         "pointer array live result", &assign, &index, &integer,
-        TOK_ADDEQ, 0) && ok;
+        TOK_ADDEQ, 1) && ok;
     expr_result_dead = 1;
     integer.ival = 3;
     ok = ok && !ast_assignment_probe(
@@ -1724,7 +1724,7 @@ static void verify_ast_assignment_support(void)
     expr_result_dead = 0;
     ok = expect_ast_assignment_support(
         "multidimensional pointer index live result", &assign, &index,
-        &integer, TOK_ADDEQ, 0) && ok;
+        &integer, TOK_ADDEQ, 1) && ok;
     expr_result_dead = 1;
 
     symbol = add_global(

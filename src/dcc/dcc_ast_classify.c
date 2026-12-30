@@ -1521,8 +1521,16 @@ int ast_pointer_expr_type(const struct AstNode *n, int *out_type,
         if (lhs->kind == AST_UNARY && lhs->op == '*' && lhs->a != NULL &&
             lhs->a->kind == AST_UNARY && lhs->a->op == '&')
             lhs = lhs->a->a;
-        if (lhs == NULL || lhs->kind != AST_IDENT)
+        if (lhs == NULL)
             return 0;
+        if (lhs->kind != AST_IDENT) {
+            if (!ast_pointer_expr_type(lhs, &ptr_type, &no_deref) || no_deref ||
+                !ast_expr_supported(n))
+                return 0;
+            *out_type = ptr_type;
+            *out_no_deref = 0;
+            return 1;
+        }
         s = ast_ident_symbol(lhs);
         if (s == NULL || s->is_const_value || s->storage == SC_FUNC ||
             s->is_array || type_ptr_depth(s->type) <= 0 || type_size(s->type) != 2)

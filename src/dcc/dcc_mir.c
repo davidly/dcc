@@ -3503,7 +3503,12 @@ static int mir_lvalue_type(const struct AstNode *node)
         if (node->a != NULL && node->a->kind == AST_IDENT) {
             const struct Sym *base = mir_ident_metadata_symbol(node->a);
             if (base != NULL)
-                return type_decay_ptr(base->type);
+                return base->is_array ? base->type : type_decay_ptr(base->type);
+        }
+        if (node->a != NULL && node->a->kind == AST_MEMBER) {
+            const struct FieldDef *field = mir_member_field(node->a);
+            if (field != NULL && field->is_array)
+                return field->type;
         }
         return type_decay_ptr(ast_expr_type_for_sizeof(node->a));
     }
