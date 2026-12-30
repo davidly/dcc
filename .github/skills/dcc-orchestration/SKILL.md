@@ -61,6 +61,9 @@ with `--selftest`. Never run heavy work (gates, fuzz, corpus sweeps) as a local-
 - Existing unit-test and corpus results must never regress. A number in `tests/perf_baselines.csv` never goes up without
   the user's decision; when a test improves, its row is lowered in the same commit. Never test bugs against older
   compiler releases.
+- Whenever you read emitted Z80 code, in a review or a bug fix too, look for faster or smaller sequences and carry them out.
+  Prove each one safe (registers, flags, control flow), measure it over the suite, commit it on its own and lower the rows it
+  improves. Correct code comes first.
 - Probe files need 8.3 names and live outside the repo. Never use `--no-probe`.
 - Long commands: run them detached with a log file (`systemd-run --user --unit=NAME`) and read the last lines. A gate on a
   busy fleet may queue behind the heavy lock.
