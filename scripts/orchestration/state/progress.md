@@ -854,3 +854,8 @@ Probes and generators for the parked sizeof step: repro-s6/probes (362 programs)
 - Dave agreed to a third version in two landings. 2a: declaration lists (BUG-368, 369), branch `types-decl`, worktree `~/dcc-wt/tyd`, commit 754aa860, review `reports/types2a-review.md`. BUG-370 and 382 moved to 2b, because they let in programs that need the row expressions.
 - 2b: rows in expressions and typedefs of row pointers, from `types-rows-parked`, with findings 1 to 5 fixed. It removes the exceptions of 2a (`array_behind_pointer`, `left_typedef`).
 - Generator for lists: `repro-s6/types/landing2/dl.py`. Next free bug number: BUG-386. Dead-code limit 2. Parked: `types-rows-parked`, `s6-sizeof-parked3`, `s6-callee-parked`, `s6-sizeof-elem-parked`, `s6-rowstep-parked`, `s6-declarators-parked`.
+
+## CURRENT STATE / WHERE TO RESUME (2026-12-30, type representation, landing 2a; supersedes the entry above; the session resumes from THIS entry)
+- Landing 2a is done: a74985b4, report `reports/types2a.md`. BUG-383 is pushed as 550e2812; its macOS job got no runner and was restarted.
+- Landing 2b is in work: branch `types-rows`, worktree `~/dcc-wt/tyr`, from `types-rows-parked` on top of 2a. Findings 1 to 5 of `reports/types2.md` are fixed, also BUG-384 and 385. Tests: `repro-s6/types/landing2/f1.py`, `r2a.py`, `r3.py`, `dl.py`. Still to do: the older matrices (`rv.py`), the slow sum of `(*p)[1][k]`, tests, documents, then all checks and a new review.
+- Next free bug number: BUG-386. Dead-code limit 2. Parked: `types-rows-parked`, `s6-sizeof-parked3`, `s6-callee-parked`, `s6-sizeof-elem-parked`, `s6-rowstep-parked`, `s6-declarators-parked`.
