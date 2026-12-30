@@ -286,9 +286,11 @@ typedef struct DeclState {
 /* The base-type typedef facts a declaration's later declarators read; the
  * parameter types of a block-scope prototype overwrite them. */
 typedef struct TypedefParseState {
+    int serial;            /* the base type that set these */
     int array_len;
     int array_dim_count;
     int array_dims[MAX_ARRAY_DIMS];
+    int array_behind_pointer;
     int base_type;
     int is_func;
     int has_proto;
@@ -465,6 +467,7 @@ struct TypeDef {
     int pointee_is_volatile;
     unsigned int pointee_volatile_mask;
     int array_len; /* >0 when typedef is an array type, e.g. typedef int T[4] */
+    int array_behind_pointer; /* dims are those of a row it points to, e.g. typedef T *P (BUG-370) */
     int dim_count;
     int dims[MAX_ARRAY_DIMS];
     int is_func;   /* typedef names a function type, e.g. typedef int F(int); */
@@ -756,6 +759,8 @@ extern int  enum_file_count;
 extern int g_typedef_array_len;
 extern int g_typedef_array_dim_count;
 extern int g_typedef_array_dims[MAX_ARRAY_DIMS];
+extern int g_typedef_serial;
+extern int g_typedef_array_behind_pointer;
 extern int g_typedef_base_type;
 extern int g_typedef_is_func;
 extern int g_typedef_has_proto;

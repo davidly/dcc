@@ -175,6 +175,8 @@ int  enum_file_count;
 int g_typedef_array_len;
 int g_typedef_array_dim_count;
 int g_typedef_array_dims[MAX_ARRAY_DIMS];
+int g_typedef_serial;
+int g_typedef_array_behind_pointer;
 int g_typedef_base_type;
 int g_typedef_is_func;
 int g_typedef_has_proto;

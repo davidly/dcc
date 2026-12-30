@@ -577,52 +577,6 @@ int add_struct_def(const char *name, int declares_tag, int anonymous)
     return id;
 }
 
-/* The typedef facts of the declaration being parsed; every member of a tag
- * body is itself a declaration and leaves its own typedef facts behind. */
-typedef struct TagTypedefState {
-    int array_len;
-    int array_dim_count;
-    int array_dims[MAX_ARRAY_DIMS];
-    int base_type;
-    int is_func;
-    int has_proto;
-    int funcptr_return_type;
-    struct Sym *funcptr_result_prototype;
-    int proto_nargs;
-    int proto_variadic;
-    int proto_types[MAX_PROTO_PARAMS];
-} TagTypedefState;
-
-static void tag_typedef_save(TagTypedefState *t)
-{
-    t->array_len = g_typedef_array_len;
-    t->array_dim_count = g_typedef_array_dim_count;
-    memcpy(t->array_dims, g_typedef_array_dims, sizeof(t->array_dims));
-    t->base_type = g_typedef_base_type;
-    t->is_func = g_typedef_is_func;
-    t->has_proto = g_typedef_has_proto;
-    t->funcptr_return_type = g_typedef_funcptr_return_type;
-    t->funcptr_result_prototype = g_typedef_funcptr_result_prototype;
-    t->proto_nargs = g_typedef_proto_nargs;
-    t->proto_variadic = g_typedef_proto_variadic;
-    memcpy(t->proto_types, g_typedef_proto_types, sizeof(t->proto_types));
-}
-
-static void tag_typedef_restore(const TagTypedefState *t)
-{
-    g_typedef_array_len = t->array_len;
-    g_typedef_array_dim_count = t->array_dim_count;
-    memcpy(g_typedef_array_dims, t->array_dims, sizeof(t->array_dims));
-    g_typedef_base_type = t->base_type;
-    g_typedef_is_func = t->is_func;
-    g_typedef_has_proto = t->has_proto;
-    g_typedef_funcptr_return_type = t->funcptr_return_type;
-    g_typedef_funcptr_result_prototype = t->funcptr_result_prototype;
-    g_typedef_proto_nargs = t->proto_nargs;
-    g_typedef_proto_variadic = t->proto_variadic;
-    memcpy(g_typedef_proto_types, t->proto_types, sizeof(t->proto_types));
-}
-
 /* The body of tag SID was parsed again, because a bound in it named a local that
  * the earlier pass did not know. Its members from FRESH on replace those of the
  * earlier pass from OLD on: a lookup finds the first entry, and the members
@@ -654,19 +608,19 @@ static void replace_tag_fields(int sid, int old, int fresh)
  * own typedef and qualifier facts a type name in the operand must not replace. */
 int parse_constant_sizeof(void)
 {
-    TagTypedefState typedef_state;
+    TypedefParseState typedef_state;
     DeclState decl = g_decl;
     int type;
     int size;
 
-    tag_typedef_save(&typedef_state);
+    typedef_parse_save(&typedef_state);
     if (g_lex.tok.kind == '(' && paren_starts_cast()) {
         next_token();
         size = sizeof_parse_type_operand(&type);
     } else {
         size = ast_parse_constant_sizeof();
     }
-    tag_typedef_restore(&typedef_state);
+    typedef_parse_restore(&typedef_state);
     g_decl = decl;
     return size;
 }
@@ -678,7 +632,7 @@ static void parse_tag_definition(int sid)
     int old_field = tag->first_field;
     int fresh_field = nfield_defs;
     int again;
-    TagTypedefState typedef_state;
+    TypedefParseState typedef_state;
     if (tag->is_complete && tag->scope_depth > 0 &&
         !tag->definition_had_errors &&
         tag->definition_generation == g_src_generation &&
@@ -705,11 +659,11 @@ static void parse_tag_definition(int sid)
             tag->definition_pos == g_lex.tok_start_pos;
     tag->definition_pos = g_lex.tok_start_pos;
     tag->definition_generation = g_src_generation;
-    tag_typedef_save(&typedef_state);
+    typedef_parse_save(&typedef_state);
     parse_struct_definition(sid);
     if (again)
         replace_tag_fields(sid, old_field, fresh_field);
-    tag_typedef_restore(&typedef_state);
+    typedef_parse_restore(&typedef_state);
     tag->definition_had_errors = g_diag_error_count != diagnostics_before;
     tag->is_complete = 1;
 }
@@ -1276,6 +1230,8 @@ int parse_base_type(void)
     g_typedef_array_len = 0;
     g_typedef_array_dim_count = 0;
     memset(g_typedef_array_dims, 0, sizeof(g_typedef_array_dims));
+    g_typedef_array_behind_pointer = 0;
+    g_typedef_serial = g_base_type_calls;
     g_typedef_base_type = 0;
     g_typedef_is_func = 0;
     g_typedef_has_proto = 0;
@@ -1571,6 +1527,7 @@ int parse_base_type(void)
             g_typedef_array_dim_count = typedefs[td].dim_count;
             memcpy(g_typedef_array_dims, typedefs[td].dims,
                    sizeof(g_typedef_array_dims));
+            g_typedef_array_behind_pointer = typedefs[td].array_behind_pointer;
             g_typedef_is_func = typedefs[td].is_func;
                  g_typedef_has_proto = typedefs[td].has_proto;
                  g_typedef_funcptr_return_type = typedefs[td].funcptr_return_type;

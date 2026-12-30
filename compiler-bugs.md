@@ -227,6 +227,7 @@ remaining case needs suppression to survive argument substitution.
 | Reviewing BUG-374 (BUG-379) | A `register int` that takes the value of a block `extern` defined later in the file stopped the compiler with "function has more locals than its frame scan counted" | [tlateext.c](tests/tlateext.c) |
 | Reviewing BUG-374 (BUG-376) | An array kept in bytes lost a carry of `a[i]++` or of `a[i] += k` in an expression | [tnarelem.c](tests/tnarelem.c) |
 | Design of the type table (BUG-381) | The 256th struct of a program had size 0, because a type holds the struct number in eight bits | [too-many-structs.c](tests/diagnostics/too-many-structs.c), [tstru255.c](tests/tstru255.c) |
+| Testing declaration lists (BUG-368, BUG-369) | At file scope every declarator after a pointer was a pointer too, and one after a function pointer took the array type of its parameters; `row (*p)[2]` of an array typedef was rejected | [tgdeclst.c](tests/tgdeclst.c), [tfpdecl.c](tests/tfpdecl.c), [tdeclist.c](tests/tdeclist.c) |
 | Reviewing the type table (BUG-383) | `f(*p++)` of a global pointer could pass what the pointer reads after the step | [tptrstep.c](tests/tptrstep.c) |
 | AST-binding fuzzing (s4ex11) | `(k ? p->v : la)[i]` with an array `la` of a nested block read the wrong element | [tcondarr.c](tests/tcondarr.c) |
 | Testing the volatile slots | A local function pointer named like a function was ignored: a `static inline` function was expanded instead of the call through the pointer, and struct results were rejected | [tfphide.c](tests/tfphide.c) |
@@ -503,7 +504,8 @@ branch `s6-sizeof-parked3`. Reproducer:
 A type holds two pointer levels, so a third is lost. `***q` of an `int ***q` is
 rejected, as is `***(pp + 1)` of an array of `int **`, and a call through `*` of a
 parameter `struct P *(*a[2])(void)`, or of a pointer to a function pointer whose
-result is a pointer, calls the wrong address. Found fixing BUG-317.
+result is a pointer, calls the wrong address. `*v + 1` of a `char ***v` steps by one
+byte. Found fixing BUG-317.
 Reproducer: [bug323.c](tests/known-bugs/bug323.c).
 
 ## BUG-324
@@ -639,29 +641,13 @@ right. The parameter would have to say that the row is behind its element, as in
 [BUG-277](#bug-277). Found testing the steps of row pointers. Reproducer:
 [bug367.c](tests/known-bugs/bug367.c).
 
-## BUG-368
-
-An ordinary pointer declared after a function pointer with a parameter of an
-array type name, in the same file-scope declaration (`int16_t (*f)(row *), *p;`
-with `typedef int16_t row[3];`), steps by a row. The parameter list replaces what
-the parser knows about the type of the declaration. Two declarations are right.
-Found testing the steps of row pointers. Reproducer:
-[bug368.c](tests/known-bugs/bug368.c).
-
-## BUG-369
-
-At file scope the pointers of the first declarator belong to every later one:
-`char *a, b;` makes `b` a pointer, and `row *p, x;` with `typedef int16_t row[3];`
-gives `x` the room of a pointer, so `x[2]` writes over another variable. Separate
-declarations and declarations in a function are right. A fix is on the local
-branch `s6-declarators-parked`: the wrong rule hides what the parser forgets
-about typedefs between declarators (BUG-368, BUG-370). Reproducer:
-[bug369.c](tests/known-bugs/bug369.c).
-
 ## BUG-370
 
 An object of a typedef of a pointer to an array (`typedef row *Rp; Rp p;`) is taken
-for an array, so `p = q` is rejected. `row *p` works. Found testing declaration lists. Reproducer:
+for an array, so `p = q` is rejected. `row *p` works. A later declarator of a list
+with such a type (`Rp *a, b;`), and `**p` or `*t[2]` in a list over an array typedef,
+keep what an earlier declarator left, because some of them are right only then.
+Found testing declaration lists. Reproducer:
 [bug370.c](tests/known-bugs/bug370.c).
 
 ## BUG-371
@@ -766,8 +752,6 @@ the bug ID to its section and use `—` for an issue number that has yet to be a
 | [BUG-362](#bug-362) | — | compile error | A two-dimensional array of function pointers is rejected |
 | [BUG-366](#bug-366) | — | compile error | An array of pointers to a function type from a typedef is rejected |
 | [BUG-367](#bug-367) | — | wrong result | A parameter that is an array of pointers to rows steps by a row |
-| [BUG-368](#bug-368) | — | wrong result | A pointer declared after a function pointer with an array type parameter steps by a row |
-| [BUG-369](#bug-369) | — | wrong result | At file scope a declarator after a pointer is a pointer too |
 | [BUG-370](#bug-370) | — | compile error | An object of a typedef of a pointer to an array is taken for an array |
 | [BUG-371](#bug-371) | — | wrong result | A step of a cast to a row pointer in an argument counts elements |
 | [BUG-372](#bug-372) | — | wrong result | An inlined `if`/`return` chain does not convert its result |
