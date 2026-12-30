@@ -241,6 +241,10 @@ int ast_expr_type_for_sizeof(const struct AstNode *n)
 
     if (n == NULL)
         return 0;
+    /* A pointer to a row knows its type; the type of a pointer to a pointer
+     * to it may have lost a level. */
+    if ((n->kind == AST_UNARY || n->kind == AST_INDEX) && n->row_ndims != 0 && !n->row_object)
+        return type_add_ptr(n->row_type);
     switch (n->kind) {
     case AST_INT_LIT:
         return n->type ? n->type : TYPE_INT;
@@ -265,6 +269,9 @@ int ast_expr_type_for_sizeof(const struct AstNode *n)
         }
         return s->type;
     case AST_INDEX:
+        /* A row names its elements by their type; so does a row of rows. */
+        if (n->a != NULL && n->a->row_ndims != 0)
+            return n->a->row_type;
         index_count = ast_index_root_and_count(n, &root);
         if (root != NULL && root->kind == AST_IDENT) {
             s = ast_ident_symbol(root);
@@ -323,6 +330,8 @@ int ast_expr_type_for_sizeof(const struct AstNode *n)
             return 0;
         return fd->is_array ? fd->elem_type : fd->type;
     case AST_UNARY:
+        if (n->op == '*' && n->a != NULL && n->a->row_ndims != 0)
+            return n->a->row_type;
         lt = ast_expr_type_for_sizeof(n->a);
         if (n->op == '*') {
             /* An array names its elements by their type already. */
@@ -549,7 +558,7 @@ static int ast_expr_is_pointer_assignment_rhs(const struct AstNode *n)
     if (n->kind == AST_COMMA)   /* (i, 0) is no null pointer constant */
         return !ast_expr_is_null_pointer_constant(n->b) &&
                ast_expr_is_pointer_assignment_rhs(n->b);
-    if (ast_expr_is_null_pointer_constant(n))
+    if (ast_expr_is_null_pointer_constant(n) || ast_row_is_object(n))
         return 1;
     /*
      * When the value derives from an identifier not yet in the symbol table
@@ -1415,8 +1424,7 @@ static struct AstNode *p_postfix_tail(struct AstArena *ar, struct AstNode *n)
                 else if (!n->sym->proto_variadic && call->list_len > n->sym->proto_nargs)
                     error_here("too many arguments to function call");
             }
-            if (n->kind == AST_IDENT)
-                ast_row_bind_call(call, n->sym);
+            ast_row_bind_call(call);
             /* C89: calling an undeclared name declares a function returning int. */
             if (n->kind == AST_IDENT && n->sym == NULL && n->decl_id == 0 &&
                 n->decl_pos == 0 && n->type == 0)
@@ -1450,7 +1458,7 @@ static struct AstNode *p_postfix_tail(struct AstArena *ar, struct AstNode *n)
             m->a = n;
             next_token();
             ast_note_height(m);
-            if (n->row_ndims != 0 && !n->row_object)
+            if (!n->row_object)
                 ast_row_copy(m, n);
             n = m;
         } else {
@@ -1541,8 +1549,7 @@ static struct AstNode *p_unary_operand(struct AstArena *ar)
             ast_row_bind_deref(unary);
         else if (k == '&')
             ast_row_bind_address(unary);
-        else if ((k == TOK_INC || k == TOK_DEC) && !operand->row_object &&
-                 operand->row_ndims != 0)
+        else if ((k == TOK_INC || k == TOK_DEC) && !operand->row_object)
             ast_row_copy(unary, operand);
         return unary;
     }
@@ -1591,11 +1598,22 @@ static struct AstNode *p_unary_operand(struct AstArena *ar)
         unsigned int volatile_mask;
         struct AstNode *cast;
         struct Sym *prototype = NULL;
+        LexState type_name;
+        int ctype = 0;
         next_token();                    /* consume '(' */
+        type_name = lex_save();
         dim_count = parse_type_name_dimensions(&cty, &csz, dims);
         volatile_mask = g_decl.pointee_volatile_mask |
             (unsigned int)(g_decl.pointee_is_volatile != 0);
         prototype = capture_funcptr_prototype(cty, g_funcptr_return_type != 0);
+        if (type_ptr_depth(cty) > 0 && (g_typedef_array_dim_count > 0 || g_ptr_array_dim_count > 0 ||
+                                        g_type_name_row || ct_has_row(g_base_ctype))) {
+            LexState end = lex_save();
+
+            lex_restore(&type_name);
+            ctype = ct_type_name();
+            lex_restore(&end);
+        }
         expect(')');
         if (g_lex.tok.kind == '{') {
             compound_literal_open_dimension(cty, &csz, dims, dim_count);
@@ -1606,6 +1624,7 @@ static struct AstNode *p_unary_operand(struct AstArena *ar)
         if (operand == NULL)
             return NULL;
         cast = ast_cast(ar, cty, operand);
+        ast_row_bind_type(cast, ctype);
         cast->pointee_volatile_mask = volatile_mask;
         cast->sym = prototype;
         return cast;
@@ -1761,7 +1780,7 @@ static struct AstNode *p_conditional(struct AstArena *ar)
                 ast_row_bind_value(conditional, else_e);
             else if (ast_cond_void_arm(else_e) > 0 ||
                      (ast_cond_void_arm(then_e) == 0 && ast_cond_void_arm(else_e) == 0))
-                ast_row_bind_value(conditional, then_e->row_ndims != 0 ? then_e : else_e);
+                ast_row_bind_value(conditional, then_e->row_ndims != 0 || then_e->ctype != 0 ? then_e : else_e);
             return conditional;
         }
     }
@@ -1802,7 +1821,7 @@ static struct AstNode *p_assign(struct AstArena *ar)
             !ast_expr_is_pointer_assignment_rhs(rhs))
             error_here("incompatible integer to pointer assignment");
         lhs = ast_assign(ar, op, lhs, rhs, 0);
-        if (lhs->a->row_ndims != 0 && !lhs->a->row_object)
+        if (!lhs->a->row_object)
             ast_row_copy(lhs, lhs->a);
         return ast_expr_too_deep(lhs) ? NULL : lhs;
     }

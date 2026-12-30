@@ -425,7 +425,8 @@ static int try_scan_inline_local_decl(struct Sym *fn, struct AstNode *body)
     type = parse_base_type();
     while (accept('*'))
         type = type_add_ptr(type);
-    if (g_lex.tok.kind == TOK_ID && type_size(type) == 2) {
+    /* The body's uses of a pointer to rows need its symbol. */
+    if (g_lex.tok.kind == TOK_ID && type_size(type) == 2 && g_typedef_array_dim_count == 0) {
         name_pos = g_lex.tok_start_pos;
         strncpy(name, g_lex.tok.text, sizeof(name) - 1);
         name[sizeof(name) - 1] = 0;
@@ -1787,6 +1788,39 @@ void remember_proto_param_type(int type)
 
 /* Apply array-to-pointer and function-to-pointer parameter adjustment in
  * both ordinary prototypes and nested function-pointer prototypes. */
+/* adjust_parameter_declarator() for a base type that may name an array: leaves
+ * the row that the parameter points to in g_ptr_array_*. */
+int adjust_typedef_parameter(const TypedefParseState *base, int *type, int *direct_funcptr)
+{
+    int base_depth = type_ptr_depth(base->base_type);
+    int is_function = *direct_funcptr && g_funcptr_return_type != 0;
+    /* What the typedef's array is the element of: `A z[2]`, `A (*p)[2]`. */
+    int of_array = type_ptr_depth(*type) - (*direct_funcptr != 0) == base_depth;
+    int depth = type_ptr_depth(*type);
+    int skip = 0;
+    int result = adjust_parameter_declarator(type, direct_funcptr);
+    int i;
+
+    if (base->array_dim_count <= 0 || is_function || g_typedef_is_func)
+        return result;
+    if (type_ptr_depth(*type) == base_depth && depth == base_depth) {
+        *type = type_add_ptr(*type);
+        skip = 1;
+    } else if (type_ptr_depth(*type) != base_depth + 1 || (g_ptr_array_dim_count > 0 && !of_array)) {
+        return result;
+    }
+    if (skip) {
+        /* `A z`: a pointer to the array's first element. */
+        for (i = 1; i < base->array_dim_count; ++i)
+            g_ptr_array_dims[g_ptr_array_dim_count++] = base->array_dims[i];
+        if (g_ptr_array_dim_count > 0)
+            g_ptr_array_elem_size = row_bytes(base->base_type, g_ptr_array_dims, g_ptr_array_dim_count);
+    } else {
+        append_typedef_row(base);
+    }
+    return result;
+}
+
 int adjust_parameter_declarator(int *type, int *direct_funcptr)
 {
     if (*direct_funcptr && g_funcptr_decl_is_array)
@@ -1888,11 +1922,9 @@ static int g_prototype_params_only;
 
 void typedef_parse_save(TypedefParseState *t)
 {
-    t->serial = g_typedef_serial;
     t->array_len = g_typedef_array_len;
     t->array_dim_count = g_typedef_array_dim_count;
     memcpy(t->array_dims, g_typedef_array_dims, sizeof(t->array_dims));
-    t->array_behind_pointer = g_typedef_array_behind_pointer;
     t->base_type = g_typedef_base_type;
     t->is_func = g_typedef_is_func;
     t->has_proto = g_typedef_has_proto;
@@ -1905,11 +1937,9 @@ void typedef_parse_save(TypedefParseState *t)
 
 void typedef_parse_restore(const TypedefParseState *t)
 {
-    g_typedef_serial = t->serial;
     g_typedef_array_len = t->array_len;
     g_typedef_array_dim_count = t->array_dim_count;
     memcpy(g_typedef_array_dims, t->array_dims, sizeof(t->array_dims));
-    g_typedef_array_behind_pointer = t->array_behind_pointer;
     g_typedef_base_type = t->base_type;
     g_typedef_is_func = t->is_func;
     g_typedef_has_proto = t->has_proto;
@@ -1918,31 +1948,6 @@ void typedef_parse_restore(const TypedefParseState *t)
     g_typedef_proto_nargs = t->proto_nargs;
     g_typedef_proto_variadic = t->proto_variadic;
     memcpy(g_typedef_proto_types, t->proto_types, sizeof(t->proto_types));
-}
-
-/* A declarator starts from the typedef of the declaration, which the parameters,
- * a bound or the initializer of an earlier one replaced: *left. A typedef that
- * points to a row stays replaced: its objects are right only then (BUG-370). */
-static void typedef_next_declarator(const TypedefParseState *base, TypedefParseState *left)
-{
-    if (g_typedef_serial != base->serial)
-        typedef_parse_save(left);
-    if (!base->array_behind_pointer)
-        typedef_parse_restore(base);
-}
-
-/* `row (*p)[2]`: the array of the typedef belongs behind the pointer. */
-static void append_typedef_row(void)
-{
-    int i;
-
-    for (i = 0; i < g_typedef_array_dim_count && g_ptr_array_dim_count < MAX_ARRAY_DIMS; ++i) {
-        g_ptr_array_dims[g_ptr_array_dim_count++] = g_typedef_array_dims[i];
-        if (!target_size_multiply(g_ptr_array_elem_size, g_typedef_array_dims[i], &g_ptr_array_elem_size))
-            error_here("object size exceeds 16-bit address space");
-    }
-    g_typedef_array_dim_count = 0;
-    g_typedef_array_len = 0;
 }
 
 void parse_old_style_param_id_list(void)
@@ -1971,9 +1976,33 @@ void parse_old_style_param_id_list(void)
     }
 }
 
+/* Gives a parameter the rows its declarator left, and clears them. */
+static void set_parameter_rows(struct Sym *ps, int ctype)
+{
+    if (ps != NULL && ct_has_row(ctype))
+        ps->ctype = ctype;
+    if (ps != NULL && g_ptr_array_dim_count > 0 &&
+        !(ct_has_row(ctype) && ct_kind(ct_target(ctype)) != CT_ARRAY)) {
+        int i;
+
+        ps->elem_size = g_ptr_array_elem_size;
+        ps->dim_count = g_ptr_array_dim_count;
+        for (i = 0; i < MAX_ARRAY_DIMS; ++i)
+            ps->dims[i] = i < g_ptr_array_dim_count ? g_ptr_array_dims[i] : 0;
+        snprintf(ps->runtime_stride_name, sizeof(ps->runtime_stride_name), "%s",
+                 g_ptr_array_runtime_stride_name);
+    }
+    g_ptr_array_dim_count = 0;
+    g_ptr_array_elem_size = 0;
+    g_ptr_array_runtime_stride_name[0] = 0;
+}
+
 void parse_old_style_param_declarations(void)
 {
     int base;
+    int base_ctype;
+    int ctype;
+    TypedefParseState base_typedef;
     int base_is_register;
     int base_is_volatile;
     int base_pointee_is_volatile;
@@ -1985,6 +2014,8 @@ void parse_old_style_param_declarations(void)
 
     while (g_lex.tok.kind != TOK_EOF && g_lex.tok.kind != '{' && starts_type()) {
         base = parse_base_type();
+        base_ctype = g_base_ctype;
+        typedef_parse_save(&base_typedef);
         base_is_register = g_decl.is_register;
         base_is_volatile = g_decl.is_volatile;
         base_pointee_is_volatile = g_decl.pointee_is_volatile;
@@ -1996,6 +2027,8 @@ void parse_old_style_param_declarations(void)
             g_decl.is_volatile = base_is_volatile;
             g_decl.pointee_is_volatile = base_pointee_is_volatile;
             g_decl.pointee_volatile_mask = base_volatile_mask;
+            typedef_parse_restore(&base_typedef);
+            ctype = ct_parameter(ct_declarator_if_needed(base_ctype));
             while (accept('*')) {
                 advance_pointer_qualifiers();
                 type = type_add_ptr(type);
@@ -2014,13 +2047,12 @@ void parse_old_style_param_declarations(void)
                 next_token();
             }
 
-            adjust_parameter_declarator(&type, &direct_funcptr);
+            adjust_typedef_parameter(&base_typedef, &type, &direct_funcptr);
 
             s = find_local(name);
             if (!s || s->storage != SC_PARAM) {
                 error_here("old-style parameter declaration does not match parameter list");
             } else {
-                int pi;
                 s->type = type;
                 s3p1_kr_type(name, type);
                 s->is_register = base_is_register;
@@ -2028,14 +2060,7 @@ void parse_old_style_param_declarations(void)
                 s->pointee_is_volatile = g_decl.pointee_is_volatile;
                 s->pointee_volatile_mask = g_decl.pointee_volatile_mask;
                 copy_funcptr_prototype_to_sym(s, direct_funcptr);
-                if (g_ptr_array_dim_count > 0) {
-                    s->elem_size = g_ptr_array_elem_size;
-                    s->dim_count = g_ptr_array_dim_count;
-                    for (pi = 0; pi < MAX_ARRAY_DIMS; ++pi)
-                        s->dims[pi] = (pi < g_ptr_array_dim_count) ? g_ptr_array_dims[pi] : 0;
-                }
-                g_ptr_array_dim_count = 0;
-                g_ptr_array_elem_size = 0;
+                set_parameter_rows(s, ctype);
             }
 
             if (!accept(','))
@@ -2052,12 +2077,12 @@ void parse_param_list(void)
 {
     int type;
     int ctype;
+    int base_ctype;
+    int hidden;
     int direct_funcptr;
     char name[64];
     int unnamed_id;
-    int typedef_array_len;
-    int typedef_array_decay_depth;
-    int typedef_array_elem_size;
+    TypedefParseState param_typedef;
     int bank_base_const;
     int bank_function_parameter;
     long param_pos = 0;
@@ -2093,25 +2118,15 @@ void parse_param_list(void)
         }
 
         type = parse_type();
-        ctype = ct_audit_enabled() ? ct_parameter(ct_declarator(ct_base(type))) : 0;
+        for (base_ctype = g_base_ctype; ct_kind(base_ctype) == CT_POINTER; )
+            base_ctype = ct_target(base_ctype);    /* parse_type() has read them */
+        ctype = ct_declarator_if_needed(ct_base(type));
+        hidden = ct_hide_typedef_array(base_ctype, ctype);
+        ctype = ct_parameter(ctype);
         bank_base_const = g_decl.is_const || g_decl.bank_typedef_const;
         bank_function_parameter = 0;
         direct_funcptr = 0;
-        typedef_array_len = g_typedef_array_len;
-        {
-            typedef_array_decay_depth =
-                type_ptr_depth(type) > type_ptr_depth(g_typedef_base_type);
-            typedef_array_elem_size = type_size(g_typedef_base_type);
-        }
-        if (g_typedef_array_dim_count > 0) {
-            /* A declarator pointer over an array typedef is represented by
-             * that existing pointer plus row-dimension metadata.  Adding a
-             * second pointer here turns `A *p` into T ** and makes `(*p)[i]`
-             * load the first bytes of the row as another address. */
-            if (!typedef_array_decay_depth)
-                type = type_add_ptr(type);
-            g_typedef_array_len = 0;
-        }
+        typedef_parse_save(&param_typedef);
         unnamed_id = 0;
 
         while (accept('*')) {
@@ -2149,12 +2164,13 @@ void parse_param_list(void)
          *     char *argv[]
          *     char *[]
          */
-        bank_function_parameter = adjust_parameter_declarator(&type, &direct_funcptr);
+        bank_function_parameter = adjust_typedef_parameter(&param_typedef, &type, &direct_funcptr);
+        if (hidden)
+            ct_find_row(ctype);
 
         remember_proto_param_type(type);
         {
             struct Sym *ps = NULL;
-            int pi;
             if (!g_prototype_params_only) {
                 add_param_alloc(name, type);
                 ps = find_local(name);
@@ -2169,33 +2185,11 @@ void parse_param_list(void)
                 ps->is_volatile = g_decl.is_volatile;
                 ps->pointee_is_volatile = g_decl.pointee_is_volatile;
                 ps->pointee_volatile_mask = g_decl.pointee_volatile_mask;
-                /* A pointer declared on top of an array typedef preserves
-                 * the typedef's row shape: `typedef T A[N]; A *p` is a
-                 * pointer to an N-element row, not merely T **. */
-                if (g_ptr_array_dim_count == 0 && typedef_array_len > 0 &&
-                    typedef_array_decay_depth) {
-                    ps->dim_count = 1;
-                    ps->dims[0] = typedef_array_len;
-                    ps->elem_size = typedef_array_len *
-                        (typedef_array_elem_size > 0
-                            ? typedef_array_elem_size : 1);
-                }
             }
             copy_funcptr_prototype_to_sym(ps, direct_funcptr);
-            if (ps && g_ptr_array_dim_count > 0) {
-                ps->elem_size = g_ptr_array_elem_size;
-                ps->dim_count = g_ptr_array_dim_count;
-                for (pi = 0; pi < MAX_ARRAY_DIMS; ++pi)
-                    ps->dims[pi] = (pi < g_ptr_array_dim_count) ? g_ptr_array_dims[pi] : 0;
-                strncpy(ps->runtime_stride_name, g_ptr_array_runtime_stride_name,
-                        sizeof(ps->runtime_stride_name) - 1);
-                ps->runtime_stride_name[sizeof(ps->runtime_stride_name) - 1] = 0;
-            }
+            set_parameter_rows(ps, ctype);
             if (ps != NULL && ct_audit_enabled())
                 ct_audit("parameter", name, ctype, type, ps->dims, ps->dim_count);
-            g_ptr_array_dim_count = 0;
-            g_ptr_array_elem_size = 0;
-            g_ptr_array_runtime_stride_name[0] = 0;
         }
         (void)unnamed_id;
 
@@ -3278,7 +3272,6 @@ void parse_typedef_decl(void)
     int base_type;
     int base_ctype;
     TypedefParseState base_typedef;
-    TypedefParseState left_typedef;
     int bank_base_const;
     int base_is_volatile;
     int base_pointee_is_volatile;
@@ -3295,7 +3288,6 @@ void parse_typedef_decl(void)
     base_type = parse_base_type();
     base_ctype = g_base_ctype;
     typedef_parse_save(&base_typedef);
-    left_typedef = base_typedef;
     bank_base_const = g_decl.is_const || g_decl.bank_typedef_const;
     base_is_volatile = g_decl.is_volatile;
     base_pointee_is_volatile = g_decl.pointee_is_volatile;
@@ -3308,22 +3300,20 @@ void parse_typedef_decl(void)
         int typedef_array_len;
         int typedef_dim_count;
         int typedef_dims[MAX_ARRAY_DIMS];
-        const TypedefParseState *inherited;
+        int array_base_type;
         int is_func;
         int is_volatile;
         int pointee_is_volatile;
         unsigned int volatile_mask;
         char name[64];
         long typedef_name_pos;
-        int points_to_array = 0;
 
-        g_ptr_array_dim_count = 0;
-        ctype = ct_audit_enabled() ? ct_declarator(base_ctype) : 0;
+        ctype = ct_declarator(base_ctype);
         type = base_type;
         typedef_array_len = 0;
         typedef_dim_count = 0;
-        typedef_next_declarator(&base_typedef, &left_typedef);
-        inherited = base_typedef.array_behind_pointer ? &left_typedef : &base_typedef;
+        /* The parameters or the bound of the last declarator replaced them. */
+        typedef_parse_restore(&base_typedef);
         is_func = base_typedef.is_func;
         is_volatile = base_is_volatile;
         pointee_is_volatile = base_pointee_is_volatile;
@@ -3332,8 +3322,6 @@ void parse_typedef_decl(void)
 
         while (accept('*')) {
             is_func = 0;
-            if (base_typedef.array_dim_count > 0)
-                inherited = &left_typedef;
             volatile_mask = ((volatile_mask |
                 (unsigned int)(pointee_is_volatile != 0)) << 1) |
                 (unsigned int)(is_volatile != 0);
@@ -3348,9 +3336,6 @@ void parse_typedef_decl(void)
         if (parse_funcptr_declarator(&type, name, sizeof(name))) {
             /* Parenthesized function-pointer typedef. */
             is_func = 0;
-            points_to_array = g_funcptr_return_type == 0 && g_ptr_array_dim_count > 0;
-            if (points_to_array)
-                inherited = &left_typedef;
             if (g_funcptr_decl_is_array)
                 typedef_dims[typedef_dim_count++] = g_funcptr_decl_array_len;
             is_volatile = g_decl.is_volatile;
@@ -3393,9 +3378,23 @@ void parse_typedef_decl(void)
             int ti;
             int product = 1;
             int di;
-            for (di = 0; di < inherited->array_dim_count &&
-                         typedef_dim_count < MAX_ARRAY_DIMS; ++di)
-                typedef_dims[typedef_dim_count++] = inherited->array_dims[di];
+
+            array_base_type = type;
+            if (typedef_dim_count == 0 && g_ptr_array_dim_count > 0) {
+                /* typedef T (*P)[N]: the row is behind the pointer. */
+                array_base_type = type_decay_ptr(type);
+                for (di = 0; di < g_ptr_array_dim_count; ++di)
+                    typedef_dims[typedef_dim_count++] = g_ptr_array_dims[di];
+            }
+            /* A function has no dimensions, and an array of pointers to rows only its own. */
+            if (base_typedef.array_dim_count > 0 && !is_func && g_funcptr_return_type == 0 &&
+                (typedef_dim_count == 0 ||
+                 type_ptr_depth(array_base_type) == type_ptr_depth(base_typedef.base_type))) {
+                array_base_type = typedef_dim_count == 0 ? base_typedef.base_type : array_base_type;
+                for (di = 0; di < base_typedef.array_dim_count &&
+                             typedef_dim_count < MAX_ARRAY_DIMS; ++di)
+                    typedef_dims[typedef_dim_count++] = base_typedef.array_dims[di];
+            }
             for (di = 0; di < typedef_dim_count; ++di) {
                 if (typedef_dims[di] <= 0 ||
                     !target_size_multiply(product, typedef_dims[di], &product)) {
@@ -3403,24 +3402,19 @@ void parse_typedef_decl(void)
                     break;
                 }
             }
-            typedef_array_len = typedef_dim_count > 0 ? product : 0;
+            typedef_array_len = typedef_dim_count > 0 && array_base_type == type ? product : 0;
             add_typedef_name_ex(name, type, typedef_array_len, is_func,
                     is_volatile, pointee_is_volatile);
             s3p1_typedef(name, type, typedef_name_pos);
             ti = find_typedef(name);
             if (ti >= 0) {
-                if (ct_audit_enabled()) {
-                    typedefs[ti].ctype = ctype;
+                typedefs[ti].ctype = ctype;
+                if (ct_audit_enabled())
                     ct_audit("typedef", name, ctype, type, typedef_dims, typedef_dim_count);
-                }
                 typedefs[ti].bank_is_const = bank_base_const;
                 typedefs[ti].pointee_volatile_mask = volatile_mask;
+                typedefs[ti].array_base_type = array_base_type;
                 typedefs[ti].dim_count = typedef_dim_count;
-                typedefs[ti].array_behind_pointer = points_to_array ||
-                    base_typedef.array_behind_pointer ||
-                    (base_typedef.array_dim_count > 0 &&
-                     (is_func || g_funcptr_return_type != 0 ||
-                      type_ptr_depth(type) > type_ptr_depth(base_typedef.base_type)));
                 for (di = 0; di < MAX_ARRAY_DIMS; ++di)
                     typedefs[ti].dims[di] = di < typedef_dim_count
                         ? typedef_dims[di] : 0;
@@ -3513,14 +3507,14 @@ void bank_api_record(struct Sym *s, int definition)
             }
         }
         if (param && (param->is_funcptr || param->bank_function_parameter ||
-                      param->dim_count || param->pointee_dim_count))
+                      param->dim_count || param->ctype))
             kind = "unsupported";
         else if (param && param->bank_pointee_const && type_ptr_depth(t) == 1 &&
                  (t & 15) == TYPE_CHAR && !(t & TYPE_STRUCT))
             kind = (t & TYPE_UNSIGNED) ? "pcu8" : "pci8";
         if (type_ptr_depth(t) == 1 && (t & TYPE_STRUCT) &&
             !(param && (param->is_funcptr || param->bank_function_parameter ||
-                        param->dim_count || param->pointee_dim_count ||
+                        param->dim_count || param->ctype ||
                         param->pointee_is_volatile || param->pointee_volatile_mask))) {
             int sid = type_struct_id(t);
             if (sid > 0 && sid <= nstruct_defs &&
@@ -3734,11 +3728,9 @@ void parse_function_or_global(int base_type)
     int base_ctype = g_base_ctype;
     int first = 1;
     TypedefParseState base_typedef;
-    TypedefParseState left_typedef;
 
     done = 0;
     typedef_parse_save(&base_typedef);
-    left_typedef = base_typedef;
     base_is_volatile = g_decl.is_volatile;
     base_pointee_is_volatile = g_decl.pointee_is_volatile;
     base_volatile_mask = g_decl.pointee_volatile_mask;
@@ -3763,26 +3755,25 @@ void parse_function_or_global(int base_type)
         int is_funcret_funcptr_decl;
         int direct_funcptr_decl;
         int pointer_over_array_typedef;
-        int pointers = 0;
+        int row_typedef;
+        int has_pointer = 0;
+        TypedefParseState array_typedef;
         int object_is_volatile;
         int pointee_is_volatile;
         unsigned int volatile_mask;
 
         g_frame.nlocals = 0;
-        typedef_next_declarator(&base_typedef, &left_typedef);
-        g_ptr_array_dim_count = 0;
-        g_ptr_array_elem_size = 0;
-        ctype = ct_audit_enabled() ? ct_declarator(base_ctype) : 0;
+        /* The parameters or the initializer of the last declarator replaced them. */
+        typedef_parse_restore(&base_typedef);
+        ctype = ct_declarator_if_needed(base_ctype);
         type = base_type;
         object_is_volatile = base_is_volatile;
         pointee_is_volatile = base_pointee_is_volatile;
         volatile_mask = base_volatile_mask;
         s3p1_header_begin();
-        base_is_func_typedef = g_typedef_is_func;
+        base_is_func_typedef = base_typedef.is_func;
         is_funcret_funcptr_decl = 0;
         direct_funcptr_decl = 0;
-        pointer_over_array_typedef = g_typedef_array_dim_count > 0 &&
-            type_ptr_depth(type) > type_ptr_depth(g_typedef_base_type);
         name[0] = 0;
         /* __fastcall is per-declarator (like MSVC placement, between the
          * return type/pointers and the function name), not a shared
@@ -3805,20 +3796,9 @@ void parse_function_or_global(int base_type)
             /* `Fn *p` first in a list stays a function until the type of a
              * call through `*` is known (BUG-317, BUG-366). */
             base_is_func_typedef &= first;
-            ++pointers;
-            if (g_typedef_array_dim_count > 0)
-                pointer_over_array_typedef = 1;
+            has_pointer = 1;
         }
-        if (first) {
-            /* A type holds two pointer levels: without room for this one the
-             * object is taken for an array, which is rejected (BUG-323). */
-            pointer_over_array_typedef = g_typedef_array_dim_count > 0 &&
-                type_ptr_depth(type) > type_ptr_depth(g_typedef_base_type);
-            /* `Rp *a, b;`: b keeps the pointer of a, see typedef_next_declarator(). */
-            if (base_typedef.array_behind_pointer)
-                base_type = type;
-            first = 0;
-        }
+        first = 0;
 
         /* MSVC placement: RETTYPE __fastcall name(...), after any pointers
          * and before the declarator name - not a storage-class-style prefix
@@ -3853,18 +3833,27 @@ void parse_function_or_global(int base_type)
             g_funcptr_is_funcret_decl = 0;
             is_funcret_funcptr_decl = 1;
         }
-        if (direct_funcptr_decl && !is_funcret_funcptr_decl) {
-            /* Its parameters replaced the array of the typedef. */
-            typedef_next_declarator(&base_typedef, &left_typedef);
-            if (g_ptr_array_dim_count > 0 && pointers == 0 && !base_typedef.array_behind_pointer)
-                append_typedef_row();
-        } else if (!direct_funcptr_decl && base_typedef.array_dim_count > 0 &&
-                   !base_typedef.array_behind_pointer && pointers >= (g_lex.tok.kind == '[' ? 1 : 2)) {
-            /* The row of `row **p` and `row *t[2]` has no place in a symbol
-             * (BUG-277): they too are right only without it. */
-            typedef_parse_restore(&left_typedef);
-            pointer_over_array_typedef = g_typedef_array_dim_count > 0 &&
-                type_ptr_depth(type) > type_ptr_depth(g_typedef_base_type);
+
+        /* From here on the array of the typedef, not that of a parameter or a
+         * bound. What a function pointer returns is not its own. */
+        array_typedef = base_typedef;
+        if (direct_funcptr_decl && g_funcptr_return_type != 0)
+            array_typedef.array_dim_count = 0;
+        pointer_over_array_typedef = array_typedef.array_dim_count > 0 &&
+            (type_ptr_depth(type) > type_ptr_depth(array_typedef.base_type) ||
+             has_pointer || (direct_funcptr_decl && g_funcptr_return_type == 0));
+        row_typedef = pointer_over_array_typedef &&
+            (ct_has_row(ctype) ? !ct_row_is_deeper(ctype) : typedef_row(&array_typedef, type));
+        if (row_typedef && !(direct_funcptr_decl && g_funcptr_decl_is_array) && g_lex.tok.kind != '[') {
+            int pointer = ctype;
+
+            while (ct_kind(pointer) == CT_FUNCTION)
+                pointer = ct_target(pointer);
+            /* The rows of `Rp (*v)[2]` do not include the one behind Rp. */
+            if (ct_kind(pointer) == CT_POINTER && ct_kind(ct_target(pointer)) == CT_ARRAY)
+                ct_find_row(pointer);
+            else
+                append_typedef_row(&array_typedef);
         }
 
         /* A typedef-name that denotes a function type can declare a function
@@ -3895,6 +3884,8 @@ void parse_function_or_global(int base_type)
         if (is_funcret_funcptr_decl || (g_funcptr_decl_array_len == 0 && accept('('))) {
             s = declare_function_declarator(name, type, is_funcret_funcptr_decl,
                                             pointee_is_volatile, volatile_mask, 0);
+            if (ct_has_row(ctype))
+                s->ctype = ctype;
             if (ct_audit_enabled())
                 ct_audit("function", name, ct_target(ctype), type, s->dims, s->dim_count);
 
@@ -4192,18 +4183,18 @@ void parse_function_or_global(int base_type)
 
             arrlen = first_dim;
             if (arrlen == 0 && dim_count == 0 &&
-                g_typedef_array_dim_count > 0 && !pointer_over_array_typedef) {
+                array_typedef.array_dim_count > 0 && !pointer_over_array_typedef) {
                 total_count = 1;
-                for (i = 0; i < g_typedef_array_dim_count; ++i) {
-                    dims[dim_count++] = g_typedef_array_dims[i];
+                for (i = 0; i < array_typedef.array_dim_count; ++i) {
+                    dims[dim_count++] = array_typedef.array_dims[i];
                     if (!target_size_multiply(total_count,
-                                              g_typedef_array_dims[i],
+                                              array_typedef.array_dims[i],
                                               &total_count))
                         total_count = 0;
                 }
                 arrlen = dims[0];
                 first_dim = dims[0];
-            } else if (dim_count > 0 && g_typedef_array_len > 0 &&
+            } else if (dim_count > 0 && array_typedef.array_dim_count > 0 &&
                        !pointer_over_array_typedef &&
                        dim_count < MAX_ARRAY_DIMS) {
                 /* `ARR2 table[2]` where `typedef T ARR2[N]` composes the
@@ -4212,11 +4203,11 @@ void parse_function_or_global(int base_type)
                  * typedef name is just another spelling of its type - C89
                  * 6.5.6).  Without this the typedef's dimension is silently
                  * dropped and only this declarator's own `[2]` survives. */
-                for (i = 0; i < g_typedef_array_dim_count &&
+                for (i = 0; i < array_typedef.array_dim_count &&
                             dim_count < MAX_ARRAY_DIMS; ++i) {
-                    dims[dim_count++] = g_typedef_array_dims[i];
+                    dims[dim_count++] = array_typedef.array_dims[i];
                     if (!target_size_multiply(total_count,
-                                              g_typedef_array_dims[i],
+                                              array_typedef.array_dims[i],
                                               &total_count)) {
                         error_here("object size exceeds 16-bit address space");
                         total_count = 0;
@@ -4227,8 +4218,6 @@ void parse_function_or_global(int base_type)
             if (ct_audit_enabled()) {
                 if (dim_count > 0)
                     ct_audit("global", name, ctype, type, dims, dim_count);
-                else if (pointer_over_array_typedef)
-                    ct_audit("global", name, ctype, type, g_typedef_array_dims, g_typedef_array_dim_count);
                 else
                     ct_audit("global", name, ctype, type, g_ptr_array_dims, g_ptr_array_dim_count);
             }
@@ -4256,6 +4245,7 @@ void parse_function_or_global(int base_type)
                 int already_declared = (find_global(name) != NULL);
                 check_global_symbol_kind(name, 0);
                 s = add_global(name, type, SC_EXTERN);
+                s->ctype = ct_has_row(ctype) ? ctype : 0;
                 s->is_volatile = object_is_volatile;
                 s->pointee_is_volatile = pointee_is_volatile;
                 s->pointee_volatile_mask = volatile_mask;
@@ -4282,37 +4272,6 @@ void parse_function_or_global(int base_type)
                         s->elem_size = base_size;
                     if (s->elem_size <= 0)
                         s->elem_size = 2;
-                    if (pointer_over_array_typedef &&
-                        g_typedef_array_dim_count > 0) {
-                        int pi;
-                        int stride = type_size(type_decay_ptr(type));
-                        if (stride <= 0) stride = 1;
-                        s->pointee_dim_count = g_typedef_array_dim_count;
-                        for (pi = 0; pi < MAX_ARRAY_DIMS; ++pi) {
-                            s->pointee_dims[pi] = pi < g_typedef_array_dim_count
-                                ? g_typedef_array_dims[pi] : 0;
-                            if (pi < g_typedef_array_dim_count &&
-                                !target_size_multiply(stride,
-                                                      g_typedef_array_dims[pi],
-                                                      &stride))
-                                stride = 0;
-                        }
-                        s->pointee_elem_size = stride;
-                    }
-                } else if (pointer_over_array_typedef &&
-                           g_typedef_array_dim_count > 0) {
-                    int pi;
-                    int stride = type_size(type_decay_ptr(type));
-                    if (stride <= 0) stride = 1;
-                    for (pi = 0; pi < g_typedef_array_dim_count; ++pi) {
-                        s->dims[pi] = g_typedef_array_dims[pi];
-                        if (!target_size_multiply(stride,
-                                                  g_typedef_array_dims[pi],
-                                                  &stride))
-                            stride = 0;
-                    }
-                    s->dim_count = g_typedef_array_dim_count;
-                    s->elem_size = stride;
                 } else if (g_ptr_array_dim_count > 0) {
                     int pi;
                     s->elem_size = g_ptr_array_elem_size;
@@ -4339,6 +4298,7 @@ void parse_function_or_global(int base_type)
 
             check_global_symbol_kind(name, 0);
             s = add_global(name, type, SC_GLOBAL);
+            s->ctype = ct_has_row(ctype) ? ctype : 0;
             copy_funcptr_prototype_to_sym(s, direct_funcptr_decl);
             if (s->storage == SC_EXTERN)
                 s->storage = SC_GLOBAL;
@@ -4364,42 +4324,11 @@ void parse_function_or_global(int base_type)
                     s->elem_size = base_size;
                 if (s->elem_size <= 0) s->elem_size = 2;
 
-                if (pointer_over_array_typedef &&
-                    g_typedef_array_dim_count > 0) {
-                    int pi;
-                    int stride = type_size(type_decay_ptr(type));
-                    if (stride <= 0) stride = 1;
-                    s->pointee_dim_count = g_typedef_array_dim_count;
-                    for (pi = 0; pi < MAX_ARRAY_DIMS; ++pi) {
-                        s->pointee_dims[pi] = pi < g_typedef_array_dim_count
-                            ? g_typedef_array_dims[pi] : 0;
-                        if (pi < g_typedef_array_dim_count &&
-                            !target_size_multiply(stride,
-                                                  g_typedef_array_dims[pi],
-                                                  &stride))
-                            stride = 0;
-                    }
-                    s->pointee_elem_size = stride;
-                }
 
                 if (total_count > 0)
                     s->size = object_size;
                 else
                     s->size = 0;
-            } else if (pointer_over_array_typedef &&
-                       g_typedef_array_dim_count > 0) {
-                int pi;
-                int stride = type_size(type_decay_ptr(type));
-                if (stride <= 0) stride = 1;
-                for (pi = 0; pi < g_typedef_array_dim_count; ++pi) {
-                    s->dims[pi] = g_typedef_array_dims[pi];
-                    if (!target_size_multiply(stride,
-                                              g_typedef_array_dims[pi],
-                                              &stride))
-                        stride = 0;
-                }
-                s->dim_count = g_typedef_array_dim_count;
-                s->elem_size = stride;
             } else if (g_ptr_array_dim_count > 0) {
                 int pi;
                 s->elem_size = g_ptr_array_elem_size;

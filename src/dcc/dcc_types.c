@@ -120,6 +120,37 @@ int type_is_bool(int type)
     return (type & 15) == TYPE_BOOL;
 }
 
+/* Bytes of an array; those of one element if a bound is not known. */
+int row_bytes(int type, const int *dims, int dim_count)
+{
+    int element = type_size(type) > 0 ? type_size(type) : 2;
+    int bytes = element;
+    int i;
+
+    for (i = 0; i < dim_count; ++i)
+        if (dims[i] <= 0 || !target_size_multiply(bytes, dims[i], &bytes))
+            return element;
+    return bytes;
+}
+
+/* Is a declarator of this type a pointer to the array of the typedef? Behind
+ * two pointers or in an array the row has no place in a symbol. */
+int typedef_row(const TypedefParseState *t, int type)
+{
+    return t->array_dim_count > 0 &&
+           type_ptr_depth(type) == type_ptr_depth(t->base_type) + 1;
+}
+
+/* Completes g_ptr_array_* with the array of the typedef: `row *p`, `row (*p)[2]`. */
+void append_typedef_row(const TypedefParseState *t)
+{
+    int i;
+
+    for (i = 0; i < t->array_dim_count && g_ptr_array_dim_count < MAX_ARRAY_DIMS; ++i)
+        g_ptr_array_dims[g_ptr_array_dim_count++] = t->array_dims[i];
+    g_ptr_array_elem_size = row_bytes(t->base_type, g_ptr_array_dims, g_ptr_array_dim_count);
+}
+
 int object_array_size(int type, int count)
 {
     int base_size;
@@ -702,7 +733,7 @@ static int field_defs_same(const struct FieldDef *a, const struct FieldDef *b)
         a->is_array != b->is_array || a->array_len != b->array_len ||
         a->elem_type != b->elem_type || a->elem_size != b->elem_size ||
         a->dim_count != b->dim_count || a->is_anonymous != b->is_anonymous ||
-        a->is_promoted != b->is_promoted || a->bit_width != b->bit_width ||
+        a->is_promoted != b->is_promoted || a->ctype != b->ctype || a->bit_width != b->bit_width ||
         a->bit_shift != b->bit_shift || a->bit_mask != b->bit_mask)
         return 0;
     for (i = 0; i < 4; ++i)
@@ -830,9 +861,7 @@ void parse_struct_definition(int struct_id)
     int bit_unit_offset;
     int decl_type;
     int base_ctype;
-    int td_dim_count;
-    int td_base_depth;
-    int td_dims[MAX_ARRAY_DIMS];
+    TypedefParseState base_typedef;
     int field_base_is_volatile;
     int field_base_pointee_is_volatile;
     unsigned int field_base_volatile_mask;
@@ -863,9 +892,7 @@ void parse_struct_definition(int struct_id)
          * and a into pointer-valued fields. */
         decl_type = parse_base_type();
         base_ctype = g_base_ctype;
-        td_dim_count = g_typedef_array_dim_count;
-        td_base_depth = type_ptr_depth(g_typedef_base_type);
-        memcpy(td_dims, g_typedef_array_dims, sizeof(td_dims));
+        typedef_parse_save(&base_typedef);
         field_base_is_volatile = g_decl.is_volatile;
         field_base_pointee_is_volatile = g_decl.pointee_is_volatile;
         field_base_volatile_mask = g_decl.pointee_volatile_mask;
@@ -875,9 +902,13 @@ void parse_struct_definition(int struct_id)
             int is_anonymous_field;
             int is_unnamed_bitfield;
             int field_index;
-            int ctype = ct_audit_enabled() ? ct_declarator(base_ctype) : 0;
+            int ctype = ct_declarator_if_needed(base_ctype);
+            int hidden;
 
             ftype = decl_type;
+            /* The parameters or the bound of the last member replaced them. */
+            typedef_parse_restore(&base_typedef);
+            hidden = ct_hide_typedef_array(base_ctype, ctype);
             g_decl.is_volatile = field_base_is_volatile;
             g_decl.pointee_is_volatile = field_base_pointee_is_volatile;
             g_decl.pointee_volatile_mask = field_base_volatile_mask;
@@ -1027,21 +1058,23 @@ void parse_struct_definition(int struct_id)
 
             /* An array typedef is the member's own element type: its
              * dimensions follow the declarator's, as in `T m[N][M]`. */
-            if (td_dim_count > 0 && !is_funcptr_field &&
-                type_ptr_depth(ftype) == td_base_depth) {
+            if (base_typedef.array_dim_count > 0 && !is_funcptr_field && !hidden &&
+                type_ptr_depth(ftype) == type_ptr_depth(base_typedef.base_type)) {
                 int ti;
 
-                for (ti = 0; ti < td_dim_count; ++ti) {
+                for (ti = 0; ti < base_typedef.array_dim_count; ++ti) {
                     field.is_array = 1;
                     if (field.array_len == 0)
-                        field.array_len = td_dims[ti];
+                        field.array_len = base_typedef.array_dims[ti];
                     if (field.dim_count < 4)
                         field.dims[field.dim_count++] =
-                            td_dims[ti];
-                    if (!target_size_multiply(bytes, td_dims[ti], &bytes))
+                            base_typedef.array_dims[ti];
+                    if (!target_size_multiply(bytes, base_typedef.array_dims[ti], &bytes))
                         error_here("object size exceeds 16-bit address space");
                 }
             }
+
+            field.ctype = ct_has_row(ctype) ? ctype : 0;
 
             if (ct_audit_enabled())
                 ct_audit("member", fname, ctype, ftype, field.dims, field.dim_count);
@@ -1167,6 +1200,7 @@ void add_typedef_name_ex(const char *name, int type, int array_len, int is_func,
     typedefs[i].pointee_is_volatile = pointee_is_volatile;
     typedefs[i].pointee_volatile_mask = (unsigned int)(pointee_is_volatile != 0);
     typedefs[i].array_len = array_len;
+    typedefs[i].array_base_type = type;
     typedefs[i].is_func = is_func;
     typedefs[i].has_proto = g_funcptr_has_proto;
     typedefs[i].funcptr_return_type = g_funcptr_return_type;
@@ -1230,8 +1264,6 @@ int parse_base_type(void)
     g_typedef_array_len = 0;
     g_typedef_array_dim_count = 0;
     memset(g_typedef_array_dims, 0, sizeof(g_typedef_array_dims));
-    g_typedef_array_behind_pointer = 0;
-    g_typedef_serial = g_base_type_calls;
     g_typedef_base_type = 0;
     g_typedef_is_func = 0;
     g_typedef_has_proto = 0;
@@ -1518,7 +1550,7 @@ int parse_base_type(void)
         if (!saw_any && g_lex.tok.kind == TOK_ID && (td = find_type_name(g_lex.tok.text)) >= 0) {
             t = typedefs[td].type;
             ctype = typedefs[td].ctype;
-            g_typedef_base_type = t;
+            g_typedef_base_type = typedefs[td].array_base_type;
             g_decl.bank_typedef_const = typedefs[td].bank_is_const;
             g_decl.is_volatile |= typedefs[td].is_volatile;
             g_decl.pointee_is_volatile = typedefs[td].pointee_is_volatile;
@@ -1527,7 +1559,6 @@ int parse_base_type(void)
             g_typedef_array_dim_count = typedefs[td].dim_count;
             memcpy(g_typedef_array_dims, typedefs[td].dims,
                    sizeof(g_typedef_array_dims));
-            g_typedef_array_behind_pointer = typedefs[td].array_behind_pointer;
             g_typedef_is_func = typedefs[td].is_func;
                  g_typedef_has_proto = typedefs[td].has_proto;
                  g_typedef_funcptr_return_type = typedefs[td].funcptr_return_type;
@@ -1595,6 +1626,7 @@ int parse_type(void)
     while (accept('*')) {
         advance_pointer_qualifiers();
         t = type_add_ptr(t);
+        g_base_ctype = ct_pointer(g_base_ctype);
     }
     return t;
 }
@@ -1614,6 +1646,9 @@ void skip_type_name_param_list(void)
     }
 }
 
+/* The type name that parse_type_name_dimensions() read last is `T (**)[N]`. */
+int g_type_name_row;
+
 int parse_type_name_dimensions(int *typep, int *sizep, int *dims)
 {
     int t;
@@ -1624,8 +1659,10 @@ int parse_type_name_dimensions(int *typep, int *sizep, int *dims)
     int return_type;
     int dim_count = 0;
     int open_dim;
+    int row = 0;
     struct Sym *result_prototype;
 
+    g_type_name_row = 0;
     t = parse_base_type();
     g_funcptr_return_type = 0;
     g_funcptr_result_prototype = NULL;
@@ -1660,14 +1697,15 @@ int parse_type_name_dimensions(int *typep, int *sizep, int *dims)
         saw_paren_ptr = 0;
         while (accept('*')) {
             advance_pointer_qualifiers();
-            saw_paren_ptr = 1;
+            ++saw_paren_ptr;
         }
         if (g_lex.tok.kind == TOK_ID)
             next_token();
         if (g_lex.tok.kind == ')') {
             next_token();
             if (saw_paren_ptr) {
-                t = type_add_ptr(t);
+                for (n = 0; n < saw_paren_ptr; ++n)
+                    t = type_add_ptr(t);
                 sz = 2;
                 size_is_pointer_object = 1;
             }
@@ -1677,7 +1715,8 @@ int parse_type_name_dimensions(int *typep, int *sizep, int *dims)
             if (g_lex.tok.kind == ')')
                 next_token();
             if (saw_paren_ptr) {
-                t = type_add_ptr(t);
+                for (n = 0; n < saw_paren_ptr; ++n)
+                    t = type_add_ptr(t);
                 sz = 2;
                 size_is_pointer_object = 1;
             }
@@ -1720,7 +1759,8 @@ int parse_type_name_dimensions(int *typep, int *sizep, int *dims)
                 sz *= n;
                 if (dims != NULL && dim_count < MAX_ARRAY_DIMS)
                     dims[dim_count++] = n;
-            }
+            } else
+                row = 1;
         } else if (g_lex.tok.kind == '(') {
             /* Function type suffix.  Function designators are pointer-sized
              * only when the declarator already introduced a pointer, e.g.
@@ -1747,6 +1787,7 @@ int parse_type_name_dimensions(int *typep, int *sizep, int *dims)
         }
     }
 
+    g_type_name_row = row;
     typep[0] = t;
     sizep[0] = sz;
     return dim_count;

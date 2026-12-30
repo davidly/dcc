@@ -286,11 +286,9 @@ typedef struct DeclState {
 /* The base-type typedef facts a declaration's later declarators read; the
  * parameter types of a block-scope prototype overwrite them. */
 typedef struct TypedefParseState {
-    int serial;            /* the base type that set these */
     int array_len;
     int array_dim_count;
     int array_dims[MAX_ARRAY_DIMS];
-    int array_behind_pointer;
     int base_type;
     int is_func;
     int has_proto;
@@ -340,9 +338,7 @@ struct Sym {
     int elem_size; /* stride per first-dimension element */
     int dim_count; /* C array dimensions, e.g. a[2][3] -> 2 */
     int dims[MAX_ARRAY_DIMS];   /* dims[0] may be 0 until inferred for a[][N] */
-    int pointee_dim_count; /* dimensions retained by an array element pointer */
-    int pointee_dims[MAX_ARRAY_DIMS];
-    int pointee_elem_size; /* byte stride of the pointer's first target row */
+    int ctype;          /* entry in the type table if an array is behind a pointer, else 0 */
     char runtime_stride_name[64]; /* parameter name for a runtime inner VLA bound */
     int needs_extrn; /* 1 = symbol has external linkage and may need EXTRN if referenced */
     int mir_extrn_attempt_stamp; /* last mir_extrn_begin_attempt() generation
@@ -467,7 +463,7 @@ struct TypeDef {
     int pointee_is_volatile;
     unsigned int pointee_volatile_mask;
     int array_len; /* >0 when typedef is an array type, e.g. typedef int T[4] */
-    int array_behind_pointer; /* dims are those of a row it points to, e.g. typedef T *P (BUG-370) */
+    int array_base_type; /* the type that dims belong to; below `type` when they are behind a pointer */
     int dim_count;
     int dims[MAX_ARRAY_DIMS];
     int is_func;   /* typedef names a function type, e.g. typedef int F(int); */
@@ -482,6 +478,7 @@ struct TypeDef {
 struct FieldDef {
     char name[64];
     int type;
+    int ctype;                  /* as Sym.ctype */
     struct Sym *funcptr_prototype;
     int is_const;
     int is_volatile;
@@ -759,8 +756,6 @@ extern int  enum_file_count;
 extern int g_typedef_array_len;
 extern int g_typedef_array_dim_count;
 extern int g_typedef_array_dims[MAX_ARRAY_DIMS];
-extern int g_typedef_serial;
-extern int g_typedef_array_behind_pointer;
 extern int g_typedef_base_type;
 extern int g_typedef_is_func;
 extern int g_typedef_has_proto;
@@ -788,6 +783,7 @@ extern int g_funcptr_proto_nargs;
 extern int g_funcptr_proto_variadic;
 extern int g_funcptr_proto_types[MAX_PROTO_PARAMS];
 extern int g_ptr_array_dim_count;
+extern int g_type_name_row;
 extern int g_ptr_array_dims[MAX_ARRAY_DIMS];
 extern int g_ptr_array_elem_size;
 extern char g_ptr_array_runtime_stride_name[64];
@@ -933,6 +929,9 @@ int type_is_arith(int type);
 int promote_int_type(int type);
 int common_arith_type(int a, int b);
 int object_array_size(int type, int count);
+int row_bytes(int type, const int *dims, int dim_count);
+int typedef_row(const TypedefParseState *t, int type);
+void append_typedef_row(const TypedefParseState *t);
 int target_size_multiply(int left, int right, int *result);
 int type_ptr_depth(int type);
 int type_add_ptr(int type);
@@ -949,6 +948,16 @@ int ct_kind(int t);
 int ct_target(int t);
 int ct_code(int t);
 int ct_declarator(int base);
+int ct_declarator_if_needed(int base);
+int ct_type_name(void);
+int ct_has_row(int t);
+int ct_row_is_deeper(int t);
+int ct_hide_typedef_array(int base, int t);
+void ct_find_row(int t);
+int ct_value(int t);
+int ct_element(int t);
+int ct_result(int t);
+int ct_dimensions(int t, int *dims, int max);
 int ct_parameter(int t);
 int ct_audit_enabled(void);
 void ct_audit(const char *what, const char *name, int t, int code, const int *dims, int dim_count);
@@ -1245,6 +1254,7 @@ struct LocalDeclResult {
     char source_name[64];
     char name[64];              /* internal name, after the rename decision */
     int type;
+    int ctype;                  /* as Sym.ctype */
     int direct_funcptr;
     int funcret;                /* a function returning a pointer to function, not an object */
     int arrlen;
@@ -1504,6 +1514,7 @@ void process_statement(void);
 int current_void_is_empty_param_list(void);
 void skip_prototype_array_suffixes(int *ptype);
 int adjust_parameter_declarator(int *type, int *direct_funcptr);
+int adjust_typedef_parameter(const TypedefParseState *base, int *type, int *direct_funcptr);
 void declare_block_function(const char *name, int type, int is_funcret);
 int parse_block_funcptr_declarator(int *ptype, char *name, int namesz, int *is_funcret);
 void clear_parsed_prototype(void);

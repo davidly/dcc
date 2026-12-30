@@ -140,7 +140,7 @@ remaining case needs suppression to survive argument substitution.
 | Found compiling many nested blocks with `-gline` (BUG-112) | `-gline` compile time grew about as the 2.5th power of the number of block scopes in a function (`tests/tcapblk.c` took 64 s, 12.6 s now). Every debug event re-emits a `;@dcc-loc` record for every declaration so the output is quadratic in size by design, but each record also re-resolved its object by name with a linear scan of the declarations and bindings (cubic), formatted it with `printf`, and every candidate stream was copied and hashed byte by byte. The per-declaration lookup and record prefix are now computed once per function, streams are copied, scanned and hashed in bulk, and a deferred body is copied with `fread`/`fwrite`. The `.MAC` is byte-identical | [tcapblk.c](tests/tcapblk.c) |
 | Found binding at AST build (BUG-111) | A nested pointer-to-array declaration (`{ int (*pa)[4]; }`) left its row geometry in `g_ptr_array_*`, and a later scalar local of the same function took it into its `-g` `;@dcc-var` line (`8 0 "4"` instead of `0 0 ""`), because the narrowing look-ahead's speculative parse did not restore that state. It now restores the `g_ptr_array_*` family and the typedef and direct function-pointer prototype globals as well | [test_line_debug.py](scripts/tests/test_line_debug.py) |
 | Found reviewing the declarator look-ahead (BUG-150) | In `row a, b;` with `typedef int row[4];`, a nested block that declares anything made `b` a scalar (`sizeof(b)` was 2, `b[2] = 3;` was DCC-E0602 unless `-fno-narrow`): the narrowing look-ahead's speculative parse overwrote the typedef array geometry (`g_typedef_array_*`, `g_typedef_base_type`, `g_typedef_is_func`) that the next declarator of the list reads. The look-ahead now restores the whole typedef state | [tregdecl.c](tests/tregdecl.c) |
-| Found probing typedef arrays (BUG-151) | A local declared through a multi-dimensional array typedef (`typedef int16_t grid[2][3]; grid q;`) kept only the typedef's total length, so every `q[i][j]` statement (`for`, `while`, `if`, expression) was DCC-E1002; `grid pa[2]` appended the typedef's total length as one dimension instead of its dimensions, and a local `grid *p` was an array of pointers (`sizeof` 12) rather than a pointer with the row geometry of `T (*p)[2][3]`. A typedef array as a struct member (`struct { vec v; grid g; }`) had no array shape at all (`h.v[3]` was DCC-E0602), and a struct whose last member was a typedef array became an array typedef itself (`sizeof` wrong, `a.k = 3` DCC-E1002); the typedef facts are now saved around a tag body. The declaration now carries the typedef's dimensions and row stride exactly as the spelled-out declarator does; a dimension count past 12 is DCC-E0603 and a pointer to pointer or array of pointers over a typedef array is declined ([typedef-array-too-many-dims.c](tests/diagnostics/typedef-array-too-many-dims.c), [typedef-array-pointer-depth.c](tests/diagnostics/typedef-array-pointer-depth.c)) | [ttdgrid.c](tests/ttdgrid.c) |
+| Found probing typedef arrays (BUG-151) | A local declared through a multi-dimensional array typedef (`typedef int16_t grid[2][3]; grid q;`) kept only the typedef's total length, so every `q[i][j]` statement (`for`, `while`, `if`, expression) was DCC-E1002; `grid pa[2]` appended the typedef's total length as one dimension instead of its dimensions, and a local `grid *p` was an array of pointers (`sizeof` 12) rather than a pointer with the row geometry of `T (*p)[2][3]`. A typedef array as a struct member (`struct { vec v; grid g; }`) had no array shape at all (`h.v[3]` was DCC-E0602), and a struct whose last member was a typedef array became an array typedef itself (`sizeof` wrong, `a.k = 3` DCC-E1002); the typedef facts are now saved around a tag body. The declaration now carries the typedef's dimensions and row stride exactly as the spelled-out declarator does; a dimension count past 12 is DCC-E0603 ([typedef-array-too-many-dims.c](tests/diagnostics/typedef-array-too-many-dims.c)). A pointer to pointer or array of pointers over a typedef array was declined until the rows got a type (BUG-277) | [ttdgrid.c](tests/ttdgrid.c) |
 | Found binding at AST build (BUG-107) | A designator chain on a multi-dimensional array initializer (`int16_t a[2][2] = { [1][0] = 3 };`, also three-dimensional, `{ [1][0] = 3, 4 }`, a row string `[2] = "ab"`, an unsized outer dimension) was `DCC-E1107` for a local array, and the extent of an unsized one ignored the chain. One chain parser serves the local and file-scope walkers, and the extent scan follows it | [tmdarr1.c](tests/tmdarr1.c) |
 | Found binding at AST build (BUG-108) | A designator that subscripts a multi-dimensional array member (`.m[1][0] = 3`, `.m[1] = {...}`, `[i].m[j][k] = v`, `.m = { [1][1] = 9 }`, `.name[1] = "ab"`) was `DCC-E1002`, locally and at file scope. A member array walked with forward designators also left the skipped elements as garbage; they are zeroed now | [tmdarr2.c](tests/tmdarr2.c) |
 | Found binding at AST build (BUG-109) | A multi-dimensional array of structs with nested braces (`struct P w[2][2] = { {{1, 2}, {3, 4}}, {{5, 6}, {7, 8}} };`, partial rows, `[i][j]` and `[i][j].m` designators, an unsized outer dimension, three dimensions, structs holding arrays) was `DCC-E1003` locally and `DCC-E1103` at file scope. The local and file-scope walkers follow the array's dimensions, and a `[k]` designator names row k. The older flattened form that gives one brace group per struct still works | [tmdarr3.c](tests/tmdarr3.c) |
@@ -230,7 +230,17 @@ remaining case needs suppression to survive argument substitution.
 | Testing declaration lists (BUG-368, BUG-369) | At file scope every declarator after a pointer was a pointer too, and one after a function pointer took the array type of its parameters; `row (*p)[2]` of an array typedef was rejected | [tgdeclst.c](tests/tgdeclst.c), [tfpdecl.c](tests/tfpdecl.c), [tdeclist.c](tests/tdeclist.c) |
 | Reviewing the typed rows (BUG-386) | A pointer whose only value is `*&n` of an array read an address instead of the first element (`int *p = *&n; *p`), also as the argument of an inlined function | [tarrderf.c](tests/tarrderf.c) |
 | Reviewing the typed rows (BUG-387) | dccpeep kept a global that is tested three times in a row in BC, although BC held a string address that was still needed | [tbccache.c](tests/tbccache.c), [tbcfree.c](tests/tbcfree.c) |
+| Reviewing the typed rows (BUG-384, BUG-385) | A row of structs passed to a function without a prototype passed the struct, and an inlined function read the wrong element of a row of pointers | [trowdeep.c](tests/trowdeep.c) |
+| Reviewing the typed rows | An inlined call with a row parameter broke other inlined calls that used the same argument slot, an inlined `T *` parameter read a `void *` argument as bytes, a second step from a row of pointers (`tt[0] + n - 1`) had the size of what the pointers point to, and a cast to `T (**)[N]` lost its row | [trowslot.c](tests/trowslot.c) |
 | Reviewing the type table (BUG-383) | `f(*p++)` of a global pointer could pass what the pointer reads after the step | [tptrstep.c](tests/tptrstep.c) |
+| Reviewing the typed rows (BUG-198, BUG-370) | An object of a typedef of a pointer to an array was taken for an array or stepped by elements | [trowdecl.c](tests/trowdecl.c) |
+| Reviewing BUG-381 (BUG-382) | A parameter declared as an array of an array typedef, `A z[2]`, was read as a pointer to a pointer | [trowdecl.c](tests/trowdecl.c) |
+| Row sizes (BUG-318) | `sizeof` of `*` of a member or result that points to an array gave the size of an element | [tszrow.c](tests/tszrow.c) |
+| Reviewing the typed rows (BUG-277, BUG-337, BUG-355, BUG-356, BUG-367) | A pointer to a row lost it behind another pointer, in an array or in an array parameter: steps, subscripts and `sizeof` were wrong or rejected | [tptrrow.c](tests/tptrrow.c) |
+| Reviewing BUG-370 | `(*s.v)->x` of a member that points to an array of structs read through a wild address, and a member that points to an array of pointers lost a pointer level | [trowmem.c](tests/trowmem.c) |
+| Reviewing BUG-369 (BUG-284, BUG-371) | A step of a cast to a row pointer, of a function pointer's result or of an old-style parameter counted elements | [trowcast.c](tests/trowcast.c) |
+| Reviewing the typed rows (BUG-280) | An address constant that steps over rows counted elements in braces, through a cast or for a member | [trowinit.c](tests/trowinit.c) |
+| Reviewing BUG-296 and `sizeof` (BUG-299, BUG-328) | An inlined function lost the rows of its parameters | [trowinl.c](tests/trowinl.c) |
 | AST-binding fuzzing (s4ex11) | `(k ? p->v : la)[i]` with an array `la` of a nested block read the wrong element | [tcondarr.c](tests/tcondarr.c) |
 | Testing the volatile slots | A local function pointer named like a function was ignored: a `static inline` function was expanded instead of the call through the pointer, and struct results were rejected | [tfphide.c](tests/tfphide.c) |
 | Hunt review of the typed stores | dccpeep removed a frame store that a pointer still read when the address was formed later in a loop or the read was a block copy, and all but the last of several stores to a `volatile` local, and merged two reads of one | [tframeal.c](tests/tframeal.c), [test_dccpeep_dead_stores.py](scripts/tests/test_dccpeep_dead_stores.py) |
@@ -326,22 +336,6 @@ correct. Reproducer: [bug165.c](tests/known-bugs/bug165.c).
 struct P u[2][2] = { [0][1].a = 1, 2, 3, 4 };   /* u[0][1] is {1, 0}, u[1][0] is {2, 3} */
 ```
 
-## BUG-198
-
-A local declared through a typedef of a pointer-to-array type
-(`typedef int16_t (*row3)[3]; { row3 tr = m; }`) is rejected with
-DCC-E1002 "unsupported AST statement" in a nested block, and with DCC-E1002
-"unsupported expression statement" at the first use (`r += tr[0][1];`) at
-function scope. The direct declarator `int16_t (*tr)[3]` in a block compiles.
-The row size is known only to the declarator. A typedef would have to record it
-and give it to locals, parameters, globals, members and casts.
-Reproducer: [bug198.c](tests/known-bugs/bug198.c).
-
-```c
-typedef int16_t (*row3)[3];
-{ row3 tr = m; r += tr[0][1]; }   /* DCC-E1002 */
-```
-
 ## BUG-200
 
 A variable length array whose bound names a parameter or local that hides a
@@ -363,25 +357,6 @@ A call to a prototyped function with more than 16 parameters stops with "MIR
 emission is required", because a prototype keeps the types of 16. C99 asks for
 127. Found by the sanitizer sweep of the typed stores. Reproducer:
 [bug274.c](tests/known-bugs/bug274.c).
-
-## BUG-277
-
-A pointer to a row (`int16_t (*rp)[3]`) stored in a static local, a struct
-member or an array element steps by elements: after `sp++` it points to the next
-element instead of the next row. Initializing one with `a + 1`, and subtracting
-two of them, have the same fault. The size of the row is known only to the
-declarator. Members, static locals and arrays of pointers would have to record
-it. `p += k` with a 32-bit `k` compiles since BUG-358 and has the same fault. Step
-a local copy of the pointer instead. Found reviewing the typed rows. Reproducer:
-[bug277.c](tests/known-bugs/bug277.c).
-
-## BUG-280
-
-A global pointer to rows (`int16_t (*p)[3]`) steps by elements when its
-initializer is in braces (`{ a + 1 }`), goes through a cast or is the address of
-a member's row (`&s.m[1]`). `a + 1` and `&a[1]` alone are right. Address
-constants have a parser of their own that knows no rows. Found reviewing the
-typed rows. Reproducer: [bug280.c](tests/known-bugs/bug280.c).
 
 ## BUG-281
 
@@ -406,12 +381,6 @@ A declaration that uses a struct defined inside `sizeof` in the initializer of a
 earlier one (`int x = sizeof(struct M { int a; }); struct M m;`) is rejected: the
 frame scan skips initializers, so it does not know the size. Found reviewing the
 block bindings. Reproducer: [bug283.c](tests/known-bugs/bug283.c).
-
-## BUG-284
-
-The difference of two row pointers is counted in elements when the left one is a
-cast (`(int16_t (*)[5])v - p`). Found reviewing the block bindings. Reproducer:
-[bug284.c](tests/known-bugs/bug284.c).
 
 ## BUG-286
 
@@ -442,12 +411,6 @@ reviewing BUG-290. Reproducer: [bug293.c](tests/known-bugs/bug293.c).
 `sizeof v` of an `int8_t` parameter of an inlined function is 2 when the
 argument is the constant 1. Found reviewing BUG-296.
 Reproducer: [bug298.c](tests/known-bugs/bug298.c).
-
-## BUG-299
-
-An inlined function that indexes a row-pointer parameter (`int16_t (*p)[3]`,
-`p[1][2]`) reads the wrong element when the argument is a local array. Found reviewing BUG-296.
-Reproducer: [bug299.c](tests/known-bugs/bug299.c).
 
 ## BUG-302
 
@@ -488,12 +451,6 @@ A call through `*` of an array of function pointers (`(*f)(5)`) or of a pointer 
 a function pointer calls the wrong address, and `(**f)(5)` is rejected; `f[0](5)`
 is right. Found reviewing `sizeof`. Reproducer: [bug317.c](tests/known-bugs/bug317.c).
 
-## BUG-318
-
-`sizeof` of `*` of a pointer to an array that is a member or a function's
-result gives the size of an element. Found reviewing `sizeof`.
-Reproducer: [bug318.c](tests/known-bugs/bug318.c).
-
 ## BUG-322
 
 `*q` of a `void **` is taken for a `char`: a comparison or a condition with it is
@@ -507,7 +464,8 @@ A type holds two pointer levels, so a third is lost. `***q` of an `int ***q` is
 rejected, as is `***(pp + 1)` of an array of `int **`, and a call through `*` of a
 parameter `struct P *(*a[2])(void)`, or of a pointer to a function pointer whose
 result is a pointer, calls the wrong address. `*v + 1` of a `char ***v` steps by one
-byte. Found fixing BUG-317.
+byte, also when `v` follows a function in its declaration (`cp *a(grid q), **v;`).
+Found fixing BUG-317.
 Reproducer: [bug323.c](tests/known-bugs/bug323.c).
 
 ## BUG-324
@@ -522,12 +480,6 @@ Three declarators with function pointers are rejected: a pointer to one
 (`int (**q)(int)`), a two-dimensional array and a variable-length array. A
 typedef of the function pointer avoids the first and the last. Found fixing
 BUG-317. Reproducer: [bug325.c](tests/known-bugs/bug325.c).
-
-## BUG-328
-
-In an inlined `static inline` function, `sizeof *&h` of a global array and
-`sizeof *p` of a parameter that points to a row give the size of an element.
-Found reviewing `sizeof`. Reproducer: [bug328.c](tests/known-bugs/bug328.c).
 
 ## BUG-329
 
@@ -568,19 +520,11 @@ A run-time bound that measures the array it hides (`char x[3]; { char x[n + size
 counts that array as empty. Found reviewing `sizeof`. Reproducer:
 [bug335.c](tests/known-bugs/bug335.c).
 
-## BUG-337
-
-An element read through a pointer to an array of pointers that is an expression with
-an operator (`p = **++r`, `(*r++)[1]`, `*(&*m)[1]`) loses a pointer level and is
-rejected. Found reviewing BUG-322. Reproducer:
-[bug337.c](tests/known-bugs/bug337.c).
-
 ## BUG-351
 
 `sizeof` of an element behind an array of pointers (`long *t[2]`: `sizeof t[1][0]`) gives
 the size of the pointer. The element type is known, but it has lost a third pointer level
-(BUG-323) and the rows of a pointer to an array (BUG-355), so using it makes other forms
-wrong. Found reviewing BUG-347. Reproducer: [bug351.c](tests/known-bugs/bug351.c).
+(BUG-323), so using it makes other forms wrong. Found reviewing BUG-347. Reproducer: [bug351.c](tests/known-bugs/bug351.c).
 
 ## BUG-352
 
@@ -599,18 +543,6 @@ reviewing BUG-347. Reproducer: [bug353.c](tests/known-bugs/bug353.c).
 A parameter of a function declared in a block may not measure an earlier parameter
 (`int8_t f1(int16_t a, char b[sizeof a]);`): it is rejected (DCC-E0201). The same prototype
 at file scope is accepted. Found reviewing BUG-347. Reproducer: [bug354.c](tests/known-bugs/bug354.c).
-
-## BUG-355
-
-`sizeof` of a row behind an array of pointers to arrays (`int8_t (*q[2])[5]`: `sizeof q[1][0]`,
-`sizeof *q[1]`) gives the size of a pointer or of an element.
-Found reviewing `sizeof`. Reproducer: [bug355.c](tests/known-bugs/bug355.c).
-
-## BUG-356
-
-A subscript of a row behind an array of pointers to arrays (`q[1][1][0]`) is rejected
-(DCC-E1002). `memcpy` from the row `q[1][0]` copies the wrong bytes.
-Found reviewing `sizeof`. Reproducer: [bug356.c](tests/known-bugs/bug356.c).
 
 ## BUG-357
 
@@ -634,31 +566,6 @@ Fn *table[] = { f, g };`) stops with "expected ';'". With a typedef of the point
 
 Reproducer: [bug366.c](tests/known-bugs/bug366.c)
 
-## BUG-367
-
-A parameter that is an array of pointers to rows (`int16_t (*p[2])[3]`, or
-`row *p[]` and `row **p` with `typedef int16_t row[3];`) steps by a row instead
-of a pointer, so `p[1]` reads or writes the wrong place. `p[0]` and `*p` are
-right. The parameter would have to say that the row is behind its element, as in
-[BUG-277](#bug-277). Found testing the steps of row pointers. Reproducer:
-[bug367.c](tests/known-bugs/bug367.c).
-
-## BUG-370
-
-An object of a typedef of a pointer to an array (`typedef row *Rp; Rp p;`) is taken
-for an array, so `p = q` is rejected. `row *p` works. A later declarator of a list
-with such a type (`Rp *a, b;`), and `**p` or `*t[2]` in a list over an array typedef,
-keep what an earlier declarator left, because some of them are right only then.
-Found testing declaration lists. Reproducer:
-[bug370.c](tests/known-bugs/bug370.c).
-
-## BUG-371
-
-A step of a cast to a row pointer in an argument (`last((row *)a + 1)` with
-`typedef int16_t row[3];`) counts elements, not rows. Stepping a variable of the
-type is right. Found reviewing BUG-369. Reproducer:
-[bug371.c](tests/known-bugs/bug371.c).
-
 ## BUG-372
 
 A call of an inlined function whose body is an `if` with a `return` and a second
@@ -679,26 +586,6 @@ loop enters it again after the last step, or a compound literal in the loop writ
 the counter or takes its address (`narrow_for_counter_is_byte_safe`). Found
 reviewing BUG-375. Reproducer: [bug380.c](tests/known-bugs/bug380.c).
 
-## BUG-384
-
-A row of structs passed to a function without a prototype (`get(b[1])` with
-`struct P b[2][2];` and `int get(p) struct P *p;`) does not pass the row's address.
-A row of integers is right. Found by the second review of the type table's rows.
-Reproducer: [bug384.c](tests/known-bugs/bug384.c).
-
-## BUG-385
-
-An inlined function that reads an element of a row of `char *` through its
-parameter (`char *(*p)[2]`, `(*p)[1]`) gets the wrong value. Found by the second
-review of the type table's rows. Reproducer: [bug385.c](tests/known-bugs/bug385.c).
-
-## BUG-382
-
-A parameter that is declared as an array of an array typedef, as in
-`typedef int A[3]; int f(A z[2])`, is taken for a pointer to a pointer, so
-`z[1][2]` loads a pointer out of the row. `A *z` and `int z[2][3]` are right.
-Found reviewing BUG-381. Reproducer: [bug382.c](tests/known-bugs/bug382.c).
-
 ## Tracking new bugs
 
 Use the [known-bug workflow](tests/known-bugs/README.md) to park a reproducer
@@ -711,54 +598,38 @@ the bug ID to its section and use `—` for an issue number that has yet to be a
 | [BUG-162](#bug-162) | — | missing diagnostic | An omitted-extent file-scope array larger than the address space is not diagnosed |
 | [BUG-163](#bug-163) | — | compile error | An initializer that follows a designated array-member element (`.m[1] = 3, 4`) is rejected |
 | [BUG-165](#bug-165) | — | wrong result | In a local array of structs an initializer after a designated member (`[0][1].a = 1, 2`) starts the next struct |
-| [BUG-198](#bug-198) | — | compile error | A local declared through a typedef of a pointer-to-array type is rejected (nested block or function scope) |
 | [BUG-200](#bug-200) | — | compile error | A VLA bound naming a parameter or local that hides a file-scope enumeration constant is rejected with DCC-E0401 |
 | [BUG-274](#bug-274) | — | compile error | A call to a prototyped function with more than 16 parameters stops with "MIR emission is required" |
-| [BUG-277](#bug-277) | — | wrong result | A pointer to a row stored in a static local, a member or an array element steps by elements |
-| [BUG-280](#bug-280) | — | wrong result | A global row pointer initialized in braces, through a cast or with a member's row steps by elements |
 | [BUG-281](#bug-281) | — | wrong result | A block's `extern` function that hides an object can only be called, and a later initializer still reads the object |
 | [BUG-282](#bug-282) | — | compile error | `typedef` after the type name is rejected |
 | [BUG-283](#bug-283) | — | compile error | A struct defined in `sizeof` in an initializer cannot be used by the next declaration |
-| [BUG-284](#bug-284) | — | wrong result | The difference of row pointers whose left side is a cast is counted in elements |
 | [BUG-286](#bug-286) | — | wrong result | A function that matches an exact kernel can print another of its string literals |
 | [BUG-292](#bug-292) | — | compile error | An enumeration defined in a `sizeof` operand can stop the compiler with an internal error |
 | [BUG-293](#bug-293) | — | wrong result | A variable-length array whose bound names an outer object of its own name gets the wrong size |
 | [BUG-298](#bug-298) | — | wrong result | `sizeof` of an inlined parameter gives the size of the argument |
-| [BUG-299](#bug-299) | — | wrong result | An inlined function reads the wrong element through a row-pointer parameter given a local array |
 | [BUG-302](#bug-302) | — | compile error | A parenthesized string in a `static` initializer is rejected |
 | [BUG-306](#bug-306) | — | wrong result | A wide string that initializes an array stores addresses instead of its characters |
 | [BUG-307](#bug-307) | — | compile error | A cast of an array row as an argument is rejected |
 | [BUG-315](#bug-315) | — | compile error | A member of a compound literal under `sizeof` in a constant expression is rejected |
 | [BUG-316](#bug-316) | — | wrong result | A store through `*` of an array of struct pointers writes the wrong value |
 | [BUG-317](#bug-317) | — | wrong result | A call through `*` of an array of function pointers calls the wrong address |
-| [BUG-318](#bug-318) | — | wrong result | `sizeof` of `*` of a member or result that points to an array gives the size of an element |
 | [BUG-322](#bug-322) | — | compile error | `*q` of a `void **` is taken for a `char` |
 | [BUG-323](#bug-323) | — | wrong result | A third pointer level is lost, which rejects `***q` or calls the wrong address |
 | [BUG-324](#bug-324) | — | compile error | A member through an assignment to an element or a dereference is rejected |
 | [BUG-325](#bug-325) | — | compile error | A pointer to a function pointer and two array forms of them cannot be declared without a typedef |
-| [BUG-328](#bug-328) | — | wrong result | `sizeof` of `*&` of a global array or of `*` of a row parameter in an inlined function gives the size of an element |
 | [BUG-329](#bug-329) | — | wrong result | `*` of a function pointer used as a value reads the code or is rejected |
 | [BUG-330](#bug-330) | — | wrong result | A call through a pointer to an array of function pointers has no prototype |
 | [BUG-331](#bug-331) | — | wrong result | A cast to a pointer to a function pointer without a typedef loses its outer `*` |
 | [BUG-332](#bug-332) | — | wrong result | Pointer arithmetic on the rows of a two-dimensional variable-length array uses the wrong size |
 | [BUG-333](#bug-333) | — | compile error | Three spellings of a callee that addresses a function pointer are rejected |
 | [BUG-335](#bug-335) | — | wrong result | A run-time array bound that measures the array it hides counts it as empty |
-| [BUG-337](#bug-337) | — | compile error | An element through a step of a pointer to an array of pointers is rejected |
 | [BUG-351](#bug-351) | — | wrong result | `sizeof` of an element behind an array of pointers gives the size of the pointer |
 | [BUG-352](#bug-352) | — | compile error | The bound of a pointer to an array cannot measure a member of the variable that the pointer hides |
 | [BUG-353](#bug-353) | — | compile error | In a nested block the bound of a pointer to an array cannot measure an earlier declarator |
 | [BUG-354](#bug-354) | — | compile error | A parameter of a block prototype cannot measure an earlier parameter |
-| [BUG-355](#bug-355) | — | wrong result | `sizeof` of a row behind an array of pointers to arrays gives the size of a pointer or an element |
-| [BUG-356](#bug-356) | — | compile error | An element of a row behind an array of pointers to arrays is rejected |
 | [BUG-357](#bug-357) | — | compile error | An array of pointers to arrays before a variable-length array stops the compiler with an internal error |
 | [BUG-362](#bug-362) | — | compile error | A two-dimensional array of function pointers is rejected |
 | [BUG-366](#bug-366) | — | compile error | An array of pointers to a function type from a typedef is rejected |
-| [BUG-367](#bug-367) | — | wrong result | A parameter that is an array of pointers to rows steps by a row |
-| [BUG-370](#bug-370) | — | compile error | An object of a typedef of a pointer to an array is taken for an array |
-| [BUG-371](#bug-371) | — | wrong result | A step of a cast to a row pointer in an argument counts elements |
 | [BUG-372](#bug-372) | — | wrong result | An inlined `if`/`return` chain does not convert its result |
 | [BUG-377](#bug-377) | — | wrong result | A `const` local takes the value of an enumerator that a variable hides |
 | [BUG-380](#bug-380) | — | wrong result | A loop counter is kept in a byte although a `goto` or a compound literal takes it over 255 |
-| [BUG-384](#bug-384) | — | wrong result | A row of structs passed to a function without a prototype does not pass its address |
-| [BUG-385](#bug-385) | — | wrong result | An inlined function reads the wrong element of a row of `char *` |
-| [BUG-382](#bug-382) | — | wrong result | A parameter declared as an array of an array typedef is read as a pointer to a pointer |

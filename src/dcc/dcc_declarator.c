@@ -124,29 +124,17 @@ static void decl_compose_typedef_array(int type, int *arrlen, int *total_elems)
 {
     int behind_pointer = decl_typedef_array_behind_pointer(type);
 
-    if (behind_pointer && (*arrlen != 0 ||
-        type_ptr_depth(type) != type_ptr_depth(g_typedef_base_type) + 1)) {
-        error_here("unsupported pointer to pointer or array of pointers over an array typedef");
+    /* The table type of `row *t[2]` and `row **pp` keeps the row. */
+    if (behind_pointer && (*arrlen != 0 || g_last_array_dim_count > 0 ||
+        type_ptr_depth(type) != type_ptr_depth(g_typedef_base_type) + 1))
         return;
-    }
     if (behind_pointer) {
         /* `grid *p`: a pointer to the typedef's array, with the same row
          * geometry as `T (*p)[N][M]`, not an array of pointers. */
-        int elem_bytes = type_size(type_decay_ptr(type));
-        int total = 1;
-        int di;
+        TypedefParseState base;
 
-        if (elem_bytes <= 0) elem_bytes = 2;
-        g_ptr_array_dim_count = g_typedef_array_dim_count;
-        memcpy(g_ptr_array_dims, g_typedef_array_dims, sizeof(g_ptr_array_dims));
-        for (di = 0; di < g_typedef_array_dim_count; ++di) {
-            if (g_typedef_array_dims[di] <= 0 ||
-                !target_size_multiply(total, g_typedef_array_dims[di], &total)) {
-                total = 0;
-                break;
-            }
-        }
-        g_ptr_array_elem_size = total > 0 ? total * elem_bytes : elem_bytes;
+        typedef_parse_save(&base);
+        append_typedef_row(&base);
         return;
     }
     if (*arrlen == 0 && g_typedef_array_len > 0) {
@@ -481,6 +469,8 @@ enum DeclResolveStatus decl_resolve_declarator(const struct DeclEnv *env,
     int capturing = mode != DECL_MODE_SCAN;
     int type;
     int ctype = 0;
+    int hidden;
+    TypedefParseState typedef_facts;
     int bytes = 0;
     int has_array;
     struct Sym *s;
@@ -489,9 +479,16 @@ enum DeclResolveStatus decl_resolve_declarator(const struct DeclEnv *env,
     int s3_declared;
 
     memset(r, 0, sizeof(*r));
-    if (ct_audit_enabled())
-        ctype = ct_declarator(base->ctype);
+    ctype = ct_declarator_if_needed(base->ctype);
+    typedef_parse_save(&typedef_facts);
+    hidden = ct_hide_typedef_array(base->ctype, ctype);
     status = decl_parse_declarator(env, base, mode, r);
+    if (ct_row_is_deeper(ctype))
+        g_ptr_array_dim_count = 0;
+    if (hidden) {
+        ct_find_row(ctype);
+        typedef_parse_restore(&typedef_facts);
+    }
     s3_end = g_lex.tok_start_pos;
     s3_init = g_lex.tok.kind == '=';
     if (status == DECL_RESOLVE_FUNCTION)
@@ -558,6 +555,7 @@ enum DeclResolveStatus decl_resolve_declarator(const struct DeclEnv *env,
     r->bytes = bytes;
     r->existing = s;
     decl_snapshot_globals(r);
+    r->ctype = ct_has_row(ctype) ? ctype : 0;
     if (ct_audit_enabled())
         decl_audit("local", ctype, s3_declared, r);
 
@@ -586,17 +584,27 @@ enum DeclResolveStatus decl_resolve_static_declarator(const struct DeclEnv *env,
     struct Sym *l;
     int type;
     int ctype = 0;
+    int hidden;
+    TypedefParseState typedef_facts;
     int arrlen;
     int bytes;
     long s3_end;
     int s3_init;
 
     memset(r, 0, sizeof(*r));
-    if (ct_audit_enabled())
-        ctype = ct_declarator(base->ctype);
+    ctype = ct_declarator_if_needed(base->ctype);
+    typedef_parse_save(&typedef_facts);
+    hidden = ct_hide_typedef_array(base->ctype, ctype);
     status = decl_parse_static_declarator(base, r);
+    if (hidden) {
+        if (!ct_row_is_deeper(ctype))
+            ct_find_row(ctype);
+        typedef_parse_restore(&typedef_facts);
+    }
     if (status != DECL_RESOLVE_OBJECT)
         return status;
+    if (ct_row_is_deeper(ctype))
+        g_ptr_array_dim_count = 0;
     s3_end = g_lex.tok_start_pos;
     s3_init = g_lex.tok.kind == '=';
     type = r->type;
@@ -624,6 +632,7 @@ enum DeclResolveStatus decl_resolve_static_declarator(const struct DeclEnv *env,
     r->name[sizeof(r->name) - 1] = 0;
     r->existing = env->find_local(r->name);
     decl_snapshot_globals(r);
+    r->ctype = ct_has_row(ctype) ? ctype : 0;
     if (ct_audit_enabled())
         decl_audit("static", ctype, type, r);
     s3p1_decl(-1, 1, 0, type, r, s3_end, s3_init);
@@ -695,6 +704,7 @@ struct Sym *decl_install_local(struct LocalDeclResult *r, enum DeclMode mode)
             ? add_block_extern_alias(r->name, r->source_name, r->type, r->bytes)
             : add_local_alloc(r->name, r->type, r->bytes);
         copy_funcptr_prototype_snapshot_to_sym(s, r->direct_funcptr, &r->funcptr);
+        s->ctype = r->ctype;
         s->is_volatile = r->is_volatile;
         s->pointee_is_volatile = r->pointee_is_volatile;
         s->pointee_volatile_mask = r->pointee_volatile_mask;
@@ -809,6 +819,7 @@ void decl_fill_sym_view(struct Sym *s, const struct LocalDeclResult *r)
         return;
     }
     copy_funcptr_prototype_snapshot_to_sym(s, r->direct_funcptr, &r->funcptr);
+    s->ctype = r->ctype;
     s->is_volatile = r->is_volatile;
     s->pointee_is_volatile = r->pointee_is_volatile;
     s->pointee_volatile_mask = r->pointee_volatile_mask;
@@ -839,7 +850,7 @@ void decl_fill_sym_view(struct Sym *s, const struct LocalDeclResult *r)
             s->array_len = 0;
             if (s->elem_size <= 0) s->elem_size = 1;
         }
-    } else if (r->ptr_dim_count > 0 && !r->backing_name[0]) {
+    } else if (r->ptr_dim_count > 0) {
         s->elem_size = r->ptr_elem_size;
         s->dim_count = r->ptr_dim_count;
         for (i = 0; i < MAX_ARRAY_DIMS; ++i)
@@ -873,6 +884,7 @@ void decl_install_static(struct LocalDeclResult *r)
 
     g = add_global(r->backing_name, r->type, SC_GLOBAL);
     copy_funcptr_prototype_snapshot_to_sym(g, r->direct_funcptr, &r->funcptr);
+    g->ctype = r->ctype;
     g->is_defined = 1;
     g->needs_extrn = 0;
     g->is_static = 1;
@@ -888,11 +900,17 @@ void decl_install_static(struct LocalDeclResult *r)
         g->dim_count = r->dim_count;
         for (i = 0; i < MAX_ARRAY_DIMS; ++i)
             g->dims[i] = (i < r->dim_count) ? r->dims[i] : 0;
+    } else if (r->ptr_dim_count > 0) {
+        g->elem_size = r->ptr_elem_size;
+        g->dim_count = r->ptr_dim_count;
+        for (i = 0; i < MAX_ARRAY_DIMS; ++i)
+            g->dims[i] = (i < r->ptr_dim_count) ? r->ptr_dims[i] : 0;
     }
 
     if (!l) {
         l = add_local_known(r->name, r->type, SC_GLOBAL, 0, r->bytes);
         l->s3p1_pos = r->s3p1_pos;
+        l->ctype = r->ctype;
         copy_funcptr_prototype_snapshot_to_sym(l, r->direct_funcptr, &r->funcptr);
         l->is_volatile = r->is_volatile;
         l->pointee_is_volatile = r->pointee_is_volatile;
@@ -902,6 +920,8 @@ void decl_install_static(struct LocalDeclResult *r)
         if (is_array) {
             l->is_array = 1;
             l->array_len = r->arrlen > 0 ? r->arrlen : 0;
+        }
+        if (g->dim_count > 0) {
             l->elem_size = g->elem_size;
             l->dim_count = g->dim_count;
             memcpy(l->dims, g->dims, sizeof(l->dims));

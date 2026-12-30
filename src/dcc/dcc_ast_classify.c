@@ -339,7 +339,7 @@ int ast_index_row_elem_type(const struct AstNode *n, int *out_elem)
     int ptr_type;
     int no_deref;
 
-    if (n == NULL || n->kind != AST_INDEX || n->row_ndims != 0 ||
+    if (n == NULL || n->kind != AST_INDEX || (n->row_ndims != 0 && n->row_object) ||
         n->a == NULL || n->b == NULL || n->a->kind == AST_IDENT ||
         n->a->kind == AST_MEMBER || !n->a->row_object ||
         n->a->row_ndims != 1)
@@ -819,20 +819,6 @@ int ast_deref_pointer_array_decay(const struct AstNode *n, int *out_type,
             return 0;
         dim_count = s->dim_count;
         stride = s->elem_size;
-    } else if (root->kind == AST_INDEX) {
-        int index_count = 0;
-        while (root != NULL && root->kind == AST_INDEX) {
-            ++index_count;
-            root = root->a;
-        }
-        if (root == NULL || root->kind != AST_IDENT)
-            return 0;
-        s = ast_type_symbol(root);
-        if (s == NULL || !s->is_array || type_ptr_depth(s->type) <= 0 ||
-            index_count != s->dim_count || s->pointee_dim_count <= 0)
-            return 0;
-        dim_count = s->pointee_dim_count;
-        stride = s->pointee_elem_size;
     } else
         return 0;
     base = type_decay_ptr(s->type);
@@ -844,9 +830,7 @@ int ast_deref_pointer_array_decay(const struct AstNode *n, int *out_type,
         *out_type = type_add_ptr(base);
     if (out_stride != NULL)
         *out_stride = dim_count > 1
-            ? (stride > 0 && s->pointee_dim_count > 0
-                   ? stride / (s->pointee_dims[0] > 0 ? s->pointee_dims[0] : 1)
-                   : sym_pointer_array_index_elem_size(s, s->type, 1))
+            ? sym_pointer_array_index_elem_size(s, s->type, 1)
             : 0;
     return 1;
 }
@@ -1119,6 +1103,8 @@ int ast_index_pointer_expr_elem_type(const struct AstNode *n, int *out_type)
     if (type_ptr_depth(ptr_type) <= 0)
         return 0;
     elem = type_decay_ptr(ptr_type);
+    if (n->row_ndims != 0 && !n->row_object)
+        elem = type_add_ptr(n->row_type);
     if ((elem & 15) == TYPE_VOID || type_size(elem) <= 0)
         return 0;
     if (!ast_index_subscript_supported(n->b))
@@ -1383,6 +1369,8 @@ int ast_pointer_expr_type(const struct AstNode *n, int *out_type,
         if (!ast_pointer_expr_type(n->a, &ptr_type, &no_deref))
             return 0;
         base = no_deref ? ptr_type : type_decay_ptr(ptr_type);
+        if (n->row_ndims != 0 && !n->row_object)
+            base = type_add_ptr(n->row_type);
         if ((base & 15) == TYPE_VOID)
             base = TYPE_CHAR;
         if (type_ptr_depth(base) <= 0)
@@ -1448,6 +1436,18 @@ int ast_pointer_expr_type(const struct AstNode *n, int *out_type,
             *out_no_deref = 0;
             return 1;
         }
+        /* A row of a pointer-to-array expression other than a bare name
+         * (`f()[i]`, `(*(q + 1))[i]`) decays to the pointer to its first
+         * element. */
+        if (n->row_object && n->row_ndims != 0 && n->a != NULL &&
+            n->a->kind != AST_IDENT && (n->a->kind != AST_MEMBER || !n->a->row_object) &&
+            n->a->row_ndims != 0 &&
+            ast_pointer_expr_type(n->a, &ptr_type, &no_deref) &&
+            ast_index_subscript_supported(n->b)) {
+            *out_type = type_add_ptr(n->row_type);
+            *out_no_deref = 1;
+            return 1;
+        }
         /* ast_index_pointer_expr_elem_type's own contract is just "what type
          * does indexing this pointer expression produce" - it hands back
          * whatever element type it finds, pointer or not, which is exactly
@@ -1467,6 +1467,8 @@ int ast_pointer_expr_type(const struct AstNode *n, int *out_type,
          * documented bump_var/check_idx_bump miscompile - the same shape,
          * `var[vi].v` cast-and-indexed on both sides of a read-modify-write. */
         if (ast_index_pointer_array_elem_type(n, &member_type) ||
+            (ast_index_row_elem_type(n, &member_type) &&
+             type_ptr_depth(member_type) > 0) ||
             (ast_index_pointer_expr_elem_type(n, &member_type) &&
              type_ptr_depth(member_type) > 0) ||
             (n->a != NULL && n->a->kind == AST_MEMBER &&
@@ -1478,18 +1480,6 @@ int ast_pointer_expr_type(const struct AstNode *n, int *out_type,
                 type_ptr_depth(member_type) > 0 && type_size(member_type) == 2))))) {
             *out_type = member_type;
             *out_no_deref = 0;
-            return 1;
-        }
-        /* A row of a pointer-to-array expression other than a bare name
-         * (`f()[i]`, `(*(q + 1))[i]`) decays to the pointer to its first
-         * element. */
-        if (n->row_object && n->row_ndims != 0 && n->a != NULL &&
-            n->a->kind != AST_IDENT && n->a->kind != AST_MEMBER &&
-            n->a->row_ndims != 0 &&
-            ast_pointer_expr_type(n->a, &ptr_type, &no_deref) &&
-            ast_index_subscript_supported(n->b)) {
-            *out_type = type_add_ptr(n->row_type);
-            *out_no_deref = 1;
             return 1;
         }
         return 0;

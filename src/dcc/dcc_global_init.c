@@ -19,6 +19,7 @@
  */
 #include "dcc.h"
 #include "dcc_ast.h"
+#include "dcc_ast_internal.h"
 
 static void parse_global_init_type_at(struct Sym *s, int type, int size, int baseoff);
 static void parse_global_init_array_at(struct Sym *s, int elem_type, int count, int elem_size, int baseoff);
@@ -568,14 +569,153 @@ static int parse_global_grouped_symbol_address(char *label, int labelsz)
     return 1;
 }
 
-/* The bytes of a row while a pointer known to point to rows is initialized. */
-static int g_init_row_bytes;
+/* The address constant that an expression over rows folds to. */
+struct RowAddress {
+    struct Sym *sym;
+    long offset;
+    int rows;       /* the expression goes through a row */
+};
+
+static int row_address_of(const struct AstNode *n, struct RowAddress *r);
+
+/* Adds INDEX steps of the pointer or array P. */
+static int row_address_step(const struct AstNode *p, const struct AstNode *index, int sign,
+                            struct RowAddress *r)
+{
+    long count;
+    int stride = ast_row_stride(p);
+
+    if (stride <= 0)
+        stride = type_index_elem_size(ast_expr_type_for_sizeof(p));
+    if (stride <= 0 || !ast_const_scalar_fold(index, &count))
+        return 0;
+    r->offset += sign * count * stride;
+    return 1;
+}
+
+/* The value of a pointer expression, or the address an array decays to. */
+static int row_address_value(const struct AstNode *n, struct RowAddress *r)
+{
+    if (n == NULL)
+        return 0;
+    if (n->row_ndims > 1 || (n->row_ndims == 1 && !n->row_object))
+        r->rows = 1;
+    if (ast_row_is_object(n))
+        return row_address_of(n, r);
+    if (n->kind == AST_CAST)
+        return type_ptr_depth(n->type) > 0 && row_address_value(n->a, r);
+    if (n->kind == AST_UNARY && n->op == '&')
+        return row_address_of(n->a, r);
+    if (n->kind == AST_BINARY && (n->op == '+' || n->op == '-')) {
+        struct RowAddress start = *r;
+
+        if (row_address_value(n->a, r))
+            return row_address_step(n->a, n->b, n->op == '-' ? -1 : 1, r);
+        *r = start;
+        return n->op == '+' && row_address_value(n->b, r) && row_address_step(n->b, n->a, 1, r);
+    }
+    return 0;
+}
+
+/* The address of an object. */
+static int row_address_of(const struct AstNode *n, struct RowAddress *r)
+{
+    if (n == NULL)
+        return 0;
+    if (n->row_ndims > 1)
+        r->rows = 1;
+    if (n->kind == AST_IDENT) {
+        r->sym = n->sym != NULL ? n->sym : ast_ident_symbol(n);
+        return r->sym != NULL && !r->sym->is_const_value && !r->sym->is_vla &&
+               (r->sym->storage == SC_GLOBAL || r->sym->storage == SC_EXTERN || r->sym->is_static);
+    }
+    if (n->kind == AST_MEMBER) {
+        const struct FieldDef *field = ast_member_field_for_sizeof(n);
+
+        if (field == NULL || field->bit_width > 0 ||
+            !(n->op == '.' ? row_address_of(n->a, r) : row_address_value(n->a, r)))
+            return 0;
+        r->offset += field->offset;
+        return 1;
+    }
+    if (n->kind == AST_INDEX)
+        return row_address_value(n->a, r) && row_address_step(n->a, n->b, 1, r);
+    return n->kind == AST_UNARY && n->op == '*' && row_address_value(n->a, r);
+}
+
+/* Whether the initializer up to the next separator names an object, and so
+ * may be an address that steps over rows. Strings and braces are not. */
+static int initializer_names_object(void)
+{
+    int depth = 0;
+    int found = 0;
+
+    for (;; next_token()) {
+        int kind = g_lex.tok.kind;
+
+        if (kind == TOK_EOF || kind == TOK_STR || kind == TOK_WSTR || kind == '{')
+            return 0;
+        if (depth == 0 && (kind == ',' || kind == ';' || kind == '}'))
+            return found;
+        if (kind == '(' || kind == '[')
+            ++depth;
+        else if (kind == ')' || kind == ']')
+            --depth;
+        else if (kind == TOK_ID && !found) {
+            const struct Sym *s = find_sym(g_lex.tok.text);
+
+            found = s != NULL && s->storage != SC_FUNC;
+        }
+    }
+}
+
+/* `a + 1`, `(row *)a + 1`, `&s.m[1]`: an address constant whose steps are rows.
+ * Leaves every other initializer to the token parsers below. */
+static int parse_global_row_address(char *label, int labelsz)
+{
+    static struct AstArena arena;
+    LexState start;
+    struct RowAddress r = {0};
+    struct AstNode *n = NULL;
+    int long_suffix = g_tok_long_suffix;
+    int unsigned_suffix = g_tok_unsigned_suffix;
+    int found;
+
+    if (label == NULL ||
+        (g_lex.tok.kind != '(' && g_lex.tok.kind != '&' && g_lex.tok.kind != '*' &&
+         g_lex.tok.kind != TOK_ID && g_lex.tok.kind != TOK_NUM))
+        return 0;
+    start = lex_save();
+    ++asm_suppress_depth;
+    found = initializer_names_object();
+    lex_restore(&start);
+    if (found)
+        n = ast_build_assign_expr(&arena);
+    found = n != NULL && (g_lex.tok.kind == ',' || g_lex.tok.kind == ';' || g_lex.tok.kind == '}') &&
+            row_address_value(n, &r) && r.rows;
+    --asm_suppress_depth;
+    ast_arena_reset(&arena);
+    if (!found) {
+        lex_restore(&start);
+        g_tok_long_suffix = long_suffix;
+        g_tok_unsigned_suffix = unsigned_suffix;
+        return 0;
+    }
+    if (r.offset == 0)
+        snprintf(label, (size_t)labelsz, "%s", sym_asm_name(r.sym));
+    else
+        snprintf(label, (size_t)labelsz, "%s%+ld", asm_name_for(sym_asm_name(r.sym)), r.offset);
+    return 1;
+}
 
 int parse_global_init_atom(long *val, char *label, int labelsz)
 {
     int sign;
 
     sign = 1;
+
+    if (parse_global_row_address(label, labelsz))
+        return 2;
 
     /*
      * A pointer cast of an address, e.g. `(char *) "Plain"` or
@@ -724,8 +864,6 @@ int parse_global_init_atom(long *val, char *label, int labelsz)
                     if (!ls->is_array && type_ptr_depth(element_type) > 0)
                         element_type = type_decay_ptr(element_type);
                     element_size = type_size(element_type);
-                    if (g_init_row_bytes > 0 && (ls->dim_count > 1 || !ls->is_array))
-                        element_size = g_init_row_bytes;
                     if (element_size <= 0)
                         element_size = 1;
                 }
@@ -1991,11 +2129,8 @@ void parse_global_init_list(struct Sym *s)
                     s->init_used = 4;
                 }
             } else {
-                if (type_ptr_depth(s->type) > 0 && s->dim_count > 0)
-                    g_init_row_bytes = sym_pointer_array_index_elem_size(s, s->type, 0);
                 k = parse_global_init_atom(&v, s->init_labels[0],
                                            sizeof(s->init_labels[0]));
-                g_init_row_bytes = 0;
                 if (k == 1) {
                     if (type_is_bool(s->type))
                         v = v ? 1 : 0;

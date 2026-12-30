@@ -99,7 +99,12 @@ void parse_funcptr_prototype_suffix(void)
     int saved_array_len = g_funcptr_decl_array_len;
     int saved_is_array = g_funcptr_decl_is_array;
     int saved_funcret = g_funcptr_is_funcret_decl;
+    TypedefParseState param_typedef;
+    int row_dim_count = g_ptr_array_dim_count;
+    int row_elem_size = g_ptr_array_elem_size;
+    int row_dims[MAX_ARRAY_DIMS];
 
+    memcpy(row_dims, g_ptr_array_dims, sizeof(row_dims));
     nargs = 0;
     variadic = 0;
     has_proto = 0;
@@ -123,11 +128,8 @@ void parse_funcptr_prototype_suffix(void)
         }
 
         type = parse_type();
-        if (g_typedef_array_dim_count > 0) {
-            if (type == g_typedef_base_type)
-                type = type_add_ptr(type);
-            g_typedef_array_len = 0;
-        }
+        typedef_parse_save(&param_typedef);
+        g_ptr_array_dim_count = 0;
         while (accept('*')) {
             skip_type_qualifiers();
             type = type_add_ptr(type);
@@ -138,7 +140,7 @@ void parse_funcptr_prototype_suffix(void)
             direct_funcptr = g_funcptr_return_type != 0;
         } else if (g_lex.tok.kind == TOK_ID)   /* a name here hides a typedef */
             next_token();
-        adjust_parameter_declarator(&type, &direct_funcptr);
+        adjust_typedef_parameter(&param_typedef, &type, &direct_funcptr);
 
         if (type == TYPE_VOID && nargs == 0 && g_lex.tok.kind == ')') {
             has_proto = 1;
@@ -154,6 +156,9 @@ void parse_funcptr_prototype_suffix(void)
     }
     expect(')');
 
+    g_ptr_array_dim_count = row_dim_count;
+    g_ptr_array_elem_size = row_elem_size;
+    memcpy(g_ptr_array_dims, row_dims, sizeof(g_ptr_array_dims));
     clear_funcptr_prototype();
     g_funcptr_has_proto = has_proto;
     g_funcptr_proto_nargs = nargs;

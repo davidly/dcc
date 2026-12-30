@@ -2590,8 +2590,7 @@ static int mir_flagged_hash_symbol(
         (unsigned long long)(uint32_t)symbol->array_len,
         (unsigned long long)(uint32_t)symbol->elem_size,
         (unsigned long long)(uint32_t)symbol->dim_count,
-        (unsigned long long)(uint32_t)symbol->pointee_dim_count,
-        (unsigned long long)(uint32_t)symbol->pointee_elem_size,
+        0, 0,   /* two fields that every symbol the table describes had at 0 */
         (unsigned long long)(uint32_t)symbol->needs_extrn,
         (unsigned long long)(uint32_t)symbol->is_defined,
         (unsigned long long)(uint32_t)symbol->is_static,
@@ -2613,8 +2612,7 @@ static int mir_flagged_hash_symbol(
     if (symbol == NULL ||
         symbol->dim_count < 0 ||
         symbol->dim_count > MAX_ARRAY_DIMS ||
-        symbol->pointee_dim_count < 0 ||
-        symbol->pointee_dim_count > MAX_ARRAY_DIMS ||
+        symbol->ctype != 0 ||
         symbol->proto_nargs < 0 ||
         symbol->proto_nargs > MAX_PROTO_PARAMS)
         return 0;
@@ -2629,11 +2627,6 @@ static int mir_flagged_hash_symbol(
         mir_flagged_hash_value(
             first, second,
             (unsigned long long)(uint32_t)symbol->dims[item]);
-    for (item = 0; item < symbol->pointee_dim_count; ++item)
-        mir_flagged_hash_value(
-            first, second,
-            (unsigned long long)(uint32_t)
-                symbol->pointee_dims[item]);
     for (item = 0; item < symbol->proto_nargs; ++item)
         mir_flagged_hash_value(
             first, second,

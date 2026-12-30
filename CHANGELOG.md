@@ -114,10 +114,22 @@
 - A program with more than 255 structs is refused; the 256th had size 0 (BUG-381).
 - `char *a, b;` at file scope declares one pointer, and a declarator after a function
   pointer no longer takes the array type of its parameters (BUG-368, BUG-369).
+- A typedef of a pointer to an array, as in `typedef int (*P)[3];`, works for objects,
+  members and parameters (BUG-198, BUG-318, BUG-370).
+- A pointer to an array steps by rows and can be subscripted wherever it is: in a static
+  local, a member or an array, behind another pointer, as a cast or a function's result, in
+  an address constant and in an inlined function (BUG-277, BUG-280, BUG-284, BUG-299,
+  BUG-328, BUG-337, BUG-355, BUG-356, BUG-367, BUG-371).
 - `f(*p++)` of a global pointer `p` no longer passes what `p` reads after the step (BUG-383).
 - `int *p = *&n;` of an array points to its first element (BUG-386), and dccpeep no longer overwrites a
   string address in BC with a global that is tested three times (BUG-387).
 - A `__fastcall` function of your own named `_real`, like the runtime's entry `__real`, gets its argument.
+- A parameter `A z[2]` with an array typedef `A` is a pointer to that array (BUG-382).
+- A row of structs can be passed to a function without a prototype (BUG-384), and an inlined
+  function reads the right element of a row of `char *` or struct pointers (BUG-385).
+- An inlined function with an `int *` parameter reads the right element when the argument is a
+  `void *`. `tt[0] + n - 1` of an array `long *tt[2][3]` steps over pointers.
+- A long expression that reads through a pointer to rows compiles faster.
 - A block object is found by its declaration in every stage of the compiler, no
   longer by its spelling.
 

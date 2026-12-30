@@ -2015,6 +2015,30 @@ static int mir_inline_tree_contains_call(const struct AstNode *node)
     return 0;
 }
 
+/* The slot that stands for a parameter or a local gets its rows, or loses those
+ * of the last call that used it. */
+static void mir_give_temp_rows(struct Sym *temp, const struct AstNode *name)
+{
+    int i;
+
+    if (temp == NULL)
+        return;
+    temp->ctype = name->ctype;
+    temp->dim_count = name->row_object ? 0 : name->row_ndims;
+    for (i = 0; i < MAX_ARRAY_DIMS; ++i)
+        temp->dims[i] = i < temp->dim_count ? name->row_dims[i] : 0;
+    temp->elem_size = temp->dim_count > 0 ? ast_row_stride(name) : 0;
+}
+
+/* `void *` has no elements: the body reads those of its parameter. */
+static int mir_is_void_pointer(const struct AstNode *node)
+{
+    int type;
+    int no_deref;
+
+    return ast_pointer_expr_type(node, &type, &no_deref) && type == (TYPE_VOID | TYPE_PTR);
+}
+
 static struct AstNode *mir_clone_inline_expr(struct AstArena *arena,
                                              const struct Sym *fn,
                                              const struct AstNode *src,
@@ -2040,6 +2064,8 @@ static struct AstNode *mir_clone_inline_expr(struct AstArena *arena,
             dst->sval = ast_arena_strdup(arena, mir_inline_local_temp_name);
             dst->sym = find_local(mir_inline_local_temp_name);
             dst->line = src->line;
+            ast_row_copy(dst, src);
+            mir_give_temp_rows(dst->sym, src);
             return dst;
         }
         if (i >= 0 && i < call->list_len && temp_names != NULL &&
@@ -2050,10 +2076,29 @@ static struct AstNode *mir_clone_inline_expr(struct AstArena *arena,
             dst->sval = ast_arena_strdup(arena, temp_names[i]);
             dst->sym = find_local(temp_names[i]);
             dst->line = src->line;
+            ast_row_copy(dst, src);
+            mir_give_temp_rows(dst->sym, src);
             return dst;
         }
-        if (i >= 0 && i < call->list_len)
-            return (struct AstNode *)call->list[i];
+        if (i >= 0 && i < call->list_len) {
+            const struct AstNode *arg = call->list[i];
+
+            const int type = fn != NULL && i < fn->proto_nargs ? fn->proto_types[i] : src->type;
+            const int is_void = type_ptr_depth(type) > 0 && (type & 15) != TYPE_VOID &&
+                                mir_is_void_pointer(arg);
+
+            if ((src->row_ndims == 0 && src->ctype == 0 && !is_void) ||
+                (!is_void && src->ctype == arg->ctype && src->row_type == arg->row_type &&
+                 ast_row_stride(src) == ast_row_stride(arg)))
+                return (struct AstNode *)arg;
+            /* The argument has other rows than the parameter it stands for. */
+            dst = ast_new(arena, AST_CAST);
+            dst->a = (struct AstNode *)arg;
+            dst->type = type;
+            dst->line = src->line;
+            ast_row_copy(dst, src);
+            return dst;
+        }
     }
 
     dst = ast_new(arena, src->kind);
@@ -2102,6 +2147,8 @@ static struct AstNode *mir_clone_inline_expr(struct AstArena *arena,
     dst->file = src->file;
     dst->end_file = src->end_file;
     dst->end_line = src->end_line;
+    if (src->row_ndims != 0)
+        ast_row_copy(dst, src);
 
     dst->a = mir_clone_inline_expr(arena, fn, src->a, call, temp_names);
     dst->b = mir_clone_inline_expr(arena, fn, src->b, call, temp_names);
@@ -2503,6 +2550,13 @@ static int mir_try_lower_inline_call_stmt(const struct AstNode *call)
     }
     mir_end_inline_call_scope(&scope);
     return 1;
+}
+
+/* The type of a pointer with an array behind it, which the type table knows
+ * whatever the number of its levels; that of any other node is given. */
+static int mir_table_type(const struct AstNode *node, int type)
+{
+    return ct_kind(node->ctype) == CT_POINTER ? ct_code(node->ctype) : type;
 }
 
 static int mir_emit_pointer_word_load(int address, int result_type)
@@ -2917,25 +2971,13 @@ static struct Sym *mir_pointer_array_root(const struct AstNode *node,
 
 static int mir_pointer_array_dim_count(const struct Sym *symbol)
 {
-    return symbol != NULL && symbol->pointee_dim_count > 0
-        ? symbol->pointee_dim_count : (symbol != NULL ? symbol->dim_count : 0);
+    return symbol != NULL ? symbol->dim_count : 0;
 }
 
 static int mir_pointer_array_stride(struct Sym *symbol, int depth)
 {
-    int elem;
-    int i;
-    int stride;
-
-    if (symbol != NULL && symbol->pointee_dim_count > 0) {
-        elem = type_size(type_decay_ptr(symbol->type));
-        if (elem <= 0) elem = 1;
-        stride = elem;
-        for (i = depth; i < symbol->pointee_dim_count; ++i)
-            if (symbol->pointee_dims[i] > 0)
-                stride *= symbol->pointee_dims[i];
-        return stride;
-    }
+    if (symbol->is_array)    /* its type is that of an element */
+        return sym_array_index_elem_size(symbol, depth);
     return sym_pointer_array_index_elem_size(symbol, symbol->type, depth);
 }
 
@@ -2999,7 +3041,7 @@ static struct Sym *mir_pointer_array_root(const struct AstNode *node,
         if (symbol != NULL &&
             ((symbol->is_array && symbol->dim_count > 1) ||
              (!symbol->is_array && type_ptr_depth(symbol->type) > 0 &&
-              symbol->dim_count > 0) || symbol->pointee_dim_count > 0))
+              symbol->dim_count > 0)))
             return symbol;
         return NULL;
     }
@@ -3015,9 +3057,7 @@ static struct Sym *mir_pointer_array_root(const struct AstNode *node,
          * Retaining that depth lets a remaining row decay through subsequent
          * pointer arithmetic instead of being loaded as a scalar. */
         symbol = mir_pointer_array_root(node->a, dereference_depth);
-        if (symbol != NULL && !(node->a->kind == AST_IDENT &&
-                                symbol->is_array &&
-                                symbol->pointee_dim_count > 0))
+        if (symbol != NULL)
             ++*dereference_depth;
         return symbol;
     }
@@ -3072,6 +3112,10 @@ static int mir_pointer_arithmetic_stride(const struct AstNode *node,
             return symbol->elem_size;
     }
     ast_type = ast_expr_type_for_sizeof(node);
+    /* The value of a sum keeps the level that its first operand had. */
+    if (node != NULL && node->kind == AST_BINARY &&
+        type_ptr_depth(value_type) > type_ptr_depth(ast_type))
+        return type_index_elem_size(value_type);
     return type_index_elem_size(type_ptr_depth(ast_type) > 0 ||
                                 type_ptr_depth(value_type) == 0
                                     ? ast_type : value_type);
@@ -3179,7 +3223,8 @@ static int mir_lower_lvalue_address(const struct AstNode *node)
          * into re-decaying it and widening a correctly-sized narrow load
          * (e.g. char) back up to a 2-byte pointer load. */
         return mir_emit_pointer_word_load(
-            mir_lower_lvalue_address(node->a), node->a->type);
+            mir_lower_lvalue_address(node->a),
+            mir_table_type(node->a, node->a->type));
     if (node->kind == AST_UNARY && node->op == '*') {
         value = mir_lower_expr(node->a);
         /* `*&x` names x: its address takes x's type, which the identifier
@@ -3274,7 +3319,7 @@ static int mir_lower_lvalue_address(const struct AstNode *node)
             else
                 base = mir_emit_pointer_word_load(
                     mir_lower_lvalue_address(node->a),
-                    node->a->type);
+                    mir_table_type(node->a, node->a->type));
         } else
             base = mir_lower_expr(node->a);
         index = mir_lower_expr(node->b);
@@ -3286,7 +3331,10 @@ static int mir_lower_lvalue_address(const struct AstNode *node)
         insn->src1 = base;
         insn->src2 = index;
         element_type_resolved = 0;
-        if (array_symbol != NULL && array_symbol->is_array) {
+        if (ct_kind(node->ctype) == CT_POINTER) {
+            element_type = ct_code(node->ctype);
+            element_type_resolved = 1;
+        } else if (array_symbol != NULL && array_symbol->is_array) {
             element_type = array_symbol->type;
             element_type_resolved = 1;
         } else
@@ -3313,8 +3361,11 @@ static int mir_lower_lvalue_address(const struct AstNode *node)
         for (row = node->a; row->kind == AST_COMMA; row = row->b)
             dereferenced_pointer_array = ast_row_is_object(row->b) &&
                                          row->b->row_ndims == 1;
-        if (node->a != NULL && node->a->kind != AST_IDENT &&
-            node->a->kind != AST_MEMBER && node->a->kind != AST_INDEX &&
+        if (node->a != NULL &&
+            (node->a->kind != AST_IDENT ||
+             /* an inlined parameter, whose temporary knows no rows */
+             (node->a->rec == AST_REC_CLONE && !node->a->row_object)) &&
+            ((node->a->kind != AST_MEMBER && node->a->kind != AST_INDEX) || !node->a->row_object) &&
             ast_row_stride(node->a) > type_size(node->a->row_type))
             insn->memory_flags |= MIR_MEMORY_FLAG_ROW_STRIDE;
         if (array_symbol != NULL &&
@@ -3344,6 +3395,9 @@ static int mir_lower_lvalue_address(const struct AstNode *node)
              (node->a->kind == AST_COND || node->a->kind == AST_COMMA ||
               node->a->kind == AST_ASSIGN || node->a->kind == AST_CALL))
         base = mir_lower_struct_value_address(node->a);
+    else if (node->op == TOK_ARROW && ast_row_is_object(node->a) &&
+             (node->a->kind == AST_UNARY || node->a->kind == AST_INDEX))
+        base = mir_lower_lvalue_address(node->a);   /* the row decays to it */
     else if (node->op == TOK_ARROW && node->a != NULL &&
              node->a->kind == AST_UNARY && node->a->op == '*') {
         int pointer_address = mir_lower_lvalue_address(node->a);
@@ -3426,6 +3480,8 @@ static int mir_lvalue_type(const struct AstNode *node)
         return type;
     }
     if (node->kind == AST_UNARY && node->op == '*') {
+        if (ct_kind(node->ctype) == CT_POINTER)    /* `*t` of an array of row pointers */
+            return ct_code(node->ctype);
         if (node->a != NULL && node->a->kind == AST_IDENT) {
             const struct Sym *base = mir_ident_metadata_symbol(node->a);
             if (base != NULL)
@@ -4860,7 +4916,9 @@ static int mir_lower_expr_impl(const struct AstNode *node)
                 address_definition->type = row_pointer_type;
             return left;
         }
-        if (array_symbol != NULL && array_symbol->is_array)
+        if (ct_kind(node->ctype) == CT_POINTER)
+            element_type = ct_code(node->ctype);
+        else if (array_symbol != NULL && array_symbol->is_array)
             element_type = array_symbol->type;
         else if (!ast_index_composite_elem_type(node, &element_type)) {
             const struct MirInsn *address_definition =
@@ -4990,6 +5048,7 @@ static int mir_lower_expr_impl(const struct AstNode *node)
                     return mir_lower_row(node->a);
                 dereferenced_type = pointer_type;
             }
+            dereferenced_type = mir_table_type(node, dereferenced_type);
             left = mir_lower_lvalue_address(node);
             if (left < 0)
                 break;
@@ -5712,6 +5771,10 @@ static int mir_lower_expr_impl(const struct AstNode *node)
             } else if (argument_symbol != NULL &&
                        type_is_struct_object(argument_symbol->type)) {
                 argument_type = argument_symbol->type;
+            } else if (ast_row_is_object(node->list[argument_index]) &&
+                       type_is_struct_object(argument_type)) {
+                /* A row of structs decays to a pointer, it is no struct. */
+                argument_type = type_add_ptr(node->list[argument_index]->row_type);
             }
             if (type_is_struct_object(argument_type) &&
                 node->list[argument_index]->kind == AST_CALL) {
@@ -6746,6 +6809,7 @@ void mir_note_declared_symbol(struct Sym *symbol)
 {
     int i;
     int is_new;
+    int slot;
     if (!mir.active || symbol == NULL)
         return;
     i = mir_declared_index(symbol->name);
@@ -6784,13 +6848,18 @@ void mir_note_declared_symbol(struct Sym *symbol)
     mir.declared_sizes[i] = symbol->size;
     if (symbol->debug_name != NULL)
         mir.debug_decl_names[i] = symbol->debug_name;
-    if (is_new || symbol->dim_count > 0) {
+    /* An argument slot has the rows of one call, this entry serves them all:
+     * the expressions of the inlined body know their rows. */
+    slot = strncmp(symbol->name, "#itmp", 5) == 0;
+    if (slot)
+        mir.declared_dim_counts[i] = 0;
+    else if (is_new || symbol->dim_count > 0) {
         mir.declared_dim_counts[i] = symbol->dim_count;
         memcpy(mir.declared_dims[i], symbol->dims,
                sizeof(mir.declared_dims[i]));
     }
     mir_copy_name(mir.declared_link_names[i], symbol->link_name);
-    mir.declared_elem_sizes[i] = symbol->elem_size;
+    mir.declared_elem_sizes[i] = slot ? 0 : symbol->elem_size;
     mir.declared_vla_size_offsets[i] = symbol->vla_size_offset;
     mir.declared_is_vla[i] = symbol->is_vla;
     mir.declared_is_array[i] = symbol->is_array;
@@ -8544,8 +8613,6 @@ static int mir_eliminate_dominated_indirect_loads(void)
         for (instruction = candidate + 1;
              instruction < mir.count; ++instruction) {
             const struct MirInsn *next = &mir.insns[instruction];
-            int same_address;
-            int stable;
 
             if (next->opcode != MIR_LOAD_INDIRECT ||
                 next->memory_flags != 0 || next->bit_width != 0 ||
@@ -8553,12 +8620,11 @@ static int mir_eliminate_dominated_indirect_loads(void)
                 next->type != first->type ||
                 next->memory_size != first->memory_size)
                 continue;
-            same_address = mir_dominated_load_pure_value_equal(
-                first->src1, next->src1, 0);
-            stable = mir_dominated_load_path_is_stable(
-                candidate, instruction, predecessor_offsets,
-                predecessors, visited, worklist);
-            if (same_address && stable)
+            /* The path scan is the expensive half: only for equal addresses. */
+            if (mir_dominated_load_pure_value_equal(first->src1, next->src1, 0) &&
+                mir_dominated_load_path_is_stable(
+                    candidate, instruction, predecessor_offsets,
+                    predecessors, visited, worklist))
                 ++equivalent_count;
         }
         if (equivalent_count < 3)

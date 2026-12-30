@@ -157,7 +157,10 @@ struct AstNode {
     int line;               /* source line, for diagnostics                */
     long pos;               /* source offset of its first token, for carets */
     char *end_file;         /* AST_COMPOUND closing-brace source filename  */
-    int end_line;           /* AST_COMPOUND closing-brace source line      */
+    union {
+        int end_line;       /* AST_COMPOUND closing-brace source line      */
+        int ctype;          /* expression: its entry in the type table if  */
+    };                      /* an array is behind a pointer, else 0        */
     int height;             /* expression: longest operand chain below it  */
 
     /* Array geometry of an expression whose value is a pointer to an array
@@ -216,11 +219,12 @@ struct AstNode *ast_new(struct AstArena *ar, int kind);
 
 /* ---- array geometry (see AstNode.row_*), set as each node is built ---- */
 void ast_row_bind_ident(struct AstNode *n, const struct Sym *s);
-void ast_row_bind_call(struct AstNode *call, const struct Sym *callee);
+void ast_row_bind_call(struct AstNode *call);
 void ast_row_bind_field(struct AstNode *n, const struct FieldDef *field);
 void ast_row_bind_deref(struct AstNode *n);     /* *a and a[i]: from n->a   */
 void ast_row_bind_address(struct AstNode *n);   /* &a: from n->a            */
 void ast_row_bind_arith(struct AstNode *n);     /* a + b, a - b             */
+void ast_row_bind_type(struct AstNode *n, int ctype);
 void ast_row_copy(struct AstNode *n, const struct AstNode *from);
 void ast_row_bind_value(struct AstNode *n, const struct AstNode *from); /* from, decayed */
 int ast_row_bytes(const struct AstNode *n);     /* sizeof the array; 0: n/a */

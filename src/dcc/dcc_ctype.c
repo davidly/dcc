@@ -191,6 +191,91 @@ int ct_parameter(int t)
     return ct_kind(t) == CT_FUNCTION ? ct_pointer(t) : t;
 }
 
+/* Does the type hold an array behind a pointer or a function result? The type
+ * code and the dimensions of a symbol do not say so in full. */
+int ct_has_row(int t)
+{
+    int behind = 0;
+
+    for (; t > 0 && ctypes[t].kind != CT_BASE; t = ctypes[t].target) {
+        if (ctypes[t].kind == CT_ARRAY && behind)
+            return 1;
+        behind |= ctypes[t].kind != CT_ARRAY;
+    }
+    return 0;
+}
+
+/* A pointer (of an array, of a function's result) that does not point to its
+ * array directly. The type code holds two levels, so it cannot tell. */
+int ct_row_is_deeper(int t)
+{
+    if (!ct_has_row(t))
+        return 0;
+    while (ct_kind(t) == CT_ARRAY || ct_kind(t) == CT_FUNCTION)
+        t = ct_target(t);
+    return ct_kind(t) == CT_POINTER && ct_kind(ct_target(t)) != CT_ARRAY;
+}
+
+/* `T *v` where T is an array of pointers to pointers: the type code has no room
+ * for the third level, and v looks like a T. Hides the array of the typedef, so
+ * that v is no array; ct_find_row() gives it the row. */
+int ct_hide_typedef_array(int base, int t)
+{
+    if (ct_kind(base) != CT_ARRAY || type_ptr_depth(g_typedef_base_type) < 2)
+        return 0;
+    while (ct_kind(t) == CT_ARRAY && t != base)
+        t = ct_target(t);
+    if (ct_kind(t) != CT_POINTER)
+        return 0;
+    g_typedef_array_len = 0;
+    g_typedef_array_dim_count = 0;
+    return 1;
+}
+
+void ct_find_row(int t)
+{
+    int row = ct_target(t);
+
+    if (ct_kind(t) != CT_POINTER || ct_kind(row) != CT_ARRAY)
+        return;
+    g_ptr_array_dim_count = ct_dimensions(row, g_ptr_array_dims, MAX_ARRAY_DIMS);
+    g_ptr_array_elem_size = row_bytes(ct_code(row), g_ptr_array_dims, g_ptr_array_dim_count);
+}
+
+/* What an expression of the type is as a value: an array is a pointer to its
+ * first element, and a function a pointer to it. */
+int ct_value(int t)
+{
+    return ct_parameter(t);
+}
+
+/* What `*` and `[]` give for the type, and what a call gives. */
+int ct_element(int t)
+{
+    t = ct_value(t);
+    return ct_kind(t) == CT_POINTER ? ct_target(t) : 0;
+}
+
+int ct_result(int t)
+{
+    if (ct_kind(t) == CT_POINTER)
+        t = ct_target(t);
+    return ct_kind(t) == CT_FUNCTION ? ct_target(t) : 0;
+}
+
+/* The bounds of an array type, outermost first; 0 if one is not known. */
+int ct_dimensions(int t, int *dims, int max)
+{
+    int n = 0;
+
+    for (; ct_kind(t) == CT_ARRAY; t = ct_target(t)) {
+        if (n >= max || ctypes[t].count <= 0)
+            return 0;
+        dims[n++] = ctypes[t].count;
+    }
+    return n;
+}
+
 /* The type code: an array has that of its innermost element, a function that of
  * its result, and more than two pointer levels are two. */
 int ct_code(int t)
@@ -221,6 +306,10 @@ static int ct_read_pointers(int type)
 }
 
 static int ct_read_declarator(int type);
+
+#define CT_MAX_DEPTH 200
+static int ct_depth;
+static int ct_reading;      /* a struct body in a declarator reads no declarator again */
 
 /* Skips to the token after the ')' that closes an open '('. */
 static void ct_skip_parenthesis(void)
@@ -314,6 +403,10 @@ static int ct_read_declarator(int type)
 {
     LexState start;
 
+    /* Deeper nesting than any program has: the type is not known. */
+    if (++ct_depth > CT_MAX_DEPTH)
+        return 0;
+
     type = ct_read_pointers(type);
     accept(TOK_FASTCALL);
     if (accept(TOK_ID))
@@ -358,8 +451,10 @@ int ct_declarator(int base)
     struct StructDef *defs;
     int type;
 
-    if (base == 0)
+    if (base == 0 || ct_reading)
         return 0;
+    ct_depth = 0;
+    ct_reading = 1;
     /* The parser mentions and defines the structs of a parameter list or a
      * bound again, under the same numbers. */
     defs = (struct StructDef *)xmalloc(sizeof(struct_defs));
@@ -368,6 +463,7 @@ int ct_declarator(int base)
     asm_suppress_depth++;
     type = ct_read_declarator(base);
     asm_suppress_depth--;
+    ct_reading = 0;
     typedef_parse_restore(&typedef_state);
     lex_restore(&start);
     g_decl = decl;
@@ -385,6 +481,45 @@ int ct_declarator(int base)
     nfield_defs = fields;
     nenum_consts = enums;
     g_anon_struct_counter = anonymous;
+    return type;
+}
+
+/* The type of the declarator at the lexer if the older fields may not hold all
+ * of it: something is grouped, or the base type names an array. */
+int ct_declarator_if_needed(int base)
+{
+    int t = base;
+
+    while (ct_kind(t) != CT_BASE && ct_kind(t) != CT_ARRAY && t > 0)
+        t = ct_target(t);
+    if (ct_kind(t) != CT_ARRAY && !ct_audit_enabled()) {
+        LexState start = lex_save();
+        int grouped;
+
+        while (accept('*'))
+            skip_type_qualifiers();
+        grouped = g_lex.tok.kind == '(';
+        lex_restore(&start);
+        if (!grouped)
+            return 0;
+    }
+    return ct_declarator(base);
+}
+
+/* The type name of a cast at the lexer. */
+int ct_type_name(void)
+{
+    LexState start = lex_save();
+    DeclState decl = g_decl;
+    TypedefParseState typedef_state;
+    int type;
+
+    typedef_parse_save(&typedef_state);
+    parse_base_type();
+    type = ct_declarator(g_base_ctype);
+    typedef_parse_restore(&typedef_state);
+    g_decl = decl;
+    lex_restore(&start);
     return type;
 }
 

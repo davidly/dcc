@@ -153,6 +153,7 @@ struct AstNode *ast_new(struct AstArena *ar, int kind)
     n->row_type = 0;
     n->row_ndims = 0;
     n->row_object = 0;
+    n->ctype = 0;
     memset(n->row_dims, 0, sizeof(n->row_dims));
     return n;
 }
@@ -191,11 +192,24 @@ void ast_row_copy(struct AstNode *n, const struct AstNode *from)
 {
     int i;
 
+    if (n->kind != AST_COMPOUND)    /* a line shares its place */
+        n->ctype = from->ctype;
     n->row_ndims = from->row_ndims;
     n->row_object = from->row_object;
     n->row_type = from->row_type;
     for (i = 0; i < AST_ROW_DIMS_MAX; ++i)
         n->row_dims[i] = from->row_dims[i];
+}
+
+/* Gives a node its table type, and the row that a pointer to an array has. */
+void ast_row_bind_type(struct AstNode *n, int ctype)
+{
+    int dims[AST_ROW_DIMS_MAX];
+    int row = ct_target(ctype);
+
+    n->ctype = ct_has_row(ctype) ? ctype : 0;
+    if (n->ctype != 0 && n->row_ndims == 0 && ct_kind(ctype) == CT_POINTER && ct_kind(row) == CT_ARRAY)
+        ast_row_store(n, 0, ct_code(row), ct_dimensions(row, dims, AST_ROW_DIMS_MAX), dims);
 }
 
 /* A symbol that is an array object, or a pointer to an array (the declared
@@ -208,7 +222,7 @@ static void ast_row_from_sym(struct AstNode *n, const struct Sym *s)
     int type;
 
     if (s == NULL || s->is_const_value || s->is_vla || s->dim_count <= 0 ||
-        s->dim_count > AST_ROW_DIMS_MAX || s->pointee_dim_count > 0 ||
+        s->dim_count > AST_ROW_DIMS_MAX ||
         s->runtime_stride_name[0] != 0)
         return;
     for (i = 0; i < s->dim_count; ++i)
@@ -232,20 +246,27 @@ void ast_row_bind_ident(struct AstNode *n, const struct Sym *s)
 {
     if (s != NULL && s->storage != SC_FUNC)
         ast_row_from_sym(n, s);
+    if (s != NULL && !s->is_const_value)
+        ast_row_bind_type(n, s->ctype);
 }
 
-void ast_row_bind_call(struct AstNode *call, const struct Sym *callee)
+void ast_row_bind_call(struct AstNode *call)
 {
+    const struct Sym *callee = call->a->kind == AST_IDENT ? call->a->sym : NULL;
+
     if (callee != NULL && callee->storage == SC_FUNC && !callee->is_array)
         ast_row_from_sym(call, callee);
+    ast_row_bind_type(call, ct_result(call->a->ctype));
 }
 
-/* A struct member that is an array object (`s.m`, `p->m`). */
+/* A struct member that is an array object (`s.m`, `p->m`), or a pointer to one. */
 void ast_row_bind_field(struct AstNode *n, const struct FieldDef *field)
 {
     int i;
     int bytes;
 
+    if (field != NULL)
+        ast_row_bind_type(n, field->ctype);
     if (field == NULL || !field->is_array || field->bit_width > 0 ||
         field->dim_count <= 0 || field->dim_count > 4)
         return;
@@ -282,16 +303,21 @@ static int ast_row_element(struct AstNode *n, const struct AstNode *from)
 
 void ast_row_bind_deref(struct AstNode *n)
 {
-    if (n->a != NULL)
+    if (n->a != NULL) {
         ast_row_element(n, n->a);
+        ast_row_bind_type(n, ct_element(n->a->ctype));
+    }
 }
 
 void ast_row_bind_address(struct AstNode *n)
 {
-    if (n->a == NULL || n->a->row_ndims == 0 || !n->a->row_object)
+    if (n->a == NULL)
         return;
-    ast_row_copy(n, n->a);
-    n->row_object = 0;
+    if (n->a->row_ndims != 0 && n->a->row_object) {
+        ast_row_copy(n, n->a);
+        n->row_object = 0;
+    }
+    ast_row_bind_type(n, ct_pointer(n->a->ctype));
 }
 
 /* The pointer an array object decays to: a pointer to its element row. */
@@ -313,18 +339,19 @@ static int ast_row_decay(struct AstNode *n, const struct AstNode *from)
 void ast_row_bind_value(struct AstNode *n, const struct AstNode *from)
 {
     ast_row_decay(n, from);
+    ast_row_bind_type(n, ct_value(from->ctype));
 }
 
 void ast_row_bind_arith(struct AstNode *n)
 {
     if ((n->op != '+' && n->op != '-') || n->a == NULL || n->b == NULL)
         return;
-    if (n->a->row_ndims != 0 && n->b->row_ndims != 0)
+    if ((n->a->row_ndims != 0 || n->a->ctype != 0) && (n->b->row_ndims != 0 || n->b->ctype != 0))
         return;
-    if (n->a->row_ndims != 0)
-        ast_row_decay(n, n->a);
+    if (n->a->row_ndims != 0 || n->a->ctype != 0)
+        ast_row_bind_value(n, n->a);
     else if (n->op == '+')
-        ast_row_decay(n, n->b);
+        ast_row_bind_value(n, n->b);
 }
 
 int ast_row_is_object(const struct AstNode *n)

@@ -355,7 +355,7 @@ struct Sym *ast_bind_overlay_find(const char *name)
 
 /* The data pointers a nested block or a for-init declares: a pointer object (any depth,
  * any pointee but a function) with no array, row (`T (*p)[N]` sets dim_count
- * on the pointer, a retained pointee row sets pointee_dim_count), runtime
+ * on the pointer, a row further behind sets ctype), runtime
  * stride or volatile qualification of the pointer or of what it points to. */
 static int bind_ptr_eligible(const struct AstBoundDecl *rec)
 {
@@ -365,7 +365,7 @@ static int bind_ptr_eligible(const struct AstBoundDecl *rec)
            v->storage == SC_LOCAL && !v->is_const_value && !v->is_array &&
            !v->is_vla && !v->is_volatile && !v->is_funcptr &&
            type_ptr_depth(v->type) > 0 && v->dim_count == 0 &&
-           v->pointee_dim_count == 0 && v->runtime_stride_name[0] == 0 &&
+           v->ctype == 0 && v->runtime_stride_name[0] == 0 &&
            !v->pointee_is_volatile && v->pointee_volatile_mask == 0 &&
            !type_is_struct_object(v->type);
 }
@@ -420,7 +420,7 @@ static int bind_volatile_eligible(const struct AstBoundDecl *rec)
     return bind_scalar_common(rec) && v->is_volatile && !v->is_const_value &&
            !type_is_struct_object(v->type) && !v->pointee_is_volatile &&
            v->pointee_volatile_mask == 0 && v->dim_count == 0 &&
-           v->pointee_dim_count == 0 && v->runtime_stride_name[0] == 0;
+           v->ctype == 0 && v->runtime_stride_name[0] == 0;
 }
 
 static int bind_float_eligible(const struct AstBoundDecl *rec)
@@ -450,7 +450,7 @@ static int bind_volatile_struct_eligible(const struct AstBoundDecl *rec)
 
     return bind_scalar_common(rec) && v->is_volatile && !v->is_const_value &&
            type_is_struct_object(v->type) && v->dim_count == 0 &&
-           v->pointee_dim_count == 0 && v->runtime_stride_name[0] == 0;
+           v->ctype == 0 && v->runtime_stride_name[0] == 0;
 }
 
 /* What the function-scope static families share: a visible block static that
@@ -462,7 +462,7 @@ static int bind_static_common(const struct AstBoundDecl *rec)
 
     return rec->visible && rec->is_object && rec->is_static && !rec->for_init &&
            v->storage == SC_GLOBAL && !v->is_const_value && !v->is_funcptr &&
-           (v->is_array || (v->dim_count == 0 && v->pointee_dim_count == 0 &&
+           (v->is_array || (v->dim_count == 0 && v->ctype == 0 &&
                             v->runtime_stride_name[0] == 0));
 }
 
