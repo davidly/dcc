@@ -65,7 +65,7 @@ static int ast_expr_is_null_pointer_constant(const struct AstNode *n)
     return 0;
 }
 
-static int ast_expr_is_array_decay(const struct AstNode *n)
+int ast_expr_is_array_decay(const struct AstNode *n)
 {
     struct Sym *s;
     if (n == NULL)
@@ -245,6 +245,8 @@ int ast_expr_type_for_sizeof(const struct AstNode *n)
      * to it may have lost a level. */
     if ((n->kind == AST_UNARY || n->kind == AST_INDEX) && n->row_ndims != 0 && !n->row_object)
         return type_add_ptr(n->row_type);
+    if ((n->kind == AST_UNARY || n->kind == AST_INDEX) && ast_deep_pointer_type(n) != 0)
+        return ast_deep_pointer_type(n);
     switch (n->kind) {
     case AST_INT_LIT:
         return n->type ? n->type : TYPE_INT;
@@ -338,7 +340,7 @@ int ast_expr_type_for_sizeof(const struct AstNode *n)
             if (ast_expr_is_array_decay(n->a))
                 return lt;
             lt = type_decay_ptr(lt);
-            return (lt & 15) == TYPE_VOID ? TYPE_CHAR : lt;
+            return (lt & 15) == TYPE_VOID && type_ptr_depth(lt) == 0 ? TYPE_CHAR : lt;
         }
         if (n->op == '&')
             return type_add_ptr(lt);
@@ -609,8 +611,8 @@ int ast_sizeof_expr_value(const struct AstNode *n)
         return 0;
     if (ast_row_is_object(n) && ast_row_bytes(n) > 0)
         return ast_row_bytes(n);
-    if (n->levels > 0 && !ast_row_is_object(n) && n->kind != AST_IDENT && n->kind != AST_MEMBER)
-        return 2;    /* a pointer, also where its type code has run out of levels */
+    if (ast_deep_pointer_type(n) != 0 && n->kind != AST_IDENT && n->kind != AST_MEMBER)
+        return 2;
     switch (n->kind) {
     case AST_IDENT:
         s = ast_ident_symbol(n);
@@ -1523,7 +1525,8 @@ static struct AstNode *p_unary_operand(struct AstArena *ar)
         if (k == '&' && ast_reject_address_of_rvalue(operand))
             return NULL;
         if (k == '*' && operand->kind == AST_UNARY && operand->op == '&' &&
-            operand->a->kind == AST_COMPOUND_LITERAL)
+            operand->a->kind == AST_COMPOUND_LITERAL &&
+            (type_is_struct_object(operand->a->type) || (operand->a->sym != NULL && operand->a->sym->is_array)))
             return operand->a;
         if (k == '*' && operand->kind == AST_UNARY && operand->op == '&' &&
             operand->a->kind == AST_IDENT) {
@@ -1787,7 +1790,7 @@ static struct AstNode *p_conditional(struct AstArena *ar)
                 ast_row_bind_value(conditional, else_e);
             else if (ast_cond_void_arm(else_e) > 0 ||
                      (ast_cond_void_arm(then_e) == 0 && ast_cond_void_arm(else_e) == 0))
-                ast_row_bind_value(conditional, ast_has_row_or_levels(then_e) ? then_e : else_e);
+                ast_row_bind_value(conditional, ast_has_table_type(then_e) ? then_e : else_e);
             return conditional;
         }
     }

@@ -484,13 +484,11 @@ int ct_declarator(int base)
     return type;
 }
 
-/* The type of the declarator at the lexer if the older fields may not hold all
- * of it: something is grouped, or the base type names an array. */
 /* The pointer levels of a type that has more than the two its code can hold,
- * or 0. Of an array these are the levels of an element. */
+ * or 0. An array has one more than its elements, as a value. */
 int ct_deep_levels(int t)
 {
-    int levels = 0;
+    int levels = ct_kind(t) == CT_ARRAY;
 
     while (ct_kind(t) == CT_ARRAY)
         t = ct_target(t);
@@ -503,10 +501,15 @@ int ct_deep_levels(int t)
  * all of it. */
 int ct_is_kept(int t)
 {
-    return ct_has_row(t) || ct_deep_levels(t) != 0 ||
-           (ct_kind(t) == CT_FUNCTION && ct_deep_levels(ct_target(t)) != 0);
+    if (ct_has_row(t) || ct_deep_levels(t) != 0)
+        return 1;
+    while (ct_kind(t) == CT_POINTER || ct_kind(t) == CT_ARRAY)
+        t = ct_target(t);
+    return ct_kind(t) == CT_FUNCTION && ct_deep_levels(ct_target(t)) != 0;
 }
 
+/* The type of the declarator at the lexer if the older fields may not hold all
+ * of it: something is grouped, or the base type names an array. */
 int ct_declarator_if_needed(int base)
 {
     int t = base;
@@ -522,7 +525,7 @@ int ct_declarator_if_needed(int base)
             skip_type_qualifiers();
             ++levels;
         }
-        grouped = g_lex.tok.kind == '(' || levels > 2;
+        grouped = g_lex.tok.kind == '(' || levels > 1;
         lex_restore(&start);
         if (!grouped)
             return 0;

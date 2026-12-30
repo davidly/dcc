@@ -234,6 +234,9 @@ remaining case needs suppression to survive argument substitution.
 | Reviewing the typed rows | An inlined call with a row parameter broke other inlined calls that used the same argument slot, an inlined `T *` parameter read a `void *` argument as bytes, a second step from a row of pointers (`tt[0] + n - 1`) had the size of what the pointers point to, and a cast to `T (**)[N]` lost its row | [trowslot.c](tests/trowslot.c) |
 | Reviewing BUG-387 (BUG-389) | `strcpy(d, c ? s : t)`, and other calls with arguments in registers, read a random address in a function of 50 to 96 blocks | [tcondarg.c](tests/tcondarg.c) |
 | Reviewing BUG-386 | `int *p = (int *)&n;` of an array, `*(p = &n)`, and `*&` of a compound literal or a variable-length array read an address instead of the element | [tarrcast.c](tests/tarrcast.c) |
+| Fixing BUG-317 (BUG-323) | A type code holds two pointer levels, so below a `char ***` a step, a subscript, a read and `sizeof` counted a level too few, and `***q` was rejected | [tptrlev.c](tests/tptrlev.c), [tptrdeep.c](tests/tptrdeep.c) |
+| Fixing BUG-316 (BUG-322) | `*q` of a `void **` was taken for a `char`: rejected in a comparison or a condition, and `sizeof *q` was 1 | [tvoidpp.c](tests/tvoidpp.c) |
+| Reviewing the typed rows (BUG-391) | A step from a pointer minus a call, `(p - f()) + 2`, moved by bytes | [tptrsub.c](tests/tptrsub.c) |
 | Counting omitted array lengths (BUG-307) | A cast of an array row was rejected as an argument, in a sum, in a comparison and in a subscript | [tcastrow.c](tests/tcastrow.c) |
 | Testing three pointer levels (BUG-388) | `*s.z[i]` of a member array of `char **` or `int **` read one character or was rejected | [tmemptr.c](tests/tmemptr.c) |
 | Reviewing the type table (BUG-383) | `f(*p++)` of a global pointer could pass what the pointer reads after the step | [tptrstep.c](tests/tptrstep.c) |
@@ -444,26 +447,9 @@ Reproducer: [bug316.c](tests/known-bugs/bug316.c).
 
 ## BUG-317
 
-A call through `*` of an array of function pointers (`(*f)(5)`) or of a pointer to
-a function pointer calls the wrong address, and `(**f)(5)` is rejected; `f[0](5)`
+A call through `*` of an array of function pointers (`(*f)(5)`), of a parameter
+`int (*a[2])(int)` or of a pointer to a function pointer calls the wrong address, and `(**f)(5)` is rejected; `f[0](5)`
 is right. Found reviewing `sizeof`. Reproducer: [bug317.c](tests/known-bugs/bug317.c).
-
-## BUG-322
-
-`*q` of a `void **` is taken for a `char`: a comparison or a condition with it is
-rejected and `sizeof *q` is 1. Found fixing BUG-316. The work so far is on the local
-branch `s6-sizeof-parked3`. Reproducer:
-[bug322.c](tests/known-bugs/bug322.c).
-
-## BUG-323
-
-A type holds two pointer levels, so a third is lost. `***q` of an `int ***q` is
-rejected, as is `***(pp + 1)` of an array of `int **`, and a call through `*` of a
-parameter `struct P *(*a[2])(void)`, or of a pointer to a function pointer whose
-result is a pointer, calls the wrong address. For a `char ***v`, `*v + 1`, `v[0]`,
-`&v[0][1]` and `sizeof **v` are right; the value of `**v` or `v[0][1]` is an error,
-and `char **t = *v;` first avoids it. Found fixing BUG-317.
-Reproducer: [bug323.c](tests/known-bugs/bug323.c).
 
 ## BUG-324
 
@@ -615,8 +601,6 @@ the bug ID to its section and use `—` for an issue number that has yet to be a
 | [BUG-315](#bug-315) | — | compile error | A member of a compound literal under `sizeof` in a constant expression is rejected |
 | [BUG-316](#bug-316) | — | wrong result | A store through `*` of an array of struct pointers writes the wrong value |
 | [BUG-317](#bug-317) | — | wrong result | A call through `*` of an array of function pointers calls the wrong address |
-| [BUG-322](#bug-322) | — | compile error | `*q` of a `void **` is taken for a `char` |
-| [BUG-323](#bug-323) | — | wrong result | A third pointer level is lost, which rejects `***q` or calls the wrong address |
 | [BUG-324](#bug-324) | — | compile error | A member through an assignment to an element or a dereference is rejected |
 | [BUG-325](#bug-325) | — | compile error | A pointer to a function pointer and two array forms of them cannot be declared without a typedef |
 | [BUG-329](#bug-329) | — | wrong result | `*` of a function pointer used as a value reads the code or is rejected |

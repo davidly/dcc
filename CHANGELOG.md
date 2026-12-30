@@ -129,8 +129,10 @@
   function reads the right element of a row of `char *` or struct pointers (BUG-385).
 - An inlined function with an `int *` parameter reads the right element when the argument is a
   `void *`. `tt[0] + n - 1` of an array `long *tt[2][3]` steps over pointers.
-- `*v + 1`, `++*v`, `&v[0][1]` and `sizeof **v` of a `char ***v` count pointers, not characters. A test
-  such as `!**v`, which read one byte of the pointer, is an error; use `char **t = *v;` first (BUG-323).
+- A pointer may have any number of levels: `**v`, `v[i][j]`, `*v + 1`, `++*v` and `sizeof **v` of a `char ***v`
+  are right, also through a `void *` argument of an inlined function (BUG-323).
+- `*q` of a `void **q` is a pointer in a comparison, a condition and `sizeof` (BUG-322).
+- `(p - f()) + 2` steps by elements after the call (BUG-391).
 - `int *p = (int *)&n;` of an array `n` points to its first element, and `*&` works for a compound literal and
   a variable-length array.
 - `strcpy(d, c ? s : t)` copies the right string in a function of 50 to 96 blocks (BUG-389).

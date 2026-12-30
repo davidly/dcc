@@ -20,6 +20,7 @@ row wide[3] = { { 1, 2, 3 }, { 4, 5, 70000L } };
 row *list[2] = { wide, wide + 1 };
 row **lists[2] = { list, list + 1 };
 row **rows = list;
+struct point (*pairs[2])[2] = { grid, grid + 1 };
 row ***deep = lists;
 struct holder h = { { { 1, 2, 3 }, { 4, 5, 6 } }, wide, list };
 int16_t (*planes)[3][4] = cube;
@@ -60,5 +61,6 @@ int main(void)
     ++*l;
     printf("%d %d\n", (int)(***l)[1], (int)(*(*l)--)[0][0]);
     printf("%d %d\n", (int)deep[1][0][0][1], (int)(***deep)[2]);
+    printf("%d %d %d\n", !*pairs[0], *pairs[i] && 1, *grid ? 3 : 4);    /* a row is never null */
     return 0;
 }

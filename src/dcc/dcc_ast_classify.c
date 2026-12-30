@@ -351,9 +351,24 @@ int ast_index_row_elem_type(const struct AstNode *n, int *out_elem)
     return 1;
 }
 
+/* `v[i]` of a pointer with more than two levels: the type table knows it. */
+int ast_index_deep_pointer_type(const struct AstNode *n, int *out_type)
+{
+    int type;
+    int no_deref;
+
+    if (n == NULL || n->kind != AST_INDEX || ast_deep_pointer_type(n) == 0 ||
+        !ast_index_subscript_supported(n->b) || !ast_pointer_expr_type(n->a, &type, &no_deref))
+        return 0;
+    *out_type = ast_deep_pointer_type(n);
+    return 1;
+}
+
 int ast_index_composite_elem_type(const struct AstNode *n, int *out_elem)
 {
     struct Sym *s;
+    if (ast_index_deep_pointer_type(n, out_elem))
+        return 1;
     if (ast_index_symbol_nd_elem_type(n, out_elem))
         return 1;
     if (ast_index_deref_pointer_array_collect(n, &s, NULL, NULL, NULL, out_elem))
@@ -1371,8 +1386,10 @@ int ast_pointer_expr_type(const struct AstNode *n, int *out_type,
         base = no_deref ? ptr_type : type_decay_ptr(ptr_type);
         if (n->row_ndims != 0 && !n->row_object)
             base = type_add_ptr(n->row_type);
-        if ((base & 15) == TYPE_VOID)
+        if ((base & 15) == TYPE_VOID && type_ptr_depth(base) == 0)
             base = TYPE_CHAR;
+        if (ast_deep_pointer_type(n) != 0)
+            base = ast_deep_pointer_type(n);
         if (type_ptr_depth(base) <= 0)
             return 0;
         *out_type = base;
@@ -1393,7 +1410,7 @@ int ast_pointer_expr_type(const struct AstNode *n, int *out_type,
             *out_no_deref = ast_decayed_no_deref(n->b, no_deref);
             return 1;
         }
-        if (n->op == '-' && ast_pointer_expr_type(n->b, &ptr_type, &no_deref))
+        if (n->op == '-' && ast_pointer_expr_type(n->b, &base, &elem_size))
             return 0;
         elem_size = type_index_elem_size(ptr_type);
         if (!ast_index_subscript_supported(n->b) &&
@@ -1420,8 +1437,9 @@ int ast_pointer_expr_type(const struct AstNode *n, int *out_type,
         return 1;
 
     case AST_INDEX:
-        if (ast_index_symbol_nd_elem_type(n, &member_type) &&
-            type_ptr_depth(member_type) > 0 && type_size(member_type) == 2) {
+        if (ast_index_deep_pointer_type(n, &member_type) ||
+            (ast_index_symbol_nd_elem_type(n, &member_type) &&
+             type_ptr_depth(member_type) > 0 && type_size(member_type) == 2)) {
             *out_type = member_type;
             *out_no_deref = 0;
             return 1;
@@ -1611,7 +1629,7 @@ int ast_deref_lvalue_plain_int_type(const struct AstNode *n, int *out_type)
         if (type_ptr_depth(s->type) <= 0)
             return 0;
         base = type_decay_ptr(s->type);
-        if ((base & 15) == TYPE_VOID)
+        if ((base & 15) == TYPE_VOID && type_ptr_depth(base) == 0)
             base = TYPE_CHAR;
         if (!ast_is_plain_int_type(base))
             return 0;
@@ -1624,7 +1642,7 @@ int ast_deref_lvalue_plain_int_type(const struct AstNode *n, int *out_type)
     if (!ast_pointer_expr_type(n->a, &ptr_type, &no_deref))
         return 0;
     base = no_deref ? ptr_type : type_decay_ptr(ptr_type);
-    if ((base & 15) == TYPE_VOID)
+    if ((base & 15) == TYPE_VOID && type_ptr_depth(base) == 0)
         base = TYPE_CHAR;
     if (!ast_is_plain_int_type(base))
         return 0;
@@ -1657,7 +1675,7 @@ int ast_deref_lvalue_type(const struct AstNode *n, int *out_type)
         if (type_ptr_depth(s->type) <= 0)
             return 0;
         base = type_decay_ptr(s->type);
-        if ((base & 15) == TYPE_VOID)
+        if ((base & 15) == TYPE_VOID && type_ptr_depth(base) == 0)
             base = TYPE_CHAR;
         *out_type = base;
         return 1;
@@ -1665,8 +1683,10 @@ int ast_deref_lvalue_type(const struct AstNode *n, int *out_type)
     if (!ast_pointer_expr_type(n->a, &ptr_type, &no_deref))
         return 0;
     base = no_deref ? ptr_type : type_decay_ptr(ptr_type);
-    if ((base & 15) == TYPE_VOID)
+    if ((base & 15) == TYPE_VOID && type_ptr_depth(base) == 0)
         base = TYPE_CHAR;
+    if (ast_deep_pointer_type(n) != 0)
+        base = ast_deep_pointer_type(n);
     *out_type = base;
     return 1;
 }
@@ -2120,6 +2140,8 @@ int ast_deref_pointer_word_read(const struct AstNode *n)
         return 0;
     if (!ast_pointer_expr_type(n->a, &ptr_type, &no_deref))
         return 0;
+    if (ast_row_is_object(n))   /* the value of a row is its address */
+        return 1;
     base = no_deref ? ptr_type : type_decay_ptr(ptr_type);
     if (type_ptr_depth(base) <= 0 || type_size(base) != 2)
         return 0;

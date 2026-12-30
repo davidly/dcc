@@ -44,5 +44,6 @@ int main(void)
     printf("%d %d\n", assigned(), literal());
     printf("%d %d\n", variable(3), second(&n));
     printf("%d\n", local());
+    printf("%d %d %d %s\n", *&(int16_t){ 5 }, *&(char){ 6 }, *&(int32_t){ 70000L } == 70000L, *&(char *){ "abc" });
     return 0;
 }

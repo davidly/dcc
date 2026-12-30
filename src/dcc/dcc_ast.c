@@ -147,13 +147,13 @@ struct AstNode *ast_new(struct AstArena *ar, int kind)
     memcpy(n->file, file, file_len);
     n->line = g_lex.tok_line;
     n->pos = g_lex.tok_start_pos;
+    n->pointee_volatile_mask = 0;
     n->end_file = NULL;
     n->end_line = 0;
     n->height = 0;
     n->row_type = 0;
     n->row_ndims = 0;
     n->row_object = 0;
-    n->levels = 0;
     n->ctype = 0;
     memset(n->row_dims, 0, sizeof(n->row_dims));
     return n;
@@ -197,21 +197,27 @@ void ast_row_copy(struct AstNode *n, const struct AstNode *from)
         n->ctype = from->ctype;
     n->row_ndims = from->row_ndims;
     n->row_object = from->row_object;
-    n->levels = from->levels;
     n->row_type = from->row_type;
     for (i = 0; i < AST_ROW_DIMS_MAX; ++i)
         n->row_dims[i] = from->row_dims[i];
 }
 
-/* Gives a node its table type, and the row that a pointer to an array has. */
-void ast_row_bind_type(struct AstNode *n, int ctype)
+/* Gives a node its table type, and the row that a pointer to an array has. A
+ * type that the code and the dimensions hold in full is not kept, unless it is
+ * what a pointer with more than two levels leaves: `from` is that of the operand. */
+static void ast_row_bind_type(struct AstNode *n, int ctype, int from)
 {
     int dims[AST_ROW_DIMS_MAX];
     int row = ct_target(ctype);
 
-    n->ctype = ct_has_row(ctype) ? ctype : 0;
-    if (n->ctype != 0 && n->row_ndims == 0 && ct_kind(ctype) == CT_POINTER && ct_kind(row) == CT_ARRAY)
+    n->ctype = ct_is_kept(ctype) ||
+               (ct_kind(ctype) == CT_POINTER && from != 0 && !ct_has_row(from)) ? ctype : 0;
+    if (n->ctype == 0 || ct_kind(ctype) != CT_POINTER || ct_kind(row) != CT_ARRAY)
+        return;
+    if (n->row_ndims == 0)
         ast_row_store(n, 0, ct_code(row), ct_dimensions(row, dims, AST_ROW_DIMS_MAX), dims);
+    else    /* the code of a symbol has a level too few for a row of `T **` */
+        n->row_type = ct_code(row);
 }
 
 /* A symbol that is an array object, or a pointer to an array (the declared
@@ -244,29 +250,25 @@ static void ast_row_from_sym(struct AstNode *n, const struct Sym *s)
     ast_row_store(n, 0, type, s->dim_count, dims);
 }
 
-#define AST_LEVELS_MAX 100
-
-/* The levels of the value of an object: an array adds the one to its element. */
-static int ast_value_levels(int ctype, int is_array)
+/* The type code of a pointer that the type table knows. The code of the pointer
+ * it came from may have had a level too few. 0 for any other node, and for a
+ * pointer to a row. */
+int ast_deep_pointer_type(const struct AstNode *n)
 {
-    int levels = ct_deep_levels(ctype);
-
-    return levels > 0 && levels < AST_LEVELS_MAX ? levels + (is_array != 0) : 0;
+    return ct_kind(n->ctype) == CT_POINTER && n->row_ndims == 0 ? ct_code(n->ctype) : 0;
 }
 
-int ast_has_row_or_levels(const struct AstNode *n)
+int ast_has_table_type(const struct AstNode *n)
 {
-    return n->row_ndims != 0 || n->ctype != 0 || n->levels != 0;
+    return n->row_ndims != 0 || n->ctype != 0;
 }
 
 void ast_row_bind_ident(struct AstNode *n, const struct Sym *s)
 {
     if (s != NULL && s->storage != SC_FUNC)
         ast_row_from_sym(n, s);
-    if (s != NULL && !s->is_const_value) {
-        ast_row_bind_type(n, s->ctype);
-        n->levels = (unsigned char)ast_value_levels(s->ctype, s->is_array);
-    }
+    if (s != NULL && !s->is_const_value)
+        ast_row_bind_type(n, s->ctype, 0);
 }
 
 void ast_row_bind_call(struct AstNode *call)
@@ -275,9 +277,7 @@ void ast_row_bind_call(struct AstNode *call)
 
     if (callee != NULL && callee->storage == SC_FUNC && !callee->is_array)
         ast_row_from_sym(call, callee);
-    ast_row_bind_type(call, ct_result(call->a->ctype));
-    if (callee != NULL && callee->storage == SC_FUNC)
-        call->levels = (unsigned char)ast_value_levels(ct_result(callee->ctype), 0);
+    ast_row_bind_type(call, ct_result(call->a->ctype), 0);
 }
 
 /* A struct member that is an array object (`s.m`, `p->m`), or a pointer to one. */
@@ -286,10 +286,8 @@ void ast_row_bind_field(struct AstNode *n, const struct FieldDef *field)
     int i;
     int bytes;
 
-    if (field != NULL) {
-        ast_row_bind_type(n, field->ctype);
-        n->levels = (unsigned char)ast_value_levels(field->ctype, field->is_array);
-    }
+    if (field != NULL)
+        ast_row_bind_type(n, field->ctype, 0);
     if (field == NULL || !field->is_array || field->bit_width > 0 ||
         field->dim_count <= 0 || field->dim_count > 4)
         return;
@@ -328,11 +326,7 @@ void ast_row_bind_deref(struct AstNode *n)
 {
     if (n->a != NULL) {
         ast_row_element(n, n->a);
-        ast_row_bind_type(n, ct_element(n->a->ctype));
-        if (n->a->levels > 0)
-            n->levels = (unsigned char)(n->a->levels - !ast_row_is_object(n));
-        else    /* an element of a row, whose type has the levels again */
-            n->levels = (unsigned char)ast_value_levels(ct_element(n->a->ctype), ast_row_is_object(n));
+        ast_row_bind_type(n, ct_element(n->a->ctype), n->a->ctype);
     }
 }
 
@@ -344,9 +338,10 @@ void ast_row_bind_address(struct AstNode *n)
         ast_row_copy(n, n->a);
         n->row_object = 0;
     }
-    ast_row_bind_type(n, ct_pointer(n->a->ctype));
-    if (n->a->levels > 0 && !ast_row_is_object(n->a))
-        n->levels = (unsigned char)(n->a->levels + (n->a->levels < AST_LEVELS_MAX));
+    if (n->a->ctype != 0)
+        ast_row_bind_type(n, ct_pointer(n->a->ctype), n->a->ctype);
+    else if ((n->a->kind == AST_IDENT || n->a->kind == AST_MEMBER) && !ast_expr_is_array_decay(n->a))
+        ast_row_bind_type(n, ct_pointer(ct_from_code(ast_expr_type_for_sizeof(n->a))), 0);
 }
 
 /* The pointer an array object decays to: a pointer to its element row. */
@@ -368,27 +363,25 @@ static int ast_row_decay(struct AstNode *n, const struct AstNode *from)
 void ast_row_bind_value(struct AstNode *n, const struct AstNode *from)
 {
     ast_row_decay(n, from);
-    ast_row_bind_type(n, ct_value(from->ctype));
-    n->levels = from->levels;
+    ast_row_bind_type(n, ct_value(from->ctype), from->ctype);
 }
 
 void ast_row_bind_cast(struct AstNode *cast, int ctype)
 {
-    ast_row_bind_type(cast, ctype);
-    cast->levels = (unsigned char)ast_value_levels(ctype, 0);
+    ast_row_bind_type(cast, ctype, 0);
 }
 
 void ast_row_bind_arith(struct AstNode *n)
 {
     if ((n->op != '+' && n->op != '-') || n->a == NULL || n->b == NULL)
         return;
-    if (ast_has_row_or_levels(n->a) && ast_has_row_or_levels(n->b))
+    if (ast_has_table_type(n->a) && ast_has_table_type(n->b))
         return;
     /* a difference from a pointer whose code holds all of it is an integer */
-    if (n->op == '-' && n->a->levels > 0 &&
+    if (n->op == '-' && n->a->ctype != 0 && !ct_has_row(n->a->ctype) &&
         (type_ptr_depth(ast_expr_type_for_sizeof(n->b)) > 0 || ast_bound_pointer_type(n->b) != 0))
         return;
-    if (ast_has_row_or_levels(n->a))
+    if (ast_has_table_type(n->a))
         ast_row_bind_value(n, n->a);
     else if (n->op == '+')
         ast_row_bind_value(n, n->b);

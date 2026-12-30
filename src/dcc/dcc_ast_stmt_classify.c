@@ -908,7 +908,8 @@ int ast_index_lvalue_elem_type(const struct AstNode *n, int *out_type)
         return 0;
     if (!ast_index_subscript_supported(n->b))
         return 0;
-    if (ast_index_symbol_nd_elem_type(n, &elem) ||
+    if (ast_index_deep_pointer_type(n, &elem) ||
+        ast_index_symbol_nd_elem_type(n, &elem) ||
         ast_index_deref_pointer_array_collect(n, &s, NULL, NULL, NULL, &elem) ||
         ast_index_2d_array_elem_type(n, &elem) ||
         ast_index_pointer_expr_elem_type(n, &elem) ||
