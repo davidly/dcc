@@ -16,7 +16,11 @@ static int16_t buf[24];
 static row *none(int16_t k), (*two)[2], *one, three;
 brow (*b2)[2] = (brow (*)[2])buf, *b1 = (brow *)buf;
 row *a2 = (row *)(int16_t *)buf, *a3;
+#ifdef _DCC_
 implicit = 5, second = 6;
+#else
+int implicit = 5, second = 6; /* native compilers reject the form without a type */
+#endif
 
 static int16_t middle(row *r) { return (*r)[1]; }
 static St *cast(row *r, int k) { return (St *)*r + k; }
