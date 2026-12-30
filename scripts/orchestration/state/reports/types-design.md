@@ -77,20 +77,27 @@ Each lands alone, with all checks of the workflow.
 BUG-316 and BUG-317 may have a cause of their own in the lowering of `*`; landing 5 or 7 will show it. BUG-323 was not on the list of the prompt
 and belongs to it.
 
-## Left by the review of landing 1
+## Landing 2 as built
 
-Harmless while only the audit uses the reader. Each must be gone before ordinary compiles use the number it concerns:
+Parked on `types-rows-parked` after two BLOCKING reviews: see `types2.md` for the open findings.
 
-- Landing 2: store `typedefs[].ctype` always, not only under the audit. Without it an array or function typedef has the number of its scalar.
-- Landing 2: `ct_base` rebuilds pointers from the type code, which stops at two levels. The first file-scope declarator and parameters lose the
-  third level (`int ***p`, `PA **p`). The callers must hand over the base before they read its pointers.
-- Landing 2: `ast_lookahead_siblings` leaves its own value in `g_base_ctype`. Take the number from `DeclBase`, never from the global.
-- Landing 2: a bound that names an earlier parameter is read at file scope (`int g(int n, int (*a)[sizeof n])`).
-- Landing 2: BUG-382, a parameter `A z[2]` of an array typedef `A`.
-- Before any ordinary compile reads a declarator twice: struct bodies nested in parameter lists double the time per level, and 20000
-  parentheses overflow the stack. The reader must replace the old one, not run beside it.
-- Landing 2: `ct_hash` gives array(t, c) and array(t + 1, c - 31) the same hash. No slowdown seen; mix better when the table gets busy.
+The first version did without the table: a typedef says which type its dimensions belong to (`array_base_type`), and "one pointer above that
+type" was the test for a row. Its review found valid programs that lost the row behind two pointers, so the second version uses the table.
+
+- `Sym.ctype`, `FieldDef.ctype` and `AstNode.ctype` hold the entry, but only if an array lies behind a pointer or a function (`ct_has_row`).
+  All other types keep 0 and the old rules, which is why ordinary programs compile to the same code.
+- `ast_row_bind_type` derives the row of a node from its entry; `*`, `[]`, `&`, a call, a cast, `+`, `?:` and `=` pass the entry on.
+- The declarator is read a second time only if the base type names an array or something is grouped (`ct_declarator_if_needed`).
+- `parse_global_row_address` folds an address constant from the expression if it goes through a row; the token parsers do the rest.
+- The clone of an inlined body copies the rows, and an argument with other rows than its parameter gets a cast.
+
+This brought forward BUG-277, 280, 284, 299, 328, 337, 355, 356, 367 and 371. BUG-366 stays open: `Fn *t[]` needs BUG-317 first.
+
+## Left for later landings
+
+- `ct_hash` gives array(t, c) and array(t + 1, c - 31) the same hash. No slowdown seen; mix better when the table gets busy.
 - Landing 7: parameters after the 16th are dropped, so different function types can share a number.
+- Rows with a run-time size keep the old rules (BUG-332).
 
 ## Where it can go wrong
 

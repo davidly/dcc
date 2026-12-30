@@ -844,3 +844,13 @@ Probes and generators for the parked sizeof step: repro-s6/probes (362 programs)
 - Next: landing 2, file-scope declarations (BUG-368, 369, 370, 366, and BUG-382). Read "Left by the review of landing 1" in the design first. Tests are on the branch `s6-declarators-parked`.
 - `DCC_CTYPE_AUDIT=1` compares the table with the old fields; script `repro-s6/types/ctype-audit.py`. 10 lines are left, all known faults of the old fields.
 - Dead-code limit 2. Next free bug number: BUG-383. Parked: `s6-sizeof-parked3`, `s6-callee-parked`, `s6-sizeof-elem-parked`, `s6-rowstep-parked`, `s6-declarators-parked`.
+- 2026-12-30: landing 1 pushed as b9514fcd. Landing 2 started: worktree `~/dcc-wt/ty`, branch `types-globals`, parent `~/dcc-wt/typ`; approach in `reports/types-design.md`.
+- 2026-12-30: landing 1 CI green. Landing 2 is commit bc697bb3 on `types-globals`: BUG-198, 318, 368, 369, 370, 382 and half of 277 fixed; suite passes. Proof, sanitizers and review (`reports/types2-review.md`) started. Then census (B0 is the raw file of ast-coverage-s6nar, not the parent), prepush, report `reports/types2.md`, land. Test scripts: `repro-s6/types/landing2/`.
+- 2026-12-30: landing 2 (rows) was BLOCKING in two reviews: parked on `types-rows-parked` (c1b69119), open findings in `reports/types2.md`. BUG-383 alone is e643c785 on `types-step`, worktree `~/dcc-wt/ty`; its checks run. BUG-384 and 385 recorded there.
+- 2026-12-30: Dave agreed to a third version of the rows in two landings: 2a file-scope declarations (BUG-368, 369, 370, 382), branch `types-decl`, worktree `~/dcc-wt/tyd`; 2b row expressions with findings 1 to 5 of `reports/types2.md` fixed.
+
+## CURRENT STATE / WHERE TO RESUME (2026-12-30, type representation, BUG-383; supersedes the entry above; the session resumes from THIS entry)
+- BUG-383 landed alone (e643c785, report `reports/step383.md`). Landing 2 is parked on `types-rows-parked`, open findings in `reports/types2.md`.
+- Dave agreed to a third version in two landings. 2a: declaration lists (BUG-368, 369), branch `types-decl`, worktree `~/dcc-wt/tyd`, commit 754aa860, review `reports/types2a-review.md`. BUG-370 and 382 moved to 2b, because they let in programs that need the row expressions.
+- 2b: rows in expressions and typedefs of row pointers, from `types-rows-parked`, with findings 1 to 5 fixed. It removes the exceptions of 2a (`array_behind_pointer`, `left_typedef`).
+- Generator for lists: `repro-s6/types/landing2/dl.py`. Next free bug number: BUG-386. Dead-code limit 2. Parked: `types-rows-parked`, `s6-sizeof-parked3`, `s6-callee-parked`, `s6-sizeof-elem-parked`, `s6-rowstep-parked`, `s6-declarators-parked`.
