@@ -117,6 +117,7 @@
 - `f(*p++)` of a global pointer `p` no longer passes what `p` reads after the step (BUG-383).
 - `int *p = *&n;` of an array points to its first element (BUG-386), and dccpeep no longer overwrites a
   string address in BC with a global that is tested three times (BUG-387).
+- A `__fastcall` function of your own named `_real`, like the runtime's entry `__real`, gets its argument.
 - A block object is found by its declaration in every stage of the compiler, no
   longer by its spelling.
 

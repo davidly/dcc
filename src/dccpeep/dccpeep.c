@@ -2991,6 +2991,54 @@ int peep_call_uses_stack_args_only(const char *s)
  * Shared liveness deliberately treats opaque calls as reading every register.
  * Refine that proof for cache rewrites using the existing call ABI classifier,
  * following every CFG successor and preserving explicit register reads. */
+/* A call of the runtime entry `name`, not of a function of the program that has
+ * its name (`_pchr` is `__pchr` here too). */
+static int peep_calls_runtime(int at, const char *name)
+{
+    return eq(at, name) && !name_is_listed(&fastcall_names, name + 5);
+}
+
+/* The entries of the runtime that do not read B or C, without the two
+ * underscores, sorted. Whether they keep BC is not said. An entry that is
+ * missing here costs speed. These read BC: __bdosf, __bhlf, __bhf, __msf,
+ * __mcf, __ncf, __cmpf, __mhf, __m1s, __m1u, __m1q, __m1mu and __m88u. */
+static const char *const bc_free_entries[] = {
+    "asfl", "caa", "can", "cct", "cdg", "cgr", "chf", "clo", "conout",
+    "cpr", "cpu", "csp", "ctl", "ctu", "cup", "cxd", "d10u", "divs", "divu", "fabs",
+    "faf", "fdf", "fdiv", "feqf", "ffi", "ffl", "ffu", "fful", "fgef", "fgetc",
+    "fgtf", "fif", "finf", "flef", "flf", "fltf", "fmadd", "fmaf", "fmf", "fnan",
+    "fnef", "fpc", "fps", "frcoal", "fsf", "fsgn", "fuf", "fulf", "fzro", "gchr",
+    "getc", "gtch", "icf", "kbht", "lcnv", "lds", "ldu", "les", "leu", "lgs", "lgu",
+    "lks", "lku", "lms", "lmu", "lmul", "ltim", "lts", "ltu", "mcmp", "mcpy", "mlh",
+    "mmov", "mods", "modu", "mset", "mulu", "ncat", "ncmp", "ncpy", "pchr", "pfehx",
+    "pfeoc", "putc", "q2u", "rcf", "real", "scat", "scf", "schr", "scmp", "scol",
+    "scpy", "scsp", "sdivmod", "sdup", "sicm", "slen", "slf", "smf", "spbr", "ssf",
+    "sspn", "sstr", "stok", "stol", "stou", "tmcv", "udivmod",
+};
+
+static int peep_call_ignores_bc(int at)
+{
+    char call[MAX_LINE];
+    int low = 0;
+    int high = (int)(sizeof(bc_free_entries) / sizeof(*bc_free_entries)) - 1;
+
+    strip_peep_comment_copy(call, lines[at]);
+    if (strncmp(call, "call __", 7) != 0 || name_is_listed(&fastcall_names, call + 5))
+        return 0;
+    while (low <= high) {
+        int middle = (low + high) / 2;
+        int order = strcmp(call + 7, bc_free_entries[middle]);
+
+        if (order == 0)
+            return 1;
+        if (order < 0)
+            high = middle - 1;
+        else
+            low = middle + 1;
+    }
+    return 0;
+}
+
 /* What the instruction at a line reads and writes: registers in the low 16
  * bits, flags in the high 16. Returns 1 if that is not known. */
 static int peep_value_effects(int at, const PeepLineInfo *info,
@@ -3020,7 +3068,7 @@ static int peep_value_effects(int at, const PeepLineInfo *info,
         register_writes = PEEP_REG_HL;
         flag_reads = flag_writes = 0;
         unknown = 0;
-    } else if (eq(at, "call __smf")) {
+    } else if (peep_calls_runtime(at, "call __smf")) {
         /* Fast strcmp reads DE/HL and preserves BC. */
         register_reads = PEEP_REG_DE | PEEP_REG_HL;
         register_writes = register_reads | PEEP_REG_A;
@@ -3028,7 +3076,7 @@ static int peep_value_effects(int at, const PeepLineInfo *info,
         flag_writes = PEEP_FLAG_C | PEEP_FLAG_Z |
                       PEEP_FLAG_S | PEEP_FLAG_PV;
         unknown = 0;
-    } else if (eq(at, "call __scf")) {
+    } else if (peep_calls_runtime(at, "call __scf")) {
         /* Fast strcpy reads DE/HL and keeps the result in BC. */
         register_reads = PEEP_REG_DE | PEEP_REG_HL;
         register_writes = register_reads | PEEP_REG_A | PEEP_REG_BC;
@@ -3036,12 +3084,12 @@ static int peep_value_effects(int at, const PeepLineInfo *info,
         flag_writes = PEEP_FLAG_C | PEEP_FLAG_Z |
                       PEEP_FLAG_S | PEEP_FLAG_PV;
         unknown = 0;
-    } else if (eq(at, "call __mulu")) {
+    } else if (peep_calls_runtime(at, "call __mulu")) {
         /* Multiply takes DE/HL and saves/restores BC and AF. */
         register_reads = register_writes = PEEP_REG_DE | PEEP_REG_HL;
         flag_reads = flag_writes = 0;
         unknown = 0;
-    } else if (eq(at, "call __sdivmod") || eq(at, "call __mods")) {
+    } else if (peep_calls_runtime(at, "call __sdivmod") || peep_calls_runtime(at, "call __mods")) {
         /* Division takes DE/HL, preserves BC and clobbers AF. */
         register_reads = PEEP_REG_DE | PEEP_REG_HL;
         register_writes = register_reads | PEEP_REG_A;
@@ -3118,7 +3166,7 @@ int peep_values_dead_after(int line, unsigned registers, unsigned flags)
         /* __real and __pchr are the stack-argument entries of realloc and
          * putchar. */
         if (peep_call_uses_stack_args_only(lines[at]) ||
-            eq(at, "call __real") || eq(at, "call __pchr"))
+            peep_calls_runtime(at, "call __real") || peep_calls_runtime(at, "call __pchr"))
             continue;
         /* C returns expose DE:HL, a word return only HL. A, BC and flags
          * are caller-clobbered. */
@@ -3205,7 +3253,8 @@ static unsigned char *peep_bc_live_after(void)
                 if (info == NULL || flow == NULL) {
                     out = 3;
                 } else if (peep_call_uses_stack_args_only(lines[at]) ||
-                           eq(at, "call __real") || eq(at, "call __pchr") ||
+                           peep_calls_runtime(at, "call __real") ||
+                           peep_calls_runtime(at, "call __pchr") ||
                            eq(at, "ret")) {
                     continue;
                 } else {
@@ -3216,8 +3265,10 @@ static unsigned char *peep_bc_live_after(void)
 
                         out |= next < start || next >= func_end ? 3u : live[next];
                     }
-                    if (eq(at, "ex de,hl")) {
+                    if (eq(at, "ex de,hl") || peep_call_ignores_bc(at)) {
                         /* passes B and C on */
+                    } else if (!strcmp(info->mnemonic, "djnz")) {
+                        out |= 1;
                     } else if (peep_value_effects(at, info, &reads, &writes)) {
                         out = 3;
                     } else {
