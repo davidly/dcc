@@ -251,6 +251,7 @@ remaining case needs suppression to survive argument substitution.
 | Fixing BUG-326 (BUG-332) | Rows of a two-dimensional variable-length array: `&v[2] - v` counted elements, `*(v[1] + 2)` read the wrong element, and `**m` of an array of pointers gave the address of the row | [tvlarow.c](tests/tvlarow.c), [tvlaadr.c](tests/tvlaadr.c) |
 | Reviewing BUG-332 (BUG-402) | `++*(c ? &a : &b);` changed nothing: the address that a `?:` chooses had no slot | [tincsel.c](tests/tincsel.c) |
 | Reviewing BUG-332 (BUG-403) | `*(int *)(p = v + 2)` read the wrong address when the cast changed nothing | [tasgcst.c](tests/tasgcst.c) |
+| Reviewing BUG-332 (BUG-404) | A negative difference of byte pointers behind `?:` was widened to `long` as an unsigned number (fixed with BUG-332) | [tdifsel.c](tests/tdifsel.c) |
 | Counting omitted array lengths (BUG-307) | A cast of an array row was rejected as an argument, in a sum, in a comparison and in a subscript | [tcastrow.c](tests/tcastrow.c) |
 | Testing three pointer levels (BUG-388) | `*s.z[i]` of a member array of `char **` or `int **` read one character or was rejected | [tmemptr.c](tests/tmemptr.c) |
 | Reviewing the type table (BUG-383) | `f(*p++)` of a global pointer could pass what the pointer reads after the step | [tptrstep.c](tests/tptrstep.c) |
@@ -570,12 +571,6 @@ A call through `*` of a sum, a comma or a `?:` that holds the address of a funct
 pointer (`(*(&f + k))(9)`) jumps to the wrong address; `(&f + k)[0](9)` is right.
 Found reviewing BUG-317. Reproducer: [bug395.c](tests/known-bugs/bug395.c).
 
-## BUG-404
-
-A difference of byte pointers with a `?:` in one of them (`v[1] - (i ? v : v)[2]`) is
-widened to `long` as an unsigned number, so a negative one becomes positive. Found
-reviewing BUG-332. Reproducer: [bug404.c](tests/known-bugs/bug404.c).
-
 ## BUG-405
 
 Nested members of struct results, `f(f(f(k).m).m).m`, take four times as long to
@@ -624,5 +619,4 @@ the bug ID to its section and use `—` for an issue number that has yet to be a
 | [BUG-380](#bug-380) | — | wrong result | A loop counter is kept in a byte although a `goto` or a compound literal takes it over 255 |
 | [BUG-390](#bug-390) | — | wrong result | `sizeof` of the type name of an array of pointers to arrays gives the size of one pointer |
 | [BUG-395](#bug-395) | — | wrong result | A call through `*(&f + k)` of a function pointer jumps to the wrong address |
-| [BUG-404](#bug-404) | — | wrong result | A negative difference of byte pointers behind `?:` is widened as unsigned |
 | [BUG-405](#bug-405) | — | compile time | Nested members of struct results take exponential time to compile |
