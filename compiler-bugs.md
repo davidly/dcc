@@ -248,6 +248,7 @@ remaining case needs suppression to survive argument substitution.
 | Fixing BUG-396 (BUG-398) | A member of the struct returned by a function called as `(f)()` stopped the compiler with an internal error | [tcallpar.c](tests/tcallpar.c) |
 | Reviewing BUG-398 (BUG-401) | `f(x).m` in a `static inline` function read a struct result that had no place in the frame of the caller | [tinlsret.c](tests/tinlsret.c) |
 | Fixing BUG-396 (BUG-400) | With `-gline` a program whose array initialisers became one copy loop lost the `;@dcc-var` records of its locals, and dcc-debug-host refused to load it | [test_line_debug.py](scripts/tests/test_line_debug.py) |
+| Fixing BUG-326 (BUG-332) | Rows of a two-dimensional variable-length array: `&v[2] - v` counted elements, `*(v[1] + 2)` read the wrong element, and `**m` of an array of pointers gave the address of the row | [tvlarow.c](tests/tvlarow.c), [tvlaadr.c](tests/tvlaadr.c) |
 | Counting omitted array lengths (BUG-307) | A cast of an array row was rejected as an argument, in a sum, in a comparison and in a subscript | [tcastrow.c](tests/tcastrow.c) |
 | Testing three pointer levels (BUG-388) | `*s.z[i]` of a member array of `char **` or `int **` read one character or was rejected | [tmemptr.c](tests/tmemptr.c) |
 | Reviewing the type table (BUG-383) | `f(*p++)` of a global pointer could pass what the pointer reads after the step | [tptrstep.c](tests/tptrstep.c) |
@@ -477,13 +478,6 @@ A cast to a pointer to a function pointer that is written without a typedef,
 `(int (**)(int))v`, loses its outer `*`, so a call through it goes to the wrong
 address. Found fixing BUG-317. Reproducer: [bug331.c](tests/known-bugs/bug331.c).
 
-## BUG-332
-
-In a two-dimensional variable-length array, the difference of two row addresses
-(`&v[2] - v`) counts elements, `*(v[1] + 2)` reads the wrong element, and `**m` of
-an array of pointers gives the address of the row; for `void *` it is rejected.
-Found fixing BUG-326. Reproducer: [bug332.c](tests/known-bugs/bug332.c).
-
 ## BUG-333
 
 A call through `*` of a conditional of addresses, through `**t`, `**&t` or `1[t]`
@@ -627,7 +621,6 @@ the bug ID to its section and use `—` for an issue number that has yet to be a
 | [BUG-329](#bug-329) | — | wrong result | `*` of a function pointer used as a value reads the code or is rejected |
 | [BUG-330](#bug-330) | — | wrong result | A call through a pointer to an array of function pointers has no prototype |
 | [BUG-331](#bug-331) | — | wrong result | A cast to a pointer to a function pointer without a typedef loses its outer `*` |
-| [BUG-332](#bug-332) | — | wrong result | Pointer arithmetic on the rows of a two-dimensional variable-length array uses the wrong size |
 | [BUG-333](#bug-333) | — | compile error | Three spellings of a callee that addresses a function pointer are rejected |
 | [BUG-335](#bug-335) | — | wrong result | A run-time array bound that measures the array it hides counts it as empty |
 | [BUG-351](#bug-351) | — | wrong result | `sizeof` of an element behind an array of pointers gives the size of the pointer |

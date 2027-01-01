@@ -932,7 +932,7 @@ int ast_index_lvalue_elem_type(const struct AstNode *n, int *out_type)
         }
         if (!ast_member_lvalue_type(n->a, &decayed))
             return 0;
-    } else if (n->a->kind == AST_INDEX) {
+    } else if (n->a->kind == AST_INDEX || n->row_object) {
         int no_deref;
         if (!ast_pointer_expr_type(n->a, &decayed, &no_deref))
             return 0;
@@ -1093,7 +1093,6 @@ int ast_stmt_supported(const struct AstNode *n)
     case AST_WHILE:
     case AST_DOWHILE:
     case AST_SWITCH:
-        ast_normalize_vla_row_dereferences(&g_ast_arena, n->a);
         break;
     default:
         break;
@@ -1222,8 +1221,6 @@ int ast_stmt_supported(const struct AstNode *n)
             }
             if (ast_for_decl_is_empty(n->a))
                 return 0;
-            ast_normalize_vla_row_dereferences(&g_ast_arena, n->b);
-            ast_normalize_vla_row_dereferences(&g_ast_arena, n->c);
             if (n->b != NULL && !ast_cond_generic(n->b))
                 return 0;
             if (n->c != NULL &&
@@ -1239,9 +1236,6 @@ int ast_stmt_supported(const struct AstNode *n)
         if (rename_count != 0) {
             return 0;
         }
-        ast_normalize_vla_row_dereferences(&g_ast_arena, n->a);
-        ast_normalize_vla_row_dereferences(&g_ast_arena, n->b);
-        ast_normalize_vla_row_dereferences(&g_ast_arena, n->c);
         if (!ast_for_init_expr_supported(n->a)) {
             return 0;
         }

@@ -1545,7 +1545,7 @@ int ast_pointer_expr_type(const struct AstNode *n, int *out_type,
         if (type_ptr_depth(n->type) <= 0 || type_size(n->type) != 2)
             return 0;
         if (ast_pointer_expr_type(n->a, &ptr_type, &no_deref)) {
-            if (no_deref && !ast_row_is_object(n->a))
+            if (no_deref && !ast_row_is_object(n->a) && n->a->row_ndims == 0)
                 return 0;
             *out_type = n->type;
             *out_no_deref = 0;

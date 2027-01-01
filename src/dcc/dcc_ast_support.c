@@ -1596,13 +1596,15 @@ static int ast_callable_null_pointer(const struct AstNode *node)
          ast_null_pointer_const(node->a));
 }
 
+/* `dereferenced`: the callee is what `callee` points to, so the address of a
+ * function pointer will do. */
 static int ast_callable_expr_prototype(
-    const struct AstNode *callee, int depth, struct Sym **prototype)
+    const struct AstNode *callee, int dereferenced, int depth, struct Sym **prototype)
 {
     *prototype = NULL;
     if (callee == NULL || depth > 64)
         return 0;
-    if (callee->kind == AST_UNARY && callee->op == '&') {
+    if (!dereferenced && callee->kind == AST_UNARY && callee->op == '&') {
         const struct AstNode *addressed = callee->a;
         struct Sym *symbol;
 
@@ -1630,6 +1632,8 @@ static int ast_callable_expr_prototype(
         int type;
         int no_deref;
 
+        if (callee->kind == AST_INDEX || (callee->kind == AST_UNARY && callee->op == '*'))
+            dereferenced = 1;
         /* Of a sum, ask the right operand: a long sum nests on the left. */
         callee = callee->kind == AST_COMMA ||
                  (callee->kind == AST_BINARY && callee->op == '+' &&
@@ -1643,7 +1647,7 @@ static int ast_callable_expr_prototype(
     if (callee != NULL && callee->kind == AST_CALL) {
         struct Sym *producer;
         int status =
-            ast_callable_expr_prototype(callee->a, depth + 1, &producer);
+            ast_callable_expr_prototype(callee->a, 0, depth + 1, &producer);
 
         if (status <= 0)
             return status;
@@ -1654,9 +1658,9 @@ static int ast_callable_expr_prototype(
         struct Sym *left;
         struct Sym *right;
         int left_status =
-            ast_callable_expr_prototype(callee->b, depth + 1, &left);
+            ast_callable_expr_prototype(callee->b, dereferenced, depth + 1, &left);
         int right_status =
-            ast_callable_expr_prototype(callee->c, depth + 1, &right);
+            ast_callable_expr_prototype(callee->c, dereferenced, depth + 1, &right);
 
         if (left_status < 0 || right_status < 0)
             return -1;
@@ -1696,7 +1700,7 @@ static int ast_indirect_call_prototype(
     *prototype = NULL;
     if (n == NULL || n->kind != AST_CALL || n->a == NULL)
         return 0;
-    return ast_callable_expr_prototype(n->a, 0, prototype);
+    return ast_callable_expr_prototype(n->a, 0, 0, prototype);
 }
 
 struct Sym *ast_indirect_call_proto_sym(const struct AstNode *n)

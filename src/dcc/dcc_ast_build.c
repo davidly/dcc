@@ -220,14 +220,19 @@ static int ast_stepped_decl_id(const struct AstNode *n)
     return n->a->decl_id;
 }
 
+/* Whether ast_expr_type_for_sizeof() names the elements of n, an array or a row. */
+static int ast_type_names_elements(const struct AstNode *n)
+{
+    return ast_expr_is_array_decay(n) || ast_expr_is_array_row(n) ||
+           (ast_row_is_object(n) && (n->kind == AST_UNARY || n->kind == AST_INDEX));
+}
+
 /* The type of n as a value: an array or a row decays to a pointer. */
 static int ast_expr_value_type(const struct AstNode *n)
 {
     int type = ast_expr_type_for_sizeof(n);
 
-    return ast_expr_is_array_decay(n) || ast_expr_is_array_row(n) ||
-           (ast_row_is_object(n) && n->kind == AST_UNARY)
-               ? type_add_ptr(type) : type;
+    return ast_type_names_elements(n) ? type_add_ptr(type) : type;
 }
 
 int ast_expr_type_for_sizeof(const struct AstNode *n)
@@ -367,25 +372,15 @@ int ast_expr_type_for_sizeof(const struct AstNode *n)
         if (n->op == TOK_SHL || n->op == TOK_SHR)
             return ast_promoted_operand_type(n->a);
 
-        lhs_pointer = type_ptr_depth(lt) > 0 ||
-                      ast_expr_is_array_decay(n->a) ||
-                      ast_expr_is_array_row(n->a);
-        rhs_pointer = type_ptr_depth(rt) > 0 ||
-                      ast_expr_is_array_decay(n->b) ||
-                      ast_expr_is_array_row(n->b);
+        lhs_pointer = type_ptr_depth(lt) > 0 || ast_type_names_elements(n->a);
+        rhs_pointer = type_ptr_depth(rt) > 0 || ast_type_names_elements(n->b);
         if (n->op == '-' && (lhs_pointer || ast_bound_pointer_type(n->a) != 0) &&
             (rhs_pointer || ast_bound_pointer_type(n->b) != 0))
             return TYPE_INT;
-        if ((n->op == '+' || n->op == '-') && lhs_pointer) {
-            if (ast_expr_is_array_decay(n->a) || ast_expr_is_array_row(n->a))
-                return type_add_ptr(lt);
-            return type_ptr_depth(lt) > 0 ? lt : type_add_ptr(lt);
-        }
-        if (n->op == '+' && rhs_pointer) {
-            if (ast_expr_is_array_decay(n->b) || ast_expr_is_array_row(n->b))
-                return type_add_ptr(rt);
-            return type_ptr_depth(rt) > 0 ? rt : type_add_ptr(rt);
-        }
+        if ((n->op == '+' || n->op == '-') && lhs_pointer)
+            return ast_type_names_elements(n->a) ? type_add_ptr(lt) : lt;
+        if (n->op == '+' && rhs_pointer)
+            return ast_type_names_elements(n->b) ? type_add_ptr(rt) : rt;
         return common_arith_type(ast_promoted_operand_type(n->a),
                                  ast_promoted_operand_type(n->b));
     }
@@ -432,40 +427,6 @@ static int ast_index_root_and_count(const struct AstNode *n,
     if (root != NULL)
         *root = n;
     return count;
-}
-
-void ast_normalize_vla_row_dereferences(struct AstArena *ar, struct AstNode *n)
-{
-    const struct AstNode *root;
-    const struct Sym *symbol;
-    int count;
-    int i;
-
-    if (n == NULL || !current_function_has_vla)
-        return;
-    ast_normalize_vla_row_dereferences(ar, n->a);
-    ast_normalize_vla_row_dereferences(ar, n->b);
-    ast_normalize_vla_row_dereferences(ar, n->c);
-    for (i = 0; i < n->list_len; ++i)
-        ast_normalize_vla_row_dereferences(ar, n->list[i]);
-
-    if (n->kind != AST_UNARY || n->op != '*')
-        return;
-    count = ast_index_root_and_count(n->a, &root);
-    if (count == 0 || root == NULL || root->kind != AST_IDENT)
-        return;
-    symbol = ast_ident_symbol(root);
-    if (symbol == NULL || !symbol->is_vla || count >= symbol->dim_count)
-        return;
-
-    /* *a[i] is a[i][0] when a[i] is an array row. Reuse subscript
-     * lowering, including the stride repair after block locals go out of
-     * scope. The original subscript expressions are evaluated once. */
-    n->kind = AST_INDEX;
-    n->op = 0;
-    n->type = symbol->type;
-    n->b = ast_int_lit(ar, 0, TYPE_INT);
-    ast_note_height(n);
 }
 
 static int ast_expr_is_array_row(const struct AstNode *n)
@@ -1863,7 +1824,6 @@ struct AstNode *ast_build_expr(struct AstArena *ar)
 struct AstNode *ast_build_assign_expr(struct AstArena *ar)
 {
     struct AstNode *n = p_assign(ar);
-    ast_normalize_vla_row_dereferences(ar, n);
     return n;
 }
 

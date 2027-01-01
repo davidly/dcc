@@ -229,12 +229,16 @@ static void ast_row_from_sym(struct AstNode *n, const struct Sym *s)
     int i;
     int type;
 
-    if (s == NULL || s->is_const_value || s->is_vla || s->dim_count <= 0 ||
+    if (s == NULL || s->is_const_value || s->dim_count <= 0 ||
         s->dim_count > AST_ROW_DIMS_MAX ||
         s->runtime_stride_name[0] != 0)
         return;
     for (i = 0; i < s->dim_count; ++i)
         dims[i] = s->dims[i];
+    if (s->is_vla) {    /* its value is the address of the first row */
+        ast_row_store(n, 0, s->type, s->dim_count - 1, dims + 1);
+        return;
+    }
     if (s->is_array) {
         ast_row_store(n, 1, s->type, s->dim_count, dims);
         return;

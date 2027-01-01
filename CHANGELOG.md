@@ -152,6 +152,7 @@
 - `f(x).m` in a `static inline` function reads the struct that `f` returned (BUG-401).
 - With `-gline`, locals that are initialised by one copy loop keep their debug records, so dcc-debug-host
   loads the program (BUG-400).
+- Rows of a variable-length array `v[n][3]` step by the size of a row: `&v[2] - v`, `*(v[1] + 2)` and `**m` are right, also behind `?:` and the comma operator. The address of any function pointer can be called through `*` of a `?:`: `(*(c ? &f : q))(5)` (BUG-332).
 - A long expression that reads through a pointer to rows compiles faster.
 - A block object is found by its declaration in every stage of the compiler, no
   longer by its spelling.
