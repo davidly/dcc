@@ -102,6 +102,54 @@ struct A mk(int x, int y) { struct A r = {x, y, 3, 1}; return r; }
         self.assertIn(',201', text)
         self.assertIn(',202', text)
 
+    def test_a_private_range_does_not_free_the_next_parameter(self):
+        """A parameter's range covers the first word of the next one (BUG-399)."""
+        body = ('push ix\npop hl\nld de,12\nadd hl,de\nld (_ptr),hl\nld (ix+4),1\nld (ix+8),2\n'
+                'ld hl,(_ptr)\ndec hl\ndec hl\ndec hl\ndec hl\nld a,(hl)\nld (_byte),a')
+        text = self.optimize(body, ';@dcc.frame-cacheable\n;@dcc.frame-objects 4:6 8:8\n;@dcc.frame-private 4:6\n')
+        self.assertTrue(any('(ix+8),2' in line for line in text), text)
+        self.assertFalse(any('(ix+4),1' in line for line in text), text)
+
+    def test_an_address_in_a_private_range_escapes_what_lies_above(self):
+        """Also where the range of the parameter before it overlaps (BUG-399)."""
+        body = ('push ix\npop hl\nld de,10\nadd hl,de\nld (_ptr),hl\nld (ix+127),5\n'
+                'ld hl,(_ptr)\nld de,117\nadd hl,de\nld a,(hl)\nld (_byte),a')
+        text = self.optimize(body, ';@dcc.frame-cacheable\n;@dcc.frame-objects 4:8 10:121\n'
+                                   ';@dcc.frame-private 10:121\n')
+        self.assertTrue(any('(ix+127),5' in line for line in text), text)
+
+    def test_an_unused_local_is_in_no_note(self):
+        """Its frame bytes belong to the next local (BUG-396)."""
+        source = ('struct R { char c[20]; };\n'
+                  'int f(void) { struct R unused; volatile int gone[6]; int a[14] = { 1, 2 }, *p = a; return p[13]; }\n'
+                  'int main(void) { return f(); }\n')
+        with tempfile.TemporaryDirectory(prefix='dcc-dead-stores-') as directory:
+            program, output = Path(directory) / 'T.C', Path(directory) / 'T.MAC'
+            program.write_text(source)
+            for option in ([], ['-gline'], ['-g']):
+                subprocess.run([str(ROOT / 'dcc'), *option, str(program), '-o', str(output)], check=True,
+                               capture_output=True, text=True, timeout=30)
+                text = output.read_text()
+                with self.subTest(option=option):
+                    self.assertIn(';@dcc.frame-objects -28:28\n', text)
+                    for absent in ('frame-private', 'volatile-local', '"unused"', '"gone"'):
+                        self.assertNotIn(absent, text)
+
+    def test_an_unused_array_with_a_common_name_has_no_debug_record(self):
+        """Three uses of a member of the same name do not keep it (BUG-396)."""
+        source = ('struct S { int len; };\n'
+                  'int f(struct S *p) { int len[6]; int i = 1; p->len += i; p->len += 2; return p->len; }\n'
+                  'int main(void) { struct S s; s.len = 1; return f(&s); }\n')
+        with tempfile.TemporaryDirectory(prefix='dcc-dead-stores-') as directory:
+            program, output = Path(directory) / 'T.C', Path(directory) / 'T.MAC'
+            program.write_text(source)
+            subprocess.run([str(ROOT / 'dcc'), '-gline', str(program), '-o', str(output)], check=True,
+                           capture_output=True, text=True, timeout=30)
+            text = output.read_text()
+        self.assertNotIn('"_f" "len"', text)
+        self.assertIn(';@dcc-var "_f" "i"', text)
+        self.assertIn(';@dcc-var-end "_f" "i"', text)
+
 
 if __name__ == '__main__':
     unittest.main()

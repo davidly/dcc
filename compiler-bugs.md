@@ -241,6 +241,8 @@ remaining case needs suppression to survive argument substitution.
 | Reviewing BUG-392 (BUG-393) | Below a pointer to a pointer to a function pointer `F **w`, a step moved by the size of what the function returns or was rejected, and `(**w)(3)` called the wrong address | [tfpdeep.c](tests/tfpdeep.c) |
 | Reviewing `sizeof` (BUG-317) | A call through `*` of an array of function pointers, or of a pointer to one, called the wrong address: `(*f)(5)`, `(*p++)(5)`. `(*w)[1](x)` had no prototype, and `(*&f)(x)` crashed | [tfparr.c](tests/tfparr.c) |
 | Reviewing BUG-323 (BUG-394) | The value of `=`, `+=` or `-=` to an element, a member or `*x` was not a pointer: `if ((*x = q) == 0)` and `if (x[1] += k)` were rejected | [tptrasg.c](tests/tptrasg.c) |
+| Reviewing BUG-394 (BUG-396) | dccpeep deleted initialising stores of a local array when an unused struct, union or array local came before it: the bytes of the unused local go to the array, but dcc still listed it there as an object that no pointer reaches | [tunusloc.c](tests/tunusloc.c) |
+| Fixing BUG-396 (BUG-399) | dccpeep deleted stores to the first word of a struct parameter that is read through a pointer into its middle, when no pointer reaches the parameter before it: the listed range of a parameter is a word longer than the parameter | [tunusloc.c](tests/tunusloc.c) |
 | Known-bug reproducers (BUG-316, BUG-324) | `*t = &y;` of an array of struct pointers was taken for a struct copy; `(t[1] = &y)->b` was rejected | [tptrasg.c](tests/tptrasg.c) |
 | Counting omitted array lengths (BUG-307) | A cast of an array row was rejected as an argument, in a sum, in a comparison and in a subscript | [tcastrow.c](tests/tcastrow.c) |
 | Testing three pointer levels (BUG-388) | `*s.z[i]` of a member array of `char **` or `int **` read one character or was rejected | [tmemptr.c](tests/tmemptr.c) |
@@ -568,16 +570,6 @@ A call through `*` of a sum, a comma or a `?:` that holds the address of a funct
 pointer (`(*(&f + k))(9)`) jumps to the wrong address; `(&f + k)[0](9)` is right.
 Found reviewing BUG-317. Reproducer: [bug395.c](tests/known-bugs/bug395.c).
 
-## BUG-396
-
-dccpeep deletes initialising stores of a local array when an unreferenced struct,
-union or array local is declared before it and the array is read through a pointer:
-the program reads whatever the stack held. The frame bytes of
-the unreferenced local go to the array, but dcc still lists the local at its old place
-in `;@dcc.frame-objects` and `;@dcc.frame-private`, so dccpeep takes the stores to those
-bytes for dead. Without dccpeep the result is right.
-Reproducer: [bug396.c](tests/known-bugs/bug396.c).
-
 ## BUG-397
 
 `*va` of a variable-length array of pointers (`char *va[n];`) reads a wrong value, so
@@ -589,6 +581,13 @@ A member of a struct result is rejected with an internal error ("function has mo
 locals than its frame scan counted") when the function is called through its name in
 parentheses: `(make)().b`. `make().b`, `r = (make)()` and a call through a pointer are
 right. Reproducer: [bug398.c](tests/known-bugs/bug398.c).
+
+## BUG-400
+
+With `-gline`, [tnegidx.c](tests/tnegidx.c) keeps the `;@dcc-var-end` records of the locals
+of `main` and loses their `;@dcc-var` records. dcc-debug-host then refuses the program
+("malformed or unmatched variable-end record"). With `-g` the records are complete, and the
+generated code is right in both.
 
 ## Tracking new bugs
 
@@ -633,6 +632,6 @@ the bug ID to its section and use `—` for an issue number that has yet to be a
 | [BUG-380](#bug-380) | — | wrong result | A loop counter is kept in a byte although a `goto` or a compound literal takes it over 255 |
 | [BUG-390](#bug-390) | — | wrong result | `sizeof` of the type name of an array of pointers to arrays gives the size of one pointer |
 | [BUG-395](#bug-395) | — | wrong result | A call through `*(&f + k)` of a function pointer jumps to the wrong address |
-| [BUG-396](#bug-396) | — | wrong result with dccpeep | Initialising stores of an array are deleted when an unused struct, union or array local precedes it |
 | [BUG-397](#bug-397) | — | wrong result | `*` of a variable-length array of pointers reads a wrong value |
 | [BUG-398](#bug-398) | — | compile error | A member of the struct returned by `(f)()` stops the compiler with an internal error |
+| [BUG-400](#bug-400) | — | debug information | With `-gline` a program can lose the records of its locals, and the debug host refuses to load it |

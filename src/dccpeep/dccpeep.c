@@ -467,8 +467,9 @@ struct FrameStoreFacts {
     unsigned char is_volatile[256];     /* every store counts */
 };
 
-/* Set the slots of the "off:size ..." ranges of a dcc note; 0 on bad text. */
-static int mark_frame_ranges(unsigned char slots[256], const char *ranges_text, int mark)
+/* Add `change` to each slot of a dcc note's "off:size ..." ranges; 0 on bad text.
+ * A full count stays full. */
+static int mark_frame_ranges(unsigned char slots[256], const char *ranges_text, int change)
 {
     long ranges[64][2], offset;
     int count = peep_parse_frame_ranges(ranges_text, ranges, 64);
@@ -476,21 +477,24 @@ static int mark_frame_ranges(unsigned char slots[256], const char *ranges_text, 
 
     for (k = 0; k < count; ++k)
         for (offset = ranges[k][0]; offset < ranges[k][0] + ranges[k][1]; ++offset)
-            if (offset >= -128 && offset <= 127)
-                slots[offset + 128] = (unsigned char)mark;
+            if (offset >= -128 && offset <= 127 && (change < 0 || slots[offset + 128] < 255))
+                slots[offset + 128] = (unsigned char)(slots[offset + 128] + change);
     return count >= 0;
 }
 
 /* Describe the function that starts at `start`. A pointer reaches the whole
  * of an object, below its own address too, so the objects dcc lists escape
  * with any frame address. Other addresses belong to temporaries, variable
- * arguments and hand-scheduled bodies, which use what lies above them. Without
- * a list no slot is private. The code before the first label runs once, so
- * nothing has escaped there until an address is formed. */
+ * arguments and hand-scheduled bodies, which use what lies above them. So does
+ * an address in a private range, also where the range of the parameter before
+ * it overlaps: the object may end beyond the slots. Without a list no slot is
+ * private. The code before the first label runs once, so nothing has escaped
+ * there until an address is formed. */
 static void find_frame_store_facts(int start, struct FrameStoreFacts *facts)
 {
     static const char volatile_local[] = ";@dcc.volatile-local";
     static const char private_objects[] = ";@dcc.frame-private";
+    unsigned char in_private[256] = {0};
     char text[MAX_LINE];
     long offset, lowest = 128;
     int listed = 0, own_layout = 0, has_address = 0, i;
@@ -506,9 +510,12 @@ static void find_frame_store_facts(int start, struct FrameStoreFacts *facts)
         if (*line == ';') {
             if (!strncmp(line, PEEP_FRAME_OBJECTS, strlen(PEEP_FRAME_OBJECTS)))
                 listed = mark_frame_ranges(facts->escaped, line + strlen(PEEP_FRAME_OBJECTS), 1);
-            else if (!strncmp(line, private_objects, sizeof(private_objects) - 1))
-                mark_frame_ranges(facts->escaped, line + sizeof(private_objects) - 1, 0);
-            else if (!strncmp(line, volatile_local, sizeof(volatile_local) - 1)) {
+            /* The range of a parameter covers the first word of the next one,
+             * which stays escaped when only the former is private. */
+            else if (!strncmp(line, private_objects, sizeof(private_objects) - 1)) {
+                mark_frame_ranges(facts->escaped, line + sizeof(private_objects) - 1, -1);
+                mark_frame_ranges(in_private, line + sizeof(private_objects) - 1, 1);
+            } else if (!strncmp(line, volatile_local, sizeof(volatile_local) - 1)) {
                 if (!mark_frame_ranges(facts->is_volatile, line + sizeof(volatile_local) - 1, 1))
                     memset(facts->is_volatile, 1, 256);
             }
@@ -526,7 +533,8 @@ static void find_frame_store_facts(int start, struct FrameStoreFacts *facts)
             if (facts->first_escape < 0)
                 facts->first_escape = i;
             if (offset < lowest &&
-                (own_layout || offset < -128 || offset > 127 || !facts->escaped[offset + 128]))
+                (own_layout || offset < -128 || offset > 127 ||
+                 in_private[offset + 128] || !facts->escaped[offset + 128]))
                 lowest = offset;
         }
     }

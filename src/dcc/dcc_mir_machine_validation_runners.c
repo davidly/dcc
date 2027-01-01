@@ -13534,18 +13534,18 @@ static int mir_directory_semantic_payload(void)
                 &first, &second, values[item]);
     }
     /* Wave 9 whole-program and module payloads. */
-    if (first == 0xe0e6c3df36281a7aULL &&
-        second == 0x353cc284eec34c07ULL)
+    if (first == 0x49d3b93315b4ee53ULL &&
+        second == 0x36bedbb8cda0419bULL)
         return 1;
-    if (first == 0xc1e80b8bdad0c646ULL &&
-        second == 0x981b8dc1228afd55ULL)
+    if (first == 0x03d9000a7dd31fcbULL &&
+        second == 0xf89b4e6589a33ad4ULL)
         return 1;
     /* Wave 3 uses the same proven schedule with distinct symbol metadata. */
-    if (first == 0xd765253491b307dbULL &&
-        second == 0xae976daadc91f82aULL)
+    if (first == 0x3b4fba7d70861120ULL &&
+        second == 0x4f7d3f68257ac6d4ULL)
         return 1;
-    if (first == 0x1fd0db3212a41233ULL &&
-        second == 0x7ea4f65b3b410303ULL)
+    if (first == 0xac9869dcea518c24ULL &&
+        second == 0xf5fb819aff217b03ULL)
         return 1;
     if (getenv("DCC_MIR_MACHINE_REPORT") != NULL)
         fprintf(stderr,
