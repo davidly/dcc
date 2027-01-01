@@ -9,8 +9,9 @@ REPO=${REPO:-$(git rev-parse --show-toplevel)}
 d=$(dirname "$f")/w-$(basename "$f" .c)-$p
 rm -rf "$d"; mkdir -p "$d"
 clang -std=gnu99 -Wno-everything -Werror=return-type -Werror=implicit-function-declaration -Werror=uninitialized -Werror=sometimes-uninitialized -Werror=format -Werror=int-conversion -Werror=incompatible-pointer-types -Werror=implicit-int -fsigned-char -fno-common -ffp-contract=off -fsanitize=address,undefined -fno-sanitize-recover=all -fno-pie -no-pie "$f" -o "$d/host" > "$d/clang.log" 2>&1 || { echo CLANGFAIL; head -3 "$d/clang.log"; exit 2; }
-# A wrong program can print without end: keep 1 MB of its output and stop it after 20 s.
-(ulimit -c 0; ulimit -f 2048; timeout 20 "$d/host" > "$d/expected" 2>"$d/host.err") || { echo HOSTFAIL; exit 2; }
+# A wrong program can print or allocate without end: keep 1 MB of its output and 1 GB of
+# memory, and stop it after 20 s.
+(export ASAN_OPTIONS="hard_rss_limit_mb=1024:${ASAN_OPTIONS:-}"; ulimit -c 0; ulimit -f 2048; timeout 20 "$d/host" > "$d/expected" 2>"$d/host.err") || { echo HOSTFAIL; exit 2; }
 cd "$REPO" || exit 2
 unset DCC_RUNTIME  # test the runtime of the tree, not an installed one
 ./dccmake dcc-input="$f" dcc-output=T dcc-build-dir="$d/b" dcc-peep=$( [ "$p" = peep ] && echo true || echo false ) dcc-stack-check=false dcc-stack-bytes=${STK:-4096} dcc-floatio=true dcc-flongio=true ntvcm-tool=ntvcm > "$d/log" 2>&1 || { echo BUILDFAIL; grep -i "error\|undefined" "$d/log" | head -3; exit 2; }

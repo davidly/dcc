@@ -92,6 +92,8 @@ Run independent checks on different machines at the same time, and compare times
   fail with "write failed". Look there after you stop anything, and delete your own runs.
 - A miscompiled program can print without end. In your own scripts always limit output (`head -c 20000`, `ulimit -f`), time
   (`timeout 10`) and memory (`systemd-run --user --scope -p MemoryMax=8G`).
+  Sanitized host programs need `ASAN_OPTIONS=hard_rss_limit_mb=1024` too, because `ulimit -v` breaks them. One such
+  program, made by a line reducer without a limit, took 16 GB and brought the editor down. Give this rule to reviewers.
 - Start long checks with `systemd-run --user --unit=NAME` and a log file, so that they survive a crash of the editor.
 - Stopping `prove.py` leaves its fuzz jobs running on the remote hosts. Stop only your own, in `~/dcc-sync-orch-fz-TASK`.
 
