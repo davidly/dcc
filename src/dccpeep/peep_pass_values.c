@@ -477,6 +477,10 @@ typedef struct ValueState {
         int high, low;
     } globals[MAX_SYMBOLS];
     int next_global;
+    struct {                        /* bc, de, hl: a word plus some steps */
+        int high, low;              /* 0 = not known */
+        int steps;
+    } stepped[3];
 } ValueState;
 
 static ValueState state;
@@ -517,6 +521,7 @@ static void forget_everything(void)
 {
     forget_globals();
     memset(state.value, 0, sizeof(state.value));
+    memset(state.stepped, 0, sizeof(state.stepped));
     state.symbol_count = 0;
     forget_condition();
 }
@@ -633,6 +638,51 @@ static void number_global_load(int line, int pair)
         plan_removal(line);
     state.value[pair] = state.globals[index].high;
     state.value[pair + 1] = state.globals[index].low;
+}
+
+static int next_code_line(int line)
+{
+    do {
+        ++line;
+    } while (line < nlines && code[line].kind == VALUE_LINE_SKIP);
+    return line;
+}
+
+/* Keep the word a pair was stepped from, as an instruction at `line` runs. */
+static void track_steps(int line)
+{
+    const ValueLine *at = &code[line];
+    int pair = pair_index(at->left), index;
+    int step = !strcmp(at->op, "inc") ? 1 : !strcmp(at->op, "dec") ? -1 : 0;
+
+    if (at->kind == VALUE_LINE_SKIP || at->kind == VALUE_LINE_BRANCH)
+        return;
+    if (step != 0 && pair >= 0) {
+        index = pair / 2;
+        if (state.stepped[index].steps == 0) {
+            state.stepped[index].high = state.value[pair];
+            state.stepped[index].low = state.value[pair + 1];
+        }
+        state.stepped[index].steps += step;
+        return;
+    }
+    for (index = 0; index < 3; ++index)
+        if (at->writes & (3u << (LOC_B + 2 * index)))
+            memset(&state.stepped[index], 0, sizeof(state.stepped[index]));
+}
+
+/* The step back to (high,low) when `pair` is at most `limit` steps away. */
+static const char *step_back(int pair, int high, int low, int limit)
+{
+    static const char *const text[3][2] = {
+        { "inc bc", "dec bc" }, { "inc de", "dec de" }, { "inc hl", "dec hl" }
+    };
+    int index = pair / 2, steps = state.stepped[index].steps;
+
+    if (!high || !low || steps == 0 || abs(steps) > limit ||
+        state.stepped[index].high != high || state.stepped[index].low != low)
+        return NULL;
+    return text[index][steps > 0];
 }
 
 static int slot_location(const PeepOperand *operand)
@@ -785,6 +835,70 @@ static void number_result(const ValueLine *at)
             state.value[index] = 0;
 }
 
+/* A pair that is loaded again with the word it was stepped from: step back,
+ * which is shorter. Returns the last line of the load, or -1. */
+static int reuse_stepped_pair(int line, int frame)
+{
+    const ValueLine *at = &code[line];
+    int pair = pair_index(at->left), low_register = register_index(at->left);
+    int high, low, last = line;
+    const char *text;
+
+    if (at->kind != VALUE_LINE_CODE || at->is_volatile || strcmp(at->op, "ld"))
+        return -1;
+    if (pair >= 0) {
+        if (is_immediate(at->right)) {
+            immediate_values(at->right, &high, &low);
+            /* pass_combine_loads looks for the address of a symbol. */
+            if (!is_constant_value(high) || !is_constant_value(low))
+                return -1;
+        } else {
+            int index = is_absolute(at->right) && !peep_symbol_is_volatile(at->right)
+                ? find_global(at->right) : -1;
+
+            if (index < 0)
+                return -1;
+            high = state.globals[index].high;
+            low = state.globals[index].low;
+        }
+    } else {
+        int high_slot, low_slot;
+
+        last = next_code_line(line);
+        if (!frame || (low_register != LOC_C && low_register != LOC_E &&
+                       low_register != LOC_L) ||
+            last >= nlines || code[last].kind != VALUE_LINE_CODE ||
+            code[last].is_volatile || strcmp(code[last].op, "ld") ||
+            register_index(code[last].left) != low_register - 1)
+            return -1;
+        low_slot = slot_location(&peep_line_info(line)->right);
+        high_slot = slot_location(&peep_line_info(last)->right);
+        if (low_slot < 0 || high_slot < 0)
+            return -1;
+        pair = low_register - 1;
+        low = value_at(low_slot);
+        high = value_at(high_slot);
+    }
+    /* Copies from registers are as short, and may make way for their source. */
+    if ((state.value[pair] == high || register_holding(high) >= 0) &&
+        (state.value[pair + 1] == low || register_holding(low) >= 0))
+        return -1;
+    text = step_back(pair, high, low, last == line ? 1 : 2);
+    if (!text)
+        return -1;
+    plan_edit(line, text);
+    if (last != line) {
+        if (abs(state.stepped[pair / 2].steps) == 2)
+            plan_edit(last, text);
+        else
+            plan_removal(last);
+    }
+    memset(&state.stepped[pair / 2], 0, sizeof(state.stepped[0]));
+    state.value[pair] = high;
+    state.value[pair + 1] = low;
+    return last;
+}
+
 static void forget_slots(const unsigned char *escaped, int all)
 {
     int slot;
@@ -805,10 +919,16 @@ static void number_function(int start, int end)
     for (line = start; line < end; ++line) {
         const ValueLine *at = &code[line];
         const PeepLineInfo *info = peep_line_info(line);
-        int to, from, slot;
+        int to, from, slot, last;
 
         if (at->kind == VALUE_LINE_SKIP)
             continue;
+        last = reuse_stepped_pair(line, frame);
+        if (last >= 0) {
+            line = last;
+            continue;
+        }
+        track_steps(line);
         if (at->kind == VALUE_LINE_BARRIER || at->kind == VALUE_LINE_CALL) {
             unsigned writes = at->writes;
 
@@ -1348,14 +1468,6 @@ static int swap_exchange_side(int exchange, int direction)
             return 0;
     }
     return 0;
-}
-
-static int next_code_line(int line)
-{
-    do {
-        ++line;
-    } while (line < nlines && code[line].kind == VALUE_LINE_SKIP);
-    return line;
 }
 
 static int is_register_copy(int line, int *to, int *from)

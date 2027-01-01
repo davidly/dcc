@@ -1,0 +1,91 @@
+	cseg
+; The pointer is one or two steps past the slot's word: step back.
+	public _back
+_back:
+;@dcc.frame-cacheable
+;@dcc.frame-objects
+	push ix
+	ld ix,0
+	add ix,sp
+	ld l,(ix+4)
+	ld h,(ix+5)
+	ld a,(hl)
+	inc hl
+	or (hl)
+	jr z,L1
+	dec hl ; peep: register_values
+	ld (hl),0
+	inc hl
+	inc hl
+	ld (hl),a
+	dec hl ; peep: register_values
+	dec hl ; peep: register_values
+	ld (hl),1
+	inc hl
+	inc hl
+	inc hl
+	ld (hl),a
+	ld l,(ix+4)
+	ld h,(ix+5)
+	ld (hl),2
+L1:
+	ld l,(ix+4)
+	ld h,(ix+5)
+	push hl
+	call _use
+	pop bc
+	pop ix
+	ret
+; The slot or the pair changed in between: load again.
+	public _changed
+_changed:
+;@dcc.frame-cacheable
+;@dcc.frame-objects
+	push ix
+	ld ix,0
+	add ix,sp
+	ld l,(ix+4)
+	ld h,(ix+5)
+	ld a,(hl)
+	inc hl
+	ld (ix+4),a
+	ld (hl),b
+	ld l,a ; peep: frame_value_copy
+	ld h,(ix+5)
+	ld (hl),1
+	inc hl
+	ld l,a
+	ld (hl),b
+	ld h,(ix+5)
+	ld (hl),2
+	inc hl
+	push hl
+	call _use
+	pop bc
+	ld l,(ix+4)
+	ld h,(ix+5)
+	ld (hl),3
+	pop ix
+	ret
+; A global word, and one that is volatile.
+;@dcc.volatile-global _vp
+	public _global
+_global:
+;@dcc.frame-cacheable
+;@dcc.frame-objects
+	ld hl,(_gp)
+	inc hl
+	ld (_gq),hl
+	dec hl ; peep: register_values
+	push hl
+	call _use
+	pop bc
+	ld hl,(_vp)
+	inc hl
+	ld (_gq),hl
+	ld hl,(_vp)
+	push hl
+	call _use
+	pop bc
+	ret
+	end
