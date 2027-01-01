@@ -774,7 +774,7 @@ int pass_elim_dead_reg16_reload(void)
     for (i = 0; i + 1 < nlines; ++i) {
         if (parse_ld_reg16_dest(lines[i], r1) &&
             parse_ld_reg16_dest(lines[i + 1], r2) &&
-            strcmp(r1, r2) == 0) {
+            strcmp(r1, r2) == 0 && !peep_symbol_is_volatile(strchr(lines[i], ',') + 1)) {
             delete_n(i, 1);   /* the first load is dead */
             changed = 1;
             if (i > 0)

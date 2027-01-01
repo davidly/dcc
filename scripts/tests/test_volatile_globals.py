@@ -65,6 +65,18 @@ class VolatileGlobalTests(unittest.TestCase):
                          ["_array", "_assigned", "_chained", "_direct", "_inlined", "_local_pointer", "_member",
                           "_param", "_stored"])
 
+    @unittest.skipUnless((ROOT / "dccpeep").is_file(), "built dccpeep required")
+    def test_dccpeep_keeps_an_unused_read(self):
+        source = "volatile int v; int k, n; void f(void) { int a = v; a = k; n = a; }"
+        with tempfile.TemporaryDirectory(prefix="dcc-volatile-") as directory:
+            path = Path(directory)
+            (path / "vr.c").write_text(source)
+            subprocess.run([str(ROOT / "dcc"), str(path / "vr.c"), "-o", str(path / "vr.mac")],
+                           cwd=ROOT, check=True, capture_output=True, timeout=30)
+            subprocess.run([str(ROOT / "dccpeep"), str(path / "vr.mac"), str(path / "out.mac")],
+                           cwd=ROOT, check=True, capture_output=True, timeout=30)
+            self.assertIn("ld hl,(_v)", (path / "out.mac").read_text())
+
 
 if __name__ == "__main__":
     unittest.main()
