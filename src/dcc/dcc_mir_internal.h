@@ -149,8 +149,6 @@ struct MirInsn {
     int memory_flags;
     unsigned int pointee_volatile_mask;
     int has_pointer_qualifiers;
-    /* On a store: the value of the assignment is used (`*(p = &g)`). */
-    int stored_value_used;
     int bit_width;
     int bit_shift;
     unsigned int bit_mask;
@@ -171,8 +169,9 @@ struct MirInsn {
     /* MIR_BINARY, MIR_PHI, MIR_UNARY: types unknown at build (a nested-block
      * local), so they are re-derived after repair. */
     int deferred_operand_types;
-    /* Always 0; kept because the digests of the recorded views include it. */
-    int deferred_incdec_type;
+    /* On a store: the value of the assignment is used (`*(p = &g)`). Cleared
+     * when resolved: the digests of the recorded views include it as 0. */
+    int stored_value_used;
     /* Return/store whose load operand was unresolved during lowering. */
     int deferred_conversion_type;
     char name[64];

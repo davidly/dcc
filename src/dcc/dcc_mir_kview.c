@@ -159,7 +159,7 @@ static const struct MirKViewField mir_kview_fields[] = {
     KVF("poscale", pointer_offset_scale, KV_INT),
     KVF("dpd", deferred_pointer_difference, KV_INT),
     KVF("dot", deferred_operand_types, KV_INT),
-    KVF("dit", deferred_incdec_type, KV_INT),
+    KVF("dit", stored_value_used, KV_INT),
     KVF("dct", deferred_conversion_type, KV_INT),
     KVF("n", name, KV_TEXT), KVF("bn", base_name, KV_TEXT)
 };

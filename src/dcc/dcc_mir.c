@@ -12895,8 +12895,10 @@ void mir_resolve_deferred_metadata(void)
         struct MirInsn *insn = &mir.insns[i];
         int is_volatile = 0;
 
-        if (insn->stored_value_used)
+        if (insn->stored_value_used) {
             mir_keep_stored_volatile(insn);
+            insn->stored_value_used = 0;
+        }
         if (insn->opcode == MIR_LOAD || insn->opcode == MIR_STORE ||
             insn->opcode == MIR_ADDRESS || insn->opcode == MIR_PARAM) {
             int declared = mir_declared_index(insn->name);
