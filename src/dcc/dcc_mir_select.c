@@ -5670,11 +5670,11 @@ static void mir_emit_frame_objects(FILE *destination, int local_shift)
          * another extent. */
         if (mir.declared_type_unstable[i] &&
             (mir.declared_is_array[i] || size > 4 ||
-             (mir.declared_types[i] & TYPE_STRUCT) != 0 ||
+             type_is_struct_object(mir.declared_types[i]) ||
              mir_declared_address_is_formed(i, 0)))
             return;
         if (storage == SC_LOCAL && !mir.declared_is_array[i] && size <= 4 &&
-            (mir.declared_types[i] & TYPE_STRUCT) == 0 &&
+            !type_is_struct_object(mir.declared_types[i]) &&
             !mir_declared_address_is_formed(i, 0))
             continue;
         if (storage == SC_PARAM && !mir_declared_address_is_formed(i, 0))
