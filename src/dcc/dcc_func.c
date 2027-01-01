@@ -667,7 +667,8 @@ static void record_inline_function_if_simple(struct Sym *s)
                 return;
             if (!(type_size(locals[i].type) == 1 || type_size(locals[i].type) == 2 ||
                   type_size(locals[i].type) == 4) ||
-                type_is_struct_object(locals[i].type))
+                type_is_struct_object(locals[i].type) ||
+                locals[i].runtime_stride_name[0] != 0)
                 return;
             namelen = strlen(locals[i].name);
             if (namelen > sizeof(s->inline_param_names[nparams]) - 1)
