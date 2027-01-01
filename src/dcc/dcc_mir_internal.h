@@ -658,6 +658,7 @@ void mir_reserve_scope_point(int index);
 void mir_reserve_flow_point(int index);
 void mir_free_function_tables(void);
 void mir_invalidate_debug_event_index(void);
+void mir_emit_captured_debug_events(MirStream *out, int point);
 void mir_emit_debug_events(MirStream *out, int point);
 void mir_emit_first_debug_location(MirStream *out);
 void mir_prepare_debug_object_states(void);

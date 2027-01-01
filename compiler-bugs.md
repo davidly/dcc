@@ -246,6 +246,7 @@ remaining case needs suppression to survive argument substitution.
 | Known-bug reproducers (BUG-316, BUG-324) | `*t = &y;` of an array of struct pointers was taken for a struct copy; `(t[1] = &y)->b` was rejected | [tptrasg.c](tests/tptrasg.c) |
 | Fixing BUG-396 (BUG-397) | `*v` of a variable-length array of pointers gave the address of the first element, not the element | [tvlaptr.c](tests/tvlaptr.c) |
 | Fixing BUG-396 (BUG-398) | A member of the struct returned by a function called as `(f)()` stopped the compiler with an internal error | [tcallpar.c](tests/tcallpar.c) |
+| Fixing BUG-396 (BUG-400) | With `-gline` a program whose array initialisers became one copy loop lost the `;@dcc-var` records of its locals, and dcc-debug-host refused to load it | [test_line_debug.py](scripts/tests/test_line_debug.py) |
 | Counting omitted array lengths (BUG-307) | A cast of an array row was rejected as an argument, in a sum, in a comparison and in a subscript | [tcastrow.c](tests/tcastrow.c) |
 | Testing three pointer levels (BUG-388) | `*s.z[i]` of a member array of `char **` or `int **` read one character or was rejected | [tmemptr.c](tests/tmemptr.c) |
 | Reviewing the type table (BUG-383) | `f(*p++)` of a global pointer could pass what the pointer reads after the step | [tptrstep.c](tests/tptrstep.c) |
@@ -572,13 +573,6 @@ A call through `*` of a sum, a comma or a `?:` that holds the address of a funct
 pointer (`(*(&f + k))(9)`) jumps to the wrong address; `(&f + k)[0](9)` is right.
 Found reviewing BUG-317. Reproducer: [bug395.c](tests/known-bugs/bug395.c).
 
-## BUG-400
-
-With `-gline`, [tnegidx.c](tests/tnegidx.c) keeps the `;@dcc-var-end` records of the locals
-of `main` and loses their `;@dcc-var` records. dcc-debug-host then refuses the program
-("malformed or unmatched variable-end record"). With `-g` the records are complete, and the
-generated code is right in both.
-
 ## Tracking new bugs
 
 Use the [known-bug workflow](tests/known-bugs/README.md) to park a reproducer
@@ -622,4 +616,3 @@ the bug ID to its section and use `—` for an issue number that has yet to be a
 | [BUG-380](#bug-380) | — | wrong result | A loop counter is kept in a byte although a `goto` or a compound literal takes it over 255 |
 | [BUG-390](#bug-390) | — | wrong result | `sizeof` of the type name of an array of pointers to arrays gives the size of one pointer |
 | [BUG-395](#bug-395) | — | wrong result | A call through `*(&f + k)` of a function pointer jumps to the wrong address |
-| [BUG-400](#bug-400) | — | debug information | With `-gline` a program can lose the records of its locals, and the debug host refuses to load it |

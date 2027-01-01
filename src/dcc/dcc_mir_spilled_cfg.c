@@ -36202,6 +36202,7 @@ static int mir_emit_spilled_scalar_cfg_candidate(MirStream *out)
     int last_insn_is_return;
     int shared_epilogue_label = -1;
     int affine_skip_start = -1, affine_skip_end = -1;
+    int debug_point;
     int inline_postincrement_skip_jump = -1;
     int inline_postincrement_shared_label = -1;
     struct MirInlinePostincrementStore inline_postincrement_helper;
@@ -36551,6 +36552,9 @@ static int mir_emit_spilled_scalar_cfg_candidate(MirStream *out)
         mir.count > 0 && mir.insns[mir.count - 1].opcode == MIR_RETURN;
     if (opt_stack_check)
         mir_emit_runtime_call(out, "__stchk");
+    /* Code that covers several instructions moves i past them. Their debug
+     * records follow it: a lost `;@dcc-var` leaves its end unmatched. */
+    debug_point = 0;
     for (i = 0; i < mir.count; ++i) {
         const struct MirInsn *insn = &mir.insns[i];
         int end_label;
@@ -36565,6 +36569,7 @@ static int mir_emit_spilled_scalar_cfg_candidate(MirStream *out)
 
         if (i == affine_skip_start) {
             i = affine_skip_end;
+            debug_point = i + 1;
             affine_skip_start = affine_skip_end = -1;
             continue;
         }
@@ -36585,10 +36590,14 @@ static int mir_emit_spilled_scalar_cfg_candidate(MirStream *out)
                 } else {
                     i = loop.slice.skip_through;
                 }
+                debug_point = i + 1;
                 continue;
             }
         }
+        while (debug_point < i)
+            mir_emit_captured_debug_events(out, debug_point++);
         mir_emit_debug_events(out, i);
+        debug_point = i + 1;
         mir_emit_instruction_index = i;
         if (mir_is_redundant_divmod_operand(insn))
             continue;
@@ -37254,7 +37263,7 @@ static int mir_emit_spilled_scalar_cfg_candidate(MirStream *out)
             {
                 int fixed_update=mir_emit_fixed_byte_update_region(out,i);
                 int fused_branch;
-                if(fixed_update>=0) { i=fixed_update;continue; }
+                if(fixed_update>=0) { i=fixed_update;debug_point=i+1;continue; }
                 fused_branch = mir_emit_byte_equality_region(out, labels, i);
                 if (fused_branch >= 0) {
                     i = fused_branch;
@@ -40163,6 +40172,8 @@ static int mir_emit_spilled_scalar_cfg_candidate(MirStream *out)
         mir_constant_argument_prepack_count > 0 &&
         mir_constant_argument_prepack_count < 3)
         goto done;
+    while (debug_point < mir.count)
+        mir_emit_captured_debug_events(out, debug_point++);
     mir_emit_debug_events(out, mir.count);
     accepted = 1;
 done:

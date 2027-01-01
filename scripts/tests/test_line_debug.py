@@ -174,6 +174,30 @@ class LineDebugTests(unittest.TestCase):
                     # is_funcptr "dims": a scalar has neither geometry nor dims.
                     self.assertRegex(line, r' 0 0 0 0 ""$', (name, line))
 
+    def test_initialized_arrays_keep_their_variable_records(self):
+        # One copy loop covers the declarations at the start of main.
+        source = REPO_ROOT / "tests" / "tnegidx.c"
+        with tempfile.TemporaryDirectory(prefix="dcc-var-ends-") as directory:
+            output = Path(directory) / "TNEGIDX.MAC"
+            subprocess.run(
+                [str(REPO_ROOT / "dcc"), "-gline", "-I", str(REPO_ROOT),
+                 "-I", str(REPO_ROOT / "tests"), str(source),
+                 "-o", str(output)],
+                check=True, capture_output=True, text=True,
+            )
+            records = [
+                line.split() for line
+                in output.read_text(encoding="ascii").splitlines()
+                if line.startswith(";@dcc-var")
+            ]
+            # function, name, frame offset
+            begun = [(r[1], r[2], r[5]) for r in records
+                     if r[0] == ";@dcc-var" and r[1] == '"_main"']
+            ended = [(r[1], r[2], r[3]) for r in records
+                     if r[0] == ";@dcc-var-end"]
+            self.assertEqual(len(begun), 7)
+            self.assertEqual(sorted(begun), sorted(ended))
+
 
 if __name__ == "__main__":
     unittest.main()

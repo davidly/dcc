@@ -673,7 +673,8 @@ int mir_capture_debug_function_end(
     return mir_capture_debug_text(text);
 }
 
-void mir_emit_debug_events(MirStream *out, int point)
+/* The records captured at point, without where its variables are. */
+void mir_emit_captured_debug_events(MirStream *out, int point)
 {
     int event;
 
@@ -705,6 +706,11 @@ void mir_emit_debug_events(MirStream *out, int point)
         for (event = mir.debug_event_heads[point]; event >= 0;
              event = mir.debug_event_next[event])
             mir_stream_puts(mir.debug_events[event].text, out);
+}
+
+void mir_emit_debug_events(MirStream *out, int point)
+{
+    mir_emit_captured_debug_events(out, point);
     if (opt_debug_lines)
         mir_emit_debug_locations(out, point, 1);
 }
