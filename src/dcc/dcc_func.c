@@ -2251,6 +2251,18 @@ static void set_parameter_rows(struct Sym *ps, int ctype)
     g_ptr_array_runtime_stride_name[0] = 0;
 }
 
+/* adjust_typedef_parameter() for a parameter with a symbol: what an array
+ * parameter says of its elements, it says of what the pointer points to. */
+static int adjust_symbol_parameter(const TypedefParseState *base, int *type, int *direct_funcptr)
+{
+    int depth = type_ptr_depth(*type);
+    int is_function = adjust_typedef_parameter(base, type, direct_funcptr);
+
+    if (!is_function && !*direct_funcptr && type_ptr_depth(*type) == depth + 1)
+        advance_pointer_qualifiers();
+    return is_function;
+}
+
 void parse_old_style_param_declarations(void)
 {
     int base;
@@ -2301,7 +2313,7 @@ void parse_old_style_param_declarations(void)
                 next_token();
             }
 
-            adjust_typedef_parameter(&base_typedef, &type, &direct_funcptr);
+            adjust_symbol_parameter(&base_typedef, &type, &direct_funcptr);
 
             s = find_local(name);
             if (!s || s->storage != SC_PARAM) {
@@ -2418,7 +2430,7 @@ void parse_param_list(void)
          *     char *argv[]
          *     char *[]
          */
-        bank_function_parameter = adjust_typedef_parameter(&param_typedef, &type, &direct_funcptr);
+        bank_function_parameter = adjust_symbol_parameter(&param_typedef, &type, &direct_funcptr);
         if (hidden)
             ct_find_row(ctype);
 

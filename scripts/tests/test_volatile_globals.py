@@ -23,7 +23,7 @@ int main(void) { static struct leaf s1; s1.b = u1.a; return s1.b + p1.a; }
 # The objects are plain, the accesses are not.
 ACCESSES = """typedef volatile int vint;
 struct plain { int a; long l; };
-int direct, inlined, array[4], local_pointer, untouched, other;
+int direct, inlined, array[4], local_pointer, param[2], assigned, untouched, other;
 struct plain member;
 static inline int rd(vint *p) { return *p; }
 int f1(void) { return *(vint *)&direct & 1; }
@@ -31,6 +31,10 @@ int f2(void) { return rd(&inlined) + rd(&inlined); }
 int f3(void) { return ((vint *)array)[2]; }
 int f4(int c) { vint *p; other = 1; p = c ? &local_pointer : (vint *)&member.l; return *p; }
 int f5(void) { static int kept; *(vint *)&kept = 1; return kept; }
+static inline int ra(vint p[]) { return p[1]; }
+int f7(void) { return ra(param) + ra(param); }
+vint *vp;
+int f8(void) { return *(vp = &assigned) & 1; }
 int *f6(void) { other = untouched; return &untouched; }
 """
 
@@ -54,7 +58,8 @@ class VolatileGlobalTests(unittest.TestCase):
 
     def test_accesses_through_pointers_to_volatile(self):
         self.assertEqual(self.names(ACCESSES),
-                         ["_array", "_direct", "_inlined", "_local_pointer", "_member"])
+                         ["_array", "_assigned", "_direct", "_inlined", "_local_pointer", "_member",
+                          "_param"])
 
 
 if __name__ == "__main__":
