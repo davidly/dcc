@@ -244,4 +244,17 @@ _zeroflags:
 L10:
 	ld (_byte),a
 	ret
+
+; The low byte of a word is enough, unless the word is volatile.
+;@dcc.volatile-global _port
+_lowbyte:
+;@dcc.frame-cacheable
+;@dcc.frame-objects
+;@dcc.return-void
+	ld a,(_word) ; peep: register_values
+	ld (_byte),a
+	ld hl,(_port)
+	ld a,l
+	ld (_byte),a
+	ret
 	end

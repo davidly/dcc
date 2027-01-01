@@ -80,4 +80,27 @@ ld hl,0
 ld sp,ix
 pop ix
 ret
+; HL after the allocation is scratch to a call, also past a label.
+public _called
+_called:
+;@dcc.frame-cacheable
+;@dcc.frame-objects
+push ix
+ld ix,0
+add ix,sp
+ld hl,-6
+add hl,sp
+ld sp,hl
+L5:
+call _side
+ld (ix-2),l
+ld (ix-1),h
+ld a,(ix-2)
+ld (_g),a
+ld a,(_c)
+or a
+jp nz,L5
+ld sp,ix
+pop ix
+ret
 end

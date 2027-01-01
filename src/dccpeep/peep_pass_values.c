@@ -1843,7 +1843,8 @@ static void combine_low_byte_load(int line)
     char text[80];
 
     if (!is_plain_load(line, "hl", NULL) || !is_absolute(code[line].right) ||
-        !is_plain_load(next, "a", "l") || (code[next].live_out & PEEP_REG_HL))
+        !is_plain_load(next, "a", "l") || (code[next].live_out & PEEP_REG_HL) ||
+        peep_symbol_is_volatile(code[line].right))      /* both bytes are read */
         return;
     snprintf(text, sizeof(text), "ld a,%s", code[line].right);
     plan_edit(line, text);
@@ -2091,7 +2092,7 @@ int pass_combine_loads(void)
 
     begin_stage();
     for (line = 0; line < nlines; ++line) {
-        if (is_planned(line))
+        if (code[line].kind == VALUE_LINE_SKIP || is_planned(line))
             continue;
         if (is_step(line, "ld", "a", "0") &&
             !(code[line].live_out & ((unsigned)ALL_FLAGS << FLAG_SHIFT))) {

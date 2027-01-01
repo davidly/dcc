@@ -134,8 +134,35 @@ static void emit_init_zero_bytes(int bytes)
         fprintf(g_emit_sink.stream, "\tdb 0\n");
 }
 
+/* By struct number: does a member, at any depth, have the volatile qualifier?
+ * The members of an inner struct are mostly declared first, so one round and
+ * one more to see that nothing changes are the rule. */
+static char *find_structs_with_volatile_members(void)
+{
+    char *found = (char *)calloc((size_t)nstruct_defs + 1, 1);
+    int changed = 1;
+    int i;
+
+    if (found == NULL)
+        fatal("out of memory");
+    while (changed) {
+        changed = 0;
+        for (i = 0; i < nfield_defs; ++i) {
+            const struct FieldDef *field = &field_defs[i];
+            int type = field->is_array ? field->elem_type : field->type;
+
+            if (!found[field->parent_struct_id] &&
+                (field->is_volatile || (type_is_struct_object(type) &&
+                                        found[type_struct_id(type)])))
+                found[field->parent_struct_id] = changed = 1;
+        }
+    }
+    return found;
+}
+
 void emit_data(void)
 {
+    char *volatile_structs;
     int i, j;
     struct Sym *s;
 
@@ -213,15 +240,20 @@ void emit_data(void)
         }
     }
 
-    /* Name every volatile global, defined here or extern, for dccpeep: its
-     * loads and stores look like any other global's, but a rewrite must not
-     * drop or reuse one of them. */
+    /* Name every global, defined here or extern, that is volatile or has a
+     * volatile member, for dccpeep: its loads and stores look like any other
+     * global's, but a rewrite must not drop or reuse one of them. */
+    volatile_structs = find_structs_with_volatile_members();
     for (i = 0; i < nglobals; ++i) {
         s = &globals[i];
-        if (s->storage == SC_FUNC || !s->is_volatile) continue;
+        if (s->storage == SC_FUNC ||
+            (!s->is_volatile && !(type_is_struct_object(s->type) &&
+                                  volatile_structs[type_struct_id(s->type)])))
+            continue;
         fprintf(g_emit_sink.stream, ";@dcc.volatile-global %s\n",
                 asm_name_for(sym_asm_name(s)));
     }
+    free(volatile_structs);
 
     /* Likewise every register-argument function: a call to one looks like
      * any other C call, which takes its arguments on the stack only. */

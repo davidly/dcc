@@ -228,10 +228,8 @@ static int allocation_base_is_unused(int line, int end, int in_prologue)
     for (; line < end; ++line) {
         const PeepLineInfo *info = peep_line_info(line);
 
-        if (info->kind == PEEP_LINE_LABEL)
-            return 0;
         if (info->kind != PEEP_LINE_INSTRUCTION)
-            continue;
+            continue;       /* a jump to a label here brings another HL */
         if (!in_prologue)
             break;
         if (info->opcode == PEEP_OPCODE_CALL)
