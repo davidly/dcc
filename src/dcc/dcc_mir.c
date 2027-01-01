@@ -4448,14 +4448,34 @@ static int mir_lower_aggregate_call_address(const struct AstNode *call,
 static int mir_expr_root_target;
 static int mir_expr_depth;
 
+/* The store of an assignment whose value is used; see
+ * mir_keep_stored_volatile. */
+static void mir_note_stored_value_use(int first, int value)
+{
+    int i;
+
+    for (i = mir.count - 1; i >= first; --i) {
+        struct MirInsn *insn = &mir.insns[i];
+
+        if ((insn->opcode == MIR_STORE && insn->src1 == value) ||
+            (insn->opcode == MIR_STORE_INDIRECT && insn->src2 == value)) {
+            insn->stored_value_used = 1;
+            return;
+        }
+    }
+}
+
 static int mir_lower_expr_with_consumer(const struct AstNode *node)
 {
+    int first = mir.count;
     const struct AstNode *saved_current = mir_lowering_expr_current;
     const struct AstNode *saved_parent = mir_lowering_expr_parent;
     int value;
     mir_lowering_expr_parent = saved_current;
     mir_lowering_expr_current = node;
     value = mir_lower_expr_impl(node);
+    if (node->kind == AST_ASSIGN && node != mir_discarded_expr && value >= 0)
+        mir_note_stored_value_use(first, value);
     mir_lowering_expr_current = saved_current;
     mir_lowering_expr_parent = saved_parent;
     return value;
@@ -12875,7 +12895,7 @@ void mir_resolve_deferred_metadata(void)
         struct MirInsn *insn = &mir.insns[i];
         int is_volatile = 0;
 
-        if (insn->opcode == MIR_STORE || insn->opcode == MIR_STORE_INDIRECT)
+        if (insn->stored_value_used)
             mir_keep_stored_volatile(insn);
         if (insn->opcode == MIR_LOAD || insn->opcode == MIR_STORE ||
             insn->opcode == MIR_ADDRESS || insn->opcode == MIR_PARAM) {

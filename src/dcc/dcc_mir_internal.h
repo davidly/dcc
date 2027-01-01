@@ -149,6 +149,8 @@ struct MirInsn {
     int memory_flags;
     unsigned int pointee_volatile_mask;
     int has_pointer_qualifiers;
+    /* On a store: the value of the assignment is used (`*(p = &g)`). */
+    int stored_value_used;
     int bit_width;
     int bit_shift;
     unsigned int bit_mask;
