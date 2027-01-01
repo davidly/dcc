@@ -149,6 +149,7 @@
 - `*s.z[i]` of a member `char **z[2]` reads the pointer, not one character of it (BUG-388).
 - `*v` of a variable-length array of pointers reads the first element, and `*v += 1` changes it (BUG-397).
 - `(make)().b` compiles: a struct result has its storage when the name of the function is in parentheses (BUG-398).
+- `f(x).m` in a `static inline` function reads the struct that `f` returned (BUG-401).
 - With `-gline`, locals that are initialised by one copy loop keep their debug records, so dcc-debug-host
   loads the program (BUG-400).
 - A long expression that reads through a pointer to rows compiles faster.

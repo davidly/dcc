@@ -130,6 +130,10 @@ static int inline_expr_is_simple(struct Sym *fn, const struct AstNode *n)
             return 0;
         return inline_expr_is_simple(fn, n->a) && inline_expr_is_simple(fn, n->b);
     case AST_MEMBER:
+        /* The struct that a call returns needs a #sret local, which only the
+         * frame of fn itself has. */
+        if (n->op == '.' && n->a != NULL && n->a->kind == AST_CALL)
+            return 0;
         return inline_expr_is_simple(fn, n->a);
     case AST_COND:
         return inline_expr_is_simple(fn, n->a) && inline_expr_is_simple(fn, n->b) &&

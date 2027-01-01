@@ -246,6 +246,7 @@ remaining case needs suppression to survive argument substitution.
 | Known-bug reproducers (BUG-316, BUG-324) | `*t = &y;` of an array of struct pointers was taken for a struct copy; `(t[1] = &y)->b` was rejected | [tptrasg.c](tests/tptrasg.c) |
 | Fixing BUG-396 (BUG-397) | `*v` of a variable-length array of pointers gave the address of the first element, not the element | [tvlaptr.c](tests/tvlaptr.c) |
 | Fixing BUG-396 (BUG-398) | A member of the struct returned by a function called as `(f)()` stopped the compiler with an internal error | [tcallpar.c](tests/tcallpar.c) |
+| Reviewing BUG-398 (BUG-401) | `f(x).m` in a `static inline` function read a struct result that had no place in the frame of the caller | [tinlsret.c](tests/tinlsret.c) |
 | Fixing BUG-396 (BUG-400) | With `-gline` a program whose array initialisers became one copy loop lost the `;@dcc-var` records of its locals, and dcc-debug-host refused to load it | [test_line_debug.py](scripts/tests/test_line_debug.py) |
 | Counting omitted array lengths (BUG-307) | A cast of an array row was rejected as an argument, in a sum, in a comparison and in a subscript | [tcastrow.c](tests/tcastrow.c) |
 | Testing three pointer levels (BUG-388) | `*s.z[i]` of a member array of `char **` or `int **` read one character or was rejected | [tmemptr.c](tests/tmemptr.c) |
@@ -573,6 +574,31 @@ A call through `*` of a sum, a comma or a `?:` that holds the address of a funct
 pointer (`(*(&f + k))(9)`) jumps to the wrong address; `(&f + k)[0](9)` is right.
 Found reviewing BUG-317. Reproducer: [bug395.c](tests/known-bugs/bug395.c).
 
+## BUG-402
+
+`++*(c ? &a : &b);` changes nothing: a step by one (`++`, `--`, `+= 1`) of a 1- or
+2-byte object through `*` of a `?:` is lost when its result is not used. `+= 5`, a
+used result and `long` are right. Found reviewing BUG-332. Reproducer:
+[bug402.c](tests/known-bugs/bug402.c).
+
+## BUG-403
+
+`*(int *)(p = v + 2)` reads the wrong address when `p` already is an `int *`; also
+with `p += 2` and `++p`. `*(p = v + 2)` is right. Found reviewing BUG-332.
+Reproducer: [bug403.c](tests/known-bugs/bug403.c).
+
+## BUG-404
+
+A difference of byte pointers with a `?:` in one of them (`v[1] - (i ? v : v)[2]`) is
+widened to `long` as an unsigned number, so a negative one becomes positive. Found
+reviewing BUG-332. Reproducer: [bug404.c](tests/known-bugs/bug404.c).
+
+## BUG-405
+
+Nested members of struct results, `f(f(f(k).m).m).m`, take four times as long to
+compile for each level: 12 levels take about 4 seconds, 14 more than 40. Found
+reviewing BUG-398.
+
 ## Tracking new bugs
 
 Use the [known-bug workflow](tests/known-bugs/README.md) to park a reproducer
@@ -616,3 +642,7 @@ the bug ID to its section and use `—` for an issue number that has yet to be a
 | [BUG-380](#bug-380) | — | wrong result | A loop counter is kept in a byte although a `goto` or a compound literal takes it over 255 |
 | [BUG-390](#bug-390) | — | wrong result | `sizeof` of the type name of an array of pointers to arrays gives the size of one pointer |
 | [BUG-395](#bug-395) | — | wrong result | A call through `*(&f + k)` of a function pointer jumps to the wrong address |
+| [BUG-402](#bug-402) | — | wrong result | `++*(c ? &a : &b);` changes nothing |
+| [BUG-403](#bug-403) | — | wrong result | `*(int *)(p = v + 2)` reads the wrong address |
+| [BUG-404](#bug-404) | — | wrong result | A negative difference of byte pointers behind `?:` is widened as unsigned |
+| [BUG-405](#bug-405) | — | compile time | Nested members of struct results take exponential time to compile |
