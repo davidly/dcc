@@ -98,7 +98,6 @@ int current_return_type;
 int parse_function_return_type;
 int current_local_bytes;
 int max_function_local_bytes;
-int current_function_has_call;
 int g_inline_body_buffering;
 int g_buffering_epoch;
 int current_function_has_vla;

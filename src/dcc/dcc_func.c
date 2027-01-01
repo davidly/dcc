@@ -822,7 +822,10 @@ static void scan_reserve_struct_return_member_temp(void)
 
     _ls = lex_save();
 
-    next_token();
+    /* The AST drops the parentheses of `(mk)().f` as well. */
+    do
+        next_token();
+    while (g_lex.tok.kind == ')');
     if (g_lex.tok.kind != '(') {
         lex_restore(&_ls);
         return;
@@ -3250,14 +3253,9 @@ void scan_function_body(void)
                 continue;
             }
             k = g_lex.tok.kind;
-            if (k == TOK_ID) {
+            if (k == TOK_ID)
                 scan_reserve_struct_return_member_temp();
-                next_token();
-                if (g_lex.tok.kind == '(')
-                    current_function_has_call = 1;
-            } else {
-                next_token();
-            }
+            next_token();
 
             if (k == ';' || k == ':')
                 can_decl = 1;
@@ -3974,7 +3972,6 @@ void parse_function_or_global(int base_type)
                 saved_label_id = label_id;
 
                 current_return_type = type;
-                current_function_has_call = 0;
                 current_function_has_vla = 0;
                 g_func_pass.static_local_func_index = (int)(s - globals);
                 g_func_pass.static_local_seq = 0;

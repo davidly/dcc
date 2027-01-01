@@ -283,7 +283,6 @@ struct ReplaySave {
     struct IdentCountsSave *idents;
     struct SymTablesSave *syms;
     int label_id;
-    int has_call;
     int has_vla;
     int nenum_consts;
     int enum_scope_base;
@@ -327,7 +326,6 @@ static void replay_save(struct ReplaySave *r)
     r->idents = ident_counts_save();
     r->syms = sym_tables_save();
     r->label_id = label_id;
-    r->has_call = current_function_has_call;
     r->has_vla = current_function_has_vla;
     r->nenum_consts = nenum_consts;
     r->enum_scope_base = enum_scope_base;
@@ -365,7 +363,6 @@ static void replay_restore(struct ReplaySave *r)
     free(r->fields);
     free(r->typedef_copy);
     label_id = r->label_id;
-    current_function_has_call = r->has_call;
     current_function_has_vla = r->has_vla;
     nenum_consts = r->nenum_consts;
     enum_scope_base = r->enum_scope_base;

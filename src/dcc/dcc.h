@@ -654,7 +654,6 @@ extern int current_return_type;
 extern int parse_function_return_type;
 extern int current_local_bytes;
 extern int max_function_local_bytes;
-extern int current_function_has_call;
 extern int current_function_has_vla;
 extern int g_inline_body_buffering;
 extern int g_buffering_epoch;
