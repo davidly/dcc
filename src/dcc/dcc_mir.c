@@ -4448,67 +4448,6 @@ static int mir_lower_aggregate_call_address(const struct AstNode *call,
 static int mir_expr_root_target;
 static int mir_expr_depth;
 
-/* Bit n: what the pointer node gives after n more dereferences is volatile. */
-static unsigned int mir_ast_pointer_volatile_mask(const struct AstNode *node)
-{
-    const struct Sym *symbol;
-    const struct FieldDef *field;
-    unsigned int mask;
-
-    if (node == NULL)
-        return 0;
-    switch (node->kind) {
-    case AST_IDENT:
-        symbol = mir_ident_metadata_symbol(node);
-        if (symbol == NULL)
-            return 0;
-        mask = symbol->pointee_volatile_mask |
-               (unsigned int)(symbol->pointee_is_volatile != 0);
-        return symbol->is_array ? mask << 1 | (unsigned int)(symbol->is_volatile != 0) : mask;
-    case AST_MEMBER:
-        field = mir_member_field(node);
-        if (field == NULL)
-            return 0;
-        mask = field->pointee_volatile_mask;
-        return field->is_array ? mask << 1 | (unsigned int)(field->is_volatile != 0) : mask;
-    case AST_CAST:
-        return node->pointee_volatile_mask;
-    case AST_INDEX:
-        return mir_ast_pointer_volatile_mask(node->a) >> 1;
-    case AST_UNARY:
-        return node->op == '*' ? mir_ast_pointer_volatile_mask(node->a) >> 1 : 0;
-    case AST_BINARY:
-        return mir_ast_pointer_volatile_mask(node->a) |
-               mir_ast_pointer_volatile_mask(node->b);
-    default:
-        return 0;
-    }
-}
-
-/* `*(p = &g)`: the value of an assignment is the right side, which does not
- * know that p points to volatile. */
-static int mir_keep_assigned_volatile(const struct AstNode *node, int value)
-{
-    struct MirInsn *conversion;
-    unsigned int mask;
-    int type;
-
-    if (value < 0 || node->kind != AST_ASSIGN || node->op != '=' ||
-        node == mir_discarded_expr)
-        return value;
-    type = mir_lvalue_type(node->a);
-    mask = type_ptr_depth(type) > 0 ? mir_ast_pointer_volatile_mask(node->a) : 0;
-    if (mask == 0)
-        return value;
-    conversion = mir_emit(MIR_UNARY);
-    conversion->src1 = value;
-    conversion->dst = mir_new_value();
-    conversion->type = type;
-    conversion->has_pointer_qualifiers = 1;
-    conversion->pointee_volatile_mask = mask;
-    return conversion->dst;
-}
-
 static int mir_lower_expr_with_consumer(const struct AstNode *node)
 {
     const struct AstNode *saved_current = mir_lowering_expr_current;
@@ -4516,7 +4455,7 @@ static int mir_lower_expr_with_consumer(const struct AstNode *node)
     int value;
     mir_lowering_expr_parent = saved_current;
     mir_lowering_expr_current = node;
-    value = mir_keep_assigned_volatile(node, mir_lower_expr_impl(node));
+    value = mir_lower_expr_impl(node);
     mir_lowering_expr_current = saved_current;
     mir_lowering_expr_parent = saved_parent;
     return value;
@@ -12118,6 +12057,32 @@ static int mir_mark_volatile_pointees(int value, int depth)
     }
 }
 
+/* `*(p = &g)`: the value of an assignment is the right side, which does not
+ * know that p points to volatile. Its later uses follow the store. */
+static void mir_keep_stored_volatile(const struct MirInsn *store)
+{
+    int value = store->opcode == MIR_STORE ? store->src1 : store->src2;
+    unsigned int mask = 0;
+    struct MirInsn *definition;
+
+    if (store->opcode == MIR_STORE_INDIRECT)
+        mask = mir_pointer_volatile_mask(store->src1, 0) >> 1;
+    else {
+        int declared = mir_declared_index(store->name);
+        const struct Sym *symbol = declared < 0 ? find_global(store->name) : NULL;
+
+        if (declared >= 0)
+            mask = mir.declared_pointee_volatile_masks[declared];
+        else if (symbol != NULL)
+            mask = symbol->pointee_volatile_mask |
+                   (unsigned int)(symbol->pointee_is_volatile != 0);
+    }
+    if (mask == 0 || (definition = mir_mutable_definition(value)) == NULL)
+        return;
+    definition->pointee_volatile_mask = mask | mir_pointer_volatile_mask(value, 0);
+    definition->has_pointer_qualifiers = 1;
+}
+
 void mir_resolve_deferred_metadata(void)
 {
     int unknown_volatile_pointee = 0;
@@ -12910,6 +12875,8 @@ void mir_resolve_deferred_metadata(void)
         struct MirInsn *insn = &mir.insns[i];
         int is_volatile = 0;
 
+        if (insn->opcode == MIR_STORE || insn->opcode == MIR_STORE_INDIRECT)
+            mir_keep_stored_volatile(insn);
         if (insn->opcode == MIR_LOAD || insn->opcode == MIR_STORE ||
             insn->opcode == MIR_ADDRESS || insn->opcode == MIR_PARAM) {
             int declared = mir_declared_index(insn->name);

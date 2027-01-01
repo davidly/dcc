@@ -24,6 +24,7 @@ int main(void) { static struct leaf s1; s1.b = u1.a; return s1.b + p1.a; }
 ACCESSES = """typedef volatile int vint;
 struct plain { int a; long l; };
 int direct, inlined, array[4], local_pointer, param[2], assigned, untouched, other;
+int addressed, stored[2], chained;
 struct plain member;
 static inline int rd(vint *p) { return *p; }
 int f1(void) { return *(vint *)&direct & 1; }
@@ -35,6 +36,11 @@ static inline int ra(vint p[]) { return p[1]; }
 int f7(void) { return ra(param) + ra(param); }
 vint *vp;
 int f8(void) { return *(vp = &assigned) & 1; }
+static inline int rs(vint *p) { int *q = (int *)&p; return *p + (q != 0); }
+int f9(void) { return rs(&addressed) + rs(&addressed); }
+struct holder { vint *p; vint *row[2]; } box;
+int g1(struct holder *h) { return *(h->p = &stored[0]) + *(box.row[1] = &stored[1]); }
+int g2(void) { vint *a, *b; return *(a = b = &chained) & 1; }
 int *f6(void) { other = untouched; return &untouched; }
 """
 
@@ -58,8 +64,8 @@ class VolatileGlobalTests(unittest.TestCase):
 
     def test_accesses_through_pointers_to_volatile(self):
         self.assertEqual(self.names(ACCESSES),
-                         ["_array", "_assigned", "_direct", "_inlined", "_local_pointer", "_member",
-                          "_param"])
+                         ["_addressed", "_array", "_assigned", "_chained", "_direct", "_inlined", "_local_pointer", "_member",
+                          "_param", "_stored"])
 
 
 if __name__ == "__main__":
