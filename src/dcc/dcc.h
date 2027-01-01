@@ -356,6 +356,8 @@ struct Sym {
     int is_volatile; /* object declared with the volatile qualifier: access-
                       * contracting fast paths must decline for it */
     int pointee_is_volatile; /* immediate pointed-to type is volatile */
+    int has_volatile_access; /* a global that is, or may be, accessed through a
+                              * pointer to volatile; see emit_data() */
     unsigned int pointee_volatile_mask;
     int is_register; /* object declared with the register qualifier: an MIR
                       * allocation hint copied onto MirObject and consulted by
@@ -401,6 +403,8 @@ struct Sym {
     struct AstNode *inline_stmt_body;   /* simple void inline statement body */
     int inline_param_use_count[MAX_PROTO_PARAMS];
     char inline_param_names[MAX_PROTO_PARAMS][64];
+    /* pointee_volatile_mask of each parameter, kept by the substitution */
+    unsigned int inline_param_volatile_masks[MAX_PROTO_PARAMS];
     /* One leading local declaration in a static inline body, captured
      * separately from inline_return_expr/inline_stmt_expr/inline_stmt_body
      * (which never include it - those are built from the statements AFTER

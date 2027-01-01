@@ -240,14 +240,16 @@ void emit_data(void)
         }
     }
 
-    /* Name every global, defined here or extern, that is volatile or has a
-     * volatile member, for dccpeep: its loads and stores look like any other
-     * global's, but a rewrite must not drop or reuse one of them. */
+    /* Name every global, defined here or extern, that is volatile, has a
+     * volatile member or may be accessed through a pointer to volatile, for
+     * dccpeep: its loads and stores look like any other global's, but a
+     * rewrite must not drop or reuse one of them. */
     volatile_structs = find_structs_with_volatile_members();
     for (i = 0; i < nglobals; ++i) {
         s = &globals[i];
         if (s->storage == SC_FUNC ||
-            (!s->is_volatile && !(type_is_struct_object(s->type) &&
+            (!s->is_volatile && !s->has_volatile_access &&
+             !(type_is_struct_object(s->type) &&
                                   volatile_structs[type_struct_id(s->type)])))
             continue;
         fprintf(g_emit_sink.stream, ";@dcc.volatile-global %s\n",

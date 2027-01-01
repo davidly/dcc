@@ -669,8 +669,8 @@ Key design points:
   `ex de,hl` and push/pop pairs. Calls are taken to read their arguments from
   the stack only, except those to a function the compiler listed as
   `;@dcc.fastcall NAME`. Globals listed as `;@dcc.volatile-global NAME`, which
-  are those that are volatile or have a volatile member, keep every load and
-  store.
+  are those that are volatile, have a volatile member, or may be accessed
+  through a pointer to volatile, keep every load and store.
   A pair that is loaded again one or two steps past its word is stepped back.
 - **Joined forms come after it.** `pass_combine_loads` turns byte loads into
   word loads, which would hide single bytes from the value numbering, so the

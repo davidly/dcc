@@ -20,22 +20,41 @@ struct own o1;
 struct leaf f1(void);
 int main(void) { static struct leaf s1; s1.b = u1.a; return s1.b + p1.a; }
 """
+# The objects are plain, the accesses are not.
+ACCESSES = """typedef volatile int vint;
+struct plain { int a; long l; };
+int direct, inlined, array[4], local_pointer, untouched, other;
+struct plain member;
+static inline int rd(vint *p) { return *p; }
+int f1(void) { return *(vint *)&direct & 1; }
+int f2(void) { return rd(&inlined) + rd(&inlined); }
+int f3(void) { return ((vint *)array)[2]; }
+int f4(int c) { vint *p; other = 1; p = c ? &local_pointer : (vint *)&member.l; return *p; }
+int f5(void) { static int kept; *(vint *)&kept = 1; return kept; }
+int *f6(void) { other = untouched; return &untouched; }
+"""
 
 
 @unittest.skipUnless((ROOT / "dcc").is_file(), "built dcc required")
 class VolatileGlobalTests(unittest.TestCase):
-    def test_members_make_a_global_volatile(self):
+    def names(self, source):
         with tempfile.TemporaryDirectory(prefix="dcc-volatile-") as directory:
             path = Path(directory)
-            (path / "vg.c").write_text(SOURCE)
+            (path / "vg.c").write_text(source)
             subprocess.run([str(ROOT / "dcc"), str(path / "vg.c"), "-o", str(path / "vg.mac")],
                            cwd=ROOT, check=True, capture_output=True, timeout=30)
             names = re.findall(r"^;@dcc\.volatile-global (\w+)$",
                                (path / "vg.mac").read_text(), re.M)
-        local = [name for name in names if name.startswith("_Z")]
-        self.assertEqual(len(local), 1)
-        self.assertEqual(sorted(set(names) - set(local)),
-                         ["_l1", "_l2", "_o1", "_u1", "_whole"])
+        static_locals = [name for name in names if name.startswith("_Z")]
+        self.assertEqual(len(static_locals), 1)
+        return sorted(set(names) - set(static_locals))
+
+    def test_members_make_a_global_volatile(self):
+        self.assertEqual(self.names(SOURCE), ["_l1", "_l2", "_o1", "_u1", "_whole"])
+
+    def test_accesses_through_pointers_to_volatile(self):
+        self.assertEqual(self.names(ACCESSES),
+                         ["_array", "_direct", "_inlined", "_local_pointer", "_member"])
 
 
 if __name__ == "__main__":

@@ -2069,6 +2069,25 @@ static struct AstNode *mir_convert_inline_arg(struct AstArena *arena,
     return converted;
 }
 
+/* The argument or temporary that replaces a parameter does not know that the
+ * parameter points to volatile: a cast carries the qualifier. */
+static struct AstNode *mir_keep_volatile_param(struct AstArena *arena,
+                                               const struct Sym *fn, int param,
+                                               struct AstNode *node)
+{
+    struct AstNode *cast;
+
+    if (fn == NULL || fn->inline_param_volatile_masks[param] == 0)
+        return node;
+    cast = ast_new(arena, AST_CAST);
+    cast->a = node;
+    cast->type = fn->proto_types[param];
+    cast->line = node->line;
+    ast_row_copy(cast, node);
+    cast->pointee_volatile_mask = fn->inline_param_volatile_masks[param];
+    return cast;
+}
+
 static struct AstNode *mir_clone_inline_expr(struct AstArena *arena,
                                              const struct Sym *fn,
                                              const struct AstNode *src,
@@ -2108,7 +2127,7 @@ static struct AstNode *mir_clone_inline_expr(struct AstArena *arena,
             dst->line = src->line;
             ast_row_copy(dst, src);
             mir_give_temp_rows(dst->sym, src);
-            return dst;
+            return mir_keep_volatile_param(arena, fn, i, dst);
         }
         if (i >= 0 && i < call->list_len) {
             const struct AstNode *arg = call->list[i];
@@ -2120,14 +2139,15 @@ static struct AstNode *mir_clone_inline_expr(struct AstArena *arena,
             if ((!ast_has_table_type(src) && !is_void) ||
                 (!is_void && src->ctype == arg->ctype && src->row_type == arg->row_type &&
                  ast_row_stride(src) == ast_row_stride(arg)))
-                return mir_convert_inline_arg(arena, arg, type, src->line);
+                return mir_keep_volatile_param(
+                    arena, fn, i, mir_convert_inline_arg(arena, arg, type, src->line));
             /* The argument has other rows than the parameter it stands for. */
             dst = ast_new(arena, AST_CAST);
             dst->a = (struct AstNode *)arg;
             dst->type = type;
             dst->line = src->line;
             ast_row_copy(dst, src);
-            return dst;
+            return mir_keep_volatile_param(arena, fn, i, dst);
         }
     }
 
@@ -11992,8 +12012,54 @@ static void mir_resolve_decl_ids(void)
     }
 }
 
+/* Note that a global is accessed as volatile, for emit_data(): once its
+ * address is a constant, the access itself no longer shows it. */
+static void mir_mark_volatile_access(const struct MirInsn *address)
+{
+    int declared = mir_declared_index(address->name);
+    int linked = declared >= 0 && mir.declared_link_names[declared][0] != 0;
+    struct Sym *symbol;
+
+    if (declared >= 0 && !linked && (mir.declared_storage[declared] == SC_LOCAL ||
+                                     mir.declared_storage[declared] == SC_PARAM))
+        return;
+    symbol = find_global(linked ? mir.declared_link_names[declared] : address->name);
+    if (symbol != NULL)
+        symbol->has_volatile_access = 1;
+}
+
+/* Mark the globals that a volatile access through value may reach. Returns 0
+ * when the pointer comes out of memory, so that it may be any address that the
+ * function takes. */
+static int mir_mark_volatile_pointees(int value, int depth)
+{
+    const struct MirInsn *definition = mir_definition(value);
+
+    if (definition == NULL || depth > 8)
+        return 0;
+    switch (definition->opcode) {
+    case MIR_ADDRESS:
+        mir_mark_volatile_access(definition);
+        return 1;
+    case MIR_CONST:
+    case MIR_PARAM:
+        return 1;
+    case MIR_MEMBER_ADDRESS:
+    case MIR_INDEX_ADDRESS:
+    case MIR_UNARY:
+        return mir_mark_volatile_pointees(definition->src1, depth + 1);
+    case MIR_BINARY:
+    case MIR_PHI:
+        return mir_mark_volatile_pointees(definition->src1, depth + 1) &
+               mir_mark_volatile_pointees(definition->src2, depth + 1);
+    default:
+        return 0;
+    }
+}
+
 void mir_resolve_deferred_metadata(void)
 {
+    int unknown_volatile_pointee = 0;
 
     int i;
     int retry_resolved = 0;
@@ -12799,9 +12865,18 @@ void mir_resolve_deferred_metadata(void)
                 is_volatile |= mir_indirect_load_pointee_is_volatile_value(
                     insn->src2, 0);
         }
-        if (is_volatile)
+        if (is_volatile) {
             insn->memory_flags |= MIR_MEMORY_FLAG_VOLATILE;
+            if (insn->opcode == MIR_LOAD_INDIRECT || insn->opcode == MIR_STORE_INDIRECT ||
+                insn->opcode == MIR_COPY_AGGREGATE)
+                unknown_volatile_pointee |= !mir_mark_volatile_pointees(insn->src1, 0);
+            if (insn->opcode == MIR_COPY_AGGREGATE)
+                unknown_volatile_pointee |= !mir_mark_volatile_pointees(insn->src2, 0);
+        }
     }
+    for (i = 0; unknown_volatile_pointee && i < mir.count; ++i)
+        if (mir.insns[i].opcode == MIR_ADDRESS)
+            mir_mark_volatile_access(&mir.insns[i]);
     mir_invalidate_use_cache();
     mir_use_cache_scope_active = mir_use_cache_saved_scope;
 }

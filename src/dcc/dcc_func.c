@@ -549,18 +549,21 @@ static int try_scan_inline_local_decl(struct Sym *fn, struct AstNode *body)
     init_expr = NULL;
 
     type = parse_base_type();
-    is_volatile = g_decl.is_volatile || g_decl.pointee_is_volatile;
+    /* A temporary stands for the local and would lose the qualifier. */
+    is_volatile = g_decl.is_volatile || g_decl.pointee_is_volatile ||
+                  g_decl.pointee_volatile_mask != 0;
     while (accept('*'))
         type = type_add_ptr(type);
     /* The body's uses of a pointer to rows need its symbol. */
-    if (g_lex.tok.kind == TOK_ID && type_size(type) == 2 && g_typedef_array_dim_count == 0) {
+    if (!is_volatile && g_lex.tok.kind == TOK_ID && type_size(type) == 2 &&
+        g_typedef_array_dim_count == 0) {
         name_pos = g_lex.tok_start_pos;
         strncpy(name, g_lex.tok.text, sizeof(name) - 1);
         name[sizeof(name) - 1] = 0;
         next_token();
         if (accept('=')) {
             init_expr = ast_build_expr(&g_ast_inline_arena);
-            if (init_expr != NULL && g_lex.tok.kind == ';' && !is_volatile)
+            if (init_expr != NULL && g_lex.tok.kind == ';')
                 alias = inline_local_is_param_alias(fn, name, type, init_expr, body);
             if (!alias && init_expr != NULL && g_lex.tok.kind == ';' &&
                 inline_expr_is_simple(fn, init_expr) &&
@@ -802,6 +805,8 @@ static void record_inline_function_if_simple(struct Sym *s)
                 namelen = sizeof(s->inline_param_names[nparams]) - 1;
             memcpy(s->inline_param_names[nparams], locals[i].name, namelen);
             s->inline_param_names[nparams][namelen] = 0;
+            s->inline_param_volatile_masks[nparams] = locals[i].pointee_volatile_mask |
+                (unsigned int)(locals[i].pointee_is_volatile != 0);
             s3p4_note_param(nparams, locals[i].s3p1_pos);
             nparams++;
         }
