@@ -9637,18 +9637,6 @@ static void mir_repair_array_subscript(struct MirInsn *insn)
     insn->immediate = stride;
 }
 
-static int mir_declared_is_pointer_array(const char *name)
-{
-    int i;
-    for (i = 0; i < mir.declared_count; ++i)
-        if (strcmp(mir.declared_names[i], name) == 0)
-            return type_ptr_depth(mir.declared_types[i]) > 0 &&
-                   (mir.declared_dim_counts[i] > 0 ||
-                    mir.declared_elem_sizes[i] >
-                        type_size(type_decay_ptr(mir.declared_types[i])));
-    return 0;
-}
-
 static int mir_declared_is_function_pointer(const char *name)
 {
     int i;
@@ -11160,14 +11148,6 @@ static void mir_infer_indirect_pointee_types(void)
         address = mir_mutable_definition(insn->src1);
         if (address == NULL || type_ptr_depth(address->type) == 0)
             continue;
-        if (insn->opcode == MIR_LOAD_INDIRECT &&
-            address->opcode == MIR_LOAD && address->name[0] != 0 &&
-            mir_declared_is_pointer_array(address->name)) {
-            mir_replace_value_uses(insn->dst, insn->src1);
-            insn->opcode = MIR_NOP;
-            insn->dst = -1;
-            continue;
-        }
         if ((insn->memory_flags & 256) != 0) {
             if (type_ptr_depth(insn->type) == 0 &&
                 type_ptr_depth(address->type) == 2)
