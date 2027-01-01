@@ -1075,6 +1075,7 @@ int type_is_struct_object(int type);
 int same_struct_type(int a, int b);
 int parse_funcptr_declarator(int *ptype, char *name, int namesz);
 void parse_funcptr_prototype_suffix(void);
+extern int g_prototype_params_only;
 int parse_abstract_funcptr_declarator(int *ptype);
 int char_array_string_initializer_extent(int elem_type, int allow_brace);
 int char_array_string_initializer_size(int base_type);

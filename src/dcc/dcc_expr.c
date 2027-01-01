@@ -99,6 +99,7 @@ void parse_funcptr_prototype_suffix(void)
     int saved_array_len = g_funcptr_decl_array_len;
     int saved_is_array = g_funcptr_decl_is_array;
     int saved_funcret = g_funcptr_is_funcret_decl;
+    int saved_prototype_only = g_prototype_params_only;
     TypedefParseState param_typedef;
     int row_dim_count = g_ptr_array_dim_count;
     int row_elem_size = g_ptr_array_elem_size;
@@ -116,6 +117,7 @@ void parse_funcptr_prototype_suffix(void)
         return;
     }
 
+    g_prototype_params_only = 1;
     for (;;) {
         int type;
         int direct_funcptr = 0;
@@ -156,6 +158,7 @@ void parse_funcptr_prototype_suffix(void)
     }
     expect(')');
 
+    g_prototype_params_only = saved_prototype_only;
     g_ptr_array_dim_count = row_dim_count;
     g_ptr_array_elem_size = row_elem_size;
     memcpy(g_ptr_array_dims, row_dims, sizeof(g_ptr_array_dims));

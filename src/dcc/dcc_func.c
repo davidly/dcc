@@ -1608,22 +1608,28 @@ int current_void_is_empty_param_list(void)
     return r;
 }
 
+/* Set while the parameters of a prototype inside a function or its parameter
+ * list are parsed: the types are recorded, but the parameters are not registered
+ * as locals and their array bounds are not evaluated. */
+int g_prototype_params_only;
+
 /* Runtime array-parameter bounds are adjusted away from the parameter's type,
  * but in a function definition their expressions are still evaluated on
  * entry.  Keep their token positions until begin_function_mir(), where the
  * parameter symbols and MIR function are both available. */
-static LexState param_vla_bound_states[MAX_ARRAY_DIMS];
+#define MAX_PARAM_VLA_BOUNDS (MAX_PROTO_PARAMS * MAX_ARRAY_DIMS)
+static LexState param_vla_bound_states[MAX_PARAM_VLA_BOUNDS];
 static int param_vla_bound_count;
 
 static int param_array_bound_has_side_effect(void)
 {
     LexState saved = lex_save();
-    int paren_depth = 0;
+    int depth = 0;
     int side_effect = 0;
     int previous_was_id = 0;
 
     while (g_lex.tok.kind != TOK_EOF &&
-           (g_lex.tok.kind != ']' || paren_depth > 0)) {
+           (g_lex.tok.kind != ']' || depth > 0)) {
         int kind = g_lex.tok.kind;
         struct Sym *symbol = kind == TOK_ID ? find_sym(g_lex.tok.text) : NULL;
 
@@ -1634,10 +1640,10 @@ static int param_array_bound_has_side_effect(void)
             side_effect = 1;
             break;
         }
-        if (kind == '(')
-            paren_depth++;
-        else if (kind == ')' && paren_depth > 0)
-            paren_depth--;
+        if (kind == '(' || kind == '[')
+            depth++;
+        else if ((kind == ')' || kind == ']') && depth > 0)
+            depth--;
         previous_was_id = kind == TOK_ID;
         next_token();
     }
@@ -1652,7 +1658,9 @@ static int tokens_may_change(const char *name)
     LexState saved = lex_save();
     int depth = g_lex.tok.kind != '{';
     int previous = 0;
+    int before = 0;
     int prefixed = 0;
+    int postfix = 0;
     int named = 0;
     int changed = 0;
 
@@ -1663,8 +1671,11 @@ static int tokens_may_change(const char *name)
             depth++;
         else if (kind == '}' || kind == ']')
             depth--;
-        if (named && (kind == '=' || kind == TOK_INC || kind == TOK_DEC ||
-                      (kind >= TOK_ADDEQ && kind <= TOK_SHREQ)))
+        /* `if (c == n) ++i;` does not change n, `(n)++;` does. */
+        changed |= postfix && kind != TOK_ID && kind != '(';
+        postfix = named && previous == ')' && (kind == TOK_INC || kind == TOK_DEC);
+        if (named && !postfix && (kind == '=' || kind == TOK_INC || kind == TOK_DEC ||
+                                  (kind >= TOK_ADDEQ && kind <= TOK_SHREQ)))
             changed = 1;
         if (kind == TOK_ID) {
             named = strcmp(g_lex.tok.text, name) == 0;
@@ -1674,9 +1685,11 @@ static int tokens_may_change(const char *name)
         if (kind == TOK_INC || kind == TOK_DEC)
             prefixed = 1;
         else if (kind == '&')
-            prefixed = previous != TOK_ID && previous != TOK_NUM && previous != ']';
+            prefixed = previous != TOK_ID && previous != TOK_NUM && previous != ']' &&
+                       !(previous == ')' && before == TOK_NUM);
         else if (kind != '(')
             prefixed = 0;
+        before = previous;
         previous = kind;
         next_token();
     } while (!changed && depth > 0 && g_lex.tok.kind != TOK_EOF);
@@ -1799,9 +1812,11 @@ void skip_prototype_array_suffixes(int *ptype)
              * `T p[x][col]` shape (single inner bound, a lone identifier) can
              * be lowered, while any other runtime inner shape is rejected
              * below rather than silently miscompiled. */
-            if (param_array_bound_has_side_effect() &&
-                param_vla_bound_count < MAX_ARRAY_DIMS)
+            if (!g_prototype_params_only && param_array_bound_has_side_effect()) {
+                if (param_vla_bound_count >= MAX_PARAM_VLA_BOUNDS)
+                    fatal("too many array bounds with side effects in the parameters");
                 param_vla_bound_states[param_vla_bound_count++] = lex_save();
+            }
             if (ndims > 0) {
                 rt_count++;
                 if (rt_dim < 0) {
@@ -2153,11 +2168,6 @@ static void recompute_param_offsets(void)
     g_frame.param_offset = off;
 }
 
-/* Set while a block-scope prototype's parameter list is parsed: the types
- * are recorded but the parameters are not registered as locals, so the
- * enclosing function's frame and local table stay untouched. */
-static int g_prototype_params_only;
-
 void typedef_parse_save(TypedefParseState *t)
 {
     t->array_len = g_typedef_array_len;
@@ -2330,9 +2340,9 @@ void parse_param_list(void)
         g_frame.nlocals = 0;
         g_frame.local_size = 0;
         g_frame.param_offset = frame_first_param_offset();
+        param_vla_bound_count = 0;
     }
     clear_parsed_prototype();
-    param_vla_bound_count = 0;
 
     if (current_void_is_empty_param_list()) {
         g_proto_has = 1;
@@ -3404,6 +3414,19 @@ void scan_static_local_decl_after_type(int base)
     expect(';');
 }
 
+/* The bounds are evaluated before the body (capture_param_vla_bound_expressions). */
+static void scan_param_vla_bound_temporaries(void)
+{
+    LexState body = lex_save();
+    int i;
+
+    for (i = 0; i < param_vla_bound_count; ++i) {
+        lex_restore(&param_vla_bound_states[i]);
+        scan_initializer_or_decl_tail(1);
+    }
+    lex_restore(&body);
+}
+
 /* The frame is reserved from the sizing scan, so a pass that placed more
  * locals than the scan counted would write below the stack pointer. */
 static void check_frame_size(void)
@@ -3431,6 +3454,7 @@ void scan_function_body(void)
     g_func_pass.licm_seq = 0;
     g_vla_fwd_ngoto = 0;
 
+    scan_param_vla_bound_temporaries();
     body_open = g_lex.tok_start_pos;
     expect('{');
     enter_scope();              /* function body block */
@@ -3840,7 +3864,6 @@ static struct Sym *declare_function_declarator(const char *name, int type,
     struct Sym *prior;
     int prior_is_function;
     int saved_prototype_only = g_prototype_params_only;
-    int saved_vla_bound_count = param_vla_bound_count;
     DeclState saved_decl = g_decl;
     TypedefParseState saved_typedef;
 
@@ -3908,7 +3931,6 @@ static struct Sym *declare_function_declarator(const char *name, int type,
     if (block_scope) {
         typedef_parse_restore(&saved_typedef);
         g_decl = saved_decl;
-        param_vla_bound_count = saved_vla_bound_count;
     }
     return s;
 }
@@ -3933,7 +3955,6 @@ int parse_block_funcptr_declarator(int *ptype, char *name, int namesz, int *is_f
     TypedefParseState saved_typedef;
     DeclState saved_decl = g_decl;
     int saved_only = g_prototype_params_only;
-    int saved_vla_bound_count = param_vla_bound_count;
     int ok;
 
     typedef_parse_save(&saved_typedef);
@@ -3947,7 +3968,6 @@ int parse_block_funcptr_declarator(int *ptype, char *name, int namesz, int *is_f
     saved_decl.pointee_volatile_mask = g_decl.pointee_volatile_mask;
     g_decl = saved_decl;
     typedef_parse_restore(&saved_typedef);
-    param_vla_bound_count = saved_vla_bound_count;
     *is_funcret = ok && g_funcptr_is_funcret_decl;
     g_funcptr_is_funcret_decl = 0;
     return ok;

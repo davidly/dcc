@@ -161,6 +161,7 @@
 - `(*r)[1](3)` of a pointer to an array of function pointers has the prototype of the typedef (BUG-330).
 - An inlined function converts its arguments to the types of its parameters and its result to its own type in every `return` (BUG-414, BUG-298, BUG-372).
 - A function may change `n` and still use the rows of its parameter `p[][n]`: they keep the length they had at entry (BUG-416).
+- The bounds in an inner prototype (`int h(int n, int z[n += 5]);`) are no longer evaluated, and a change after a subscript in a bound (`int o[x[0]++]`) is made (BUG-421). A bound may use a compound literal or a struct result.
 - The result of an inlined function with `if`/`return` pairs is converted to `_Bool` or `char` (BUG-417), an unsigned `sizeof` sum after a comma is widened as unsigned (BUG-418), and a local of an inlined function is read with its own type (BUG-419).
 - `*p[1]`, `p + 1`, `p++`, `&p[1]` and `sizeof p[0]` of a parameter `p[][n]` take a whole row (BUG-415).
 - A `static inline` function that takes the address of its parameter no longer changes the variable of the caller (BUG-413).

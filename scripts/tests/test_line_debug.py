@@ -198,6 +198,14 @@ class LineDebugTests(unittest.TestCase):
             self.assertEqual(len(begun), 7)
             self.assertEqual(sorted(begun), sorted(ended))
 
+    def test_debug_builds_keep_the_length_of_rows(self):
+        with tempfile.TemporaryDirectory() as directory:
+            for option in ("-g", "-gline"):
+                subprocess.run([str(REPO_ROOT / "dcc"), option, "-I", str(REPO_ROOT),
+                                str(REPO_ROOT / "tests" / "trowlen.c"), "-o",
+                                str(Path(directory) / "trowlen.mac")],
+                               cwd=REPO_ROOT, check=True, capture_output=True, text=True)
+
 
 if __name__ == "__main__":
     unittest.main()

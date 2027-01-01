@@ -257,6 +257,7 @@ remaining case needs suppression to survive argument substitution.
 | Fixing BUG-317 (BUG-330) | A call through a pointer to an array of function pointers (`(*r)[1](3)`) had no prototype: 32-bit results and `float` arguments were wrong (fixed with BUG-409) | [tfptyp.c](tests/tfptyp.c) |
 | Reviewing BUG-413 (BUG-414, BUG-298, BUG-372) | An inlined `static inline` function did not convert its argument to the type of the parameter (`narrow(300)` with an `unsigned char` parameter tested 300), and one that ends in an `if`/`return` chain did not convert its result | [tinlconv.c](tests/tinlconv.c) |
 | Reviewing BUG-415 (BUG-416) | A function that changes `n` read the rows of a parameter `p[][n]` with the new length: `n--; return p[1][0];` | [trowlen.c](tests/trowlen.c) |
+| Reviewing BUG-416 (BUG-421) | The bound of a parameter of an inner prototype was evaluated at the entry of the function: `int f(int n) { int h(int n, int z[n += 5]); return n; }` returned `n + 5` | [trowin.c](tests/trowin.c) |
 | Reviewing BUG-414 (BUG-417) | The result of an inlined function with `if`/`return` pairs was not converted to a byte: `_Bool b = f(7);` was 7 and `signed char c = f(300);` was 300 | [tinlres.c](tests/tinlres.c) |
 | Reviewing BUG-414 (BUG-418) | `(x = 1, sizeof(int) + b)` with a negative `b` was widened to `long` as a signed value | [tinlres.c](tests/tinlres.c) |
 | Reviewing BUG-414 (BUG-419) | A local of an inlined function was read with the type of an argument of an earlier call that had the same slot: an `unsigned` local lost its high byte | [tinlres.c](tests/tinlres.c) |
@@ -582,6 +583,29 @@ and `int (x[3]);` work. With a typedef of a function pointer `Fn`, `Fn (m);`, `F
 the member `Fn (m);` are rejected too. Found reviewing BUG-332. Reproducer:
 [bug412.c](tests/known-bugs/bug412.c).
 
+## BUG-422
+
+A parameter `int p[][gn]` whose row length is a variable at file scope stops with
+`MIR emission is required`. A length that is a parameter works. Found reviewing BUG-416.
+Reproducer: [bug422.c](tests/known-bugs/bug422.c).
+
+## BUG-423
+
+An inlined `static inline` function does not evaluate the array bounds of its parameters:
+`static inline int f(int n, int o[n++]) { return n; }` returns `n`. Found reviewing BUG-421.
+Reproducer: [bug423.c](tests/known-bugs/bug423.c).
+
+## BUG-424
+
+A bound of a parameter that calls through an expression (`int o[tab[1](3)]`, `int o[(*fp)(2)]`)
+is not evaluated; `int o[fp(3)]` is. Found reviewing BUG-421. Reproducer:
+[bug424.c](tests/known-bugs/bug424.c).
+
+## BUG-425
+
+A bound of a parameter that starts with `*` (`int p[*&n]`) is taken for `[*]` and rejected.
+Found reviewing BUG-421. Reproducer: [bug425.c](tests/known-bugs/bug425.c).
+
 ## Tracking new bugs
 
 Use the [known-bug workflow](tests/known-bugs/README.md) to park a reproducer
@@ -624,3 +648,7 @@ the bug ID to its section and use `—` for an issue number that has yet to be a
 | [BUG-405](#bug-405) | — | compile time | Nested members of struct results take exponential time to compile |
 | [BUG-411](#bug-411) | — | compile error | A `long` constant as the offset of a pointer is rejected |
 | [BUG-412](#bug-412) | — | compile error | A local whose name is in parentheses is rejected |
+| [BUG-422](#bug-422) | — | compile error | A parameter `p[][gn]` with a row length at file scope stops with `MIR emission is required` |
+| [BUG-423](#bug-423) | — | wrong result | An inlined function does not evaluate the array bounds of its parameters |
+| [BUG-424](#bug-424) | — | wrong result | A parameter bound that calls through an expression is not evaluated |
+| [BUG-425](#bug-425) | — | compile error | A parameter bound that starts with `*` is rejected |

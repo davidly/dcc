@@ -115,6 +115,7 @@ void ast_capture_copy(struct Sym *to, struct Sym *from)
     n->b->sval = from->name;
     n->b->sym = from;
     n->type = n->a->type = n->b->type = from->type;
+    mir_note_declared_symbol(to);
     mir_capture_discarded_expr(n);
     ast_process_expr_metadata(n);
     ast_arena_reset(&g_ast_init_arena);
