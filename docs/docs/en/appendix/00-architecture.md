@@ -663,13 +663,19 @@ Key design points:
   it passes. A loop with a second way out keeps its shape, because it often
   stops in its first iteration. It runs just before `jp` becomes `jr`, after
   every pass that recognizes a loop by its shape.
-- **The last cleanup is general.** `pass_register_values` runs last and matches
+- **The last cleanup is general.** `pass_register_values` runs late and matches
   no particular sequence. It numbers the values in registers, slots and global
   words, and uses liveness to drop repeated loads, results nobody reads, copies,
   `ex de,hl` and push/pop pairs. Calls are taken to read their arguments from
   the stack only, except those to a function the compiler listed as
   `;@dcc.fastcall NAME`. Globals listed as `;@dcc.volatile-global NAME` keep
   every load and store.
+  A pair that is loaded again one or two steps past its word is stepped back.
+- **Joined forms come after it.** `pass_combine_loads` turns byte loads into
+  word loads, which would hide single bytes from the value numbering, so the
+  two alternate until nothing changes. `pass_drop_arguments` is the very last
+  rewrite: it replaces long runs of `pop bc` by arithmetic on SP, which no
+  other pass has to follow.
 - **Two optimization goals.** `-Ot` (default, "time") inlines helper sequences
   for speed; `-Os` ("size") factors recurring sequences into shared `call`
   stubs to shrink the binary. Each helper family counts complete matches first

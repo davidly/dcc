@@ -1,0 +1,66 @@
+cseg
+extrn _f
+; Five words or more are dropped in one step.
+public _five
+_five:
+call _args
+call _f
+pop bc
+pop bc
+pop bc
+pop bc
+pop bc
+ld hl,(_g)
+call _args
+call _f
+pop bc
+pop bc
+pop bc
+pop bc
+pop bc
+pop bc
+pop bc
+ld hl,(_g)
+push hl
+call _f
+pop bc
+ret
+; Four words, a result in HL, a word that is used, a label between.
+public _kept
+_kept:
+call _f
+pop bc
+pop bc
+pop bc
+pop bc
+call _f
+pop bc
+pop bc
+pop bc
+pop bc
+pop bc
+ld (_g),hl
+call _f
+pop bc
+pop bc
+pop bc
+pop bc
+pop bc
+ld (_g),bc
+ld hl,(_g)
+ld a,(_h)
+or a
+jr z,L1
+call _f
+pop bc
+pop bc
+L1:
+pop bc
+pop bc
+pop bc
+ld hl,(_g)
+push hl
+call _f
+pop bc
+ret
+end

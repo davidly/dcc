@@ -19,9 +19,16 @@
 - dccpeep gives the same output on every host. On Windows the new passes read
   4294934528 (-32768) as 0x7fffffff, and a loop that starts where another ends
   could be entered without its first test.
-- A last pass of dccpeep joins adjacent loads: two byte constants load a register pair, a `long` or a word at
-  a fixed address is loaded by its words, and `(int)` tests of the low byte read one byte
-  (`pass_combine_loads`). 174 of the test programs are faster by it.
+- dccpeep joins adjacent loads at the end: two byte constants load a register
+  pair, a `long` or a word at a fixed address is loaded by its words, a `long`
+  at HL is read without the stack, and a test of the low byte reads one byte
+  (`pass_combine_loads`).
+- dccpeep steps a pointer back with `dec hl` instead of loading it again after
+  `ld a,(hl) / inc hl / or (hl)`, and keeps the values of locals across reads
+  of the stack.
+- The arguments of a call with five words or more are dropped in one step
+  (`pass_drop_arguments`). Together these make 532 of the 961 test programs
+  faster or smaller, the best by 7%.
 
 ## Names found by declaration (2026-12-29)
 

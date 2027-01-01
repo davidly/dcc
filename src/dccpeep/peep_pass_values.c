@@ -2108,3 +2108,38 @@ int pass_combine_loads(void)
     }
     return end_stage();
 }
+
+/* Drop the arguments of a call with "ld hl,2*N / add hl,sp / ld sp,hl" when N
+ * is at least 5: 27 cycles and 5 bytes against 10 and 1 for each pop. Later
+ * passes would have to follow SP, so this comes after all others. */
+int pass_drop_arguments(void)
+{
+    int line, next;
+
+    begin_stage();
+    for (line = 0; line < nlines; line = next) {
+        int at, count = 0, last = line;
+        char text[32];
+
+        for (next = line; next < nlines && is_step(next, "pop", "bc", "");
+             next = next_code_line(next)) {
+            last = next;
+            ++count;
+        }
+        if (count == 0)
+            next = line + 1;
+        if (count < 5 ||
+            (code[last].live_out & (PEEP_REG_BC | PEEP_REG_HL |
+                                    (unsigned)PEEP_FLAG_C << FLAG_SHIFT)))
+            continue;
+        snprintf(text, sizeof(text), "ld hl,%d", 2 * count);
+        plan_edit(line, text);
+        at = next_code_line(line);
+        plan_edit(at, "add hl,sp");
+        at = next_code_line(at);
+        plan_edit(at, "ld sp,hl");
+        while ((at = next_code_line(at)) < next)
+            plan_removal(at);
+    }
+    return end_stage();
+}

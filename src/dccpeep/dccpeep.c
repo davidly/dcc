@@ -15004,6 +15004,7 @@ int main(int argc, char **argv)
      * shorter, and few rounds find anything. */
     while (RUN_PASS(pass_combine_loads) && RUN_PASS(pass_register_values))
         ;
+    RUN_PASS(pass_drop_arguments);
 
     /* Machine-level register-allocation census on the exact final line stream
      * that is about to be written, so reported line numbers correlate with
