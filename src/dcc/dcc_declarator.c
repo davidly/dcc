@@ -137,14 +137,14 @@ static void decl_compose_typedef_array(int type, int *arrlen, int *total_elems)
         append_typedef_row(&base);
         return;
     }
-    if (*arrlen == 0 && g_typedef_array_len > 0) {
+    if (*arrlen == 0 && g_last_array_dim_count == 0 && g_typedef_array_len > 0) {
         int di;
 
         *arrlen = g_typedef_array_len;
         *total_elems = g_typedef_array_len;
         /* Carry the typedef's own geometry so the object is shaped exactly as
          * the directly declared `T name[N][M]`. */
-        if (g_typedef_array_dim_count > 0 && g_last_array_dim_count == 0) {
+        if (g_typedef_array_dim_count > 0) {
             int inner_stride = 1;
             int elem_bytes = type_size(type);
 

@@ -156,6 +156,7 @@
 - `++*(c ? &a : &b);` changes the object that the condition chooses (BUG-402).
 - `*(int *)(p = v + 2)` reads the element that `p` points to, whatever pointer type `p` has (BUG-403).
 - A negative difference of byte pointers behind `?:` stays negative as a `long` (BUG-404).
+- A variable-length array of an array type from a typedef (`Row v[n]`) has its full size and its rows (BUG-408).
 - A long expression that reads through a pointer to rows compiles faster.
 - A block object is found by its declaration in every stage of the compiler, no
   longer by its spelling.
