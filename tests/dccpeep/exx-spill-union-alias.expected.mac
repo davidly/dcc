@@ -19,18 +19,16 @@ _union_alias:
 	pop hl
 	ld de,-8
 	add hl,de
-	push hl
-	ld a,(hl)
-	inc hl
-	ld h,(hl)
-	ld l,a
-	ex (sp),hl
-	inc hl
-	inc hl
-	ld e,(hl)
-	inc hl
-	ld d,(hl)
-	pop hl
+	ld e,(hl) ; peep: register_values
+	inc hl ; peep: register_values
+	ld d,(hl) ; peep: register_values
+	inc hl ; peep: register_values
+	ld a,(hl) ; peep: register_values
+	inc hl ; peep: register_values
+	ld h,(hl) ; peep: register_values
+	ld l,a ; peep: register_values
+	ex de,hl ; peep: register_values
+	ld a,l ; peep: register_values
 	ld sp,ix
 	pop ix
 	ret

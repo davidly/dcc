@@ -109,4 +109,139 @@ L9:
 	call _use
 	pop bc
 	ret
+
+	public _long
+_long:
+;@dcc.frame-cacheable
+;@dcc.frame-objects
+;@dcc.return-void
+	ld hl,(_word)
+	ld e,(hl) ; peep: register_values
+	inc hl ; peep: register_values
+	ld d,(hl) ; peep: register_values
+	inc hl ; peep: register_values
+	ld a,(hl) ; peep: register_values
+	inc hl ; peep: register_values
+	ld h,(hl) ; peep: register_values
+	ld l,a ; peep: register_values
+	push hl ; peep: register_values
+	push de ; peep: register_values
+	call _use
+	pop bc
+	pop bc
+	ret
+
+	public _longcompared
+_longcompared:
+;@dcc.frame-cacheable
+;@dcc.frame-objects
+;@dcc.return-void
+	ld hl,(_word)
+	ld e,(hl) ; peep: register_values
+	inc hl ; peep: register_values
+	ld d,(hl) ; peep: register_values
+	inc hl ; peep: register_values
+	ld a,(hl) ; peep: register_values
+	inc hl ; peep: register_values
+	ld h,(hl) ; peep: register_values
+	ld l,a ; peep: register_values
+	ex de,hl ; peep: register_values
+	ld a,l ; peep: register_values
+	or a
+	sbc hl,de
+	ld (_word),hl
+	ret
+
+	public _longinbc
+_longinbc:
+;@dcc.frame-cacheable
+;@dcc.frame-objects
+;@dcc.return-void
+	ld hl,(_word)
+	ld c,(hl) ; peep: register_values
+	inc hl ; peep: register_values
+	ld b,(hl) ; peep: register_values
+	inc hl ; peep: register_values
+	ld e,(hl) ; peep: register_values
+	inc hl ; peep: register_values
+	ld d,(hl) ; peep: register_values
+	push de
+	push bc
+	call _use
+	pop bc
+	pop bc
+	ret
+
+	public _longbyte
+_longbyte:
+;@dcc.frame-cacheable
+;@dcc.frame-objects
+;@dcc.return-void
+	ld hl,(_word)
+	ld c,(hl) ; peep: register_values
+	inc hl ; peep: register_values
+	ld b,(hl) ; peep: register_values
+	inc hl ; peep: register_values
+	ld e,(hl) ; peep: register_values
+	inc hl ; peep: register_values
+	ld d,(hl) ; peep: register_values
+	ld a,c ; peep: register_values
+	ld (_byte),a
+	push de
+	push bc
+	call _use
+	pop bc
+	pop bc
+	ret
+
+	public _longvolatile
+_longvolatile:
+;@dcc.frame-cacheable
+;@dcc.frame-objects
+;@dcc.return-void
+	ld hl,(_word)
+	push hl
+	ld a,(hl)
+	inc hl
+	ld h,(hl)
+	ld l,a
+	ex (sp),hl
+	inc hl
+	inc hl
+	ld e,(hl) ;@dcc.volatile
+	inc hl
+	ld d,(hl)
+	pop hl
+	push de
+	push hl
+	call _use
+	pop bc
+	pop bc
+	ret
+
+	public _zero
+_zero:
+;@dcc.frame-cacheable
+;@dcc.frame-objects
+;@dcc.return-void
+	ld hl,(_word)
+	cp (hl)
+	xor a ; peep: register_values
+	ld (_byte),a
+	ret
+
+	public _zeroflags
+_zeroflags:
+;@dcc.frame-cacheable
+;@dcc.frame-objects
+;@dcc.return-void
+	ld hl,(_word)
+	ld a,(_byte)
+	cp (hl)
+	ld a,0
+	jr z,L10
+	inc a
+L10:
+	ld (_byte),a
+	ret
 	end

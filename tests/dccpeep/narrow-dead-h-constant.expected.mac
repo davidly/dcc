@@ -1,6 +1,6 @@
 _narrow_dead_h:
 ;@dcc.mir byte-slot
-	ld a,0 ; peep: register_values
+	xor a ; peep: register_values
 	inc a ; peep: register_values
 	ld (_sink),a
 	ld a,42 ; peep: register_values

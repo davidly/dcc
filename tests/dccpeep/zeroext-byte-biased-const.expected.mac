@@ -9,7 +9,7 @@ _hex:
 	jp z,_sink
 _constant_out_of_range:
 	ld l,(ix-2)
-	ld a,0 ; peep: register_values
+	xor a ; peep: register_values
 	ld de,33024
 	xor 128
 	ld h,a

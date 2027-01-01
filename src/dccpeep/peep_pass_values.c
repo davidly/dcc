@@ -1842,6 +1842,65 @@ static int combine_word_loads(int line)
     return 1;
 }
 
+/* "ex (sp),hl" counts too, although its effects are not modelled. */
+static int is_step(int line, const char *op, const char *left, const char *right)
+{
+    return line < nlines && !strcmp(code[line].op, op) && !strcmp(code[line].left, left) &&
+           !strcmp(code[line].right, right);
+}
+
+/* A long at HL is read low word first with the address kept on the stack, and
+ * the low word is popped into HL or BC. Reading its bytes in order needs no
+ * stack. HL ends at the last byte in both forms where BC takes the low word. */
+static int combine_long_load(int line)
+{
+    static const char *const into_hl[] = {
+        "ld e,(hl)", "inc hl", "ld d,(hl)", "inc hl", "ld a,(hl)", "inc hl",
+        "ld h,(hl)", "ld l,a", "ex de,hl"
+    };
+    static const char *const into_bc[] = {
+        "ld c,(hl)", "inc hl", "ld b,(hl)", "inc hl", "ld e,(hl)", "inc hl", "ld d,(hl)"
+    };
+    int at[11];
+    const char *const *text;
+    int count, k;
+
+    if (!is_step(line, "push", "hl", ""))
+        return 0;
+    at[0] = line;
+    for (k = 1; k < 11; ++k)
+        at[k] = next_code_line(at[k - 1]);
+    if (!is_plain_load(at[1], "a", "(hl)") || !is_step(at[2], "inc", "hl", "") ||
+        !is_plain_load(at[3], "h", "(hl)") || !is_plain_load(at[4], "l", "a") ||
+        !is_step(at[5], "ex", "(sp)", "hl") || !is_step(at[6], "inc", "hl", "") ||
+        !is_step(at[7], "inc", "hl", "") || !is_plain_load(at[8], "e", "(hl)") ||
+        !is_step(at[9], "inc", "hl", "") || !is_plain_load(at[10], "d", "(hl)"))
+        return 0;
+    k = next_code_line(at[10]);
+    if (is_step(k, "pop", "hl", "")) {
+        text = into_hl;
+        count = 9;
+    } else if (is_step(k, "pop", "bc", "")) {
+        text = into_bc;
+        count = 7;
+    } else {
+        return 0;
+    }
+    plan_removal(k);
+    /* A still held the low byte. */
+    if (code[k].live_out & PEEP_REG_A)
+        plan_edit(at[10], count == 9 ? "ld a,l" : "ld a,c");
+    else
+        plan_removal(at[10]);
+    for (k = 0; k < 10; ++k) {
+        if (k < count)
+            plan_edit(at[k], text[k]);
+        else
+            plan_removal(at[k]);
+    }
+    return 1;
+}
+
 /* A joined constant hides its bytes from the stages above, so this runs last. */
 int pass_combine_loads(void)
 {
@@ -1851,7 +1910,12 @@ int pass_combine_loads(void)
     for (line = 0; line < nlines; ++line) {
         if (planned_edits[line] || planned_removals[line])
             continue;
-        if (!combine_word_loads(line)) {
+        if (is_step(line, "ld", "a", "0") &&
+            !(code[line].live_out & ((unsigned)ALL_FLAGS << FLAG_SHIFT))) {
+            plan_edit(line, "xor a");
+            continue;
+        }
+        if (!combine_long_load(line) && !combine_word_loads(line)) {
             combine_byte_constants(line);
             if (!planned_edits[line])
                 combine_low_byte_load(line);
