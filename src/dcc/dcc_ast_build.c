@@ -1327,25 +1327,6 @@ static struct AstNode *ast_mark_runtime(struct AstNode *n, const struct Sym *par
     return n;
 }
 
-/* The length of a row is the value its parameter had at entry. No copy of that
- * is kept, so a function that changes the parameter may not step over rows. */
-static void ast_check_row_length(const struct Sym *length)
-{
-    if (length->row_length_read && length->row_length_changed)
-        error_here("a function that changes the length of a row may use it only in 'p[i][j]'");
-}
-
-/* n is assigned to, or its address is taken. */
-static void ast_note_changed(const struct AstNode *n)
-{
-    struct Sym *symbol = n->kind == AST_IDENT ? ast_ident_symbol(n) : NULL;
-
-    if (symbol == NULL || symbol->storage != SC_PARAM)
-        return;
-    symbol->row_length_changed = 1;
-    ast_check_row_length(symbol);
-}
-
 static struct AstNode *ast_runtime_length(struct AstArena *ar, const struct Sym *param)
 {
     struct AstNode *length = ast_new(ar, AST_IDENT);
@@ -1353,11 +1334,8 @@ static struct AstNode *ast_runtime_length(struct AstArena *ar, const struct Sym 
     length->sval = ast_arena_strdup(ar, param->runtime_stride_name);
     length->sym = find_local(param->runtime_stride_name);
     length->type = TYPE_INT;
-    if (length->sym != NULL) {
+    if (length->sym != NULL)
         length->type = length->sym->type;
-        length->sym->row_length_read = 1;
-        ast_check_row_length(length->sym);
-    }
     return length;
 }
 
@@ -1497,7 +1475,9 @@ static struct AstNode *p_postfix_tail(struct AstArena *ar, struct AstNode *n)
                 m->b = index;
             }
             if (ast_runtime_param(m->a, AST_RUNTIME_POINTER) != NULL) {
-                if (m->a->kind == AST_IDENT && !(m->b->kind == AST_INT_LIT && m->b->ival == 0))
+                /* MIR reads the length from a parameter, not from its copy. */
+                if (m->a->kind == AST_IDENT && !(m->b->kind == AST_INT_LIT && m->b->ival == 0) &&
+                    ast_ident_symbol(m->a)->runtime_stride_name[0] != ROW_LENGTH_COPY[0])
                     ast_mark_runtime(m, ast_ident_symbol(m->a), AST_RUNTIME_ROW);
                 else {
                     n = ast_runtime_deref(ar, ast_runtime_step(ar, '+', m->a, m->b));
@@ -1576,7 +1556,6 @@ static struct AstNode *p_postfix_tail(struct AstArena *ar, struct AstNode *n)
                 return NULL;
             if (ast_lvalue_subscript_reversible(n))
                 ast_reverse_subscript(n, 1);
-            ast_note_changed(n);
             if (ast_runtime_param(n, AST_RUNTIME_POINTER) != NULL) {
                 const int increment = g_lex.tok.kind == TOK_INC;
                 struct AstNode *one = ast_int_lit(ar, 1, TYPE_INT);
@@ -1649,8 +1628,6 @@ static struct AstNode *p_unary_operand(struct AstArena *ar)
         if ((k == TOK_INC || k == TOK_DEC || k == '&') &&
             ast_lvalue_subscript_reversible(operand))
             ast_reverse_subscript(operand, 1);
-        if (k == TOK_INC || k == TOK_DEC || k == '&')
-            ast_note_changed(operand);
         if (k == '&' && operand->runtime_row == AST_RUNTIME_ROW)
             return ast_runtime_address(ar, operand);
         if (ast_runtime_param(operand, AST_RUNTIME_POINTER) != NULL) {
@@ -1987,7 +1964,6 @@ static struct AstNode *p_assign(struct AstArena *ar)
         if (op == '=' && type_ptr_depth(ast_expr_type_for_sizeof(lhs)) > 0 &&
             !ast_expr_is_pointer_assignment_rhs(rhs))
             error_here("incompatible integer to pointer assignment");
-        ast_note_changed(lhs);
         if (op != '=' && ast_runtime_param(lhs, AST_RUNTIME_POINTER) != NULL)
             return ast_runtime_update(ar, op, lhs, rhs);
         lhs = ast_assign(ar, op, lhs, rhs, 0);

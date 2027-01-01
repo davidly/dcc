@@ -314,6 +314,9 @@ typedef struct EmitSink {
 
 struct AstNode;
 
+/* Prefix of the local that keeps the length of the rows of a parameter. */
+#define ROW_LENGTH_COPY "#row"
+
 struct Sym {
     long s3p1_pos;              /* source position of the declarator name, 0 if none (S3p1) */
     char name[64];
@@ -339,9 +342,8 @@ struct Sym {
     int dim_count; /* C array dimensions, e.g. a[2][3] -> 2 */
     int dims[MAX_ARRAY_DIMS];   /* dims[0] may be 0 until inferred for a[][N] */
     int ctype;          /* entry in the type table if an array is behind a pointer, else 0 */
-    char runtime_stride_name[64]; /* parameter name for a runtime inner VLA bound */
-    int row_length_read;       /* parameter: a step over `p[][n]` reads it */
-    int row_length_changed;    /* parameter: assigned to, or its address is taken */
+    char runtime_stride_name[64]; /* parameter, or its copy, that is the runtime inner bound */
+    int row_bound_count; /* parameter `p[][n]`: bounds evaluated at entry before its own */
     int needs_extrn; /* 1 = symbol has external linkage and may need EXTRN if referenced */
     int mir_extrn_attempt_stamp; /* last mir_extrn_begin_attempt() generation
                                   * this symbol already had its EXTRN written

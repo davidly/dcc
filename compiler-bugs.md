@@ -256,6 +256,10 @@ remaining case needs suppression to survive argument substitution.
 | Reviewing BUG-332 (BUG-409) | `Fn (*p)` of a function pointer type lost the parameters and the result of Fn: `(*p)(5)` was rejected, and `long` arguments and results were wrong | [tfptyp.c](tests/tfptyp.c) |
 | Fixing BUG-317 (BUG-330) | A call through a pointer to an array of function pointers (`(*r)[1](3)`) had no prototype: 32-bit results and `float` arguments were wrong (fixed with BUG-409) | [tfptyp.c](tests/tfptyp.c) |
 | Reviewing BUG-413 (BUG-414, BUG-298, BUG-372) | An inlined `static inline` function did not convert its argument to the type of the parameter (`narrow(300)` with an `unsigned char` parameter tested 300), and one that ends in an `if`/`return` chain did not convert its result | [tinlconv.c](tests/tinlconv.c) |
+| Reviewing BUG-415 (BUG-416) | A function that changes `n` read the rows of a parameter `p[][n]` with the new length: `n--; return p[1][0];` | [trowlen.c](tests/trowlen.c) |
+| Reviewing BUG-414 (BUG-417) | The result of an inlined function with `if`/`return` pairs was not converted to a byte: `_Bool b = f(7);` was 7 and `signed char c = f(300);` was 300 | [tinlres.c](tests/tinlres.c) |
+| Reviewing BUG-414 (BUG-418) | `(x = 1, sizeof(int) + b)` with a negative `b` was widened to `long` as a signed value | [tinlres.c](tests/tinlres.c) |
+| Reviewing BUG-414 (BUG-419) | A local of an inlined function was read with the type of an argument of an earlier call that had the same slot: an `unsigned` local lost its high byte | [tinlres.c](tests/tinlres.c) |
 | Reviewing BUG-410 (BUG-415) | A step over a parameter `p[][n]` counted elements: `*p[1]`, `p + 1`, `p++`, `(*(p + 1))[2]`, `sizeof p[0]` were wrong or rejected. A parameter `R p[][n]` of an array typedef `R` read the wrong element and is now rejected | [tvlastep.c](tests/tvlastep.c) |
 | Reviewing volatile pointers (BUG-413) | A `static inline` function that takes the address of its parameter (`inc(&n); return n;`) changed the variable of the caller, or stopped with `MIR emission is required` for an argument without an address | [tinladr.c](tests/tinladr.c) |
 | Reviewing volatile accesses (BUG-410) | An inlined function with a parameter `p[][n]` read the wrong element: the row length was looked up in the caller | [tinlvrow.c](tests/tinlvrow.c) |
@@ -574,16 +578,9 @@ DCC-E1002. A `long` variable works. Found reviewing BUG-332. Reproducer:
 ## BUG-412
 
 A local whose name is in parentheses (`int (x);`) is rejected with DCC-E1104. `int (*x);`
-and `int (x[3]);` work. Found reviewing BUG-332. Reproducer:
+and `int (x[3]);` work. With a typedef of a function pointer `Fn`, `Fn (m);`, `Fn (**q);` and
+the member `Fn (m);` are rejected too. Found reviewing BUG-332. Reproducer:
 [bug412.c](tests/known-bugs/bug412.c).
-
-## BUG-416
-
-A parameter `p[][n]` has rows of the length that `n` had when the function was
-entered. dcc may read `n` at each use, so `p[1][0]` after `n--` or `*&n = 1` reads
-the wrong element. Steps over rows (`p + 1`, `*p[1]`) in such a function are rejected.
-Work around it with a second variable for the changed value. Found reviewing
-BUG-415. Reproducer: [bug416.c](tests/known-bugs/bug416.c).
 
 ## Tracking new bugs
 
@@ -627,4 +624,3 @@ the bug ID to its section and use `—` for an issue number that has yet to be a
 | [BUG-405](#bug-405) | — | compile time | Nested members of struct results take exponential time to compile |
 | [BUG-411](#bug-411) | — | compile error | A `long` constant as the offset of a pointer is rejected |
 | [BUG-412](#bug-412) | — | compile error | A local whose name is in parentheses is rejected |
-| [BUG-416](#bug-416) | — | wrong result | `p[1][0]` of a parameter `p[][n]` uses the new value of `n` after an assignment |

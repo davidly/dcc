@@ -160,6 +160,8 @@
 - `Fn (*p)` of a function pointer type is the same as `Fn *p`, also as a member, parameter or result (BUG-409).
 - `(*r)[1](3)` of a pointer to an array of function pointers has the prototype of the typedef (BUG-330).
 - An inlined function converts its arguments to the types of its parameters and its result to its own type in every `return` (BUG-414, BUG-298, BUG-372).
+- A function may change `n` and still use the rows of its parameter `p[][n]`: they keep the length they had at entry (BUG-416).
+- The result of an inlined function with `if`/`return` pairs is converted to `_Bool` or `char` (BUG-417), an unsigned `sizeof` sum after a comma is widened as unsigned (BUG-418), and a local of an inlined function is read with its own type (BUG-419).
 - `*p[1]`, `p + 1`, `p++`, `&p[1]` and `sizeof p[0]` of a parameter `p[][n]` take a whole row (BUG-415).
 - A `static inline` function that takes the address of its parameter no longer changes the variable of the caller (BUG-413).
 - An `inline` function with a parameter `p[][n]` reads the right row (BUG-410).

@@ -2313,6 +2313,17 @@ static void mir_emit_planned_inline_arg_temps(const struct AstNode *call,
     (void)fn_sym;
 }
 
+/* Notes the type of an inlined function's local, which takes over the slot of an
+ * argument of another call. A word slot that gets a pointer is left as it is:
+ * nothing widens a pointer, and a slot of two types loses optimizations. */
+void mir_note_inline_local(struct Sym *local)
+{
+    int i = mir.active ? mir_declared_index(local->name) : -1;
+
+    if (i < 0 || type_ptr_depth(local->type) == 0 || type_size(mir.declared_types[i]) != 2)
+        mir_note_declared_symbol(local);
+}
+
 static int mir_emit_inline_local_temp(struct Sym *fn_sym,
                                       const struct AstNode *call,
                                       const char **temp_names,
@@ -2337,6 +2348,7 @@ static int mir_emit_inline_local_temp(struct Sym *fn_sym,
     mir_inline_local_src_name = saved_src_name;
     mir_inline_local_temp_name = saved_temp_name;
     tmp->type = fn_sym->inline_local_type;
+    mir_note_inline_local(tmp);
     ast_sizeof_demote_expr(init_substituted, tmp->type);
     value = mir_lower_expr(init_substituted);
     value = mir_lower_conversion(value, tmp->type);
@@ -2608,18 +2620,56 @@ static int mir_emit_pointer_word_load(int address, int result_type)
     return value;
 }
 
+/* Whether an object of the byte type `type` has the value as it is. */
+static int mir_value_fits_byte(const struct MirInsn *definition, int type, int depth)
+{
+    long min = type_is_bool(type) || (type & TYPE_UNSIGNED) != 0 ? 0 : -128;
+    long max = type_is_bool(type) ? 1 : (type & TYPE_UNSIGNED) != 0 ? 255 : 127;
+
+    if (definition == NULL || depth > 8)
+        return 0;
+    if (definition->type == type)
+        return 1;
+    switch (definition->opcode) {
+    case MIR_CONST:
+        return definition->immediate >= min && definition->immediate <= max;
+    case MIR_BINARY:
+        switch (definition->immediate) {
+        case '<': case '>': case TOK_LE: case TOK_GE: case TOK_EQ: case TOK_NE:
+            return 1;
+        default:
+            return 0;
+        }
+    case MIR_UNARY:
+        return definition->immediate == '!';
+    case MIR_PHI:
+        return mir_value_fits_byte(mir_mutable_definition(definition->src1), type, depth + 1) &&
+               mir_value_fits_byte(mir_mutable_definition(definition->src2), type, depth + 1);
+    default:
+        return 0;
+    }
+}
+
 /* && and || lower to untyped 0/1 values. Before an untyped boolean phi or a
  * folded boolean constant is widened to long or float, type it as the int it
- * is; otherwise the high word is whatever HL:DE held. Narrow consumers keep
- * the untyped form the optimizers and exact schedules expect. */
+ * is; otherwise the high word is whatever HL:DE held. So is a conditional of
+ * which a byte cannot hold the value. Other consumers keep the untyped form
+ * the optimizers and exact schedules expect. */
 static void mir_type_untyped_widened_value(int value, int target_type)
 {
     struct MirInsn *definition;
 
-    if (value < 0 || target_type == 0 ||
-        (type_size(target_type) <= 2 && !type_is_float(target_type)))
+    if (value < 0 || target_type == 0)
         return;
     definition = mir_mutable_definition(value);
+    if (type_size(target_type) == 1) {
+        if (definition != NULL && definition->type == 0 && definition->opcode == MIR_PHI &&
+            !mir_value_fits_byte(definition, target_type, 0))
+            definition->type = TYPE_INT;
+        return;
+    }
+    if (type_size(target_type) == 2 && !type_is_float(target_type))
+        return;
     if (definition != NULL && definition->type == 0 &&
         (definition->opcode == MIR_PHI ||
          (type_is_float(target_type) && definition->opcode == MIR_CONST)))

@@ -1645,19 +1645,115 @@ static int param_array_bound_has_side_effect(void)
     return side_effect;
 }
 
+/* Whether the function body or the array bound at the current token may assign
+ * to `name` or take its address. */
+static int tokens_may_change(const char *name)
+{
+    LexState saved = lex_save();
+    int depth = g_lex.tok.kind != '{';
+    int previous = 0;
+    int prefixed = 0;
+    int named = 0;
+    int changed = 0;
+
+    do {
+        int kind = g_lex.tok.kind;
+
+        if (kind == '{' || kind == '[')
+            depth++;
+        else if (kind == '}' || kind == ']')
+            depth--;
+        if (named && (kind == '=' || kind == TOK_INC || kind == TOK_DEC ||
+                      (kind >= TOK_ADDEQ && kind <= TOK_SHREQ)))
+            changed = 1;
+        if (kind == TOK_ID) {
+            named = strcmp(g_lex.tok.text, name) == 0;
+            changed |= named && prefixed;
+        } else if (kind != ')')
+            named = 0;
+        if (kind == TOK_INC || kind == TOK_DEC)
+            prefixed = 1;
+        else if (kind == '&')
+            prefixed = previous != TOK_ID && previous != TOK_NUM && previous != ']';
+        else if (kind != '(')
+            prefixed = 0;
+        previous = kind;
+        next_token();
+    } while (!changed && depth > 0 && g_lex.tok.kind != TOK_EOF);
+    lex_restore(&saved);
+    return changed;
+}
+
+static int row_length_may_change(const char *name)
+{
+    LexState body = lex_save();
+    int changed = tokens_may_change(name);
+    int i;
+
+    for (i = 0; i < param_vla_bound_count && !changed; ++i) {
+        lex_restore(&param_vla_bound_states[i]);
+        changed = tokens_may_change(name);
+    }
+    lex_restore(&body);
+    return changed;
+}
+
+/* A parameter `p[][n]` has rows of the length n had at entry. A function that
+ * may change n keeps that value in a local. */
+static void reserve_row_length_copies(void)
+{
+    const int count = g_frame.nlocals;
+    int i;
+
+    for (i = 0; i < count; ++i) {
+        char name[sizeof(locals[i].runtime_stride_name) + sizeof(ROW_LENGTH_COPY)];
+        const struct Sym *length;
+
+        if (locals[i].runtime_stride_name[0] == 0)
+            continue;
+        length = find_local(locals[i].runtime_stride_name);
+        if (length == NULL || !row_length_may_change(length->name))
+            continue;
+        snprintf(name, sizeof(name), ROW_LENGTH_COPY "%d.%d", (int)(length - locals),
+                 locals[i].row_bound_count);
+        if (find_local(name) == NULL)
+            add_local_alloc(name, length->type, type_size(length->type));
+        strcpy(locals[i].runtime_stride_name, name);
+    }
+}
+
+/* The copies of which the value is that after `bounds` bounds. */
+static void capture_row_length_copies(int bounds)
+{
+    int i;
+
+    for (i = 0; i < g_frame.nlocals; ++i) {
+        int length;
+        int after;
+
+        if (sscanf(locals[i].name, ROW_LENGTH_COPY "%d.%d", &length, &after) == 2 &&
+            after == bounds)
+            ast_capture_copy(&locals[i], &locals[length]);
+    }
+}
+
 static void capture_param_vla_bound_expressions(void)
 {
     LexState body;
     int i;
 
+    capture_row_length_copies(0);
     if (param_vla_bound_count <= 0)
         return;
     body = lex_save();
     for (i = 0; i < param_vla_bound_count; ++i) {
+        if (i > 0)
+            capture_row_length_copies(i);
         lex_restore(&param_vla_bound_states[i]);
         ast_capture_discarded_expr();
     }
     lex_restore(&body);
+    capture_row_length_copies(param_vla_bound_count);
 }
 
 void skip_prototype_array_suffixes(int *ptype)
@@ -2131,6 +2227,7 @@ static void set_parameter_rows(struct Sym *ps, int ctype)
         ps->dim_count = g_ptr_array_dim_count;
         for (i = 0; i < MAX_ARRAY_DIMS; ++i)
             ps->dims[i] = i < g_ptr_array_dim_count ? g_ptr_array_dims[i] : 0;
+        ps->row_bound_count = param_vla_bound_count;
         snprintf(ps->runtime_stride_name, sizeof(ps->runtime_stride_name), "%s",
                  g_ptr_array_runtime_stride_name);
     }
@@ -4096,6 +4193,7 @@ void parse_function_or_global(int base_type)
                 record_narrow_return_expr_if_simple(s);
                 if (function_body_may_need_inline_temps())
                     reserve_inline_temp_locals();
+                reserve_row_length_copies();
                 scan_function_body_ident_counts();
                 opt_stack_check = saved_stack_check;
                 /* The inspection may leave constants of the body behind, which

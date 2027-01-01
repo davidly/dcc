@@ -512,6 +512,7 @@ void ast_support_cache_begin(void);
  * when active, and process metadata. Malformed/unsupported input is diagnosed. */
 void ast_capture_initializer_expr(void);
 void ast_capture_discarded_expr(void);
+void ast_capture_copy(struct Sym *to, struct Sym *from);
 void ast_capture_struct_initializer(struct Sym *s);
 int ast_capture_struct_value_element(struct Sym *s, int offset, int type);
 int ast_skip_struct_value_element(int type);

@@ -368,6 +368,8 @@ static int sz_is_sizeof_origin(const struct AstNode *n)
 {
     long value;
 
+    while (n != NULL && n->kind == AST_COMMA)
+        n = n->b;
     if (n == NULL || (n->type & TYPE_UNSIGNED) == 0)
         return 0;
     switch (n->kind) {

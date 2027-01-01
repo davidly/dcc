@@ -102,6 +102,24 @@ void ast_capture_discarded_expr(void)
     ast_arena_reset(&g_ast_init_arena);
 }
 
+/* `to = from;` of two scalars. */
+void ast_capture_copy(struct Sym *to, struct Sym *from)
+{
+    struct AstNode *n = ast_new(&g_ast_init_arena, AST_ASSIGN);
+
+    n->op = '=';
+    n->a = ast_new(&g_ast_init_arena, AST_IDENT);
+    n->a->sval = to->name;
+    n->a->sym = to;
+    n->b = ast_new(&g_ast_init_arena, AST_IDENT);
+    n->b->sval = from->name;
+    n->b->sym = from;
+    n->type = n->a->type = n->b->type = from->type;
+    mir_capture_discarded_expr(n);
+    ast_process_expr_metadata(n);
+    ast_arena_reset(&g_ast_init_arena);
+}
+
 void ast_capture_struct_initializer(struct Sym *s)
 {
     struct AstNode *rhs;
@@ -607,6 +625,7 @@ static int prepare_inline_local_temp(
     if (tmp == NULL)
         return 0;
     tmp->type = fn->inline_local_type;
+    mir_note_inline_local(tmp);
 
     g_inline_live_temp_mask |= 1UL << slot;
     ast_process_expr_metadata(init_substituted);
