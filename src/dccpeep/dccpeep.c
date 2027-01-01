@@ -3938,7 +3938,7 @@ static int pass_word_zero_test_via_mem(void)
             !eq(i + 2, "ld h,(hl)") || !eq(i + 3, "ld l,a") ||
             !eq(i + 4, "ld a,h") || !eq(i + 5, "or l"))
             continue;
-        if (!peep_registers_dead_after(i + 5, regs))
+        if (!peep_values_dead_after(i + 5, regs, 0))
             continue;
 
         replace1_tagged(i, "ld a,(hl)", "word_zero_test_via_mem");

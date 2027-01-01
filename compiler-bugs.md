@@ -264,6 +264,9 @@ remaining case needs suppression to survive argument substitution.
 | Reviewing BUG-410 (BUG-415) | A step over a parameter `p[][n]` counted elements: `*p[1]`, `p + 1`, `p++`, `(*(p + 1))[2]`, `sizeof p[0]` were wrong or rejected. A parameter `R p[][n]` of an array typedef `R` read the wrong element and is now rejected | [tvlastep.c](tests/tvlastep.c) |
 | Reviewing volatile pointers (BUG-413) | A `static inline` function that takes the address of its parameter (`inc(&n); return n;`) changed the variable of the caller, or stopped with `MIR emission is required` for an argument without an address | [tinladr.c](tests/tinladr.c) |
 | Reviewing volatile accesses (BUG-410) | An inlined function with a parameter `p[][n]` read the wrong element: the row length was looked up in the caller | [tinlvrow.c](tests/tinlvrow.c) |
+| Reviewing BUG-426 (BUG-428) | In a function like `ashot` of `wumpus.c` an arrow that misses ended in the branch of a hit: a kernel jumped to a label of another function | [test_kernel_labels.py](scripts/tests/test_kernel_labels.py) |
+| Reviewing BUG-426 (BUG-429) | dccpeep dropped the argument of a `__fastcall` function called behind a test, `if (a < 2) return f(a);`: the liveness ignored a conditional jump out of the function | [test_dccpeep_live_bool.py](scripts/tests/test_dccpeep_live_bool.py) |
+| Reviewing z80-combine (BUG-426) | dccpeep dropped a Boolean constant that only the jump target of its test reads: an inlined function returned whatever HL held | [tcnstjmp.c](tests/tcnstjmp.c) |
 | Reviewing z80-combine (BUG-420) | dccpeep dropped the read of a volatile word whose value is not used: `int a = v; a = k;` | [test_volatile_globals.py](scripts/tests/test_volatile_globals.py) |
 | Reviewing z80-combine (BUG-407) | An inlined `static inline` parameter, a parameter `volatile T p[]` and the value of `p = &g` forgot that they point to volatile, so repeated reads could be joined | [test_volatile_globals.py](scripts/tests/test_volatile_globals.py) |
 | Counting omitted array lengths (BUG-307) | A cast of an array row was rejected as an argument, in a sum, in a comparison and in a subscript | [tcastrow.c](tests/tcastrow.c) |
@@ -575,7 +578,8 @@ reviewing BUG-398.
 ## BUG-406
 
 `dcc -gline tests/tcapblk.c` writes about 14 million `;@dcc-loc` records (536 MB) in
-25 seconds. The code is right. Found proving BUG-332.
+25 seconds. The code is right. dccpeep takes more than 280 seconds to read them. Found
+proving BUG-332.
 
 ## BUG-411
 
@@ -612,14 +616,6 @@ is not evaluated; `int o[fp(3)]` is. Found reviewing BUG-421. Reproducer:
 
 A bound of a parameter that starts with `*` (`int p[*&n]`) is taken for `[*]` and rejected.
 Found reviewing BUG-421. Reproducer: [bug425.c](tests/known-bugs/bug425.c).
-
-## BUG-426
-
-dccpeep deletes `ld hl,1` before a constant test when HL is overwritten after the
-jump and read only at the jump target: the liveness scan of the constant test fold in
-`peep_pass_once.c` starts after the jump. The value is then whatever HL held. Right
-without dccpeep. Found reviewing z80-combine. Reproducer:
-[bug426.c](tests/known-bugs/bug426.c).
 
 ## BUG-427
 
@@ -675,5 +671,4 @@ the bug ID to its section and use `—` for an issue number that has yet to be a
 | [BUG-423](#bug-423) | — | wrong result | An inlined function does not evaluate the array bounds of its parameters |
 | [BUG-424](#bug-424) | — | wrong result | A parameter bound that calls through an expression is not evaluated |
 | [BUG-425](#bug-425) | — | compile error | A parameter bound that starts with `*` is rejected |
-| [BUG-426](#bug-426) | — | wrong result | dccpeep drops a constant that only the jump target of its test reads |
 | [BUG-427](#bug-427) | — | wrong result | dccpeep joins reads of a volatile global word |
