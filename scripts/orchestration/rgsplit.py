@@ -257,8 +257,9 @@ class RgHost(fz.Host):
 
     def prepare(self):
         for repo in (self.repo, self.parent_repo):
-            if not os.access(os.path.join(repo, 'dcc'), os.X_OK):
-                raise RuntimeError('%s is not built (no ./dcc); build it first' % repo)
+            problem = fz.build_problem(repo)
+            if problem:
+                raise RuntimeError(problem)
         if self.local:
             os.makedirs(os.path.dirname(self.list), exist_ok=True)
             with open(self.list, 'w') as handle:
@@ -481,8 +482,7 @@ def main():
 
     # refresh the measured per-core speed (file compiles per second per job, from the per-compile times, so a
     # straggler file or a host that waited for the others does not distort it) for hosts that ran a meaningful share
-    stats = fz.load_stats()
-    seen = {}
+    rates, seen = {}, {}
     for host in hosts:
         res = host.result
         runs = len(host.files) * len(modes)
@@ -495,11 +495,8 @@ def main():
         mean = sum(normal) / len(normal)
         seen.update({f: round(max(t) / mean, 1) if f in slow else 1.0 for f, t in res['times'].items()})
         if runs >= fz.MIN_SEEDS and mean > 0:
-            old = stats.setdefault(WINDOW, {}).get(host.name)
-            stats[WINDOW][host.name] = 1 / mean if not old else fz.EMA * (1 / mean) + (1 - fz.EMA) * old
-    os.makedirs(fz.HOME, exist_ok=True)
-    with open(fz.STATS, 'w') as handle:
-        json.dump(stats, handle, indent=1, sort_keys=True)
+            rates[host.name] = 1 / mean
+    stats = fz.store_rates({WINDOW: rates})
     if seen:
         known = load_costs()
         for f, cost in seen.items():

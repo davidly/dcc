@@ -19,7 +19,9 @@ description: "Work on dcc's move to full AST-builder coverage: carry out a miles
 Tools and prompts live in `scripts/orchestration/` (call it `<tools>`); read its `README.md` for every tool's
 options. They are Linux-only and local: CI does not run their self-tests (its unittest step lists `scripts.tests` modules
 explicitly), so keep new orchestration tests inside `scripts/orchestration/`, outside `scripts/tests/`, and run them by hand
-with `--selftest`. Never run heavy work (gates, fuzz, corpus sweeps) as a local-only loop: use a splitter.
+with `--selftest`. Never run heavy work (gates, fuzz, corpus sweeps) as a local-only loop: use a splitter. All of them use every idle
+host at once. If no splitter answers the question, build one on `splitlib.py` instead of a throwaway script. The splitters
+refuse a tree whose local binaries are older than its sources: build it again first.
 
 ## Setup
 
@@ -45,6 +47,8 @@ with `--selftest`. Never run heavy work (gates, fuzz, corpus sweeps) as a local-
 | Is the output (.mac, stdout, stderr, rc) identical to the parent over `tests/` and extra corpora? | `rgsplit.py <cur> <parent> <task> [--extra DIR] [--modes ...] [--env N=V] [--leak-check]` |
 | Is the output correct versus clang (ASan/UBSan) wherever the parent was? | `oraclesplit.py <cur> <parent> <task> --extra DIR` |
 | Does the compiler itself run clean under ASan/UBSan on a corpus? | `sansplit.py <cur> <task> --extra DIR` |
+| Where does the optimized code (after dccpeep) differ, and is it longer? | `peepsplit.py <cur> <parent> <task> [--extra DIR] [--peep-only]` |
+| Which performance rows rise or fall? Write the lowered and new ones. | `perfsplit.py <cur> <parent> <task> [--apply]` |
 | Did compile time regress (needs one idle remote host)? | `timesplit.py <cur> <parent> <task> --extra DIR\|--tests` |
 | Whole proof for a batch in one command? | `prove.py <wt> <parent-wt> <task> --type fix\|refactor [--deadcode] [--resume]` |
 | Is a batch fit to merge? | `verify-batch.py check <wt> --base main --deadcode`; `land` fast-forwards |

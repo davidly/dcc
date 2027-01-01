@@ -70,6 +70,20 @@ sansplit.py   python3 sansplit.py <cur> <task> --extra DIR [--tests] [--modes "p
   rc>=128, timeout), a de-duplicated `SAN-SITE` table by (function, file:line), then `SAN PASS|FAIL`. rc 1 diagnostics are not
   findings. Use it after frontend/parser/lowering changes that touch memory or integer arithmetic instead of san1.sh scripts.
 
+peepsplit.py   python3 peepsplit.py <cur> <parent> <task> [--extra DIR] [--no-tests] [--peep-only] [--modes ...]
+  Question: where does the code after dccpeep differ from the parent's, and is it longer? (rgsplit.py compares dcc alone.)
+  Prints `DIFF <file> <mode> <old> -> <new>` in instructions, largest growth first; the diffs are in build/peepsplit/<task>/.
+  --peep-only shows only the effect of dccpeep changes. Use it after every change to dccpeep or to code selection.
+
+perfsplit.py   python3 perfsplit.py <cur> <parent> <task> [--apps a,b] [--apply]
+  Question: which performance rows does a change raise (UP), lower (down) or add (new)? Runs the full suite in both trees; the
+  two runs of a test always share a host, and a test whose parent numbers depend on host or date is marked ENV. --apply writes
+  the lowered and new rows to tests/perf_baselines.csv, never a higher number.
+
+  Both spread the corpus over every idle host at once and learn the speed of each host from a full run (`PEEP` and `PERF` in
+  hosts.stats.json). Write a new check the same way, on splitlib.py (`run_workers`, `split_files` or `split_by_cost`, `learn`),
+  not as a script for one machine.
+
 verify-batch.py   python3 verify-batch.py check <worktree> [--deadcode] | land <worktree> --verdict clean|non-blocking
   Question: is a batch branch fit to merge (clean tree, descends from main, gate history has `full PASS clean` for HEAD, no
   perf-baseline row removed or raised, no .vscode/.github/copilot files, dead-code limit) and, with `land`, fast-forward it. Use it as
@@ -117,5 +131,5 @@ integrate.py   python3 integrate.py [--wt ~/dcc-wt/integration] [--target sha] [
   to origin main; --watch-ci follows the Actions run for that sha and re-runs a cancelled job once. Test hooks: --main-tree,
   --remote, --build-cmd, --prepush-cmd, --gh; `--selftest` uses throwaway repos.
 
-Support files: splitlib.py (shared host plugin layer of oraclesplit/sansplit), dcc-fixture.sh (fake sanitizer compiler for
+Support files: splitlib.py (shared host plugin layer of oraclesplit/sansplit/peepsplit/perfsplit), dcc-fixture.sh (fake sanitizer compiler for
 the sansplit self test), fuzzsplit.py (host machinery), rg-run.sh (rgsplit per-host worker), chk.sh (single-file oracle).

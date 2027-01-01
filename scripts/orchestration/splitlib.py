@@ -1,6 +1,6 @@
-"""splitlib.py: the shared plugin layer of oraclesplit.py and sansplit.py (not a command).
+"""splitlib.py: the shared plugin layer of oraclesplit.py, sansplit.py, peepsplit.py and perfsplit.py (not a command).
 
-Both tools are thin plugins over the fuzzsplit.py host machinery (`fz`): they probe and claim the idle hosts of
+The tools are thin plugins over the fuzzsplit.py host machinery (`fz`): they probe and claim the idle hosts of
 hosts.conf (`local` is always one of them), split a file list over them weighted by jobs x speed (fz.weights_for,
 fz.partition), rsync the repo trees and the --extra corpus directories to ~/dcc-sync-orch-<kind>-<task>/, build there,
 run a worker script under /tmp/dcc-heavy.lock (nohup, polled over ssh so a dropped connection does not kill it), copy
@@ -10,6 +10,7 @@ import argparse
 import importlib.util
 import os
 import re
+import resource
 import subprocess
 import threading
 import time
@@ -160,9 +161,10 @@ class SplitHost(fz.Host):
 
     def prepare(self):
         if self.require_built:
-            for name, repo in self.trees.items():
-                if not os.access(os.path.join(repo, 'dcc'), os.X_OK):
-                    raise RuntimeError('%s is not built (no ./dcc); build it first' % repo)
+            for repo in self.trees.values():
+                problem = fz.build_problem(repo)
+                if problem:
+                    raise RuntimeError(problem)
         if not self.copied:
             os.makedirs(self.root, exist_ok=True)
             return
@@ -246,9 +248,69 @@ def split_files(files, confs, window, repo_size_root=None):
     return fz.partition(ordered, weights), weights, basis
 
 
+def split_by_cost(items, cost, weights, jobs):
+    """Shares for items of very different cost, dearest first: each goes where it is expected to end first. One item runs
+    on one core, so a host cannot end it before cost / speed of a core, however many cores it has."""
+    shares, loads = [[] for _ in weights], [0.0] * len(weights)
+    for item in sorted(items, key=lambda i: (-cost(i), i)):
+        ends = [max((load + cost(item)) / weight, cost(item) * n / weight)
+                for load, weight, n in zip(loads, weights, jobs)]
+        best = ends.index(min(ends))
+        shares[best].append(item)
+        loads[best] += cost(item)
+    return shares
+
+
 def run_hosts(hosts, target):
     threads = [threading.Thread(target=target, args=(h,)) for h in hosts if h.files]
     for thread in threads:
         thread.start()
     for thread in threads:
         thread.join()
+
+
+def work_done():
+    """The last lines of a worker: the CPU seconds it used (not the elapsed time, which one slow file decides) and `done`."""
+    used = resource.getrusage(resource.RUSAGE_CHILDREN)
+    print('CPU\t%.3f' % max(used.ru_utime + used.ru_stime, 0.001))
+    print('done')
+
+
+def learn(window, hosts, cost=lambda item: 1):
+    """Store the measured speed of the hosts (cost per CPU second), so that the next split lets them end together."""
+    rates = {}
+    for host in hosts:
+        found = re.search(r'^CPU\t([0-9.]+)$', (host.result or {'text': ''})['text'], re.M)
+        if found:
+            rates[host.name] = sum(map(cost, host.files)) / float(found.group(1))
+    fz.store_rates({window: rates})
+
+
+def run_workers(hosts, command, limit, memory_gb=6):
+    """Prepare every host that has files and run command(host) there, for at most `limit` seconds and with at most
+    `memory_gb` of address space per process. Prints the failures. Returns True if every worker ended with rc 0 and a
+    last line `done`; the output is in host.result['text']."""
+    def work(host):
+        try:
+            host.prepare()
+            rc, secs, text = host.run_driver('( ulimit -v %d; timeout -k 5 %d %s )' % (
+                memory_gb << 20, limit, command(host)))
+            host.result = {'rc': rc, 'secs': secs, 'text': text}
+        except Exception as exc:
+            host.error = str(exc)
+
+    run_hosts(hosts, work)
+    good = True
+    for host in hosts:
+        if host.error:
+            good = False
+            print('HOST %s: %s' % (host.name, host.error))
+        elif host.result:
+            lines = host.result['text'].splitlines()
+            print('    %s %d files %ds rc=%d' % (host.name, len(host.files), host.result['secs'], host.result['rc']))
+            if host.result['rc'] or lines[-1:] != ['done']:
+                good = False
+                print('HOST %s: worker failed (rc 124: over %d s)' % (host.name, limit))
+                for line in lines[-6:]:
+                    print('    [%s] %s' % (host.name, line[:200]))
+    return good

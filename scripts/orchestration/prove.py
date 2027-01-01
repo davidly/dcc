@@ -39,6 +39,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 PLAN = os.environ.get('DCC_ORCH_HOME') or os.path.expanduser('~/dcc-plan')
 sys.path.insert(0, HERE)
 import perf_rows  # noqa: E402
+from fuzzsplit import build_problem  # noqa: E402
 
 TALLIES = os.path.join(HERE, 'prove-parent-tallies.json')
 REPORTS = os.path.join(PLAN, 'reports')
@@ -291,7 +292,7 @@ class Prove:
         version = ''
         if os.access(os.path.join(self.wt, 'dcc'), os.X_OK):
             version = subprocess.run([os.path.join(self.wt, 'dcc'), '--version'], capture_output=True, text=True).stdout
-        if short in version:
+        if short in version and not build_problem(self.wt):
             return 'PASS', 'clean, %s is an ancestor, ./dcc is %s' % (self.args.base, version.strip().split()[-1])
         env = {'PATH': os.path.expanduser('~/GitHub/ntvcm') + ':' + os.environ['PATH']}
         rc, text = self.call('pre', ['python3', 'scripts/build-dcc.py', '--skip-debug-host', '--jobs', '4'], 1800, env)

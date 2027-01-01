@@ -104,12 +104,44 @@ def partition(seeds, weights):
     return shares
 
 
+def build_problem(repo):
+    """None, or why the local build of repo cannot be compared: remote hosts build the sources as they are now, so a local
+    binary older than its sources would mix two versions in one result."""
+    try:
+        built = min(os.path.getmtime(os.path.join(repo, tool)) for tool in ('dcc', 'dccpeep', 'dccmake'))
+    except OSError:
+        return '%s is not built (no ./dcc, ./dccpeep or ./dccmake); build it first' % repo
+    for folder, _, names in os.walk(os.path.join(repo, 'src')):
+        for name in names:
+            path = os.path.join(folder, name)
+            if name.endswith(('.c', '.h', '.inc')) and os.path.getmtime(path) > built:
+                return '%s is newer than the binaries of %s; build it again' % (os.path.relpath(path, repo), repo)
+    return None
+
+
 def load_stats():
     try:
         with open(STATS) as handle:
             return json.load(handle)
     except (OSError, ValueError):
         return {}
+
+
+def store_rates(rates, replace=False):
+    """Average the measured speeds {window: {host: rate}} into hosts.stats.json (replace: take them as they are); returns
+    all speeds. Several runs may end together, so the file is read again under a lock."""
+    os.makedirs(HOME, exist_ok=True)
+    with open(STATS + '.lock', 'w') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        stats = load_stats()
+        for window, by_host in rates.items():
+            known = stats.setdefault(window, {})
+            for name, rate in by_host.items():
+                known[name] = EMA * rate + (1 - EMA) * known[name] if known.get(name) and not replace else rate
+        with open(STATS + '.new', 'w') as handle:
+            json.dump(stats, handle, indent=1, sort_keys=True)
+        os.replace(STATS + '.new', STATS)
+    return stats
 
 
 def weights_for(window, hosts, stats):
@@ -160,8 +192,9 @@ class Host:
 
     def prepare(self):
         if self.local:
-            if not os.path.exists(os.path.join(self.repo, 'dcc')):
-                raise RuntimeError('local repo is not built (no ./dcc); build it first')
+            problem = build_problem(self.repo)
+            if problem:
+                raise RuntimeError(problem)
             return
         self.sh('true', check=True)
         self.sh('rm -rf %s && mkdir -p %s' % (self.root, self.root), check=True)
@@ -460,16 +493,13 @@ def main():
                             if l.startswith(('never hit', 'compiles:', 'wrote ', '  FAIL'))]
                     print('CENSUS merged: ' + ' | '.join(keep[:8]) + ' (full table: %s)' % report)
     # refresh the measured per-core speed (seeds per second per job) for hosts that ran a meaningful share
+    rates = {}
     for window in args.windows:
         for host in hosts:
             res = host.results.get(window)
             if res and res['rc'] == 0 and res['seeds'] >= MIN_SEEDS and res['secs'] >= MIN_SECS:
-                rate = res['seeds'] / (res['secs'] * host.jobs)
-                old = stats.setdefault(window, {}).get(host.name)
-                stats[window][host.name] = rate if not old or args.calibrate else EMA * rate + (1 - EMA) * old
-    os.makedirs(HOME, exist_ok=True)
-    with open(STATS, 'w') as handle:
-        json.dump(stats, handle, indent=1, sort_keys=True)
+                rates.setdefault(window, {})[host.name] = res['seeds'] / (res['secs'] * host.jobs)
+    stats = store_rates(rates, args.calibrate)
     for window in args.windows:
         got = [stats.get(window, {}).get(h.name) for h in hosts]
         if all(got):
