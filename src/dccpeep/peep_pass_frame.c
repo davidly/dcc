@@ -223,19 +223,59 @@ static int formed_frame_address(int line, int start, int end, long *offset)
  * scratch to a following call, which takes its arguments on the stack. */
 static int allocation_base_is_unused(int line, int end, int in_prologue)
 {
+    int first = line;
+
     for (; line < end; ++line) {
         const PeepLineInfo *info = peep_line_info(line);
 
-        if (info->kind == PEEP_LINE_INSTRUCTION)
+        if (info->kind == PEEP_LINE_LABEL)
+            return 0;
+        if (info->kind != PEEP_LINE_INSTRUCTION)
+            continue;
+        if (!in_prologue)
+            break;
+        if (info->opcode == PEEP_OPCODE_CALL)
+            return 1;
+        if (info->effects.unknown || info->effects.control_flow ||
+            ((info->effects.reads | info->effects.writes) & PEEP_REG_HL))
             break;
     }
-    return line < end &&
-           ((in_prologue &&
-             peep_line_info(line)->opcode == PEEP_OPCODE_CALL) ||
-            peep_registers_dead_after(line - 1, PEEP_REG_HL));
+    return line < end && peep_registers_dead_after(first - 1, PEEP_REG_HL);
 }
 
-static int prepare_function(FrameFunction *function)
+/* "add hl,sp" at `line` forms an address that only reads the stack: HL steps
+ * and loads until it is overwritten or dead, and never reaches a store. */
+static int stack_address_only_reads(int line, int end)
+{
+    unsigned held = PEEP_REG_HL;
+
+    while (++line < end) {
+        const PeepLineInfo *info = peep_line_info(line);
+        unsigned reads = info->effects.reads & held;
+
+        if (info->kind == PEEP_LINE_COMMENT || info->kind == PEEP_LINE_BLANK)
+            continue;
+        if (info->opcode == PEEP_OPCODE_CALL &&
+            peep_call_uses_stack_args_only(lines[line]))
+            return 1;
+        if (info->kind != PEEP_LINE_INSTRUCTION || info->effects.unknown ||
+            info->effects.control_flow)
+            return 0;
+        if (eq(line, "inc hl") || eq(line, "dec hl"))
+            continue;
+        if (reads && (info->effects.memory_written ||
+                      !(info->effects.memory_read & PEEP_MEM_INDIRECT)))
+            return 0;
+        held &= ~info->effects.writes;
+        if (!held || peep_registers_dead_after(line, held))
+            return 1;
+    }
+    return 0;
+}
+
+/* With stack_reads, accept functions that read their stack through SP. Such a
+ * read may see any slot, so the caller must not remove a store as unread. */
+static int prepare_function(FrameFunction *function, int stack_reads)
 {
     static const char marker[] = PEEP_FRAME_OBJECTS;
     long ranges[64][2];
@@ -288,6 +328,9 @@ static int prepare_function(FrameFunction *function)
             return 0;
         /* SP-relative addressing is understood only as frame allocation. */
         if (!strcmp(info->mnemonic, "add") && info->right.registers == PEEP_REG_SP) {
+            if (stack_reads && eq(line, "add hl,sp") &&
+                stack_address_only_reads(line, function->end))
+                continue;
             if (!eq(line, "add hl,sp") || !eq(line + 1, "ld sp,hl") ||
                 !allocation_base_is_unused(line + 2, function->end,
                                            line == prologue + 4 +
@@ -325,7 +368,7 @@ int peep_frame_slots_escaping(int start, int end, unsigned char *escaped)
 
     function.start = start;
     function.end = end;
-    if (!prepare_function(&function))
+    if (!prepare_function(&function, 1))
         return 0;
     memcpy(escaped, function.escaped, SLOT_COUNT);
     return 1;
@@ -897,7 +940,7 @@ static int run_stage(FrameStage *stage, int slots)
 
         function.start = block->function_start;
         function.end = block->function_end;
-        if (!slots || prepare_function(&function))
+        if (!slots || prepare_function(&function, 0))
             stage(&function);
         block_index = peep_flow_line(function.end - 1)->block + 1;
     }
