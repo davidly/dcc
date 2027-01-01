@@ -254,6 +254,7 @@ remaining case needs suppression to survive argument substitution.
 | Reviewing BUG-332 (BUG-404) | A negative difference of byte pointers behind `?:` was widened to `long` as an unsigned number (fixed with BUG-332) | [tdifsel.c](tests/tdifsel.c) |
 | Reviewing BUG-332 (BUG-408) | `Row v[n]` of an array typedef got `n` elements, not `n` rows, and overwrote its neighbours; `v[1][0]` was rejected | [tvlatyd.c](tests/tvlatyd.c) |
 | Reviewing BUG-332 (BUG-409) | `Fn (*p)` of a function pointer type lost the parameters and the result of Fn: `(*p)(5)` was rejected, and `long` arguments and results were wrong | [tfptyp.c](tests/tfptyp.c) |
+| Fixing BUG-317 (BUG-330) | A call through a pointer to an array of function pointers (`(*r)[1](3)`) had no prototype: 32-bit results and `float` arguments were wrong (fixed with BUG-409) | [tfptyp.c](tests/tfptyp.c) |
 | Reviewing volatile accesses (BUG-410) | An inlined function with a parameter `p[][n]` read the wrong element: the row length was looked up in the caller | [tinlvrow.c](tests/tinlvrow.c) |
 | Counting omitted array lengths (BUG-307) | A cast of an array row was rejected as an argument, in a sum, in a comparison and in a subscript | [tcastrow.c](tests/tcastrow.c) |
 | Testing three pointer levels (BUG-388) | `*s.z[i]` of a member array of `char **` or `int **` read one character or was rejected | [tmemptr.c](tests/tmemptr.c) |
@@ -472,12 +473,6 @@ also breaks a call whose callee has such a value inside, as in `(0, *g)(1)` and
 `(h = *g)(1)`; `(*g)(1)` itself is right. Found fixing BUG-317. Reproducer:
 [bug329.c](tests/known-bugs/bug329.c).
 
-## BUG-330
-
-A call through a pointer to an array of function pointers (`(*r)[1](3)`) has no
-prototype: a 32-bit result is cut to 16 bits and a `float` argument is wrong.
-Found fixing BUG-317. Reproducer: [bug330.c](tests/known-bugs/bug330.c).
-
 ## BUG-331
 
 A cast to a pointer to a function pointer that is written without a typedef,
@@ -618,7 +613,6 @@ the bug ID to its section and use `—` for an issue number that has yet to be a
 | [BUG-315](#bug-315) | — | compile error | A member of a compound literal under `sizeof` in a constant expression is rejected |
 | [BUG-325](#bug-325) | — | compile error | A pointer to a function pointer and two array forms of them cannot be declared without a typedef |
 | [BUG-329](#bug-329) | — | wrong result | `*` of a function pointer used as a value reads the code or is rejected |
-| [BUG-330](#bug-330) | — | wrong result | A call through a pointer to an array of function pointers has no prototype |
 | [BUG-331](#bug-331) | — | wrong result | A cast to a pointer to a function pointer without a typedef loses its outer `*` |
 | [BUG-333](#bug-333) | — | compile error | Three spellings of a callee that addresses a function pointer are rejected |
 | [BUG-335](#bug-335) | — | wrong result | A run-time array bound that measures the array it hides counts it as empty |

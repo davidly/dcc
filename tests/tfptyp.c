@@ -1,5 +1,6 @@
 /* `Fn (*p)` of a function pointer type is `Fn *p`: a call through it has the
- * parameters and the result of Fn (BUG-409). */
+ * parameters and the result of Fn (BUG-409), and so has one through `Fn (*p)[2]` (BUG-330). */
+#include <stdint.h>
 #include <stdio.h>
 typedef int (*F)(int);
 typedef long (*L)(long, int);
@@ -17,8 +18,17 @@ static long pf(F (*p), L (*q), F (*r)[3]) { return p[1](5) + q[1](-7, 2) + (*q)(
 static L (*fl(void)) { return la; }
 static L (*fm(char *(*z)(float), int w)) { return z ? 0 : la + w; }
 
+typedef int32_t (*B)(int16_t);
+typedef float (*H)(float, int);
+static int32_t big(int16_t a) { return a * 100000L; }
+static float half(float a, int b) { return a / 2 + b; }
+static B bt[2] = { big, big };
+static H ht[2] = { half, half };
+
 int main(void)
 {
+    B (*br)[2] = &bt;
+    H (*hr)[2] = &ht;
     PL tp = la;
     RL tr = &la;
     F (*p); F (*r)[3]; L (*q); F *(*pp); F (*t[2]); static F (*sp); C (*cp); int i, j; F *w;
@@ -35,5 +45,6 @@ int main(void)
     printf("%ld %ld %ld\n", tp[1](1, 5), (*tp)(2, 9), (*tr)[1](1, 7));
     printf("%ld %ld\n", fl()[1](1, 9), fm(0, 1)[0](3, 9));
     printf("%ld\n", ((L (*))la)[1](1, 9));
+    printf("%ld %d\n", (long)(*br)[1](3), (int)(br[0][0](-2) / 1000 + (*hr)[1](5.0f, 3) * 4));
     return 0;
 }
