@@ -2013,6 +2013,77 @@ static int combine_long_load(int line)
     return 1;
 }
 
+static int is_planned(int line)
+{
+    return planned_edits[line] || planned_removals[line];
+}
+
+/* "ld de,N / add hl,de" with a small N is a run of "inc hl" or "dec hl". */
+static int shorten_small_add(int line)
+{
+    int add = next_code_line(line);
+    int pair, count;
+    long number;
+    char *end;
+
+    if (!is_plain_load(line, NULL, NULL) || add >= nlines || is_planned(add) ||
+        !is_step(add, "add", "hl", code[line].left))
+        return 0;
+    pair = pair_index(code[line].left);
+    if ((pair != LOC_B && pair != LOC_D) ||
+        (code[add].live_out & (3u << pair | (unsigned)PEEP_FLAG_C << FLAG_SHIFT)))
+        return 0;
+    number = strtol(code[line].right, &end, 10);
+    if (end == code[line].right || *end)
+        return 0;
+    if (number > 32767)
+        number -= 65536;
+    count = (int)labs(number);
+    /* Two lines are free, so a third step has no place to go. */
+    if (count < 1 || count > 2)
+        return 0;
+    plan_edit(line, number < 0 ? "dec hl" : "inc hl");
+    if (count == 2)
+        plan_edit(add, number < 0 ? "dec hl" : "inc hl");
+    else
+        plan_removal(add);
+    return 1;
+}
+
+/* A test whose flags an earlier one already left, or a shorter equal one. */
+static int shorten_flag_test(int line)
+{
+    const unsigned other = (unsigned)(PEEP_FLAG_C | PEEP_FLAG_PV) << FLAG_SHIFT;
+    const unsigned flags = (unsigned)ALL_FLAGS << FLAG_SHIFT;
+    int next;
+
+    if (code[line].kind != VALUE_LINE_CODE || code[line].is_volatile)
+        return 0;
+    if (is_step(line, "and", "255", "")) {
+        if (code[line].live_out & flags)
+            plan_edit(line, "or a");
+        else
+            plan_removal(line);
+        return 1;
+    }
+    if (is_step(line, "cp", "0", "") &&
+        !(code[line].live_out & ((unsigned)PEEP_FLAG_PV << FLAG_SHIFT))) {
+        plan_edit(line, "or a");
+        return 1;
+    }
+    next = next_code_line(line);
+    if (next >= nlines || !is_step(next, "or", "a", "") || is_planned(next))
+        return 0;
+    if (!strcmp(code[line].op, "and") || !strcmp(code[line].op, "or") ||
+        !strcmp(code[line].op, "xor") ||
+        ((is_step(line, "inc", "a", "") || is_step(line, "dec", "a", "")) &&
+         !(code[next].live_out & other))) {
+        plan_removal(next);
+        return 1;
+    }
+    return 0;
+}
+
 /* A joined constant hides its bytes from the stages above, so this runs last. */
 int pass_combine_loads(void)
 {
@@ -2020,13 +2091,15 @@ int pass_combine_loads(void)
 
     begin_stage();
     for (line = 0; line < nlines; ++line) {
-        if (planned_edits[line] || planned_removals[line])
+        if (is_planned(line))
             continue;
         if (is_step(line, "ld", "a", "0") &&
             !(code[line].live_out & ((unsigned)ALL_FLAGS << FLAG_SHIFT))) {
             plan_edit(line, "xor a");
             continue;
         }
+        if (shorten_small_add(line) || shorten_flag_test(line))
+            continue;
         if (!combine_long_load(line) && !combine_word_loads(line)) {
             combine_byte_constants(line);
             if (!planned_edits[line])

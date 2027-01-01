@@ -1,0 +1,69 @@
+	cseg
+; A small constant is added in steps where neither DE nor the carry is read.
+	public _steps
+_steps:
+;@dcc.frame-cacheable
+;@dcc.return-void
+	ld hl,(_g)
+	inc hl ; peep: ld_de2_to_inc
+	inc hl
+	ld (_g),hl
+	dec hl ; peep: register_values
+	ld (_h),hl
+	dec hl ; peep: register_values
+	dec hl ; peep: register_values
+	ld (_g),hl
+	inc hl ; peep: ld_de3_to_inc
+	inc hl
+	inc hl
+	ld (_h),hl
+	ret
+; The carry or DE is read.
+	public _kept
+_kept:
+;@dcc.frame-cacheable
+;@dcc.return-void
+	ld hl,(_g)
+	ld de,1
+	add hl,de
+	jp nc,L1
+	ld (_g),hl
+	ld hl,(_h)
+	ld e,2 ; peep: register_values
+	add hl,de
+	ld (_h),hl
+	ld (_k),de
+L1:
+	ld hl,0
+	ld (_g),hl
+	ret
+; Flags that are there already, and shorter tests.
+	public _tests
+_tests:
+;@dcc.frame-cacheable
+;@dcc.return-void
+	ld a,(_g)
+	and 3
+	jr z,L2
+	ld a,(_h)
+	dec a
+	jr z,L2
+	ld a,(_k)
+	or a ; peep: register_values
+	jr z,L2
+	ld a,(_g)
+	or a ; peep: register_values
+	jr z,L2
+	ld a,(_h)
+	inc a
+	or a
+	jp pe,L2
+	ld a,(_k)
+	cp 0
+	jp pe,L2
+	ld (_g),a
+L2:
+	ld hl,0
+	ld (_g),hl
+	ret
+	end

@@ -100,10 +100,9 @@ L4:
 	pop ix
 	ret
 
-; negative 4: the clear does not feed an "sbc hl,rr" at all.
+; negative 4: no "sbc hl,rr" follows. The test itself repeats the flags of "xor a".
 _notsbc:
 	xor a
-	or a
 	ret z ; peep: cond_jp_to_cond_ret
 	ld hl,1
 	ret
