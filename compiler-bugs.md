@@ -264,6 +264,7 @@ remaining case needs suppression to survive argument substitution.
 | Reviewing BUG-410 (BUG-415) | A step over a parameter `p[][n]` counted elements: `*p[1]`, `p + 1`, `p++`, `(*(p + 1))[2]`, `sizeof p[0]` were wrong or rejected. A parameter `R p[][n]` of an array typedef `R` read the wrong element and is now rejected | [tvlastep.c](tests/tvlastep.c) |
 | Reviewing volatile pointers (BUG-413) | A `static inline` function that takes the address of its parameter (`inc(&n); return n;`) changed the variable of the caller, or stopped with `MIR emission is required` for an argument without an address | [tinladr.c](tests/tinladr.c) |
 | Reviewing volatile accesses (BUG-410) | An inlined function with a parameter `p[][n]` read the wrong element: the row length was looked up in the caller | [tinlvrow.c](tests/tinlvrow.c) |
+| Reviewing z80-combine (BUG-407) | An inlined `static inline` parameter, a parameter `volatile T p[]` and the value of `p = &g` forgot that they point to volatile, so repeated reads could be joined | [test_volatile_globals.py](scripts/tests/test_volatile_globals.py) |
 | Counting omitted array lengths (BUG-307) | A cast of an array row was rejected as an argument, in a sum, in a comparison and in a subscript | [tcastrow.c](tests/tcastrow.c) |
 | Testing three pointer levels (BUG-388) | `*s.z[i]` of a member array of `char **` or `int **` read one character or was rejected | [tmemptr.c](tests/tmemptr.c) |
 | Reviewing the type table (BUG-383) | `f(*p++)` of a global pointer could pass what the pointer reads after the step | [tptrstep.c](tests/tptrstep.c) |
@@ -570,6 +571,11 @@ Nested members of struct results, `f(f(f(k).m).m).m`, take four times as long to
 compile for each level: 12 levels take about 4 seconds, 14 more than 40. Found
 reviewing BUG-398.
 
+## BUG-406
+
+`dcc -gline tests/tcapblk.c` writes about 14 million `;@dcc-loc` records (536 MB) in
+25 seconds. The code is right. Found proving BUG-332.
+
 ## BUG-411
 
 A `long` constant as the offset of a pointer (`*(q + 1L)`, `v[1L][1]`) is rejected with
@@ -646,6 +652,7 @@ the bug ID to its section and use `—` for an issue number that has yet to be a
 | [BUG-390](#bug-390) | — | wrong result | `sizeof` of the type name of an array of pointers to arrays gives the size of one pointer |
 | [BUG-395](#bug-395) | — | wrong result | A call through `*(&f + k)` of a function pointer jumps to the wrong address |
 | [BUG-405](#bug-405) | — | compile time | Nested members of struct results take exponential time to compile |
+| [BUG-406](#bug-406) | — | compile time | `-gline` writes millions of location records for `tcapblk.c` |
 | [BUG-411](#bug-411) | — | compile error | A `long` constant as the offset of a pointer is rejected |
 | [BUG-412](#bug-412) | — | compile error | A local whose name is in parentheses is rejected |
 | [BUG-422](#bug-422) | — | compile error | A parameter `p[][gn]` with a row length at file scope stops with `MIR emission is required` |

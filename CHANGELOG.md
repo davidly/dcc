@@ -160,6 +160,7 @@
 - `*v` of a variable-length array of pointers reads the first element, and `*v += 1` changes it (BUG-397).
 - `(make)().b` compiles: a struct result has its storage when the name of the function is in parentheses (BUG-398).
 - `f(x).m` in a `static inline` function reads the struct that `f` returned (BUG-401).
+- Reads through a `volatile T p[]` parameter, an inlined pointer parameter or `*(p = &g)` are kept when the pointer points to volatile (BUG-407).
 - With `-gline`, locals that are initialised by one copy loop keep their debug records, so dcc-debug-host
   loads the program (BUG-400).
 - Rows of a variable-length array `v[n][3]` step by the size of a row: `&v[2] - v`, `*(v[1] + 2)` and `**m` are right, also behind `?:` and the comma operator. The address of any function pointer can be called through `*` of a `?:`: `(*(c ? &f : q))(5)` (BUG-332).
