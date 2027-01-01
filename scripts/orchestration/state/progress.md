@@ -888,3 +888,23 @@ Probes and generators for the parked sizeof step: repro-s6/probes (362 programs)
 - 2026-12-30: third look BLOCKING for one older finding; fixed in bb0abaf6 (BUG-394, with BUG-316 and 324). Proof, sanitizers, scaling, census run; then a closing look at bb0abaf6 only. Next free bug number: BUG-396.
 - 2026-12-30: 2b = bb0abaf6: proof 9/9, sanitizers, scaling, census pass; closing look NON-BLOCKING ONLY. Waiting for Dave's yes to prepush, merge and push. To record and fix after landing (programs in `reports/types2b-review4.md`, "Closing look"): A `*va` of a VLA of pointers reads a wrong value; B dccpeep drops array stores when an unused union local shares the slot (`frame-private` overlap; dcc writes the wrong range); C `(mk)().b` gives an internal error. Then `z80-combine`.
 - 2026-12-30: Dave said yes: state save, prepush, merge, push of 2b (bb0abaf6 plus the state commit).
+- 2026-12-30: the dccpeep fault (B above) is BUG-396; prompt for its own session: execute-bug396.md, programs in repro-bug396/. Next free bug number after it: BUG-397.
+- 2026-12-30: BUG-396 (dccpeep, unused local), BUG-397 (`*va` of a VLA of pointers) and BUG-398 (`(make)().b`) are recorded in compiler-bugs.md with reproducers, commit on branch `record-bugs-396` (worktree `~/dcc-wt/bugs`), not on main yet. Dave wants them in that file only, no GitHub issues. Next free bug number: BUG-399.
+
+## CURRENT STATE / WHERE TO RESUME (2026-12-30, handover after landing 2b; supersedes the entries above)
+- 2b is pushed: origin/main = 985c6c96, CI run 52728467744 was queued. Commit 66ae51c7 (`record-bugs-396`, bug entries only) is approved by Dave for main and is pushed after that CI run by a background job of the old session; check whether it got there.
+- Next session: `execute-bug396.md` (loose ends first, then the fix of BUG-396 up to a local commit). After it: BUG-397, BUG-398, then `z80-combine` (worktree `~/dcc-wt/tyq`: move its two commits to main, all checks, one review; part A of `execute-type-representation-2.md`), then part C there.
+- To clean up when nothing needs them: worktrees tyf, tyo, bugs; `/dev/shm/types2b-review4`; `/dev/shm/p8.o`.
+- Next free bug number: BUG-399.
+- 2026-12-30: Dave asked to push 66ae51c7 without waiting for the CI run of 985c6c96; he checks CI himself. Check that origin/main = 66ae51c7.
+- 2027-01-01: BUG-396 and BUG-399 (private range of a parameter cleared the first word of the next one) fixed in ec13d725, branch `fix-bug396-v2`, worktree `~/dcc-wt/b396c`, parent 66ae51c7. Local only. Proof 9/9, sanitizers 6196 compiles clean, scaling equal to the parent, two reviews: clean / non-blocking only. It replaces 2a722a47 (both reviews found a blocking fault there; branch removed).
+  - Left: Dave's yes, then prepush, merge, push; also branch `skill-subagents` (64a0e1d7, worktree `~/dcc-wt/skill`), and a `state-sync.sh save`.
+  - BUG-400 logged, open: `tests/tnegidx.c` with `-gline` loses the variable records of main. Likely cause (by reading, not tested): `dcc_mir_spilled_cfg.c` about 36604, the `mir_match_fixed_array_init()` skip never calls `mir_emit_debug_events()`; the cyclic byte fill branch above skips the same way.
+  - Known effect: a frame that shrinks across the cutoff `frame_bytes > 140` (`dcc_mir_spilled_cfg.c:36414`) loses its IY base and can get bigger code (`repro-bug396/f9075.c`, +256 bytes, +0.08% cycles). No corpus program. The cutoff is worth a cost-based choice.
+  - Z80 candidates after `z80-combine`: runs of 3+ zero stores to ix slots (309 sites), pointer slots that hold a constant frame address (about 500), `#addrcache` slots that nothing reads, small adds (32).
+  - Next free bug number: BUG-401.
+
+## CURRENT STATE / WHERE TO RESUME (2027-01-01, handover after BUG-396; supersedes the entries above)
+- Dave said yes: ec13d725 (BUG-396, BUG-399), the skill change (subagents may start without asking) and this state go to main in one push. Check with git and gh that it got there and that CI is green.
+- Next session: `execute-bug397-398-z80-combine.md`. BUG-397: cause proved (`mir_infer_indirect_pointee_types()` drops the load of `*va`). BUG-398: cause read (the sizing scan does not see `(make)()`). Programs in `repro-397-398/`. Then `z80-combine`; a trial rebase conflicts in `tests/perf_baselines.csv` only. Then part C of `execute-type-representation-2.md`.
+- Coverage 97.5%, 520 repair events. Dead-code limit 2. Next free bug number: BUG-401.
