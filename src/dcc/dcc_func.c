@@ -87,6 +87,17 @@ static int inline_expr_is_simple(struct Sym *fn, const struct AstNode *n)
          * don't reach a parameter (e.g. globals). */
         if ((n->op == TOK_INC || n->op == TOK_DEC) && inline_expr_touches_param(fn, n->a))
             return 0;
+        /* `&p` would be the address of the caller's variable, or of no
+         * object at all: a call gives the parameter its own storage. */
+        if (n->op == '&') {
+            const struct AstNode *object = n->a;
+
+            while (object != NULL && object->kind == AST_MEMBER && object->op == '.')
+                object = object->a;
+            if (object != NULL && object->kind == AST_IDENT &&
+                inline_param_index(fn, object->sval) >= 0)
+                return 0;
+        }
         return inline_expr_is_simple(fn, n->a);
     case AST_POSTFIX:
         if (inline_expr_touches_param(fn, n->a))
@@ -364,6 +375,61 @@ static int inline_local_is_reassigned(const char *name, const struct AstNode *n)
     return 0;
 }
 
+/* True if every use of the local `name` in n is a read `*name`. With
+ * `param`, each of them becomes a use of that parameter. */
+static int inline_local_reads_param(const char *name, struct AstNode *n,
+                                    const struct AstNode *param)
+{
+    int i;
+
+    if (n == NULL)
+        return 1;
+    if (n->kind == AST_DECL || (n->kind == AST_IDENT && !strcmp(n->sval, name)))
+        return 0;
+    if (n->kind == AST_UNARY && n->op == '*' && n->a != NULL &&
+        n->a->kind == AST_IDENT && !strcmp(n->a->sval, name)) {
+        if (param != NULL)
+            *n = *param;
+        return 1;
+    }
+    if ((n->kind == AST_ASSIGN || n->kind == AST_POSTFIX ||
+         (n->kind == AST_UNARY && (n->op == '&' || n->op == TOK_INC || n->op == TOK_DEC))) &&
+        n->a != NULL && n->a->kind == AST_UNARY && n->a->op == '*' &&
+        n->a->a != NULL && n->a->a->kind == AST_IDENT && !strcmp(n->a->a->sval, name))
+        return 0;
+    if (!inline_local_reads_param(name, n->a, param) ||
+        !inline_local_reads_param(name, n->b, param) ||
+        !inline_local_reads_param(name, n->c, param) ||
+        !inline_local_reads_param(name, n->d, param))
+        return 0;
+    for (i = 0; i < n->list_len; ++i)
+        if (!inline_local_reads_param(name, n->list[i], param))
+            return 0;
+    return 1;
+}
+
+/* `T *q = &p;` of a parameter p that only `*q` reads: the body reads p. */
+static int inline_local_is_param_alias(struct Sym *fn, const char *name, int type,
+                                       const struct AstNode *init, struct AstNode *body)
+{
+    int i;
+    int param;
+
+    if (init->kind != AST_UNARY || init->op != '&' || init->a == NULL ||
+        init->a->kind != AST_IDENT)
+        return 0;
+    param = inline_param_index(fn, init->a->sval);
+    if (param < 0 || type_ptr_depth(type) != 1 ||
+        type != type_add_ptr(fn->proto_types[param]))
+        return 0;
+    for (i = 1; i < body->list_len; ++i)
+        if (!inline_local_reads_param(name, body->list[i], NULL))
+            return 0;
+    for (i = 1; i < body->list_len; ++i)
+        inline_local_reads_param(name, body->list[i], init->a);
+    return 1;
+}
+
 /* Builds a new AST_COMPOUND containing body->list[1..] - the statements
  * after a leading local declaration try_scan_inline_local_decl captured -
  * so the void-body eligibility path (inline_void_stmt_body_is_simple) and
@@ -399,7 +465,9 @@ static struct AstNode *build_body_skip_first(struct AstArena *ar, struct AstNode
  * accepted for now (type_size 2 on this target, matching the #itmpN slot
  * width every real parameter temp already uses) - not because a scalar
  * local would be unsound, just because no case needing one has come up
- * yet to verify against. */
+ * yet to verify against. A pointer to a parameter that the body only reads
+ * through leaves the body instead (inline_local_is_param_alias): returns 1
+ * without has_inline_local. */
 static int try_scan_inline_local_decl(struct Sym *fn, struct AstNode *body)
 {
     struct DeclSpanSave save;
@@ -408,6 +476,8 @@ static int try_scan_inline_local_decl(struct Sym *fn, struct AstNode *body)
     char name[64];
     struct AstNode *init_expr;
     int ok;
+    int alias = 0;
+    int is_volatile;
     long name_pos = 0;
     size_t namelen;
 
@@ -427,6 +497,7 @@ static int try_scan_inline_local_decl(struct Sym *fn, struct AstNode *body)
     init_expr = NULL;
 
     type = parse_base_type();
+    is_volatile = g_decl.is_volatile || g_decl.pointee_is_volatile;
     while (accept('*'))
         type = type_add_ptr(type);
     /* The body's uses of a pointer to rows need its symbol. */
@@ -437,7 +508,9 @@ static int try_scan_inline_local_decl(struct Sym *fn, struct AstNode *body)
         next_token();
         if (accept('=')) {
             init_expr = ast_build_expr(&g_ast_inline_arena);
-            if (init_expr != NULL && g_lex.tok.kind == ';' &&
+            if (init_expr != NULL && g_lex.tok.kind == ';' && !is_volatile)
+                alias = inline_local_is_param_alias(fn, name, type, init_expr, body);
+            if (!alias && init_expr != NULL && g_lex.tok.kind == ';' &&
                 inline_expr_is_simple(fn, init_expr) &&
                 !inline_local_is_reassigned(name, body))
                 ok = 1;
@@ -446,6 +519,8 @@ static int try_scan_inline_local_decl(struct Sym *fn, struct AstNode *body)
 
     ast_decl_span_restore(&save);
 
+    if (alias)
+        return 1;
     if (!ok)
         return 0;
     bind_stat("P6.inline_scan_adopted");
