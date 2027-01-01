@@ -59,7 +59,8 @@ int main(void)
     ++m;
     printf("%d\n", (int)(**m)[1]);
     ++*l;
-    printf("%d %d\n", (int)(***l)[1], (int)(*(*l)--)[0][0]);
+    printf("%d", (int)(***l)[1]);
+    printf(" %d\n", (int)(*(*l)--)[0][0]);
     printf("%d %d\n", (int)deep[1][0][0][1], (int)(***deep)[2]);
     printf("%d %d %d\n", !*pairs[0], *pairs[i] && 1, *grid ? 3 : 4);    /* a row is never null */
     return 0;

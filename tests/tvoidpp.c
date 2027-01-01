@@ -30,7 +30,8 @@ int main(void)
     printf("%d %d %d %d\n", *s.m == cells + 1, *ps->m == list[0], *s.a == cells, *all() == cells + 1);
     printf("%d %d %d %d\n", is_set(list), is_set(list + 2), *v && v[1], *v ? 5 : 6);
     t = *v ? *v : 0;
-    printf("%d %d %d\n", t == cells + 1, *v++ == cells + 1, *v == cells + 2);
+    printf("%d %d", t == cells + 1, *v++ == cells + 1);
+    printf(" %d\n", *v == cells + 2);
     printf("%d %d\n", *--v == t, *(k ? list : list + 1) == t);
     swap(list, list + 1);
     *++v = cells;

@@ -45,7 +45,8 @@ static void values(void)
     printf(" %d", at(one[0]));
     three[0][0] = cells + 1;
     (**three)[1] = 5;
-    printf(" %d %d\n", at((**three)++), (int)***three);
+    printf(" %d", at((**three)++));
+    printf(" %d\n", (int)***three);
 }
 
 static void steps(void)

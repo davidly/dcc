@@ -33,9 +33,12 @@ int main(void)
     printf("%d\n", *(int16_t *)(p = v + 2));
     printf("%d\n", *(int16_t *)(p -= 1));
     printf("%d\n", *(int16_t *)(++p));
-    printf("%d %d\n", *(int16_t *)(p += 1), p == v + 3);
-    printf("%d %d\n", *(int16_t *)(gp = g + 1), *gp);
-    printf("%c %c\n", *(char *)(c = s + 2), *c);
+    printf("%d", *(int16_t *)(p += 1));
+    printf(" %d\n", p == v + 3);
+    printf("%d", *(int16_t *)(gp = g + 1));
+    printf(" %d\n", *gp);
+    printf("%c", *(char *)(c = s + 2));
+    printf(" %c\n", *c);
     *(int16_t *)(p = v) = 8;
     printf("%d %d\n", v[0], *p);
     printf("%d %d %d\n", one(g + 1), two(g + 1, g + 2), again(g));
