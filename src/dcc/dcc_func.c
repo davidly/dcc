@@ -1736,7 +1736,9 @@ void copy_funcptr_prototype_snapshot_to_sym(struct Sym *s, int direct_declarator
         return;
     s->is_funcptr = direct_declarator || snap->typedef_has_proto ||
         snap->typedef_return_type != 0;
-    if (direct_declarator) {
+    /* `Fn (*p)` and `Fn (*p)[2]` have no parameter list of their own. */
+    if (direct_declarator &&
+        (snap->direct_return_type != 0 || snap->typedef_return_type == 0)) {
         s->funcptr_return_type = snap->direct_return_type;
         s->funcptr_result_prototype = snap->direct_result_prototype;
         s->has_proto = snap->direct_has_proto;
@@ -1770,7 +1772,8 @@ struct Sym *capture_funcptr_prototype(int type, int direct_declarator)
     struct Sym *prototype;
 
     if (type_ptr_depth(type) == 0 ||
-        (direct_declarator ? g_funcptr_return_type == 0 : g_typedef_funcptr_return_type == 0))
+        ((!direct_declarator || g_funcptr_return_type == 0) &&
+         g_typedef_funcptr_return_type == 0))
         return NULL;
     if (!initialized) {
         ast_arena_init(&prototype_arena);

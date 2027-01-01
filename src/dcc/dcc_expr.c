@@ -350,6 +350,7 @@ int parse_funcptr_declarator(int *ptype, char *name, int namesz)
             parameter_locals = g_frame.nlocals;
             g_frame.nlocals = declarator_locals;
             if (accept('(')) {
+                function_suffix = 1;
                 parse_funcptr_prototype_suffix();
             } else if (g_lex.tok.kind == '[') {
                 parse_pointer_array_suffixes(ptype[0]);
@@ -364,6 +365,16 @@ int parse_funcptr_declarator(int *ptype, char *name, int namesz)
                 (unsigned int)(pointee_is_volatile != 0);
             g_funcptr_return_type = return_type;
             g_funcptr_result_prototype = result_prototype;
+            if (!function_suffix && result_prototype != NULL) {
+                /* `Fn (*name(void))`: what the result points to is the typedef's. */
+                g_funcptr_return_type = result_prototype->funcptr_return_type;
+                g_funcptr_result_prototype = result_prototype->funcptr_result_prototype;
+                g_funcptr_has_proto = result_prototype->has_proto;
+                g_funcptr_proto_nargs = result_prototype->proto_nargs;
+                g_funcptr_proto_variadic = result_prototype->proto_variadic;
+                memcpy(g_funcptr_proto_types, result_prototype->proto_types,
+                       sizeof(g_funcptr_proto_types));
+            }
             g_s3p1_name_pos = name_pos;
             return 1;
         }

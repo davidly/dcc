@@ -253,6 +253,7 @@ remaining case needs suppression to survive argument substitution.
 | Reviewing BUG-332 (BUG-403) | `*(int *)(p = v + 2)` read the wrong address when the cast changed nothing | [tasgcst.c](tests/tasgcst.c) |
 | Reviewing BUG-332 (BUG-404) | A negative difference of byte pointers behind `?:` was widened to `long` as an unsigned number (fixed with BUG-332) | [tdifsel.c](tests/tdifsel.c) |
 | Reviewing BUG-332 (BUG-408) | `Row v[n]` of an array typedef got `n` elements, not `n` rows, and overwrote its neighbours; `v[1][0]` was rejected | [tvlatyd.c](tests/tvlatyd.c) |
+| Reviewing BUG-332 (BUG-409) | `Fn (*p)` of a function pointer type lost the parameters and the result of Fn: `(*p)(5)` was rejected, and `long` arguments and results were wrong | [tfptyp.c](tests/tfptyp.c) |
 | Counting omitted array lengths (BUG-307) | A cast of an array row was rejected as an argument, in a sum, in a comparison and in a subscript | [tcastrow.c](tests/tcastrow.c) |
 | Testing three pointer levels (BUG-388) | `*s.z[i]` of a member array of `char **` or `int **` read one character or was rejected | [tmemptr.c](tests/tmemptr.c) |
 | Reviewing the type table (BUG-383) | `f(*p++)` of a global pointer could pass what the pointer reads after the step | [tptrstep.c](tests/tptrstep.c) |
