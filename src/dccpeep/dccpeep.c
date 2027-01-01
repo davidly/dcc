@@ -15000,6 +15000,10 @@ int main(int argc, char **argv)
         if (changed)
             RUN_PASS(pass_jp_to_jr);
     } while (changed);
+    /* Joined loads show the stages above more. Each round makes the program
+     * shorter, and few rounds find anything. */
+    while (RUN_PASS(pass_combine_loads) && RUN_PASS(pass_register_values))
+        ;
 
     /* Machine-level register-allocation census on the exact final line stream
      * that is about to be written, so reported line numbers correlate with

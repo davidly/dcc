@@ -1,0 +1,133 @@
+; pass_combine_loads: adjacent loads with a shorter form together, and near
+; misses that must stay.
+	cseg
+	public _joined
+_joined:
+;@dcc.frame-cacheable
+;@dcc.frame-objects
+;@dcc.return-void
+	ld l,17
+	ld h,2
+	push hl
+	ld d,1
+	ld e,255
+	push de
+	call _use
+	pop bc
+	pop bc
+	ret
+
+	public _lowbyte
+_lowbyte:
+;@dcc.frame-cacheable
+;@dcc.frame-objects
+;@dcc.return-void
+	ld hl,(_word)
+	ld a,l
+	ld (_byte),a
+	ret
+
+	public _wordkept
+_wordkept:
+;@dcc.frame-cacheable
+;@dcc.frame-objects
+;@dcc.return-void
+	ld hl,(_word)
+	ld a,l
+	ld (_byte),a
+	ld (_other),hl
+	ret
+
+	public _wordload
+_wordload:
+;@dcc.frame-cacheable
+;@dcc.frame-objects
+;@dcc.return-word
+	ld hl,_table+4
+	ld a,(hl)
+	inc hl
+	ld h,(hl)
+	ld l,a
+	inc hl
+	ret
+
+	public _longload
+_longload:
+;@dcc.frame-cacheable
+;@dcc.frame-objects
+	ld hl,_table+8
+	ld e,(hl)
+	inc hl
+	ld d,(hl)
+	inc hl
+	ld a,(hl)
+	inc hl
+	ld h,(hl)
+	ld l,a
+	ex de,hl
+	ret
+
+	public _twowords
+_twowords:
+;@dcc.frame-cacheable
+;@dcc.frame-objects
+;@dcc.return-void
+	ld hl,_table
+	ld c,(hl)
+	inc hl
+	ld b,(hl)
+	inc hl
+	ld e,(hl)
+	inc hl
+	ld d,(hl)
+	ld (_word),bc
+	ld (_other),de
+	ret
+
+; The address itself is still needed.
+	public _pointerkept
+_pointerkept:
+;@dcc.frame-cacheable
+;@dcc.frame-objects
+;@dcc.return-void
+	ld hl,_table
+	ld e,(hl)
+	inc hl
+	ld d,(hl)
+	ld (_word),de
+	ld (_other),hl
+	ret
+
+	public _addresskept
+_addresskept:
+;@dcc.frame-cacheable
+;@dcc.frame-objects
+;@dcc.return-void
+	ld hl,_table
+	ld a,(hl)
+	inc hl
+	ld h,(hl)
+	ld (_byte),a
+	ld a,l
+	ld (_other),a
+	ld a,h
+	ld (_byte),a
+	ret
+
+	public _entered
+_entered:
+;@dcc.frame-cacheable
+;@dcc.frame-objects
+;@dcc.return-void
+	ld a,(_byte)
+	or a
+	ld l,3
+	jr z,L9
+	ld l,5
+L9:
+	ld h,4
+	push hl
+	call _use
+	pop bc
+	ret
+	end

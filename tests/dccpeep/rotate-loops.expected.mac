@@ -102,16 +102,14 @@ _chained:
 LT5:
 	call _step
 L91:
-	ld hl,(_first)
-	ld a,l
+	ld a,(_first) ; peep: register_values
 	cp 20
 	jp c,LT5 ; peep: rotated_loop
 	jr L92 ; peep: jp_to_jr
 LT6:
 	call _step
 L92:
-	ld hl,(_second)
-	ld a,l
+	ld a,(_second) ; peep: register_values
 	cp 30
 	jp c,LT6 ; peep: rotated_loop
 	ld hl,0

@@ -13,7 +13,8 @@
  * fields through an index register directly, not through a copy in HL.
  *
  * @par Key entry points
- * pass_register_values() runs every stage.
+ * pass_register_values() runs every stage; pass_combine_loads() then joins
+ * adjacent loads that have a shorter form together.
  *
  * @par Boundary
  * Liveness here refines peep_dataflow.c with the call and return conventions
@@ -1672,4 +1673,189 @@ int pass_register_values(void)
         changed = 1;
     }
     return changed;
+}
+
+/* ------------------------------------------------------------------ */
+/* A pass of its own: shorter forms of adjacent loads                 */
+
+static int is_plain_load(int line, const char *left, const char *right)
+{
+    return line < nlines && code[line].kind == VALUE_LINE_CODE &&
+           !code[line].is_volatile && !strcmp(code[line].op, "ld") &&
+           (left == NULL || !strcmp(code[line].left, left)) &&
+           (right == NULL || !strcmp(code[line].right, right));
+}
+
+static int byte_constant(const char *text)
+{
+    char *end;
+    long number = strtol(text, &end, 10);
+
+    return text[0] >= '0' && text[0] <= '9' && *end == 0 && number < 256
+        ? (int)number : -1;
+}
+
+/* "ld l,N / ld h,M", in either order, is "ld hl,N+256*M". */
+static void combine_byte_constants(int line)
+{
+    static const char *const pairs[] = { "bc", "de", "hl" };
+    int next = next_code_line(line);
+    int number, other, pair;
+
+    if (!is_plain_load(line, NULL, NULL) || !is_plain_load(next, NULL, NULL))
+        return;
+    number = byte_constant(code[line].right);
+    other = byte_constant(code[next].right);
+    if (number < 0 || other < 0 || code[line].left[1] || code[next].left[1])
+        return;
+    for (pair = 0; pair < 3; ++pair) {
+        int high = pairs[pair][0], low = pairs[pair][1];
+        char text[32];
+
+        if (code[line].left[0] == low && code[next].left[0] == high)
+            snprintf(text, sizeof(text), "ld %s,%d", pairs[pair], number + 256 * other);
+        else if (code[line].left[0] == high && code[next].left[0] == low)
+            snprintf(text, sizeof(text), "ld %s,%d", pairs[pair], other + 256 * number);
+        else
+            continue;
+        plan_edit(line, text);
+        plan_removal(next);
+        return;
+    }
+}
+
+/* "ld hl,(X) / ld a,l" is "ld a,(X)" where HL is not used again. */
+static void combine_low_byte_load(int line)
+{
+    int next = next_code_line(line);
+    char text[80];
+
+    if (!is_plain_load(line, "hl", NULL) || !is_absolute(code[line].right) ||
+        !is_plain_load(next, "a", "l") || (code[next].live_out & PEEP_REG_HL))
+        return;
+    snprintf(text, sizeof(text), "ld a,%s", code[line].right);
+    plan_edit(line, text);
+    plan_removal(next);
+}
+
+/* The registers that a word is loaded into byte by byte, low one first. The
+ * last byte may replace the pointer: "ld a,(hl) / inc hl / ld h,(hl)". */
+static const char *loaded_pair(int low, int high)
+{
+    if (low < 0 || high < 0 || !is_plain_load(low, NULL, "(hl)") ||
+        !is_plain_load(high, NULL, "(hl)") || code[low].left[1] || code[high].left[1])
+        return NULL;
+    if (code[low].left[0] == 'e' && code[high].left[0] == 'd')
+        return "de";
+    if (code[low].left[0] == 'c' && code[high].left[0] == 'b')
+        return "bc";
+    return code[low].left[0] == 'a' && code[high].left[0] == 'h' ? "hl" : NULL;
+}
+
+/* Write "(X+offset)"; X is a name, or a name with a number added. */
+static int word_operand(char *text, size_t size, const char *address, int offset)
+{
+    size_t name = strspn(address, "_ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789");
+    const char *rest = address + name;
+    char *end;
+    long added = 0;
+
+    if (address[0] != '_')
+        return 0;
+    if (*rest == '+') {
+        if (rest[1] < '0' || rest[1] > '9')
+            return 0;
+        added = strtol(rest + 1, &end, 10);
+        rest = end;
+    }
+    if (*rest || added < 0 || added > 65000)
+        return 0;
+    added += offset;
+    if (added == 0)
+        return snprintf(text, size, "(%s)", address) < (int)size;
+    return snprintf(text, size, "(%.*s+%ld)", (int)name, address, added) < (int)size;
+}
+
+/* "ld hl,X / ld e,(hl) / inc hl / ld d,(hl) / inc hl / ..." loads one or two
+ * words: "ld de,(X)" and "ld hl,(X+2)" do, where HL is free or is itself the
+ * last word. Returns whether it did. */
+static int combine_word_loads(int line)
+{
+    int bytes[4], steps[4];
+    const char *pairs[2] = { NULL, NULL };
+    char text[80];
+    int count = 0, words = 0, at, word, copy = -1, keeps_a = 0, last;
+
+    if (!is_plain_load(line, "hl", NULL) || code[line].right[0] != '_')
+        return 0;
+    for (at = next_code_line(line); count < 4; at = next_code_line(at)) {
+        if (!is_plain_load(at, NULL, "(hl)"))
+            break;
+        bytes[count] = at;
+        steps[count] = next_code_line(at);
+        at = steps[count++];
+        if (at >= nlines || code[at].kind != VALUE_LINE_CODE ||
+            strcmp(code[at].op, "inc") || strcmp(code[at].left, "hl"))
+            break;
+    }
+    for (word = 0; word < 2 && 2 * word + 1 < count; ++word) {
+        pairs[word] = loaded_pair(bytes[2 * word], bytes[2 * word + 1]);
+        if (pairs[word] == NULL)
+            break;
+        ++words;
+        if (pairs[word][0] == 'h')
+            break;
+    }
+    if (words == 0 || count != 2 * words ||
+        (words == 2 && !strcmp(pairs[0], pairs[1])))
+        return 0;
+    last = bytes[count - 1];
+    if (pairs[words - 1][0] != 'h') {
+        if (code[last].live_out & PEEP_REG_HL)
+            return 0;
+    } else {
+        copy = next_code_line(last);
+        if (code[last].live_out & PEEP_REG_L)
+            return 0;
+        if (!is_plain_load(copy, "l", "a"))
+            copy = -1;
+        keeps_a = (code[copy < 0 ? last : copy].live_out & PEEP_REG_A) != 0;
+    }
+    for (word = 0; word < words; ++word) {
+        char operand[72];
+
+        if (!word_operand(operand, sizeof(operand), code[line].right, 2 * word))
+            return 0;
+        snprintf(text, sizeof(text), "ld %s,%s", pairs[word], operand);
+        plan_edit(word == 0 ? line : bytes[0], text);
+    }
+    for (at = words == 1 ? 0 : 1; at < count; ++at) {
+        if (at == count - 1 && keeps_a)
+            plan_edit(bytes[at], "ld a,l");
+        else
+            plan_removal(bytes[at]);
+    }
+    for (at = 0; at < count - 1; ++at)
+        plan_removal(steps[at]);
+    if (copy >= 0)
+        plan_removal(copy);
+    return 1;
+}
+
+/* A joined constant hides its bytes from the stages above, so this runs last. */
+int pass_combine_loads(void)
+{
+    int line;
+
+    begin_stage();
+    for (line = 0; line < nlines; ++line) {
+        if (planned_edits[line] || planned_removals[line])
+            continue;
+        if (!combine_word_loads(line)) {
+            combine_byte_constants(line);
+            if (!planned_edits[line])
+                combine_low_byte_load(line);
+        }
+    }
+    return end_stage();
 }

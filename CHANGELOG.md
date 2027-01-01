@@ -19,6 +19,9 @@
 - dccpeep gives the same output on every host. On Windows the new passes read
   4294934528 (-32768) as 0x7fffffff, and a loop that starts where another ends
   could be entered without its first test.
+- A last pass of dccpeep joins adjacent loads: two byte constants load a register pair, a `long` or a word at
+  a fixed address is loaded by its words, and `(int)` tests of the low byte read one byte
+  (`pass_combine_loads`). 174 of the test programs are faster by it.
 
 ## Names found by declaration (2026-12-29)
 

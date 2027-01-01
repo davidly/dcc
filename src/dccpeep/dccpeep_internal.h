@@ -376,6 +376,7 @@ int pass_frame_values(void);
 int peep_frame_slots_escaping(int start, int end, unsigned char *escaped);
 /* Register value reuse, copy and exchange elimination, dead results. */
 int pass_register_values(void);
+int pass_combine_loads(void);
 int pass_unused_iy_save(void);
 int pass_forward_byte_through_a(void);
 
