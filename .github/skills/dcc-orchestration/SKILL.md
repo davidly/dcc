@@ -69,8 +69,10 @@ with `--selftest`. Never run heavy work (gates, fuzz, corpus sweeps) as a local-
   busy fleet may queue behind the heavy lock.
 - Push only via `integrate.py --push`; never force-push or rewrite pushed history. A commit carries the trailer of the
   agent that makes it.
-- Subagent models in Claude Code: Opus 5.6 at medium effort for reviews and most tasks, Sonnet 5.6 for simple ones. Start
-  subagents only when the prompt or the user asks for them.
+- You may start subagents, several at once, without asking: for the adversarial review, which every code change needs before
+  it lands, and for subtasks that do not depend on each other. Give each one its own scope and scratch folder; none writes in
+  a worktree while a check runs there. Check what they find yourself. Only a prompt or a user that forbids them changes this.
+- Subagent models: Opus 5.6 at medium effort for reviews and most tasks, Sonnet 5.6 for simple ones.
 
 ## Older prompts (`<tools>/docs/`)
 

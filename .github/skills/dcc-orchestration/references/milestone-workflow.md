@@ -68,8 +68,8 @@ Wrong-code fixes go first, each in its own commit.
 
 ## Machines
 
-`<state>/hosts.conf` lists them: `local` and the remote hosts `mint` and `bee` (ssh name `dgbee`). Run independent checks on
-different machines at the same time, and compare times only between runs on the same machine.
+`<state>/hosts.conf` lists them: `local` and the remote hosts `mint` (the user calls it dgmint) and `bee` (ssh name `dgbee`).
+Run independent checks on different machines at the same time, and compare times only between runs on the same machine.
 
 | Machine | Good for |
 | --- | --- |
@@ -128,7 +128,8 @@ All checks pass on the same final code commit. If the code changes, they start a
 2. Proof: `prove.py <wt> <parent> TASK --type fix --fuzz BLK1,BLK2,FLT,FRONT --env-runs 'DCC_BIND_AUDIT=1'
    --extra <state>/repro-s6/probes --deadcode`. Explain every difference; the full list is in `build/prove/TASK-rg*.log`.
 3. Sanitizers: `sansplit.py <wt> TASK --tests --extra <state>/repro-s6/probes --hosts mint,bee`, while the proof runs.
-4. Adversarial review by a subagent, see below. The verdict must be CLEAN or NON-BLOCKING ONLY.
+4. Adversarial review by one or more subagents, started as soon as the code is committed, while the proof runs; see below.
+   Each verdict must be CLEAN or NON-BLOCKING ONLY.
 5. Census: in a new folder under `<state>/reports`, copy `raw-B0.json` from the last census and its `raw-now.json` as
    `raw-OLD.json`. Run `ast-coverage.py --reuse --out DIR B0=<parent> OLD=<parent> now=<wt>` with full paths. Delete an old
    `raw-now.json` before each new run.
@@ -149,6 +150,8 @@ Give the reviewer the two commits, what is new and where it is risky, the open b
 of earlier reviews. It works in worktrees and scratch of its own, changes nothing in the repository, keeps the limits above,
 and writes a report with the verdict on the first line, minimal programs, and the output of branch, parent and clang. Ask for new
 seeds, for generators of its own, and for programs written by hand: blocking faults have come from those.
+
+For a change with separate risks, start one reviewer for each, in parallel, and tell each what the others cover.
 
 BLOCKING means that the change adds wrong code, the rejection of a valid program, or superlinear compile time. A fault that
 the parent has too does not block; it is fixed or recorded.
