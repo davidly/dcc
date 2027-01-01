@@ -154,6 +154,7 @@ struct AstNode *ast_new(struct AstArena *ar, int kind)
     n->row_type = 0;
     n->row_ndims = 0;
     n->row_object = 0;
+    n->runtime_row = 0;
     n->ctype = 0;
     memset(n->row_dims, 0, sizeof(n->row_dims));
     return n;

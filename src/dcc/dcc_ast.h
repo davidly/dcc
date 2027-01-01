@@ -127,7 +127,10 @@ struct AstNode {
     int op;                 /* operator token kind (unary/binary/assign)   */
     long ival;              /* integer/char literal, case value, label id  */
     unsigned long uval;     /* float bits or other unsigned payload        */
-    int str_index;          /* string-literal / label-name table index     */
+    union {
+        int str_index;      /* string-literal / label-name table index     */
+        int runtime_param;  /* runtime_row: index in locals of its `p[][n]` */
+    };
     int bound_global;       /* synthesized inline IDENT keeps callee binding */
     long decl_pos;          /* IDENT: position of the pending declaration it names, 0 if none */
     int decl_id;            /* IDENT: id of the bound declaration it names, 0 if none; */
@@ -172,6 +175,9 @@ struct AstNode {
     unsigned char row_ndims;
     unsigned char row_object : 1;
                                 /* more than a type code holds, else 0     */
+    unsigned char runtime_row : 2;
+                                /* a row of a parameter `T p[][n]`, or a   */
+                                /* pointer to one; its value is a `T *`    */
     unsigned short row_dims[AST_ROW_DIMS_MAX];
 
     /* IDENT: the S3p1 record the identifier names, set by the generation pass
@@ -181,6 +187,9 @@ struct AstNode {
      * the tail padding. */
     short rec;
 };
+
+#define AST_RUNTIME_POINTER 1
+#define AST_RUNTIME_ROW     2
 
 #define AST_REC_NONE  (-1)
 #define AST_REC_CLONE (-2)

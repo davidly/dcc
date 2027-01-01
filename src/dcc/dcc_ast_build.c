@@ -1306,6 +1306,154 @@ static struct AstNode *ast_row_subscript(struct AstArena *ar, struct AstNode *p,
     return ast_row_index(ar, base, step != NULL ? step : index);
 }
 
+/* The parameter `T p[][n]` of whose rows n is one, or to which it points. */
+static struct Sym *ast_runtime_param(const struct AstNode *n, int kind)
+{
+    struct Sym *symbol;
+
+    if (n->kind != AST_IDENT)
+        return n->runtime_row == kind ? &locals[n->runtime_param] : NULL;
+    symbol = ast_ident_symbol(n);
+    return kind == AST_RUNTIME_POINTER && symbol != NULL &&
+           symbol->runtime_stride_name[0] != 0 ? symbol : NULL;
+}
+
+static struct AstNode *ast_mark_runtime(struct AstNode *n, const struct Sym *param, int kind)
+{
+    if (n->kind != AST_IDENT) {
+        n->runtime_row = (unsigned char)(kind & 3);
+        n->runtime_param = (int)(param - locals);
+    }
+    return n;
+}
+
+/* The length of a row is the value its parameter had at entry. No copy of that
+ * is kept, so a function that changes the parameter may not step over rows. */
+static void ast_check_row_length(const struct Sym *length)
+{
+    if (length->row_length_read && length->row_length_changed)
+        error_here("a function that changes the length of a row may use it only in 'p[i][j]'");
+}
+
+/* n is assigned to, or its address is taken. */
+static void ast_note_changed(const struct AstNode *n)
+{
+    struct Sym *symbol = n->kind == AST_IDENT ? ast_ident_symbol(n) : NULL;
+
+    if (symbol == NULL || symbol->storage != SC_PARAM)
+        return;
+    symbol->row_length_changed = 1;
+    ast_check_row_length(symbol);
+}
+
+static struct AstNode *ast_runtime_length(struct AstArena *ar, const struct Sym *param)
+{
+    struct AstNode *length = ast_new(ar, AST_IDENT);
+
+    length->sval = ast_arena_strdup(ar, param->runtime_stride_name);
+    length->sym = find_local(param->runtime_stride_name);
+    length->type = TYPE_INT;
+    if (length->sym != NULL) {
+        length->type = length->sym->type;
+        length->sym->row_length_read = 1;
+        ast_check_row_length(length->sym);
+    }
+    return length;
+}
+
+/* count rows in elements. */
+static struct AstNode *ast_runtime_elements(struct AstArena *ar, const struct Sym *param,
+                                            struct AstNode *count)
+{
+    struct AstNode *length = ast_runtime_length(ar, param);
+
+    return count == NULL || (count->kind == AST_INT_LIT && count->ival == 1)
+               ? length : ast_arithmetic(ar, '*', count, length);
+}
+
+/* `p + count` or `p - count` for a pointer to rows. */
+static struct AstNode *ast_runtime_step(struct AstArena *ar, int op, struct AstNode *p,
+                                        struct AstNode *count)
+{
+    const struct Sym *param = ast_runtime_param(p, AST_RUNTIME_POINTER);
+
+    if (count->kind == AST_INT_LIT && count->ival == 0)
+        return p;
+    return ast_mark_runtime(ast_arithmetic(ar, op, p, ast_runtime_elements(ar, param, count)),
+                            param, AST_RUNTIME_POINTER);
+}
+
+/* n as a pointer to the elements of the rows. */
+static struct AstNode *ast_runtime_cast(struct AstArena *ar, const struct Sym *param,
+                                        struct AstNode *n)
+{
+    struct AstNode *cast = ast_cast(ar, param->type, n);
+
+    cast->pointee_volatile_mask = param->pointee_volatile_mask |
+        (unsigned int)(param->pointee_is_volatile != 0);
+    return cast;
+}
+
+/* `*p` for a pointer to rows: the row is the address of its first element. */
+static struct AstNode *ast_runtime_deref(struct AstArena *ar, struct AstNode *p)
+{
+    const struct Sym *param = ast_runtime_param(p, AST_RUNTIME_POINTER);
+
+    return ast_mark_runtime(ast_runtime_cast(ar, param, p), param, AST_RUNTIME_ROW);
+}
+
+/* The pointer to a row: `&*p`, `&p[i]`. */
+static struct AstNode *ast_runtime_address(struct AstArena *ar, struct AstNode *row)
+{
+    return row->kind == AST_INDEX ? ast_runtime_step(ar, '+', row->a, row->b) : row->a;
+}
+
+/* A row `p[i]` as a value of which the type is known; any other node as it is. */
+static struct AstNode *ast_runtime_value(struct AstArena *ar, struct AstNode *n)
+{
+    return n->kind == AST_INDEX && n->runtime_row == AST_RUNTIME_ROW
+               ? ast_runtime_deref(ar, ast_runtime_address(ar, n)) : n;
+}
+
+/* `p += count`, `p -= count`. */
+static struct AstNode *ast_runtime_update(struct AstArena *ar, int op, struct AstNode *p,
+                                          struct AstNode *count)
+{
+    const struct Sym *param = ast_runtime_param(p, AST_RUNTIME_POINTER);
+
+    return ast_mark_runtime(ast_assign(ar, op, p, ast_runtime_elements(ar, param, count), 0),
+                            param, AST_RUNTIME_POINTER);
+}
+
+/* A sum or a difference with a pointer to rows; NULL for any other. */
+static struct AstNode *ast_runtime_sum(struct AstArena *ar, int op, struct AstNode *lhs,
+                                       struct AstNode *rhs)
+{
+    const struct Sym *left = ast_runtime_param(lhs, AST_RUNTIME_POINTER);
+    const struct Sym *right = ast_runtime_param(rhs, AST_RUNTIME_POINTER);
+    const struct Sym *param = left != NULL ? left : right;
+
+    if (param == NULL || (op != '+' && op != '-'))
+        return NULL;
+    if (type_ptr_depth(ast_expr_value_type(rhs)) == 0)
+        return ast_runtime_step(ar, op, lhs, rhs);
+    if (op == '+')
+        return ast_runtime_step(ar, op, rhs, lhs);
+    return ast_arithmetic(ar, '/',
+                          ast_arithmetic(ar, '-', ast_runtime_cast(ar, param, lhs),
+                                         ast_runtime_cast(ar, param, rhs)),
+                          ast_cast(ar, TYPE_INT, ast_runtime_length(ar, param)));
+}
+
+/* The value of n is that of one of its operands. */
+static void ast_runtime_bind_value(struct AstNode *n, const struct AstNode *operand)
+{
+    const struct Sym *param = ast_runtime_param(operand, AST_RUNTIME_POINTER);
+
+    if (param != NULL)
+        ast_mark_runtime(n, param, AST_RUNTIME_POINTER);
+}
+
 static struct AstNode *p_postfix_tail(struct AstArena *ar, struct AstNode *n)
 {
     for (;;) {
@@ -1347,6 +1495,14 @@ static struct AstNode *p_postfix_tail(struct AstArena *ar, struct AstNode *n)
 
                 m->a = m->b;
                 m->b = index;
+            }
+            if (ast_runtime_param(m->a, AST_RUNTIME_POINTER) != NULL) {
+                if (m->a->kind == AST_IDENT && !(m->b->kind == AST_INT_LIT && m->b->ival == 0))
+                    ast_mark_runtime(m, ast_ident_symbol(m->a), AST_RUNTIME_ROW);
+                else {
+                    n = ast_runtime_deref(ar, ast_runtime_step(ar, '+', m->a, m->b));
+                    continue;
+                }
             }
             n = ast_row_subscript(ar, m->a, m->b);
             if (n == NULL) {
@@ -1400,7 +1556,7 @@ static struct AstNode *p_postfix_tail(struct AstArena *ar, struct AstNode *n)
         } else if (g_lex.tok.kind == '.' || g_lex.tok.kind == TOK_ARROW) {
             struct AstNode *m = ast_new(ar, AST_MEMBER);
             m->op = g_lex.tok.kind;
-            m->a = n;
+            m->a = n = ast_runtime_value(ar, n);
             if (g_lex.tok.kind == '.')
                 m->sym = ast_add_struct_return_member_temp(ar, n);
             next_token();
@@ -1420,6 +1576,16 @@ static struct AstNode *p_postfix_tail(struct AstArena *ar, struct AstNode *n)
                 return NULL;
             if (ast_lvalue_subscript_reversible(n))
                 ast_reverse_subscript(n, 1);
+            ast_note_changed(n);
+            if (ast_runtime_param(n, AST_RUNTIME_POINTER) != NULL) {
+                const int increment = g_lex.tok.kind == TOK_INC;
+                struct AstNode *one = ast_int_lit(ar, 1, TYPE_INT);
+
+                n = ast_runtime_update(ar, increment ? TOK_ADDEQ : TOK_SUBEQ, n, one);
+                n = ast_runtime_step(ar, increment ? '-' : '+', n, one);
+                next_token();
+                continue;
+            }
             m = ast_new(ar, AST_POSTFIX);
             m->op = g_lex.tok.kind;
             m->a = n;
@@ -1483,6 +1649,18 @@ static struct AstNode *p_unary_operand(struct AstArena *ar)
         if ((k == TOK_INC || k == TOK_DEC || k == '&') &&
             ast_lvalue_subscript_reversible(operand))
             ast_reverse_subscript(operand, 1);
+        if (k == TOK_INC || k == TOK_DEC || k == '&')
+            ast_note_changed(operand);
+        if (k == '&' && operand->runtime_row == AST_RUNTIME_ROW)
+            return ast_runtime_address(ar, operand);
+        if (ast_runtime_param(operand, AST_RUNTIME_POINTER) != NULL) {
+            if (k == '*')
+                return ast_runtime_deref(ar, operand);
+            if (k == TOK_INC || k == TOK_DEC)
+                return ast_runtime_update(ar, k == TOK_INC ? TOK_ADDEQ : TOK_SUBEQ,
+                                          operand, NULL);
+        }
+        operand = ast_runtime_value(ar, operand);
         if (k == '&' && ast_reject_address_of_rvalue(operand))
             return NULL;
         if (k == '*' && operand->kind == AST_UNARY && operand->op == '&' &&
@@ -1553,6 +1731,13 @@ static struct AstNode *p_unary_operand(struct AstArena *ar)
             n->a = p_unary(ar);
             if (n->a == NULL)
                 return NULL;
+            if (n->a->runtime_row == AST_RUNTIME_ROW) {
+                const struct Sym *param = &locals[n->a->runtime_param];
+
+                return ast_arithmetic(ar, '*', ast_runtime_length(ar, param),
+                                      ast_int_lit(ar, type_size(type_decay_ptr(param->type)),
+                                                  TYPE_INT | TYPE_UNSIGNED));
+            }
             n->type = ast_sizeof_result_type(n);
             /* Resolve the operand's size during semantic processing, after
              * nested declaration spans have entered their symbols. */
@@ -1697,8 +1882,14 @@ static struct AstNode *p_binary(struct AstArena *ar, int min_level)
             lhs = ast_binary(ar, AST_LOGAND, k, lhs, rhs, 0);
         else if (k == TOK_OROR)
             lhs = ast_binary(ar, AST_LOGOR, k, lhs, rhs, 0);
-        else
-            lhs = ast_arithmetic(ar, k, lhs, rhs);
+        else {
+            struct AstNode *sum;
+
+            lhs = ast_runtime_value(ar, lhs);
+            rhs = ast_runtime_value(ar, rhs);
+            sum = ast_runtime_sum(ar, k, lhs, rhs);
+            lhs = sum != NULL ? sum : ast_arithmetic(ar, k, lhs, rhs);
+        }
         if (ast_expr_too_deep(lhs))
             return NULL;
     }
@@ -1739,7 +1930,10 @@ static struct AstNode *p_conditional(struct AstArena *ar)
         if (else_e == NULL)
             return NULL;
         {
-            struct AstNode *conditional = ast_cond(ar, c, then_e, else_e, 0);
+            struct AstNode *conditional = ast_cond(ar, c, ast_runtime_value(ar, then_e),
+                                                   ast_runtime_value(ar, else_e), 0);
+            ast_runtime_bind_value(conditional, then_e);
+            ast_runtime_bind_value(conditional, else_e);
             if (ast_expr_too_deep(conditional))
                 return NULL;
             conditional->type = ast_expr_type_for_sizeof(conditional);
@@ -1793,7 +1987,11 @@ static struct AstNode *p_assign(struct AstArena *ar)
         if (op == '=' && type_ptr_depth(ast_expr_type_for_sizeof(lhs)) > 0 &&
             !ast_expr_is_pointer_assignment_rhs(rhs))
             error_here("incompatible integer to pointer assignment");
+        ast_note_changed(lhs);
+        if (op != '=' && ast_runtime_param(lhs, AST_RUNTIME_POINTER) != NULL)
+            return ast_runtime_update(ar, op, lhs, rhs);
         lhs = ast_assign(ar, op, lhs, rhs, 0);
+        ast_runtime_bind_value(lhs, lhs->a);
         if (!lhs->a->row_object)
             ast_row_copy(lhs, lhs->a);
         return ast_expr_too_deep(lhs) ? NULL : lhs;
@@ -1810,7 +2008,9 @@ struct AstNode *ast_build_expr(struct AstArena *ar)
         rhs = p_assign(ar);
         if (rhs == NULL)
             return NULL;
+        rhs = ast_runtime_value(ar, rhs);
         n = ast_binary(ar, AST_COMMA, ',', n, rhs, 0);
+        ast_runtime_bind_value(n, rhs);
         ast_row_bind_value(n, rhs);
         if (ast_expr_too_deep(n))
             return NULL;

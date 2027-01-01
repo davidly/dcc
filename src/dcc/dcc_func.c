@@ -1749,7 +1749,8 @@ void skip_prototype_array_suffixes(int *ptype)
      * further dimensions - cannot be described by one stride symbol, so reject
      * it rather than emit wrong element addresses. */
     if (rt_count > 0) {
-        if (rt_count == 1 && rt_simple && ndims == 2 && rt_dim == 1) {
+        if (rt_count == 1 && rt_simple && ndims == 2 && rt_dim == 1 &&
+            g_typedef_array_dim_count == 0) {
             strncpy(g_ptr_array_runtime_stride_name, rt_name,
                     sizeof(g_ptr_array_runtime_stride_name) - 1);
             g_ptr_array_runtime_stride_name[sizeof(g_ptr_array_runtime_stride_name) - 1] = 0;

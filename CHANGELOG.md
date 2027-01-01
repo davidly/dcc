@@ -159,6 +159,8 @@
 - A variable-length array of an array type from a typedef (`Row v[n]`) has its full size and its rows (BUG-408).
 - `Fn (*p)` of a function pointer type is the same as `Fn *p`, also as a member, parameter or result (BUG-409).
 - `(*r)[1](3)` of a pointer to an array of function pointers has the prototype of the typedef (BUG-330).
+- An inlined function converts its arguments to the types of its parameters and its result to its own type in every `return` (BUG-414, BUG-298, BUG-372).
+- `*p[1]`, `p + 1`, `p++`, `&p[1]` and `sizeof p[0]` of a parameter `p[][n]` take a whole row (BUG-415).
 - A `static inline` function that takes the address of its parameter no longer changes the variable of the caller (BUG-413).
 - An `inline` function with a parameter `p[][n]` reads the right row (BUG-410).
 - A long expression that reads through a pointer to rows compiles faster.

@@ -255,6 +255,8 @@ remaining case needs suppression to survive argument substitution.
 | Reviewing BUG-332 (BUG-408) | `Row v[n]` of an array typedef got `n` elements, not `n` rows, and overwrote its neighbours; `v[1][0]` was rejected | [tvlatyd.c](tests/tvlatyd.c) |
 | Reviewing BUG-332 (BUG-409) | `Fn (*p)` of a function pointer type lost the parameters and the result of Fn: `(*p)(5)` was rejected, and `long` arguments and results were wrong | [tfptyp.c](tests/tfptyp.c) |
 | Fixing BUG-317 (BUG-330) | A call through a pointer to an array of function pointers (`(*r)[1](3)`) had no prototype: 32-bit results and `float` arguments were wrong (fixed with BUG-409) | [tfptyp.c](tests/tfptyp.c) |
+| Reviewing BUG-413 (BUG-414, BUG-298, BUG-372) | An inlined `static inline` function did not convert its argument to the type of the parameter (`narrow(300)` with an `unsigned char` parameter tested 300), and one that ends in an `if`/`return` chain did not convert its result | [tinlconv.c](tests/tinlconv.c) |
+| Reviewing BUG-410 (BUG-415) | A step over a parameter `p[][n]` counted elements: `*p[1]`, `p + 1`, `p++`, `(*(p + 1))[2]`, `sizeof p[0]` were wrong or rejected. A parameter `R p[][n]` of an array typedef `R` read the wrong element and is now rejected | [tvlastep.c](tests/tvlastep.c) |
 | Reviewing volatile pointers (BUG-413) | A `static inline` function that takes the address of its parameter (`inc(&n); return n;`) changed the variable of the caller, or stopped with `MIR emission is required` for an argument without an address | [tinladr.c](tests/tinladr.c) |
 | Reviewing volatile accesses (BUG-410) | An inlined function with a parameter `p[][n]` read the wrong element: the row length was looked up in the caller | [tinlvrow.c](tests/tinlvrow.c) |
 | Counting omitted array lengths (BUG-307) | A cast of an array row was rejected as an argument, in a sum, in a comparison and in a subscript | [tcastrow.c](tests/tcastrow.c) |
@@ -433,12 +435,6 @@ name (`int s = n; { int s[s]; }`). The array gets the wrong size when the outer
 object is a local, and is rejected (DCC-E1002) when it is a global. Found
 reviewing BUG-290. Reproducer: [bug293.c](tests/known-bugs/bug293.c).
 
-## BUG-298
-
-`sizeof v` of an `int8_t` parameter of an inlined function is 2 when the
-argument is the constant 1. Found reviewing BUG-296.
-Reproducer: [bug298.c](tests/known-bugs/bug298.c).
-
 ## BUG-302
 
 A string in parentheses that initializes a character array in a `static` struct
@@ -538,13 +534,6 @@ Fn *table[] = { f, g };`) stops with "expected ';'". With a typedef of the point
 
 Reproducer: [bug366.c](tests/known-bugs/bug366.c)
 
-## BUG-372
-
-A call of an inlined function whose body is an `if` with a `return` and a second
-`return` keeps the type of the returned expression: a `uint8_t` function gives 300.
-A single `return` is right (BUG-360). Found reviewing BUG-369. Reproducer:
-[bug372.c](tests/known-bugs/bug372.c).
-
 ## BUG-377
 
 The initializer of a `const` local that names a variable takes the value of an
@@ -588,6 +577,14 @@ A local whose name is in parentheses (`int (x);`) is rejected with DCC-E1104. `i
 and `int (x[3]);` work. Found reviewing BUG-332. Reproducer:
 [bug412.c](tests/known-bugs/bug412.c).
 
+## BUG-416
+
+A parameter `p[][n]` has rows of the length that `n` had when the function was
+entered. dcc may read `n` at each use, so `p[1][0]` after `n--` or `*&n = 1` reads
+the wrong element. Steps over rows (`p + 1`, `*p[1]`) in such a function are rejected.
+Work around it with a second variable for the changed value. Found reviewing
+BUG-415. Reproducer: [bug416.c](tests/known-bugs/bug416.c).
+
 ## Tracking new bugs
 
 Use the [known-bug workflow](tests/known-bugs/README.md) to park a reproducer
@@ -608,7 +605,6 @@ the bug ID to its section and use `—` for an issue number that has yet to be a
 | [BUG-286](#bug-286) | — | wrong result | A function that matches an exact kernel can print another of its string literals |
 | [BUG-292](#bug-292) | — | compile error | An enumeration defined in a `sizeof` operand can stop the compiler with an internal error |
 | [BUG-293](#bug-293) | — | wrong result | A variable-length array whose bound names an outer object of its own name gets the wrong size |
-| [BUG-298](#bug-298) | — | wrong result | `sizeof` of an inlined parameter gives the size of the argument |
 | [BUG-302](#bug-302) | — | compile error | A parenthesized string in a `static` initializer is rejected |
 | [BUG-306](#bug-306) | — | wrong result | A wide string that initializes an array stores addresses instead of its characters |
 | [BUG-315](#bug-315) | — | compile error | A member of a compound literal under `sizeof` in a constant expression is rejected |
@@ -624,7 +620,6 @@ the bug ID to its section and use `—` for an issue number that has yet to be a
 | [BUG-357](#bug-357) | — | compile error | An array of pointers to arrays before a variable-length array stops the compiler with an internal error |
 | [BUG-362](#bug-362) | — | compile error | A two-dimensional array of function pointers is rejected |
 | [BUG-366](#bug-366) | — | compile error | An array of pointers to a function type from a typedef is rejected |
-| [BUG-372](#bug-372) | — | wrong result | An inlined `if`/`return` chain does not convert its result |
 | [BUG-377](#bug-377) | — | wrong result | A `const` local takes the value of an enumerator that a variable hides |
 | [BUG-380](#bug-380) | — | wrong result | A loop counter is kept in a byte although a `goto` or a compound literal takes it over 255 |
 | [BUG-390](#bug-390) | — | wrong result | `sizeof` of the type name of an array of pointers to arrays gives the size of one pointer |
@@ -632,3 +627,4 @@ the bug ID to its section and use `—` for an issue number that has yet to be a
 | [BUG-405](#bug-405) | — | compile time | Nested members of struct results take exponential time to compile |
 | [BUG-411](#bug-411) | — | compile error | A `long` constant as the offset of a pointer is rejected |
 | [BUG-412](#bug-412) | — | compile error | A local whose name is in parentheses is rejected |
+| [BUG-416](#bug-416) | — | wrong result | `p[1][0]` of a parameter `p[][n]` uses the new value of `n` after an assignment |
