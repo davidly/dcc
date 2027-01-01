@@ -8397,6 +8397,20 @@ static int scalar_flags_dead_after(int line,unsigned flags)
     free(queue);free(seen);return safe;
 }
 
+/* A subtraction that keeps both words and whose carry alone decides the jump
+ * after it: a byte comparison through A needs no saves. */
+static int saved_word_compare(int i)
+{
+    char target[128];
+    const unsigned others=PEEP_FLAG_Z|PEEP_FLAG_S|PEEP_FLAG_PV;
+
+    return i+6<nlines && eq(i,"push hl") && eq(i+1,"push de") && eq(i+2,"or a") &&
+        eq(i+3,"sbc hl,de") && eq(i+4,"pop de") && eq(i+5,"pop hl") &&
+        jump_target_any(lines[i+6],target) && peep_line_info(i+6) &&
+        scalar_branch_flags(i+6)==PEEP_FLAG_C &&
+        peep_registers_dead_after(i+6,PEEP_REG_A) && scalar_flags_dead_after(i+6,others);
+}
+
 /* Late scalar folds retain the structural loop shapes until larger
  * transforms have finished. Each replacement proves its extra clobbers or
  * changed flags dead on both branch successors. */
@@ -8446,16 +8460,9 @@ static int pass_scalar_word_roundtrips(void)
                 delete_n(i+3,3);delete_n(i,1);changed=1;continue;
             }
         }
-        if(i+6<nlines && eq(i,"push hl") && eq(i+1,"push de") && eq(i+2,"or a") &&
-           eq(i+3,"sbc hl,de") && eq(i+4,"pop de") && eq(i+5,"pop hl") &&
-           jump_target_any(lines[i+6],target)) {
-            const PeepLineInfo *branch=peep_line_info(i+6);
-            if(branch && scalar_branch_flags(i+6)==PEEP_FLAG_C &&
-               peep_registers_dead_after(i+6,PEEP_REG_A) &&
-               scalar_flags_dead_after(i+6,flags & ~PEEP_FLAG_C)) {
-                replace1_tagged(i,"ld a,l","scalar_word_compare");replace1(i+1,"sub e");
-                replace1(i+2,"ld a,h");replace1(i+3,"sbc a,d");delete_n(i+4,2);changed=1;
-            }
+        if(saved_word_compare(i)) {
+            replace1_tagged(i,"ld a,l","scalar_word_compare");replace1(i+1,"sub e");
+            replace1(i+2,"ld a,h");replace1(i+3,"sbc a,d");delete_n(i+4,2);changed=1;
         }
     }
     return changed;
@@ -10282,6 +10289,68 @@ static int hl_preservation_end(int start, int end)
         pending &= ~info->effects.writes;
     }
     return -1;
+}
+
+/* Find the `pop hl` of the save at `start` when the lines between run
+ * straight through and use the stack only for balanced pushes and pops. */
+static int hl_save_end(int start)
+{
+    int depth = 0;
+    int j;
+
+    if (!eq(start, "push hl"))
+        return -1;
+    for (j = start + 1; j < nlines && j < start + 10; ++j) {
+        const PeepLineInfo *info = peep_line_info(j);
+
+        if (info == NULL || info->kind == PEEP_LINE_LABEL ||
+            info->effects.unknown || info->effects.control_flow)
+            return -1;
+        if (info->opcode == PEEP_OPCODE_PUSH)
+            ++depth;
+        else if (info->opcode == PEEP_OPCODE_POP) {
+            if (depth-- == 0)
+                return eq(j, "pop hl") ? j : -1;
+        } else if (((info->effects.reads | info->effects.writes) & PEEP_REG_SP) != 0)
+            return -1;
+    }
+    return -1;
+}
+
+/* Delete `push hl` and its `pop hl` when nothing reads the restored value.
+ * dcc saves HL around a test before it knows that the test was the last use.
+ * 21 cycles and two bytes. Saves are found first: no deletion makes HL live
+ * where it was dead. pass_scalar_word_roundtrips() has a better sequence for a
+ * comparison that it recognizes by both saves. */
+static int pass_elim_dead_hl_save(void)
+{
+    int *saves = NULL;
+    int count = 0, capacity = 0;
+    int i, end;
+
+    build_user_asm_mask();
+    for (i = 0; i < nlines; ++i) {
+        end = hl_save_end(i);
+        if (end < 0 || mask_range_is_user_asm(i, end + 1) || saved_word_compare(i) ||
+            !peep_values_dead_after(end, PEEP_REG_HL, 0))
+            continue;
+        if (count + 2 > capacity) {
+            int *grown;
+
+            capacity = capacity ? capacity * 2 : 64;
+            grown = realloc(saves, (size_t)capacity * sizeof(*saves));
+            if (grown == NULL)
+                break;
+            saves = grown;
+        }
+        saves[count++] = i;
+        saves[count++] = end;
+        i = end;
+    }
+    for (i = count - 1; i >= 0; --i)
+        delete_n(saves[i], 1);
+    free(saves);
+    return count != 0;
 }
 
 /* Follow joins instead of assuming a label kills HL. C calls replace HL;
@@ -14552,6 +14621,7 @@ int main(int argc, char **argv)
     scan_local_func_labels();
 
     static const PeepPass fixed_point_passes[] = {
+        { "pass_elim_dead_hl_save", pass_elim_dead_hl_save, 0 },
         { "pass_once", pass_once, 0 },
         { "pass_byte_minmax_patterns", pass_byte_minmax_patterns, 0 },
         { "pass_dead_hl_load_before_ldhl", pass_dead_hl_load_before_ldhl, 0 },
