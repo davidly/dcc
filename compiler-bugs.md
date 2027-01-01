@@ -613,6 +613,21 @@ is not evaluated; `int o[fp(3)]` is. Found reviewing BUG-421. Reproducer:
 A bound of a parameter that starts with `*` (`int p[*&n]`) is taken for `[*]` and rejected.
 Found reviewing BUG-421. Reproducer: [bug425.c](tests/known-bugs/bug425.c).
 
+## BUG-426
+
+dccpeep deletes `ld hl,1` before a constant test when HL is overwritten after the
+jump and read only at the jump target: the liveness scan of the constant test fold in
+`peep_pass_once.c` starts after the jump. The value is then whatever HL held. Right
+without dccpeep. Found reviewing z80-combine. Reproducer:
+[bug426.c](tests/known-bugs/bug426.c).
+
+## BUG-427
+
+dccpeep joins reads of a volatile global word: for `volatile int w;` the call
+`f5(w, w, k, w, w, 2)` reads `w` once instead of four times. The global word cache in
+`dccpeep.c` does not ask whether the symbol is volatile. No reproducer is kept, as
+the output of a program does not show it. Found reviewing z80-combine.
+
 ## Tracking new bugs
 
 Use the [known-bug workflow](tests/known-bugs/README.md) to park a reproducer
@@ -660,3 +675,5 @@ the bug ID to its section and use `—` for an issue number that has yet to be a
 | [BUG-423](#bug-423) | — | wrong result | An inlined function does not evaluate the array bounds of its parameters |
 | [BUG-424](#bug-424) | — | wrong result | A parameter bound that calls through an expression is not evaluated |
 | [BUG-425](#bug-425) | — | compile error | A parameter bound that starts with `*` is rejected |
+| [BUG-426](#bug-426) | — | wrong result | dccpeep drops a constant that only the jump target of its test reads |
+| [BUG-427](#bug-427) | — | wrong result | dccpeep joins reads of a volatile global word |
