@@ -580,6 +580,18 @@ Nested members of struct results, `f(f(f(k).m).m).m`, take four times as long to
 compile for each level: 12 levels take about 4 seconds, 14 more than 40. Found
 reviewing BUG-398.
 
+## BUG-411
+
+A `long` constant as the offset of a pointer (`*(q + 1L)`, `v[1L][1]`) is rejected with
+DCC-E1002. A `long` variable works. Found reviewing BUG-332. Reproducer:
+[bug411.c](tests/known-bugs/bug411.c).
+
+## BUG-412
+
+A local whose name is in parentheses (`int (x);`) is rejected with DCC-E1104. `int (*x);`
+and `int (x[3]);` work. Found reviewing BUG-332. Reproducer:
+[bug412.c](tests/known-bugs/bug412.c).
+
 ## Tracking new bugs
 
 Use the [known-bug workflow](tests/known-bugs/README.md) to park a reproducer
@@ -623,3 +635,5 @@ the bug ID to its section and use `—` for an issue number that has yet to be a
 | [BUG-390](#bug-390) | — | wrong result | `sizeof` of the type name of an array of pointers to arrays gives the size of one pointer |
 | [BUG-395](#bug-395) | — | wrong result | A call through `*(&f + k)` of a function pointer jumps to the wrong address |
 | [BUG-405](#bug-405) | — | compile time | Nested members of struct results take exponential time to compile |
+| [BUG-411](#bug-411) | — | compile error | A `long` constant as the offset of a pointer is rejected |
+| [BUG-412](#bug-412) | — | compile error | A local whose name is in parentheses is rejected |
