@@ -15482,7 +15482,9 @@ static int mir_prepare_backend_slots(void)
         fused_away[mir.insns[incdec.constant_instruction].dst] = 2;
         fused_away[incdec.adjusted_value] = 2;
         address_definition = mir_definition(incdec.address_value);
+        /* A phi is written by its predecessors, so it needs a slot. */
         if (address_definition != NULL &&
+            address_definition->opcode != MIR_PHI &&
             address_definition + 1 == &mir.insns[i])
             fused_away[incdec.address_value] = 2;
     }
