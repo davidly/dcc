@@ -37635,6 +37635,9 @@ static int mir_emit_spilled_scalar_cfg_candidate(MirStream *out)
                 if (mir_can_forward_hl_to_next(insn->src1)) {
                     mir_forwarded_hl_value = insn->src1;
                     mir_forwarded_hl_instruction = i;
+                    while (mir_forwarded_hl_instruction + 1 < mir.count &&
+                           mir.insns[mir_forwarded_hl_instruction + 1].opcode == MIR_NOP)
+                        ++mir_forwarded_hl_instruction;
                 } else if (mir_can_forward_hl_to_call_argument_first_use(
                                insn->src1)) {
                     /* Same reasoning, but the next consumer is an
