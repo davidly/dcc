@@ -321,6 +321,7 @@ int ast_expr_yields_bool01(const struct AstNode *n);
  * node's result type is needed before/without running its codegen (e.g.
  * deciding whether a multiply subexpression is float-valued for fusion). */
 int ast_expr_type_for_sizeof(const struct AstNode *n);
+int ast_promoted_operand_type(const struct AstNode *n);
 
 /* ---- names of the declarations a narrowing look-ahead walks past ---- */
 int ast_lookahead_decls_begin(void);

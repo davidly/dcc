@@ -2045,6 +2045,30 @@ static int mir_is_void_pointer(const struct AstNode *node)
     return ast_pointer_expr_type(node, &type, &no_deref) && type == (TYPE_VOID | TYPE_PTR);
 }
 
+static int mir_inline_in_sizeof;
+
+/* The argument as the parameter it stands for sees it: converted to its type.
+ * A narrower argument of an int parameter needs nothing, as every operand but
+ * that of sizeof is promoted. */
+static struct AstNode *mir_convert_inline_arg(struct AstArena *arena,
+                                              const struct AstNode *arg, int type, int line)
+{
+    const int arg_type = ast_expr_type_for_sizeof(arg);
+    struct AstNode *converted;
+
+    if (arg_type == type || type_ptr_depth(type) > 0 || type_ptr_depth(arg_type) > 0 ||
+        type_is_struct_object(type) || (type & 15) == TYPE_VOID ||
+        (type == TYPE_INT && !mir_inline_in_sizeof && ast_promoted_operand_type(arg) == type))
+        return (struct AstNode *)arg;
+    if (arg->kind == AST_INT_LIT && arg->ival >= 0 && arg->ival <= 32767 &&
+        ((type & ~TYPE_UNSIGNED) == TYPE_INT || (type & ~TYPE_UNSIGNED) == TYPE_LONG))
+        converted = ast_int_lit(arena, arg->ival, type);
+    else
+        converted = ast_cast(arena, type, (struct AstNode *)arg);
+    converted->line = line;
+    return converted;
+}
+
 static struct AstNode *mir_clone_inline_expr(struct AstArena *arena,
                                              const struct Sym *fn,
                                              const struct AstNode *src,
@@ -2096,7 +2120,7 @@ static struct AstNode *mir_clone_inline_expr(struct AstArena *arena,
             if ((!ast_has_table_type(src) && !is_void) ||
                 (!is_void && src->ctype == arg->ctype && src->row_type == arg->row_type &&
                  ast_row_stride(src) == ast_row_stride(arg)))
-                return (struct AstNode *)arg;
+                return mir_convert_inline_arg(arena, arg, type, src->line);
             /* The argument has other rows than the parameter it stands for. */
             dst = ast_new(arena, AST_CAST);
             dst->a = (struct AstNode *)arg;
@@ -2156,7 +2180,9 @@ static struct AstNode *mir_clone_inline_expr(struct AstArena *arena,
     if (ast_has_table_type(src))
         ast_row_copy(dst, src);
 
+    mir_inline_in_sizeof += src->kind == AST_SIZEOF_EXPR;
     dst->a = mir_clone_inline_expr(arena, fn, src->a, call, temp_names);
+    mir_inline_in_sizeof -= src->kind == AST_SIZEOF_EXPR;
     dst->b = mir_clone_inline_expr(arena, fn, src->b, call, temp_names);
     dst->c = mir_clone_inline_expr(arena, fn, src->c, call, temp_names);
     dst->d = mir_clone_inline_expr(arena, fn, src->d, call, temp_names);

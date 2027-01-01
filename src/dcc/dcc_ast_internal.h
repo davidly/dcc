@@ -40,7 +40,6 @@ int is_shift_op(int op);
 int is_float_arith_op(int op);
 int is_supported_binary_op(int op);
 int ast_is_plain_int_type(int t);
-int ast_promoted_operand_type(const struct AstNode *n);
 int ast_types_deferred(const struct AstNode *n);
 struct FieldDef *ast_member_field_for_sizeof(const struct AstNode *n);
 int ast_ident_is_const(const struct AstNode *n);

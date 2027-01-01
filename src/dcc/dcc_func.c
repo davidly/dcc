@@ -301,6 +301,58 @@ static struct AstNode *inline_return_expr_from_seq(struct AstNode *body, int ind
     return cond;
 }
 
+/* Whether n is an integer constant, which may have a minus, from min to max. */
+static int inline_constant_within(const struct AstNode *n, long min, long max)
+{
+    const int negative = n->kind == AST_UNARY && n->op == '-';
+    long value;
+
+    if (negative)
+        n = n->a;
+    if (n->kind != AST_INT_LIT)
+        return 0;
+    value = negative ? -n->ival : n->ival;
+    return value >= min && value <= max;
+}
+
+/* Whether a `return` chosen by an `if` has a value that an untyped conditional,
+ * which is an int, does not give as the type of the function. */
+static int inline_return_arm_differs(const struct AstNode *n, int type, int chosen)
+{
+    int value_type;
+
+    for (; n != NULL && n->type == 0; n = n->kind == AST_COMMA ? n->b : n->c) {
+        if (n->kind == AST_COND) {
+            chosen = 1;
+            if (inline_return_arm_differs(n->b, type, 1))
+                return 1;
+        } else if (n->kind != AST_COMMA)
+            break;
+    }
+    if (n == NULL || !chosen)
+        return 0;
+    value_type = ast_expr_type_for_sizeof(n);
+    if (type == TYPE_INT)
+        return value_type != type && ast_promoted_operand_type(n) != type &&
+               !inline_constant_within(n, -32768L, 32767L);
+    return type_size(type) > 1 ||
+           (value_type != type && !inline_constant_within(n, 0, 127));
+}
+
+/* Gives the conditionals made of `if` and `return` the type of the function,
+ * to which they convert the value of each `return`. A single one is converted
+ * where the call is replaced. */
+static void inline_type_return_arms(struct AstNode *n, int type)
+{
+    for (; n != NULL && n->type == 0; n = n->kind == AST_COMMA ? n->b : n->c) {
+        if (n->kind == AST_COND) {
+            n->type = type;
+            inline_type_return_arms(n->b, type);
+        } else if (n->kind != AST_COMMA)
+            return;
+    }
+}
+
 static int inline_void_stmt_seq_is_simple(struct Sym *fn, const struct AstNode *n);
 
 static int inline_void_body_stmt_is_simple(struct Sym *fn, const struct AstNode *stmt)
@@ -883,6 +935,9 @@ static void record_inline_function_if_simple(struct Sym *s)
     if (type_is_bool(s->type) && !ast_expr_yields_bool01(ret_expr))
         return;
 
+    if (type_ptr_depth(s->type) == 0 && !type_is_struct_object(s->type) &&
+        !type_is_bool(s->type) && inline_return_arm_differs(ret_expr, s->type, 0))
+        inline_type_return_arms(ret_expr, s->type);
     s->inline_return_expr = ret_expr;
 }
 
