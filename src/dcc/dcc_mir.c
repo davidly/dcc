@@ -5642,9 +5642,7 @@ static int mir_lower_expr_impl(const struct AstNode *node)
 
                 if (destination_symbol == NULL) {
                     destination_symbol = mir_ident_metadata_symbol(node->a);
-                    if (destination_symbol == NULL || node->b->a == NULL ||
-                        node->b->a->sym == NULL ||
-                        node->b->a->sym->storage != SC_FUNC) {
+                    if (destination_symbol == NULL) {
                         value = mir_lower_expr(node->b);
                         mir_emit_ident_store(node->a, value);
                         return value;
@@ -5656,11 +5654,8 @@ static int mir_lower_expr_impl(const struct AstNode *node)
                 }
                 value = mir_lower_aggregate_call_address(node->b,
                                                           destination_symbol);
-                if (value >= 0) {
-                    if (destination_symbol == &bound)
-                        mir_copy_name(mir_emit(MIR_NOP)->name, bound.name);
+                if (value >= 0)
                     return value;
-                }
             }
             int destination = mir_lower_lvalue_address(node->a);
             int source = mir_lower_expr(node->b);
