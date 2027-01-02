@@ -12883,9 +12883,10 @@ static void mir_emit_arrow_path_schedule(
             plan->game_stack_offset + 5,
             plan->location_offset,
             plan->location_offset + 1,
-            loop, missed,
+            loop,
             plan->length_stack_offset + 4,
             plan->length_stack_offset + 5,
+            missed,
             plan->path_stack_offset + 4,
             plan->path_stack_offset + 5);
     mir_machine_emit_symbol_call(out, plan->adjacent_function);
