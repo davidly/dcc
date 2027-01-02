@@ -173,6 +173,8 @@
 - A negative difference of byte pointers behind `?:` stays negative as a `long` (BUG-404).
 - A variable-length array of an array type from a typedef (`Row v[n]`) has its full size and its rows (BUG-408).
 - `Fn (*p)` of a function pointer type is the same as `Fn *p`, also as a member, parameter or result (BUG-409).
+- A pointer to an array of unknown length, `int (*p)[]`, reads the right elements: `**p`, `(*p)[i]` (BUG-431).
+- `(*&p)[1][2]` and `(&p)[0][1][2]` of an array parameter `int p[][3]` compile (BUG-432).
 - `(*r)[1](3)` of a pointer to an array of function pointers has the prototype of the typedef (BUG-330).
 - An inlined function converts its arguments to the types of its parameters and its result to its own type in every `return` (BUG-414, BUG-298, BUG-372).
 - A function may change `n` and still use the rows of its parameter `p[][n]`: they keep the length they had at entry (BUG-416).

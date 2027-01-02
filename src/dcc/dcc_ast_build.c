@@ -248,8 +248,8 @@ int ast_expr_type_for_sizeof(const struct AstNode *n)
         return 0;
     /* A pointer to a row knows its type; the type of a pointer to a pointer
      * to it may have lost a level. */
-    if ((n->kind == AST_UNARY || n->kind == AST_INDEX) && n->row_ndims != 0 && !n->row_object)
-        return type_add_ptr(n->row_type);
+    if ((n->kind == AST_UNARY || n->kind == AST_INDEX) && ast_row_is_pointer(n))
+        return type_add_ptr(ast_row_type(n));
     if ((n->kind == AST_UNARY || n->kind == AST_INDEX) && ast_deep_pointer_type(n) != 0)
         return ast_deep_pointer_type(n);
     switch (n->kind) {
@@ -277,8 +277,8 @@ int ast_expr_type_for_sizeof(const struct AstNode *n)
         return s->type;
     case AST_INDEX:
         /* A row names its elements by their type; so does a row of rows. */
-        if (n->a != NULL && n->a->row_ndims != 0)
-            return n->a->row_type;
+        if (n->a != NULL && ast_row_ndims(n->a) != 0)
+            return ast_row_type(n->a);
         index_count = ast_index_root_and_count(n, &root);
         if (root != NULL && root->kind == AST_IDENT) {
             s = ast_ident_symbol(root);
@@ -337,8 +337,8 @@ int ast_expr_type_for_sizeof(const struct AstNode *n)
             return 0;
         return fd->is_array ? fd->elem_type : fd->type;
     case AST_UNARY:
-        if (n->op == '*' && n->a != NULL && n->a->row_ndims != 0)
-            return n->a->row_type;
+        if (n->op == '*' && n->a != NULL && ast_row_ndims(n->a) != 0)
+            return ast_row_type(n->a);
         lt = ast_expr_type_for_sizeof(n->a);
         if (n->op == '*') {
             /* An array names its elements by their type already. */
@@ -1264,8 +1264,8 @@ static struct AstNode *ast_row_split(struct AstArena *ar, struct AstNode *p,
     struct AstNode *other;
 
     if (p->kind != AST_BINARY || (p->op != '+' && p->op != '-')) {
-        if (p->row_ndims == 0 ||
-            (p->row_object && p->row_ndims == 1 &&
+        if (ast_row_ndims(p) == 0 ||
+            (ast_row_is_object(p) && ast_row_ndims(p) == 1 &&
              (p->kind == AST_IDENT || p->kind == AST_MEMBER)))
             return NULL;
         return p->kind == AST_UNARY && p->op == '*'
@@ -1299,7 +1299,7 @@ static struct AstNode *ast_row_subscript(struct AstArena *ar, struct AstNode *p,
     struct AstNode *base = ast_row_split(ar, p, &step);
 
     if (base == NULL ||
-        (step == NULL && base == p && (index != NULL || !p->row_object)))
+        (step == NULL && base == p && (index != NULL || !ast_row_is_object(p))))
         return NULL;
     if (step != NULL && index != NULL)
         step = ast_arithmetic(ar, '+', step, index);
@@ -1468,7 +1468,7 @@ static struct AstNode *p_postfix_tail(struct AstArena *ar, struct AstNode *n)
             }
             expect(']');
             if (m->a->kind == AST_INT_LIT &&
-                ast_row_stride(m->b) > type_size(m->b->row_type)) {
+                ast_row_stride(m->b) > type_size(ast_row_type(m->b))) {
                 struct AstNode *index = m->a; /* `1[a]` is the row a[1] */
 
                 m->a = m->b;
@@ -1570,7 +1570,7 @@ static struct AstNode *p_postfix_tail(struct AstArena *ar, struct AstNode *n)
             m->a = n;
             next_token();
             ast_note_height(m);
-            if (!n->row_object)
+            if (!ast_row_is_object(n))
                 ast_row_bind_value(m, n);
             n = m;
         } else {
@@ -1675,7 +1675,7 @@ static struct AstNode *p_unary_operand(struct AstArena *ar)
             ast_row_bind_deref(unary);
         else if (k == '&')
             ast_row_bind_address(unary);
-        else if ((k == TOK_INC || k == TOK_DEC) && !operand->row_object)
+        else if ((k == TOK_INC || k == TOK_DEC) && !ast_row_is_object(operand))
             ast_row_bind_value(unary, operand);
         return unary;
     }
@@ -1877,7 +1877,7 @@ static struct AstNode *p_binary(struct AstArena *ar, int min_level)
  * -1 for any other `void *`, else 0. */
 static int ast_cond_void_arm(const struct AstNode *n)
 {
-    int is_void = (n->ctype != 0 ? ct_code(ct_value(n->ctype)) : ast_expr_type_for_sizeof(n)) ==
+    int is_void = (ast_table_type(n) != 0 ? ct_code(ct_value(n->ctype)) : ast_expr_type_for_sizeof(n)) ==
                   (TYPE_VOID | TYPE_PTR);
 
     if (n->kind == AST_CAST && is_void)
@@ -1968,8 +1968,8 @@ static struct AstNode *p_assign(struct AstArena *ar)
             return ast_runtime_update(ar, op, lhs, rhs);
         lhs = ast_assign(ar, op, lhs, rhs, 0);
         ast_runtime_bind_value(lhs, lhs->a);
-        if (!lhs->a->row_object)
-            ast_row_copy(lhs, lhs->a);
+        if (!ast_row_is_object(lhs->a))
+            lhs->ctype = lhs->a->ctype;
         return ast_expr_too_deep(lhs) ? NULL : lhs;
     }
     return lhs;

@@ -932,7 +932,7 @@ int ast_index_lvalue_elem_type(const struct AstNode *n, int *out_type)
         }
         if (!ast_member_lvalue_type(n->a, &decayed))
             return 0;
-    } else if (n->a->kind == AST_INDEX || n->row_object) {
+    } else if (n->a->kind == AST_INDEX || ast_row_is_object(n)) {
         int no_deref;
         if (!ast_pointer_expr_type(n->a, &decayed, &no_deref))
             return 0;

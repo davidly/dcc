@@ -339,15 +339,15 @@ int ast_index_row_elem_type(const struct AstNode *n, int *out_elem)
     int ptr_type;
     int no_deref;
 
-    if (n == NULL || n->kind != AST_INDEX || (n->row_ndims != 0 && n->row_object) ||
+    if (n == NULL || n->kind != AST_INDEX || ast_row_is_object(n) ||
         n->a == NULL || n->b == NULL || n->a->kind == AST_IDENT ||
-        n->a->kind == AST_MEMBER || !n->a->row_object ||
-        n->a->row_ndims != 1)
+        n->a->kind == AST_MEMBER || !ast_row_is_object(n->a) ||
+        ast_row_ndims(n->a) != 1)
         return 0;
     if (!ast_pointer_expr_type(n->a, &ptr_type, &no_deref) ||
         !ast_index_subscript_supported(n->b))
         return 0;
-    *out_elem = n->a->row_type;
+    *out_elem = ast_row_type(n->a);
     return 1;
 }
 
@@ -524,13 +524,13 @@ int ast_index_array_row_ptr_type(const struct AstNode *n, int *out_type)
     if (root->kind == AST_MEMBER) {
         /* A partial subscript chain of a multidimensional array member: the
          * remaining row's geometry was bound when the node was built. */
-        if (!root->row_object || !n->row_object || n->row_ndims == 0)
+        if (!ast_row_is_object(root) || !ast_row_is_object(n))
             return 0;
         for (cur = n; cur != root; cur = cur->a) {
             if (cur == NULL || cur->kind != AST_INDEX || !ast_index_subscript_supported(cur->b))
                 return 0;
         }
-        *out_type = type_add_ptr(n->row_type);
+        *out_type = type_add_ptr(ast_row_type(n));
         return 1;
     }
     if (root->kind != AST_IDENT)
@@ -1118,8 +1118,8 @@ int ast_index_pointer_expr_elem_type(const struct AstNode *n, int *out_type)
     if (type_ptr_depth(ptr_type) <= 0)
         return 0;
     elem = type_decay_ptr(ptr_type);
-    if (n->row_ndims != 0 && !n->row_object)
-        elem = type_add_ptr(n->row_type);
+    if (ast_row_is_pointer(n))
+        elem = type_add_ptr(ast_row_type(n));
     if ((elem & 15) == TYPE_VOID || type_size(elem) <= 0)
         return 0;
     if (!ast_index_subscript_supported(n->b))
@@ -1232,7 +1232,7 @@ int ast_index_scalar_pointer_elem_type(const struct AstNode *n, int *out_type)
  * of the last dimension are plain objects. no_deref is what n itself has. */
 static int ast_decayed_no_deref(const struct AstNode *n, int no_deref)
 {
-    return ast_row_is_object(n) ? n->row_ndims > 1 : no_deref;
+    return ast_row_is_object(n) ? ast_row_ndims(n) > 1 : no_deref;
 }
 
 int ast_pointer_expr_type(const struct AstNode *n, int *out_type,
@@ -1365,12 +1365,12 @@ int ast_pointer_expr_type(const struct AstNode *n, int *out_type,
             /* The dereference of any pointer-to-array expression (`*(q + 1)`,
              * `*f()`) designates the array: its value is the pointer to the
              * first element, and a multi-dimensional row stays a row. */
-            if (n->row_object && n->row_ndims != 0 && n->a != NULL &&
-                n->a->row_ndims != 0 && !n->a->row_object &&
+            if (ast_row_is_object(n) && n->a != NULL &&
+                ast_row_is_pointer(n->a) &&
                 ast_pointer_expr_type(n->a, &ptr_type, &no_deref) &&
                 !no_deref) {
-                *out_type = type_add_ptr(n->row_type);
-                *out_no_deref = n->row_ndims > 1;
+                *out_type = type_add_ptr(ast_row_type(n));
+                *out_no_deref = ast_row_ndims(n) > 1;
                 return 1;
             }
             /* `*P` where P is a pointer-to-array (int (*P)[N]) decays, as an
@@ -1384,8 +1384,8 @@ int ast_pointer_expr_type(const struct AstNode *n, int *out_type,
         if (!ast_pointer_expr_type(n->a, &ptr_type, &no_deref))
             return 0;
         base = no_deref ? ptr_type : type_decay_ptr(ptr_type);
-        if (n->row_ndims != 0 && !n->row_object)
-            base = type_add_ptr(n->row_type);
+        if (ast_row_is_pointer(n))
+            base = type_add_ptr(ast_row_type(n));
         if ((base & 15) == TYPE_VOID && type_ptr_depth(base) == 0)
             base = TYPE_CHAR;
         if (ast_deep_pointer_type(n) != 0)
@@ -1457,12 +1457,12 @@ int ast_pointer_expr_type(const struct AstNode *n, int *out_type,
         /* A row of a pointer-to-array expression other than a bare name
          * (`f()[i]`, `(*(q + 1))[i]`) decays to the pointer to its first
          * element. */
-        if (n->row_object && n->row_ndims != 0 && n->a != NULL &&
-            n->a->kind != AST_IDENT && (n->a->kind != AST_MEMBER || !n->a->row_object) &&
-            n->a->row_ndims != 0 &&
+        if (ast_row_is_object(n) && n->a != NULL &&
+            n->a->kind != AST_IDENT && (n->a->kind != AST_MEMBER || !ast_row_is_object(n->a)) &&
+            ast_row_ndims(n->a) != 0 &&
             ast_pointer_expr_type(n->a, &ptr_type, &no_deref) &&
             ast_index_subscript_supported(n->b)) {
-            *out_type = type_add_ptr(n->row_type);
+            *out_type = type_add_ptr(ast_row_type(n));
             *out_no_deref = 1;
             return 1;
         }
@@ -1545,7 +1545,7 @@ int ast_pointer_expr_type(const struct AstNode *n, int *out_type,
         if (type_ptr_depth(n->type) <= 0 || type_size(n->type) != 2)
             return 0;
         if (ast_pointer_expr_type(n->a, &ptr_type, &no_deref)) {
-            if (no_deref && !ast_row_is_object(n->a) && n->a->row_ndims == 0)
+            if (no_deref && ast_row_ndims(n->a) == 0)
                 return 0;
             *out_type = n->type;
             *out_no_deref = 0;

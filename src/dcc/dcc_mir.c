@@ -2025,14 +2025,11 @@ static int mir_inline_tree_contains_call(const struct AstNode *node)
  * of the last call that used it. */
 static void mir_give_temp_rows(struct Sym *temp, const struct AstNode *name)
 {
-    int i;
-
     if (temp == NULL)
         return;
-    temp->ctype = name->ctype;
-    temp->dim_count = name->row_object ? 0 : name->row_ndims;
-    for (i = 0; i < MAX_ARRAY_DIMS; ++i)
-        temp->dims[i] = i < temp->dim_count ? name->row_dims[i] : 0;
+    temp->ctype = ast_table_type(name);
+    memset(temp->dims, 0, sizeof(temp->dims));
+    temp->dim_count = ast_row_is_object(name) ? 0 : ast_row_dims(name, temp->dims);
     temp->elem_size = temp->dim_count > 0 ? ast_row_stride(name) : 0;
 }
 
@@ -2083,7 +2080,7 @@ static struct AstNode *mir_keep_volatile_param(struct AstArena *arena,
     cast->a = node;
     cast->type = fn->proto_types[param];
     cast->line = node->line;
-    ast_row_copy(cast, node);
+    cast->ctype = node->ctype;
     cast->pointee_volatile_mask = fn->inline_param_volatile_masks[param];
     return cast;
 }
@@ -2113,7 +2110,7 @@ static struct AstNode *mir_clone_inline_expr(struct AstArena *arena,
             dst->sval = ast_arena_strdup(arena, mir_inline_local_temp_name);
             dst->sym = find_local(mir_inline_local_temp_name);
             dst->line = src->line;
-            ast_row_copy(dst, src);
+            dst->ctype = src->ctype;
             mir_give_temp_rows(dst->sym, src);
             return dst;
         }
@@ -2125,7 +2122,7 @@ static struct AstNode *mir_clone_inline_expr(struct AstArena *arena,
             dst->sval = ast_arena_strdup(arena, temp_names[i]);
             dst->sym = find_local(temp_names[i]);
             dst->line = src->line;
-            ast_row_copy(dst, src);
+            dst->ctype = src->ctype;
             mir_give_temp_rows(dst->sym, src);
             return mir_keep_volatile_param(arena, fn, i, dst);
         }
@@ -2137,8 +2134,7 @@ static struct AstNode *mir_clone_inline_expr(struct AstArena *arena,
                                 mir_is_void_pointer(arg);
 
             if ((!ast_has_table_type(src) && !is_void) ||
-                (!is_void && src->ctype == arg->ctype && src->row_type == arg->row_type &&
-                 ast_row_stride(src) == ast_row_stride(arg)))
+                (!is_void && src->ctype == arg->ctype))
                 return mir_keep_volatile_param(
                     arena, fn, i, mir_convert_inline_arg(arena, arg, type, src->line));
             /* The argument has other rows than the parameter it stands for. */
@@ -2146,7 +2142,7 @@ static struct AstNode *mir_clone_inline_expr(struct AstArena *arena,
             dst->a = (struct AstNode *)arg;
             dst->type = type;
             dst->line = src->line;
-            ast_row_copy(dst, src);
+            dst->ctype = src->ctype;
             return mir_keep_volatile_param(arena, fn, i, dst);
         }
     }
@@ -2197,8 +2193,7 @@ static struct AstNode *mir_clone_inline_expr(struct AstArena *arena,
     dst->file = src->file;
     dst->end_file = src->end_file;
     dst->end_line = src->end_line;
-    if (ast_has_table_type(src))
-        ast_row_copy(dst, src);
+    dst->ctype = src->ctype;
 
     mir_inline_in_sizeof += src->kind == AST_SIZEOF_EXPR;
     dst->a = mir_clone_inline_expr(arena, fn, src->a, call, temp_names);
@@ -3087,7 +3082,7 @@ static int mir_pointer_array_stride(struct Sym *symbol, int depth)
  * type table. Its code may have lost a level and give the size of another. */
 static int mir_deep_step(const struct AstNode *node, int stride)
 {
-    int target = ct_element(node->ctype);
+    int target = ct_element(ast_table_type(node));
 
     if (ast_row_stride(node) != 0)
         return stride;
@@ -3400,7 +3395,7 @@ static int mir_lower_lvalue_address(const struct AstNode *node)
                        mir_ident_metadata_symbol(node->b) == NULL)
                 /* As below: a nested-block pointer is retyped by repair. */
                 insn->deferred_operand_types = 1;
-            else if (base_definition != NULL && node->row_ndims == 0 &&
+            else if (base_definition != NULL && ast_row_ndims(node) == 0 &&
                      type_ptr_depth(base_definition->type) > 0)
                 element_type = type_decay_ptr(base_definition->type);
             insn->type = type_add_ptr(element_type);
@@ -3477,16 +3472,17 @@ static int mir_lower_lvalue_address(const struct AstNode *node)
         /* A row behind a comma has decayed: it steps by its element. */
         for (row = node->a; row->kind == AST_COMMA; row = row->b)
             dereferenced_pointer_array = ast_row_is_object(row->b) &&
-                                         row->b->row_ndims == 1;
-        if (node->a != NULL && ct_kind(ct_element(node->a->ctype)) == CT_POINTER &&
+                                         ast_row_ndims(row->b) == 1;
+        if (node->a != NULL && ct_kind(ct_element(ast_table_type(node->a))) == CT_POINTER &&
             ast_row_stride(node->a) == 0)
             insn->memory_flags |= MIR_MEMORY_FLAG_ROW_STRIDE;
         if (node->a != NULL &&
             (node->a->kind != AST_IDENT ||
              /* an inlined parameter, whose temporary knows no rows */
-             (node->a->rec == AST_REC_CLONE && !node->a->row_object)) &&
-            ((node->a->kind != AST_MEMBER && node->a->kind != AST_INDEX) || !node->a->row_object) &&
-            ast_row_stride(node->a) > type_size(node->a->row_type))
+             (node->a->rec == AST_REC_CLONE && !ast_row_is_object(node->a))) &&
+            ((node->a->kind != AST_MEMBER && node->a->kind != AST_INDEX) ||
+             !ast_row_is_object(node->a)) &&
+            ast_row_stride(node->a) > type_size(ast_row_type(node->a)))
             insn->memory_flags |= MIR_MEMORY_FLAG_ROW_STRIDE;
         if (array_symbol != NULL &&
             array_symbol->runtime_stride_name[0] != 0) {
@@ -3502,7 +3498,7 @@ static int mir_lower_lvalue_address(const struct AstNode *node)
         insn->memory_size = type_size(element_type);
         /* A subscript of a named array selects a whole row of it. */
         if (ast_row_is_object(node->a) && node->a->kind == AST_IDENT &&
-            node->a->row_ndims > 1)
+            ast_row_ndims(node->a) > 1)
             insn->memory_size = ast_row_stride(node->a);
         return value;
     }
@@ -5074,10 +5070,10 @@ static int mir_lower_expr_impl(const struct AstNode *node)
             element_type = ct_code(node->ctype);
         else if (array_symbol != NULL && array_symbol->is_array)
             element_type = array_symbol->type;
-        else if (ast_row_is_object(node->a) && node->a->row_ndims == 1 &&
-                 type_ptr_depth(node->a->row_type) == 2)
+        else if (ast_row_is_object(node->a) && ast_row_ndims(node->a) == 1 &&
+                 type_ptr_depth(ast_row_type(node->a)) == 2)
             /* its address has three levels, one more than a type code holds */
-            element_type = node->a->row_type;
+            element_type = ast_row_type(node->a);
         else if (!ast_index_composite_elem_type(node, &element_type)) {
             const struct MirInsn *address_definition =
                 mir_mutable_definition(left);
@@ -5185,11 +5181,11 @@ static int mir_lower_expr_impl(const struct AstNode *node)
             struct Sym *pointer_array = mir_pointer_array_root(
                 node->a, &dereference_depth);
             if (ast_row_is_object(node) && node->a != NULL &&
-                node->a->row_ndims != 0 && !node->a->row_object) {
+                ast_row_is_pointer(node->a)) {
                 value = mir_lower_row(node->a);
                 insn = mir_mutable_definition(value);
                 if (insn != NULL)
-                    insn->type = type_add_ptr(node->row_type);
+                    insn->type = type_add_ptr(ast_row_type(node));
                 return value;
             }
             if (pointer_array != NULL &&
@@ -5935,7 +5931,7 @@ static int mir_lower_expr_impl(const struct AstNode *node)
             } else if (ast_row_is_object(node->list[argument_index]) &&
                        type_is_struct_object(argument_type)) {
                 /* A row of structs decays to a pointer, it is no struct. */
-                argument_type = type_add_ptr(node->list[argument_index]->row_type);
+                argument_type = type_add_ptr(ast_row_type(node->list[argument_index]));
             }
             if (type_is_struct_object(argument_type) &&
                 node->list[argument_index]->kind == AST_CALL) {

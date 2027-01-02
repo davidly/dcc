@@ -953,6 +953,7 @@ int ct_from_code(int code);
 int ct_base(int code);
 int ct_kind(int t);
 int ct_target(int t);
+int ct_count(int t);
 int ct_code(int t);
 int ct_declarator(int base);
 int ct_declarator_if_needed(int base);

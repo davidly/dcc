@@ -183,6 +183,12 @@ int ct_target(int t)
     return t > 0 && ctypes[t].kind != CT_BASE ? ctypes[t].target : 0;
 }
 
+/* The elements of an array type: 0 unknown, -1 known only at run time. */
+int ct_count(int t)
+{
+    return ct_kind(t) == CT_ARRAY ? ctypes[t].count : 0;
+}
+
 /* What a parameter declared with the type has: arrays and functions become pointers. */
 int ct_parameter(int t)
 {

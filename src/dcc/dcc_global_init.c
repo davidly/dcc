@@ -598,7 +598,7 @@ static int row_address_value(const struct AstNode *n, struct RowAddress *r)
 {
     if (n == NULL)
         return 0;
-    if (n->row_ndims > 1 || (n->row_ndims == 1 && !n->row_object))
+    if (ast_row_ndims(n) > 1 || ast_row_is_pointer(n))
         r->rows = 1;
     if (ast_row_is_object(n))
         return row_address_of(n, r);
@@ -622,7 +622,7 @@ static int row_address_of(const struct AstNode *n, struct RowAddress *r)
 {
     if (n == NULL)
         return 0;
-    if (n->row_ndims > 1)
+    if (ast_row_ndims(n) > 1)
         r->rows = 1;
     if (n->kind == AST_IDENT) {
         r->sym = n->sym != NULL ? n->sym : ast_ident_symbol(n);

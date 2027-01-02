@@ -160,31 +160,23 @@ struct AstNode {
     int line;               /* source line, for diagnostics                */
     long pos;               /* source offset of its first token, for carets */
     char *end_file;         /* AST_COMPOUND closing-brace source filename  */
-    union {
-        int end_line;       /* AST_COMPOUND closing-brace source line      */
-        int ctype;          /* expression: its entry in the type table if  */
-    };                      /* an array is behind a pointer, else 0        */
+    int end_line;           /* AST_COMPOUND closing-brace source line      */
     int height;             /* expression: longest operand chain below it  */
 
-    /* Array geometry of an expression whose value is a pointer to an array
-     * (row_object == 0) or that designates an array (row_object == 1), set
-     * when the node is built; row_ndims == 0 means none.  row_type is the
-     * scalar element type, row_dims the dimensions of the array in order
-     * (row_dims[0] may be 0 for an array object of unknown length). */
-    int row_type;
-    unsigned char row_ndims;
-    unsigned char row_object : 1;
-                                /* more than a type code holds, else 0     */
-    unsigned char runtime_row : 2;
+    /* Expression: its entry in the type table if the expression designates an
+     * array, or if its type is more than a type code holds (an array behind a
+     * pointer, a third pointer level); else 0. ast_row_*() read the rows of an
+     * array or of a pointer to one from it. */
+    int ctype;
+    unsigned char runtime_row;
                                 /* a row of a parameter `T p[][n]`, or a   */
                                 /* pointer to one; its value is a `T *`    */
-    unsigned short row_dims[AST_ROW_DIMS_MAX];
 
     /* IDENT: the S3p1 record the identifier names, set by the generation pass
      * only: 1 + the row index; AST_REC_NONE no row (not a block-scope name);
      * AST_REC_CLONE a synthetic identifier of an inline clone; 0 not recorded
-     * (any other pass, a narrowing parse, an incomplete function). Lives in
-     * the tail padding. */
+     * (any other pass, a narrowing parse, an incomplete function). Fills
+     * the padding after runtime_row. */
     short rec;
 };
 
@@ -227,7 +219,7 @@ void ast_arena_free(struct AstArena *ar);    /* drop every block */
 void ast_note_height(struct AstNode *n);
 struct AstNode *ast_new(struct AstArena *ar, int kind);
 
-/* ---- array geometry (see AstNode.row_*), set as each node is built ---- */
+/* ---- array geometry (see AstNode.ctype), set as each node is built ---- */
 void ast_row_bind_ident(struct AstNode *n, const struct Sym *s);
 void ast_row_bind_call(struct AstNode *call);
 void ast_row_bind_field(struct AstNode *n, const struct FieldDef *field);
@@ -235,14 +227,18 @@ void ast_row_bind_deref(struct AstNode *n);     /* *a and a[i]: from n->a   */
 void ast_row_bind_address(struct AstNode *n);   /* &a: from n->a            */
 void ast_row_bind_cast(struct AstNode *cast, int ctype);
 void ast_row_bind_arith(struct AstNode *n);     /* a + b, a - b             */
-void ast_row_copy(struct AstNode *n, const struct AstNode *from);
 void ast_row_bind_value(struct AstNode *n, const struct AstNode *from); /* from, decayed */
 int ast_row_bytes(const struct AstNode *n);     /* sizeof the array; 0: n/a */
 int ast_row_stride(const struct AstNode *n);    /* bytes per +1 on n's value */
 int ast_expr_is_array_decay(const struct AstNode *n);
 int ast_deep_pointer_type(const struct AstNode *n);
 int ast_has_table_type(const struct AstNode *n);
+int ast_table_type(const struct AstNode *n);
 int ast_row_is_object(const struct AstNode *n); /* n designates an array     */
+int ast_row_is_pointer(const struct AstNode *n); /* its value points to one  */
+int ast_row_ndims(const struct AstNode *n);     /* bounds of that array; 0: n/a */
+int ast_row_dims(const struct AstNode *n, int *dims);
+int ast_row_type(const struct AstNode *n);      /* type code of its elements */
 
 /* Re-emit a captured local-declaration span through declaration codegen so the
  * local symbol table / frame offsets are rebuilt exactly as the frame-sizing
