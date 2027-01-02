@@ -248,18 +248,30 @@ void ct_find_row(int t)
     g_ptr_array_elem_size = row_bytes(ct_code(row), g_ptr_array_dims, g_ptr_array_dim_count);
 }
 
+/* Whether the type has an array behind a pointer. */
+static int row_behind_pointer(int t)
+{
+    for (; ct_kind(t) == CT_POINTER || ct_kind(t) == CT_ARRAY; t = ct_target(t))
+        if (ct_kind(t) == CT_POINTER && ct_kind(ct_target(t)) == CT_ARRAY)
+            return 1;
+    return 0;
+}
+
 /* The rows of `R (*v)[3]`, where R is itself a pointer to an array, do not
- * include the one behind R, which the parser has appended. */
+ * include the one behind R, which the parser has appended. Without a length,
+ * `R (*v)[]`, the type table alone has the row. */
 void ct_drop_typedef_row(int base, int t)
 {
     int row = ct_target(t);
 
-    if (ct_kind(base) != CT_POINTER || ct_kind(ct_target(base)) != CT_ARRAY || ct_kind(t) != CT_POINTER)
+    if (!row_behind_pointer(base) || ct_kind(t) != CT_POINTER || ct_kind(row) != CT_ARRAY)
         return;
     while (ct_kind(row) == CT_ARRAY && ct_count(row) > 0)
         row = ct_target(row);
     if (ct_kind(row) != CT_ARRAY)
         ct_find_row(t);
+    else if (ct_count(row) == 0 && row_behind_pointer(ct_target(row)))
+        g_ptr_array_dim_count = 0;
 }
 
 /* What an expression of the type is as a value: an array is a pointer to its

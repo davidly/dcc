@@ -3674,6 +3674,10 @@ void parse_typedef_decl(void)
                              typedef_dim_count < MAX_ARRAY_DIMS; ++di)
                     typedef_dims[typedef_dim_count++] = base_typedef.array_dims[di];
             }
+            /* `B *` of an array B of `T **` has the type code of B, but is a pointer. */
+            if (array_base_type == type && ct_kind(ctype) == CT_POINTER &&
+                ct_kind(ct_target(ctype)) == CT_ARRAY)
+                typedef_dim_count = 0;
             for (di = 0; di < typedef_dim_count; ++di) {
                 if (typedef_dims[di] <= 0 ||
                     !target_size_multiply(product, typedef_dims[di], &product)) {
@@ -4120,12 +4124,14 @@ void parse_function_or_global(int base_type)
         row_typedef = pointer_over_array_typedef &&
             (ct_has_row(ctype) ? !ct_row_is_deeper(ctype) : typedef_row(&array_typedef, type));
         if (row_typedef && !(direct_funcptr_decl && g_funcptr_decl_is_array) && g_lex.tok.kind != '[') {
+            int dims[MAX_ARRAY_DIMS];
             int pointer = ctype;
 
             while (ct_kind(pointer) == CT_FUNCTION)
                 pointer = ct_target(pointer);
             /* The rows of `Rp (*v)[2]` do not include the one behind Rp. */
-            if (ct_kind(pointer) == CT_POINTER && ct_kind(ct_target(pointer)) == CT_ARRAY)
+            if (ct_dimensions(ct_target(pointer), dims, MAX_ARRAY_DIMS) > 0 ||
+                ct_has_row(ct_element(ct_target(pointer))))
                 ct_find_row(pointer);
             else
                 append_typedef_row(&array_typedef);

@@ -175,7 +175,9 @@
 - `Fn (*p)` of a function pointer type is the same as `Fn *p`, also as a member, parameter or result (BUG-409).
 - A pointer to an array of unknown length, `int (*p)[]`, reads the right elements: `**p`, `(*p)[i]` (BUG-431).
 - `(*&p)[1][2]` and `(&p)[0][1][2]` of an array parameter `int p[][3]` compile (BUG-432).
-- A local or parameter `R (*p)[3]`, with `R` a typedef'd pointer to an array, has the right rows (BUG-440).
+- A local or parameter `R (*p)[3]` or `R (*p)[]`, with `R` a typedef'd pointer to an array, has the right rows (BUG-440).
+- A cast, `sizeof` or `offsetof` in an array bound keeps the typedef of the declaration: `T v[(int)3]` (BUG-442).
+- `typedef B *Q`, with `B` an array of pointers to pointers, is a pointer and can be initialized and assigned (BUG-443).
 - `sizeof t[1][0]` of an array of pointers `long *t[2]` is the size of the element (BUG-351).
 - `(*r)[1](3)` of a pointer to an array of function pointers has the prototype of the typedef (BUG-330).
 - An inlined function converts its arguments to the types of its parameters and its result to its own type in every `return` (BUG-414, BUG-298, BUG-372).

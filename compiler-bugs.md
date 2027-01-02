@@ -266,7 +266,9 @@ remaining case needs suppression to survive argument substitution.
 | Reviewing volatile accesses (BUG-410) | An inlined function with a parameter `p[][n]` read the wrong element: the row length was looked up in the caller | [tinlvrow.c](tests/tinlvrow.c) |
 | Deriving the rows of a node from its type (BUG-431) | A pointer to an array of unknown length, `int (*p)[]`, stepped as a plain pointer: `**p` and `(*p)[i]` read the wrong value | [trowunk.c](tests/trowunk.c) |
 | Deriving the rows of a node from its type (BUG-432) | The address of an array parameter `int p[][3]` lost its rows: `(*&p)[1][2]` and `(&p)[0][1][2]` were rejected | [trowunk.c](tests/trowunk.c) |
-| Found reviewing BUG-431 (BUG-440) | A local or a parameter that points to an array of a typedef'd pointer to an array (`typedef int *(*R)[2]; R (*p)[3];`) was given the rows of the typedef too: `p[0][2][0][1]` read the wrong place and `(**p)[0][1][0]` was rejected | [trowtdp.c](tests/trowtdp.c) |
+| Found reviewing BUG-431 (BUG-440) | A local or a parameter that points to an array of a typedef'd pointer to an array (`typedef int *(*R)[2]; R (*p)[3];`) was given the rows of the typedef too: `p[0][2][0][1]` read the wrong place and `(**p)[0][1][0]` was rejected | [trowtdp.c](tests/trowtdp.c), [trowtd2.c](tests/trowtd2.c) |
+| Found reviewing BUG-440 (BUG-442) | A cast, `sizeof` or `offsetof` in an array bound replaced the typedef of the declaration: in `T v[(int16_t)3]`, `sizeof v[1]` was the size of one element | [trowtd2.c](tests/trowtd2.c) |
+| Found reviewing BUG-440 (BUG-443) | `typedef B *Q`, with `B` an array of `T **`, was taken for an array: `static Q v = &b;` and `v = &b` were rejected | [trowtd2.c](tests/trowtd2.c) |
 | Found reviewing BUG-347 (BUG-351) | `sizeof` of an element behind an array of pointers (`long *t[2]`: `sizeof t[1][0]`) gave the size of the pointer | [tbug351.c](tests/tbug351.c) |
 | Reviewing BUG-426 (BUG-428) | In a function like `ashot` of `wumpus.c` an arrow that misses ended in the branch of a hit: a kernel jumped to a label of another function | [test_kernel_labels.py](scripts/tests/test_kernel_labels.py) |
 | Reviewing BUG-426 (BUG-429) | dccpeep dropped the argument of a `__fastcall` function called behind a test, `if (a < 2) return f(a);`: the liveness ignored a conditional jump out of the function | [test_dccpeep_live_bool.py](scripts/tests/test_dccpeep_live_bool.py) |
@@ -667,6 +669,24 @@ rejected (DCC-E1104). Found testing `sizeof`. Reproducer: [bug437.c](tests/known
 (DCC-E1101); with nested blocks it is BUG-292. Found testing `sizeof`. Reproducer:
 [bug438.c](tests/known-bugs/bug438.c).
 
+## BUG-444
+
+`*` of a compound literal with three dimensions steps over the wrong size: `p[1][2]` of
+`p = *((const int8_t[1][2][3]){ ... })` reads outside the literal. Found reviewing BUG-431.
+Reproducer: [bug444.c](tests/known-bugs/bug444.c).
+
+## BUG-445
+
+`sizeof *((I[2]){ g, g + 1 })[1]`, with `I` a typedef'd pointer to `int8_t[3]`, is the size of one
+element, not of the row. Found reviewing BUG-431. Reproducer:
+[bug445.c](tests/known-bugs/bug445.c).
+
+## BUG-446
+
+A pointer to an array of pointers to arrays, `int16_t (*(*v)[2])[2]`, is rejected (DCC-E1104). A
+typedef of the inner pointer avoids it. Found reviewing BUG-431. Reproducer:
+[bug446.c](tests/known-bugs/bug446.c).
+
 ## Tracking new bugs
 
 Use the [known-bug workflow](tests/known-bugs/README.md) to park a reproducer
@@ -721,3 +741,6 @@ the bug ID to its section and use `—` for an issue number that has yet to be a
 | [BUG-436](#bug-436) | — | wrong result | `sizeof` of `*&"abc"`, and of a `?:` between pointers to arrays, is wrong |
 | [BUG-437](#bug-437) | — | compile error | A compound literal with a grouped declarator as its type name is rejected |
 | [BUG-438](#bug-438) | — | compile error | `sizeof(enum { ... })` outside nested blocks is rejected |
+| [BUG-444](#bug-444) | — | wrong result | `*` of a compound literal with three dimensions reads the wrong place |
+| [BUG-445](#bug-445) | — | wrong result | `sizeof` of a row behind an element of a compound literal is the size of one element |
+| [BUG-446](#bug-446) | — | compile error | `int16_t (*(*v)[2])[2]` is rejected |
