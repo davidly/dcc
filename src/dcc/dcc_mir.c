@@ -5626,18 +5626,30 @@ static int mir_lower_expr_impl(const struct AstNode *node)
         if (type_is_struct_object(assignment_type)) {
             if (node->b != NULL && node->b->kind == AST_CALL &&
                 node->a->kind == AST_IDENT) {
-                struct Sym *destination_symbol = mir_ident_symbol(node->a);
-                /* The object of a block local that is not replayed yet is
-                 * found by its identity when the store is resolved. */
+                const struct Sym *destination_symbol = mir_ident_symbol(node->a);
+                struct Sym bound;
+
                 if (destination_symbol == NULL) {
-                    value = mir_lower_expr(node->b);
-                    mir_emit_ident_store(node->a, value);
-                    return value;
+                    destination_symbol = mir_ident_metadata_symbol(node->a);
+                    if (destination_symbol == NULL || node->b->a == NULL ||
+                        node->b->a->sym == NULL ||
+                        node->b->a->sym->storage != SC_FUNC) {
+                        value = mir_lower_expr(node->b);
+                        mir_emit_ident_store(node->a, value);
+                        return value;
+                    }
+                    /* The identity pass fills in where a block local lives. */
+                    bound = *destination_symbol;
+                    mir_copy_ident_name(bound.name, node->a, bound.name);
+                    destination_symbol = &bound;
                 }
                 value = mir_lower_aggregate_call_address(node->b,
                                                           destination_symbol);
-                if (value >= 0)
+                if (value >= 0) {
+                    if (destination_symbol == &bound)
+                        mir_copy_name(mir_emit(MIR_NOP)->name, bound.name);
                     return value;
+                }
             }
             int destination = mir_lower_lvalue_address(node->a);
             int source = mir_lower_expr(node->b);
@@ -11982,6 +11994,23 @@ static const struct MirDeclId *mir_resolve_decl_id_field(char *field)
     return slot;
 }
 
+/* The frame offset of the struct object that a call returns into. */
+static int mir_aggregate_destination(const char *name)
+{
+    struct MirInsn access;
+    int type;
+    int storage;
+    int offset;
+
+    memset(&access, 0, sizeof(access));
+    access.object = -1;
+    mir_copy_name(access.name, name);
+    if (!mir_scalar_memory_location(&access, &type, &storage, &offset))
+        fatal("internal error: declaration binding: a struct result has no object");
+    return storage == SC_LOCAL || storage == SC_PARAM
+        ? offset : MIR_AGGREGATE_GLOBAL_DEST_OFFSET;
+}
+
 /* Identity pass: the placeholder names the lowering emitted for nested-block
  * locals are replaced by what each declaration's own install published. */
 static void mir_resolve_decl_ids(void)
@@ -12006,8 +12035,11 @@ static void mir_resolve_decl_ids(void)
                 insn->immediate = slot->vla_size_offset;
         }
         base_slot = mir_resolve_decl_id_field(insn->base_name);
-        if (base_slot != NULL)
+        if (base_slot != NULL) {
             named = 1;
+            if (insn->opcode == MIR_CALL_AGGREGATE)
+                insn->immediate = mir_aggregate_destination(insn->base_name);
+        }
         for_init = (slot != NULL && slot->for_init) ||
                    (base_slot != NULL && base_slot->for_init);
         if (named) {
