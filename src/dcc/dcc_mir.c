@@ -3112,6 +3112,7 @@ static int mir_index_stride(const struct AstNode *node)
     int dereference_depth = 0;
     int stride;
     int dimension;
+    int declared;
 
     if (node != NULL && ast_row_stride(node->a) > 0)
         return ast_row_stride(node->a);
@@ -3120,7 +3121,17 @@ static int mir_index_stride(const struct AstNode *node)
         base = base->a;
     if (base != NULL && base->kind == AST_MEMBER)
         field = mir_member_field(base);
-    if (field != NULL && field->is_array) {
+    /* A subscript past the declared ones steps by what the value before it
+     * points to. */
+    if (field != NULL)
+        declared = field->is_array ? field->dim_count : 1;
+    else if (root != NULL)
+        declared = root->dim_count + !root->is_array;
+    else
+        declared = depth;
+    if (depth > (declared > 0 ? declared : 1))
+        stride = type_index_elem_size(ast_expr_type_for_sizeof(node->a));
+    else if (field != NULL && field->is_array) {
         stride = field->elem_size > 0 ? field->elem_size
                                       : type_size(field->elem_type);
         if (stride <= 0)
