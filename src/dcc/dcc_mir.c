@@ -2779,7 +2779,16 @@ static int mir_deferred_conversion_type(int value, int target_type)
     if (source == NULL || source->type != 0 ||
         type_is_struct_object(target_type))
         return 0;
-    return source->opcode == MIR_LOAD || source->opcode == MIR_LOAD_INDIRECT ||
+    /* The word read of a reversed string subscript owes none. */
+    if (source->opcode == MIR_LOAD_INDIRECT) {
+        const struct MirInsn *address = mir_mutable_definition(source->src1);
+
+        address = address != NULL && address->opcode == MIR_INDEX_ADDRESS
+            ? mir_mutable_definition(address->src1) : NULL;
+        return address != NULL && address->opcode == MIR_STRING_ADDRESS
+            ? 0 : target_type;
+    }
+    return source->opcode == MIR_LOAD ||
            (source->opcode == MIR_UNARY &&
             (source->memory_flags & (512 | 2048)) != 0)
         ? target_type : 0;
@@ -5095,7 +5104,9 @@ static int mir_lower_expr_impl(const struct AstNode *node)
                  type_ptr_depth(ast_row_type(node->a)) == 2)
             /* its address has three levels, one more than a type code holds */
             element_type = ast_row_type(node->a);
-        else if (!ast_index_composite_elem_type(node, &element_type)) {
+        /* A reversed string subscript may be read as a word, see its address. */
+        else if (node->b->kind == AST_STR_LIT ||
+                 !ast_index_composite_elem_type(node, &element_type)) {
             const struct MirInsn *address_definition =
                 mir_mutable_definition(left);
             if (address_definition != NULL &&
