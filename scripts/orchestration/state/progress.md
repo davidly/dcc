@@ -932,3 +932,14 @@ Probes and generators for the parked sizeof step: repro-s6/probes (362 programs)
 - Review 4 ended NON-BLOCKING. Left: `typedef wchar_t C[]; C g = L"hey";` was refused and now has the wrong length, like plain `wchar_t g[]` (BUG-306).
 - Landings 6 (`bind/sizeof-ctype`, ~/dcc-wt/l6) and 7 (`bind/func-types`, ~/dcc-wt/l7) are committed on top of it, but their checks and the review of 7 are still to do. Matrix tools: `repro-s6/types/mx.py`, `mf.py`, `mxsplit.py`.
 - Landing 8: only `Sym.addr_cache_offset` and `Sym.has_addr_cache` have no reader; the other old globals are still read.
+
+- 2027-01-02: landing 3 pushed (b7c28776), CI green. At the user's wish, for this milestone only, landings 6, 7 and 8 are tested and pushed together as separate commits (branch `bind/type-stack`, ~/dcc-wt/stk).
+
+
+## CURRENT STATE / WHERE TO RESUME (2027-01-02, landings 6, 7 and 8 of the type representation; supersedes the entries above)
+- Landings 6 (sizeof), 7 (function types) and 8 (address-cache state) are three commits pushed together, at the user's wish and for that milestone only. Reports `reports/types6.md`, `types7.md`, `types8.md`.
+- Fixed: BUG-390, 439, 445 (6); BUG-329, 331, 333, 366, 395, 435, 450, 452, 453, 455 (7). Recorded: BUG-441, 447, 448, 454, 456. Next free number: 457.
+- Coverage unchanged: 97.7% (4162 of 4261), 511 events, dead code 2. Proof 9/9, sanitizers, matrix samples (0 worse), scaling and prepush pass. No performance row rose.
+- Landing 7 took five reviews. The last fault (Q1) was made by the cure for a rare slow inline body: after such a change, review again.
+- Not done: the old type globals are still read, and the unused 2-byte array slot needs kernels that compare relative offsets (39 rows rise without it).
+- Next: `execute-type-representation-4.md` (coverage of the compiler to find dead code, rest of landing 8). Tools cvise, csmith and the LLVM tools are on all three hosts.
