@@ -964,6 +964,7 @@ int ct_deep_levels(int t);
 int ct_is_kept(int t);
 int ct_hide_typedef_array(int base, int t);
 void ct_find_row(int t);
+void ct_drop_typedef_row(int base, int t);
 int ct_value(int t);
 int ct_element(int t);
 int ct_result(int t);

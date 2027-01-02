@@ -266,6 +266,8 @@ remaining case needs suppression to survive argument substitution.
 | Reviewing volatile accesses (BUG-410) | An inlined function with a parameter `p[][n]` read the wrong element: the row length was looked up in the caller | [tinlvrow.c](tests/tinlvrow.c) |
 | Deriving the rows of a node from its type (BUG-431) | A pointer to an array of unknown length, `int (*p)[]`, stepped as a plain pointer: `**p` and `(*p)[i]` read the wrong value | [trowunk.c](tests/trowunk.c) |
 | Deriving the rows of a node from its type (BUG-432) | The address of an array parameter `int p[][3]` lost its rows: `(*&p)[1][2]` and `(&p)[0][1][2]` were rejected | [trowunk.c](tests/trowunk.c) |
+| Found reviewing BUG-431 (BUG-440) | A local or a parameter that points to an array of a typedef'd pointer to an array (`typedef int *(*R)[2]; R (*p)[3];`) was given the rows of the typedef too: `p[0][2][0][1]` read the wrong place and `(**p)[0][1][0]` was rejected | [trowtdp.c](tests/trowtdp.c) |
+| Found reviewing BUG-347 (BUG-351) | `sizeof` of an element behind an array of pointers (`long *t[2]`: `sizeof t[1][0]`) gave the size of the pointer | [tbug351.c](tests/tbug351.c) |
 | Reviewing BUG-426 (BUG-428) | In a function like `ashot` of `wumpus.c` an arrow that misses ended in the branch of a hit: a kernel jumped to a label of another function | [test_kernel_labels.py](scripts/tests/test_kernel_labels.py) |
 | Reviewing BUG-426 (BUG-429) | dccpeep dropped the argument of a `__fastcall` function called behind a test, `if (a < 2) return f(a);`: the liveness ignored a conditional jump out of the function | [test_dccpeep_live_bool.py](scripts/tests/test_dccpeep_live_bool.py) |
 | Reviewing z80-combine (BUG-426) | dccpeep dropped a Boolean constant that only the jump target of its test reads: an inlined function returned whatever HL held | [tcnstjmp.c](tests/tcnstjmp.c) |
@@ -500,12 +502,6 @@ A run-time bound that measures the array it hides (`char x[3]; { char x[n + size
 counts that array as empty. Found reviewing `sizeof`. Reproducer:
 [bug335.c](tests/known-bugs/bug335.c).
 
-## BUG-351
-
-`sizeof` of an element behind an array of pointers (`long *t[2]`: `sizeof t[1][0]`) gives
-the size of the pointer. The element type is known, but it has lost a third pointer level
-(BUG-323), so using it makes other forms wrong. Found reviewing BUG-347. Reproducer: [bug351.c](tests/known-bugs/bug351.c).
-
 ## BUG-352
 
 The bound of a pointer to an array that measures a member of the struct variable that the
@@ -528,7 +524,9 @@ at file scope is accepted. Found reviewing BUG-347. Reproducer: [bug354.c](tests
 
 A function that declares an array of pointers to arrays and then a variable-length array
 stops the compiler with an internal error (`more locals than its frame scan counted`).
-Found reviewing `sizeof`. Reproducer: [bug357.c](tests/known-bugs/bug357.c).
+If the array of pointers has an initializer, the program compiles, but the array gets two
+bytes and its other elements overwrite the saved IX. Found reviewing `sizeof`. Reproducer:
+[bug357.c](tests/known-bugs/bug357.c).
 
 ## BUG-362
 
@@ -640,6 +638,35 @@ A parameter that is an array of rows of `void *` (`void *p[][3]`) steps its rows
 of six: `p[1][2]` reads the wrong pointer. An object `void *v[2][3]` works. Found deriving the rows of
 a node from its type. Reproducer: [bug433.c](tests/known-bugs/bug433.c).
 
+## BUG-434
+
+A null pointer constant in `?:` loses the step of the other operand: `(z ? (void *)0 : m)[2][0]`
+with `int16_t m[3][1]`, and `*((z ? (void *)0 : x) + 1)`, step by one byte. Found reviewing BUG-431.
+Reproducer: [bug434.c](tests/known-bugs/bug434.c).
+
+## BUG-435
+
+A call through an element that a reversed subscript leads to, `(*(*1[g])[1][0])(4)`, jumps to the
+wrong address. `(*(*g[1])[1][0])(4)` is right. Found reviewing BUG-431. Reproducer:
+[bug435.c](tests/known-bugs/bug435.c).
+
+## BUG-436
+
+`sizeof *&"abc"` gives the size of a pointer. `sizeof *(c ? p : &x)` with `int16_t (*p)[]` and
+`int16_t x[3]` counts one element, because `?:` does not form the composite type. Found reviewing
+BUG-431. Reproducer: [bug436.c](tests/known-bugs/bug436.c).
+
+## BUG-437
+
+A compound literal whose type name is a grouped declarator, `(char (*[3])[7]){ &a, &b, &c }`, is
+rejected (DCC-E1104). Found testing `sizeof`. Reproducer: [bug437.c](tests/known-bugs/bug437.c).
+
+## BUG-438
+
+`sizeof(enum { A1, B1 })` in an expression of a function without nested blocks is rejected
+(DCC-E1101); with nested blocks it is BUG-292. Found testing `sizeof`. Reproducer:
+[bug438.c](tests/known-bugs/bug438.c).
+
 ## Tracking new bugs
 
 Use the [known-bug workflow](tests/known-bugs/README.md) to park a reproducer
@@ -668,7 +695,6 @@ the bug ID to its section and use `—` for an issue number that has yet to be a
 | [BUG-331](#bug-331) | — | wrong result | A cast to a pointer to a function pointer without a typedef loses its outer `*` |
 | [BUG-333](#bug-333) | — | compile error | Three spellings of a callee that addresses a function pointer are rejected |
 | [BUG-335](#bug-335) | — | wrong result | A run-time array bound that measures the array it hides counts it as empty |
-| [BUG-351](#bug-351) | — | wrong result | `sizeof` of an element behind an array of pointers gives the size of the pointer |
 | [BUG-352](#bug-352) | — | compile error | The bound of a pointer to an array cannot measure a member of the variable that the pointer hides |
 | [BUG-353](#bug-353) | — | compile error | In a nested block the bound of a pointer to an array cannot measure an earlier declarator |
 | [BUG-354](#bug-354) | — | compile error | A parameter of a block prototype cannot measure an earlier parameter |
@@ -690,3 +716,8 @@ the bug ID to its section and use `—` for an issue number that has yet to be a
 | [BUG-427](#bug-427) | — | wrong result | dccpeep joins reads of a volatile global word |
 | [BUG-430](#bug-430) | — | wrong result | `dccpeep -Os` deletes a save of IY although a shared stub reads the argument above it |
 | [BUG-433](#bug-433) | — | wrong result | The rows of a parameter `void *p[][3]` are half as long as they should be |
+| [BUG-434](#bug-434) | — | wrong result | A null pointer constant in `?:` loses the step of the other operand |
+| [BUG-435](#bug-435) | — | wrong result | A call through `(*1[g])[1][0]` jumps to the wrong address |
+| [BUG-436](#bug-436) | — | wrong result | `sizeof` of `*&"abc"`, and of a `?:` between pointers to arrays, is wrong |
+| [BUG-437](#bug-437) | — | compile error | A compound literal with a grouped declarator as its type name is rejected |
+| [BUG-438](#bug-438) | — | compile error | `sizeof(enum { ... })` outside nested blocks is rejected |

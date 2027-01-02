@@ -2326,6 +2326,7 @@ void parse_old_style_param_declarations(void)
                 s->pointee_is_volatile = g_decl.pointee_is_volatile;
                 s->pointee_volatile_mask = g_decl.pointee_volatile_mask;
                 copy_funcptr_prototype_to_sym(s, direct_funcptr);
+                ct_drop_typedef_row(base_ctype, ctype);
                 set_parameter_rows(s, ctype);
             }
 
@@ -2344,6 +2345,7 @@ void parse_param_list(void)
     int type;
     int ctype;
     int base_ctype;
+    int typedef_ctype;
     int hidden;
     int direct_funcptr;
     char name[64];
@@ -2384,7 +2386,8 @@ void parse_param_list(void)
         }
 
         type = parse_type();
-        for (base_ctype = g_base_ctype; ct_kind(base_ctype) == CT_POINTER; )
+        typedef_ctype = g_base_ctype;
+        for (base_ctype = typedef_ctype; ct_kind(base_ctype) == CT_POINTER; )
             base_ctype = ct_target(base_ctype);    /* parse_type() has read them */
         ctype = ct_declarator_if_needed(ct_base(type));
         hidden = ct_hide_typedef_array(base_ctype, ctype);
@@ -2433,6 +2436,7 @@ void parse_param_list(void)
         bank_function_parameter = adjust_symbol_parameter(&param_typedef, &type, &direct_funcptr);
         if (hidden)
             ct_find_row(ctype);
+        ct_drop_typedef_row(typedef_ctype, ctype);
 
         remember_proto_param_type(type);
         {

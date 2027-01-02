@@ -485,6 +485,7 @@ enum DeclResolveStatus decl_resolve_declarator(const struct DeclEnv *env,
     status = decl_parse_declarator(env, base, mode, r);
     if (ct_row_is_deeper(ctype))
         g_ptr_array_dim_count = 0;
+    ct_drop_typedef_row(base->ctype, ctype);
     if (hidden) {
         ct_find_row(ctype);
         typedef_parse_restore(&typedef_facts);
@@ -605,6 +606,7 @@ enum DeclResolveStatus decl_resolve_static_declarator(const struct DeclEnv *env,
         return status;
     if (ct_row_is_deeper(ctype))
         g_ptr_array_dim_count = 0;
+    ct_drop_typedef_row(base->ctype, ctype);
     s3_end = g_lex.tok_start_pos;
     s3_init = g_lex.tok.kind == '=';
     type = r->type;

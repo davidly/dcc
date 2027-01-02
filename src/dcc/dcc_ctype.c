@@ -248,6 +248,20 @@ void ct_find_row(int t)
     g_ptr_array_elem_size = row_bytes(ct_code(row), g_ptr_array_dims, g_ptr_array_dim_count);
 }
 
+/* The rows of `R (*v)[3]`, where R is itself a pointer to an array, do not
+ * include the one behind R, which the parser has appended. */
+void ct_drop_typedef_row(int base, int t)
+{
+    int row = ct_target(t);
+
+    if (ct_kind(base) != CT_POINTER || ct_kind(ct_target(base)) != CT_ARRAY || ct_kind(t) != CT_POINTER)
+        return;
+    while (ct_kind(row) == CT_ARRAY && ct_count(row) > 0)
+        row = ct_target(row);
+    if (ct_kind(row) != CT_ARRAY)
+        ct_find_row(t);
+}
+
 /* What an expression of the type is as a value: an array is a pointer to its
  * first element, and a function a pointer to it. */
 int ct_value(int t)

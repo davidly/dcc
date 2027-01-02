@@ -605,7 +605,7 @@ int ast_sizeof_expr_value(const struct AstNode *n)
         if (root != NULL &&
             (root->kind == AST_IDENT || root->kind == AST_COMPOUND_LITERAL)) {
             s = root->kind == AST_IDENT ? ast_ident_symbol(root) : root->sym;
-            if (s != NULL && s->is_array) {
+            if (s != NULL && s->is_array && index_count <= s->dim_count) {
                 total = sym_array_elems_from_level(s, index_count);
                 if (total <= 0)
                     total = 1;

@@ -545,6 +545,11 @@ int array_dim_has_runtime_identifier(void)
             skip_sizeof_array_dim_operand();
             continue;
         }
+        if (g_lex.tok.kind == TOK_ID && !strcmp(g_lex.tok.text, "__offsetof")) {
+            next_token();
+            skip_array_dim_balanced('(', ')');
+            continue;
+        }
         if (g_lex.tok.kind == '(') {
             /* A parenthesized construct that begins with a type is a cast (or
              * parenthesized type): its type-name identifiers (e.g. size_t in
