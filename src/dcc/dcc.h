@@ -437,12 +437,6 @@ struct Sym {
         struct Sym *funcptr_result_prototype;
     int is_const_value;        /* local const scalar folded as immediate */
     unsigned long const_value; /* raw integer bits or IEEE float bits */
-    int has_addr_cache;    /* this local array's address is materialized once
-                            * at function entry into addr_cache_offset instead
-                            * of being recomputed at every use (see dcc_func.c's
-                            * per-function address-cache scan) */
-    int addr_cache_offset; /* frame offset of the 2-byte pointer slot holding
-                            * this array's address, valid when has_addr_cache */
 };
 
 struct Def {
@@ -1565,7 +1559,7 @@ void debug_symbol_name(const struct Sym *s, char *name, size_t name_size);
 void sym_note_debug_name(struct Sym *s, const char *source_name);
 void emit_debug_types_once(void);
 void emit_debug_global(struct Sym *s);
-void maybe_reserve_addr_cache_for_array(struct Sym *s, const char *name);
+void reserve_array_frame_slot(const char *name);
 void finish_function_mir(int implicit_zero_return);
 void emit_needed_deferred_bodies(void);
 int is_inline_substitutable(struct Sym *s);

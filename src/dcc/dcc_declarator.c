@@ -700,7 +700,7 @@ static void capture_vla_alloc(struct Sym *s, const struct VlaBoundSnapshot *boun
  * (add_local_alloc / add_block_extern_alias), function
  * pointer prototype, qualifiers, array and VLA geometry, `#vlasz`, the scope's
  * `#vlasp` save slot, the VLA bound temporaries (SCAN) or save-SP capture (CAPTURE),
- * `#addrcache`; then CAPTURE notes the symbol in MIR and emits debug
+ * `#arrayslot`; then CAPTURE notes the symbol in MIR and emits debug
  * information, unless it is pruned; finally g_ptr_array_* is cleared and an
  * CAPTURE VLA is allocated and g_vla_pending cleared. SCAN never sets
  * is_register, never notes MIR and never clears g_vla_pending. */
@@ -767,10 +767,8 @@ struct Sym *decl_install_local(struct LocalDeclResult *r, enum DeclMode mode)
                     scan_vla_bound_temporaries(&r->vla_bound);
                 }
             } else if (!r->pruned) {
-                /* A VLA's slot holds a runtime pointer, not a fixed address, so
-                 * address caching only applies to ordinary fixed arrays. A
-                 * pruned one has to stay the last local, for the caller to pop. */
-                maybe_reserve_addr_cache_for_array(s, r->name);
+                /* A pruned array has to stay the last local, for the caller to pop. */
+                reserve_array_frame_slot(r->name);
             }
         } else if (r->ptr_dim_count > 0) {
             int pi;

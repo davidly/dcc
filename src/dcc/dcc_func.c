@@ -1276,70 +1276,21 @@ static void reserve_inline_temp_locals(void)
     }
 }
 
-/* Local-array address caching: a local array's address (`&arr`, or the
- * implicit decay when it's passed/used as a pointer) is a compile-time
- * constant offset from IX for the entire life of the function, yet every
- * reference recomputes it from scratch (push ix/pop hl/ld de,N/add hl,de -
- * see emit_load_frame_addr_hl). When an array's address is materialized
- * repeatedly - e.g. passed to two calls in the same loop iteration - that's
- * pure waste: compute it once, unconditionally, right after the prologue
- * allocates locals (so it's valid before any user statement runs, sidestepping
- * any question of which control-flow path reaches which use first), and have
- * every use site just reload the cached pointer.
- *
- * Two-step design, mirroring function_body_may_need_inline_temps():
- *   1. A read-only token scan (this function) counts every identifier's bare
- *      occurrences in the function body, without knowing yet which ones are
- *      local arrays - declarations haven't been processed. For an array,
- *      every bare occurrence except `sizeof`/`&` (which this simple count
- *      doesn't try to distinguish - overcounting only costs an unneeded
- *      cache slot, never correctness) is an address materialization, so
- *      total occurrence count is a direct, if slightly conservative, proxy
- *      for "how many times will this array's address be computed". Scalars
- *      are deliberately excluded from this optimization entirely (see the
- *      declaration hook in decl_install_local): an ordinary scalar's
- *      name is read/written directly via cheap ix-relative access without
- *      ever calling emit_load_frame_addr_hl, so a bare occurrence count would
- *      be a poor proxy for "how many times is its address actually taken".
- *   2. When a local array's own declaration is later processed (in both
- *      passes over the function body - the frame-sizing scan plus the real
- *      codegen pass - the pattern already used by everything else in this
- *      file), if its name's count clears the threshold, reserve a 2-byte
- *      cache slot right there via add_local_alloc (identically in both
- *      passes, since they replay the same declarations in the same order
- *      from the same starting local_size) and record the (array offset,
- *      cache slot offset) pair in g_addr_cache_arrays so the prologue -
- *      emitted before the codegen pass re-declares anything - can still emit
- *      the eager population using the last (identical) pass's values. */
-#define ADDR_CACHE_MIN_COUNT 3
+/* The identifiers of the function body, from a token scan before it is parsed.
+ * The count also decides which local arrays get an unused 2-byte frame slot
+ * after them (see reserve_array_frame_slot). */
+#define ARRAY_SLOT_MIN_COUNT 3
 #define MAX_IDENT_COUNTS 128
-
-#define MAX_ADDR_CACHE_ARRAYS 16
 
 struct IdentCount { char name[64]; int count; int addr_taken; int declared; };
 static struct IdentCount g_ident_counts[MAX_IDENT_COUNTS];
 static int g_ident_count_n;
 
-struct AddrCacheArrayInfo { int array_offset; int cache_slot_offset; };
-static struct AddrCacheArrayInfo g_addr_cache_arrays[MAX_ADDR_CACHE_ARRAYS];
-static int g_addr_cache_array_count;
-
-/* Set for the duration of the current function's two passes when its body
- * directly calls exec()/execv(). Both are hand-written RTL (DCCRTL.MAC,
- * __xmain) that computes a scratch "trampoline" region at a fixed offset (67
- * bytes) below the BDOS entry point and zero-fills it - if the calling
- * function's stack has grown deep enough to reach that region, the zero-fill
- * corrupts the caller's own live stack. This is a pre-existing fragility
- * completely independent of address-caching (confirmed empirically: adding
- * ANY unrelated 2-byte local to such a caller's frame reproduces the same
- * corruption with the optimization fully disabled) - but address-caching's
- * extra 2-byte-per-array slot is exactly the kind of frame growth that can
- * tip a marginal case over that edge, as it did for tests/texec.c. Rather
- * than fix that RTL fragility (a separate, unrelated concern), just decline
- * to grow the frame of any function that directly calls exec()/execv() at
- * all - the narrowest, safest way to avoid ever being the change that
- * triggers it. */
-static int g_addr_cache_calls_exec;
+/* The body directly calls exec() or execv(). Their runtime code (DCCRTL.MAC,
+ * __xmain) clears a scratch area at a fixed distance below the BDOS entry; a
+ * caller whose stack reaches it is corrupted, so such a function's frame is
+ * not made larger than it has to be. */
+static int g_body_calls_exec;
 
 static void bump_ident_count(const char *name)
 {
@@ -1539,80 +1490,23 @@ int local_name_address_taken_or_unknown(const char *name)
     return ident_addr_taken_for(name);
 }
 
-/* Record (or update, on a later pass) that the array at this frame offset got
- * a cache slot. Keyed on array_offset, NOT name: two distinct arrays with the
- * same name can legitimately exist in the same function in separate,
- * non-overlapping scopes (dcc's frame storage is monotonic - see
- * leave_scope() - so they get different, permanent offsets, never reused).
- * Keying on name would conflate them, silently dropping one's entry from this
- * table when the other's got recorded later - its cache slot would then never
- * be populated by the prologue while its use sites still unconditionally read
- * from it (has_addr_cache is set independently per-Sym), reading garbage.
- * Idempotent across the two passes over the same function body for the
- * SAME instance: each pass computes identical offsets for it (array_offset
- * comes from add_local_alloc's monotonic local_size counter, deterministic
- * given identical declaration order each pass), so re-finding it and
- * overwriting with the same values is harmless. */
-static void record_addr_cache_array(int array_offset, int cache_slot_offset)
+/* Reserve 2 bytes after a local array whose name the body uses often. Nothing
+ * reads or writes the slot: it once held the array's address. It stays because
+ * it moves the frame offsets that the recorded MIR kernels match; without it
+ * they no longer apply, and 39 tests get slower or larger. Called once in each
+ * pass over the body, so both passes give the same offsets. */
+void reserve_array_frame_slot(const char *name)
 {
-    int i;
-
-    for (i = 0; i < g_addr_cache_array_count; ++i) {
-        if (g_addr_cache_arrays[i].array_offset == array_offset) {
-            g_addr_cache_arrays[i].cache_slot_offset = cache_slot_offset;
-            return;
-        }
-    }
-    if (g_addr_cache_array_count < MAX_ADDR_CACHE_ARRAYS) {
-        g_addr_cache_arrays[g_addr_cache_array_count].array_offset = array_offset;
-        g_addr_cache_arrays[g_addr_cache_array_count].cache_slot_offset = cache_slot_offset;
-        g_addr_cache_array_count++;
-    }
-}
-
-/* Give a local array a cache slot if its name's bare occurrence count (from
- * the pre-scan below) clears the threshold. Called from the ordinary local
- * array declaration path, once per pass; add_local_alloc's own local_size
- * bookkeeping keeps the reserved slot's offset identical across both
- * passes, exactly like every other per-declaration frame reservation in this
- * file. */
-void maybe_reserve_addr_cache_for_array(struct Sym *s, const char *name)
-{
-    struct Sym *cache_slot;
-    int would_be_offset;
-
-    if (ident_count_for(name) < ADDR_CACHE_MIN_COUNT)
+    if (ident_count_for(name) < ARRAY_SLOT_MIN_COUNT || g_body_calls_exec)
         return;
-    /* See g_addr_cache_calls_exec's comment: a function that directly calls
-     * exec()/execv() must not have its frame grown by this optimization at
-     * all, regardless of how many arrays would otherwise qualify. */
-    if (g_addr_cache_calls_exec)
+    if (g_frame.local_size + 2 > 128)
         return;
-    /* The cache slot is read/written via (ix+d) direct addressing (both in
-     * the prologue's eager store and at every use site in
-     * emit_load_frame_addr_hl), which the Z80 only encodes with a signed
-     * 8-bit displacement, -128..127. A function with a large enough frame
-     * can push this reservation past that range - confirmed by a real M80
-     * "out of range" assembly failure on tarray6.c's large frame - so decline
-     * the optimization entirely for this array rather than reserve a slot
-     * that can never actually be addressed this way. local_size is the
-     * running total BEFORE this reservation, matching what add_local_alloc
-     * itself is about to compute (local_size += bytes; offset = -local_size). */
-    would_be_offset = -(g_frame.local_size + 2);
-    if (would_be_offset < -128)
-        return;
-    cache_slot = add_local_alloc("#addrcache", TYPE_INT, 2);
-    s->has_addr_cache = 1;
-    s->addr_cache_offset = cache_slot->offset;
-    record_addr_cache_array(s->offset, cache_slot->offset);
+    add_local_alloc("#arrayslot", TYPE_INT, 2);
 }
 
 /* Token-scan pre-pass (read-only, saves/restores lexer position exactly like
  * function_body_may_need_inline_temps): count every identifier's bare
- * occurrences in the function body, and reset the per-function address-cache
- * table for the upcoming two passes over this function; also sets
- * g_addr_cache_calls_exec (declared above) when the body directly calls
- * exec()/execv(). */
+ * occurrences in the function body, and note whether it calls exec()/execv(). */
 static void scan_function_body_ident_counts(void)
 {
     LexState _ls;
@@ -1623,8 +1517,7 @@ static void scan_function_body_ident_counts(void)
     g_ident_count_n = 0;
     g_decl_overflow_n = 0;
     g_decl_overflow_full = 0;
-    g_addr_cache_array_count = 0;
-    g_addr_cache_calls_exec = 0;
+    g_body_calls_exec = 0;
 
     if (g_lex.tok.kind != '{')
         return;
@@ -1641,7 +1534,7 @@ static void scan_function_body_ident_counts(void)
                 mark_ident_addr_taken(g_lex.tok.text);
             address_pending = 0;
             if (strcmp(g_lex.tok.text, "exec") == 0 || strcmp(g_lex.tok.text, "execv") == 0)
-                g_addr_cache_calls_exec = 1;
+                g_body_calls_exec = 1;
         } else if (g_lex.tok.kind == '{') {
             depth++;
         } else if (g_lex.tok.kind == '}') {
