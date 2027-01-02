@@ -1791,7 +1791,7 @@ static int byte_test_auxiliary_dead(int line, unsigned registers,
     if ((registers | flags) == 0)
         return 1;
     flow = peep_flow_line(line);
-    if (flow == NULL || flow->successor_count == 0)
+    if (flow == NULL || flow->successor_count == 0 || flow->leaves)
         return 0;
     for (successor = 0; successor < flow->successor_count; ++successor)
         if (!byte_test_auxiliary_dead(flow->successors[successor], registers,

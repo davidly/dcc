@@ -150,6 +150,8 @@ static void build_function_flow(int start, int end, unsigned char *leaders)
             if (target_line >= 0) {
                 add_successor(flow, target_line);
                 leaders[target_line] = 1;
+            } else {
+                flow->leaves = 1;
             }
             if (conditional && i + 1 < end)
                 add_successor(flow, i + 1);
@@ -239,9 +241,9 @@ static void solve_liveness(int start, int end)
             PeepFlowLine *flow = &indexes->flow_lines[i];
             const PeepLineInfo *info = peep_line_info(i);
             int plain_return = info->opcode == PEEP_OPCODE_RET && eq(i, "ret");
-            unsigned live_out = flow->successor_count ? 0
+            unsigned live_out = flow->successor_count && !flow->leaves ? 0
                 : plain_return ? returned : PEEP_ALL_REGISTERS;
-            unsigned flags_out = flow->successor_count ? 0
+            unsigned flags_out = flow->successor_count && !flow->leaves ? 0
                 : plain_return ? boundary_flags : PEEP_ALL_FLAGS;
             unsigned reads, writes, flags_read, flags_written;
             unsigned live_in, flags_in;
@@ -330,6 +332,7 @@ static void rebuild_flow(void)
         PeepFlowLine *flow = &indexes->flow_lines[function_index];
 
         flow->successor_count = 0;
+        flow->leaves = 0;
         flow->block = -1;
         flow->live_in = flow->live_out = 0;
         flow->flags_live_in = flow->flags_live_out = 0;

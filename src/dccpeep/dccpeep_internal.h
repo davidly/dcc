@@ -157,6 +157,9 @@ typedef struct PeepFlowLine {
      * switch can have one successor for every byte value. */
     int successors[256];
     int successor_count;
+    /* A jump whose target is not in the function: a tail call, or a label that
+     * is not known. What it needs is not known either. */
+    int leaves;
     int block;
     unsigned live_in;
     unsigned live_out;

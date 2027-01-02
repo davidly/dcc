@@ -3177,7 +3177,7 @@ static void solve_values_live(int start, int end, unsigned *live)
         changed = 0;
         for (at = end - 1; !opaque && at >= start; --at) {
             const PeepFlowLine *flow = peep_flow_line(at);
-            unsigned out = flow->successor_count ? 0 : ~0u;
+            unsigned out = flow->successor_count && !flow->leaves ? 0 : ~0u;
             int successor;
 
             if (kind[at - start] == FIXED)
@@ -3290,7 +3290,7 @@ static unsigned char *peep_bc_live_after(void)
                            eq(at, "ret")) {
                     continue;
                 } else {
-                    if (flow->successor_count == 0)
+                    if (flow->successor_count == 0 || flow->leaves)
                         out = 3;
                     for (successor = 0; successor < flow->successor_count; ++successor) {
                         int next = flow->successors[successor];
