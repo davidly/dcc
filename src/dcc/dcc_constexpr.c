@@ -52,16 +52,16 @@ int parse_typed_const_int_expr(void)
 int parse_typed_array_bound_expr(void)
 {
     DeclState decl = g_decl;
-    TypedefParseState typedef_facts;
+    DeclaratorParseState declarator;
     int base_ctype = g_base_ctype;
     int errors_before;
     int bound;
 
     /* A cast, sizeof or offsetof in the bound reads another type. */
-    typedef_parse_save(&typedef_facts);
+    declarator_parse_save(&declarator);
     errors_before = g_diag_error_count;
     bound = parse_typed_const_int_expr();
-    typedef_parse_restore(&typedef_facts);
+    declarator_parse_restore(&declarator);
     g_decl = decl;
     g_base_ctype = base_ctype;
     if (g_diag_error_count != errors_before)

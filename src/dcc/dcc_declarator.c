@@ -483,13 +483,9 @@ enum DeclResolveStatus decl_resolve_declarator(const struct DeclEnv *env,
     typedef_parse_save(&typedef_facts);
     hidden = ct_hide_typedef_array(base->ctype, ctype);
     status = decl_parse_declarator(env, base, mode, r);
-    if (ct_row_is_deeper(ctype))
-        g_ptr_array_dim_count = 0;
-    ct_drop_typedef_row(base->ctype, ctype);
-    if (hidden) {
-        ct_find_row(ctype);
+    ct_settle_row(ctype);
+    if (hidden)
         typedef_parse_restore(&typedef_facts);
-    }
     s3_end = g_lex.tok_start_pos;
     s3_init = g_lex.tok.kind == '=';
     if (status == DECL_RESOLVE_FUNCTION)
@@ -597,16 +593,11 @@ enum DeclResolveStatus decl_resolve_static_declarator(const struct DeclEnv *env,
     typedef_parse_save(&typedef_facts);
     hidden = ct_hide_typedef_array(base->ctype, ctype);
     status = decl_parse_static_declarator(base, r);
-    if (hidden) {
-        if (!ct_row_is_deeper(ctype))
-            ct_find_row(ctype);
+    ct_settle_row(ctype);
+    if (hidden)
         typedef_parse_restore(&typedef_facts);
-    }
     if (status != DECL_RESOLVE_OBJECT)
         return status;
-    if (ct_row_is_deeper(ctype))
-        g_ptr_array_dim_count = 0;
-    ct_drop_typedef_row(base->ctype, ctype);
     s3_end = g_lex.tok_start_pos;
     s3_init = g_lex.tok.kind == '=';
     type = r->type;

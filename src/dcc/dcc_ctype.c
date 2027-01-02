@@ -211,20 +211,9 @@ int ct_has_row(int t)
     return 0;
 }
 
-/* A pointer (of an array, of a function's result) that does not point to its
- * array directly. The type code holds two levels, so it cannot tell. */
-int ct_row_is_deeper(int t)
-{
-    if (!ct_has_row(t))
-        return 0;
-    while (ct_kind(t) == CT_ARRAY || ct_kind(t) == CT_FUNCTION)
-        t = ct_target(t);
-    return ct_kind(t) == CT_POINTER && ct_kind(ct_target(t)) != CT_ARRAY;
-}
-
 /* `T *v` where T is an array of pointers to pointers: the type code has no room
  * for the third level, and v looks like a T. Hides the array of the typedef, so
- * that v is no array; ct_find_row() gives it the row. */
+ * that v is no array; ct_settle_row() gives it the row. */
 int ct_hide_typedef_array(int base, int t)
 {
     if (ct_kind(base) != CT_ARRAY || type_ptr_depth(g_typedef_base_type) < 2)
@@ -238,16 +227,6 @@ int ct_hide_typedef_array(int base, int t)
     return 1;
 }
 
-void ct_find_row(int t)
-{
-    int row = ct_target(t);
-
-    if (ct_kind(t) != CT_POINTER || ct_kind(row) != CT_ARRAY)
-        return;
-    g_ptr_array_dim_count = ct_dimensions(row, g_ptr_array_dims, MAX_ARRAY_DIMS);
-    g_ptr_array_elem_size = row_bytes(ct_code(row), g_ptr_array_dims, g_ptr_array_dim_count);
-}
-
 /* Whether the type has an array behind a pointer. */
 static int row_behind_pointer(int t)
 {
@@ -257,20 +236,37 @@ static int row_behind_pointer(int t)
     return 0;
 }
 
-/* The rows of `R (*v)[3]`, where R is itself a pointer to an array, do not
- * include the one behind R, which the parser has appended. Without a length,
- * `R (*v)[]`, the type table alone has the row. */
-void ct_drop_typedef_row(int base, int t)
+/* Sets g_ptr_array_* to the row of a declared object from its type. The parser
+ * has collected the dimensions of the declarator and of its typedefs, which the
+ * type code cannot tell apart behind a second pointer. */
+void ct_settle_row(int t)
 {
-    int row = ct_target(t);
+    int in_array = ct_kind(t) == CT_ARRAY;
+    int row;
+    int i;
 
-    if (!row_behind_pointer(base) || ct_kind(t) != CT_POINTER || ct_kind(row) != CT_ARRAY)
+    if (!ct_has_row(t))
         return;
+    while (ct_kind(t) == CT_ARRAY || ct_kind(t) == CT_FUNCTION)
+        t = ct_target(t);
+    row = ct_target(t);
+    if (ct_kind(t) != CT_POINTER || ct_kind(row) != CT_ARRAY) {
+        g_ptr_array_dim_count = 0;
+        return;
+    }
+    if (in_array)
+        return;
+    i = ct_dimensions(row, g_ptr_array_dims, MAX_ARRAY_DIMS);
+    if (i > 0) {
+        g_ptr_array_dim_count = i;
+        g_ptr_array_elem_size = row_bytes(ct_code(row), g_ptr_array_dims, i);
+        return;
+    }
+    /* Without a length the table alone has the row, and the dimensions may be
+     * those of an array behind the row's own pointers. A runtime length stays. */
     while (ct_kind(row) == CT_ARRAY && ct_count(row) > 0)
         row = ct_target(row);
-    if (ct_kind(row) != CT_ARRAY)
-        ct_find_row(t);
-    else if (ct_count(row) == 0 && row_behind_pointer(ct_target(row)))
+    if (ct_count(row) == 0 && row_behind_pointer(ct_target(row)))
         g_ptr_array_dim_count = 0;
 }
 

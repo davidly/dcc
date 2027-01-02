@@ -959,12 +959,10 @@ int ct_declarator(int base);
 int ct_declarator_if_needed(int base);
 int ct_type_name(void);
 int ct_has_row(int t);
-int ct_row_is_deeper(int t);
 int ct_deep_levels(int t);
 int ct_is_kept(int t);
 int ct_hide_typedef_array(int base, int t);
-void ct_find_row(int t);
-void ct_drop_typedef_row(int base, int t);
+void ct_settle_row(int t);
 int ct_value(int t);
 int ct_element(int t);
 int ct_result(int t);
@@ -1322,6 +1320,22 @@ void scan_vla_bound_temporaries(const struct VlaBoundSnapshot *bound);
 void copy_funcptr_prototype_snapshot_to_sym(struct Sym *s, int direct_declarator,
                                             const struct FuncptrProtoSnapshot *snap);
 void funcptr_prototype_snapshot_capture(struct FuncptrProtoSnapshot *snap);
+typedef struct DeclaratorParseState {
+    int ptr_array_dim_count;
+    int ptr_array_dims[MAX_ARRAY_DIMS];
+    int ptr_array_elem_size;
+    char ptr_array_runtime_stride_name[64];
+    struct FuncptrProtoSnapshot funcptr_proto;
+    TypedefParseState typedef_state;
+    int current_field_array_elem_size;
+    int last_array_dim_count;
+    int last_array_dims[MAX_ARRAY_DIMS];
+    int funcptr_decl_array_len;
+    int funcptr_decl_is_array;
+    int funcptr_is_funcret_decl;
+} DeclaratorParseState;
+void declarator_parse_save(DeclaratorParseState *s);
+void declarator_parse_restore(const DeclaratorParseState *s);
 void decl_fill_sym_view(struct Sym *s, const struct LocalDeclResult *r);
 
 /* ---- declaration identity binding at AST build (dcc_ast_bind_audit.c) ----
