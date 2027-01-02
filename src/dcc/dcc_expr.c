@@ -984,7 +984,7 @@ int sizeof_parse_type_operand(int *typep)
     int dims[MAX_ARRAY_DIMS];
     int dim_count;
 
-    dim_count = parse_type_name_dimensions(typep, &sz, dims);
+    dim_count = parse_sizeof_type_name(typep, &sz, dims);
     expect(')');
     if (g_lex.tok.kind == '{') {
         compound_literal_open_dimension(*typep, &sz, dims, dim_count);

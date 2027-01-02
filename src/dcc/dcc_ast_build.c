@@ -51,7 +51,6 @@ static int ast_num_text_plain_decimal(const char *s)
     return 1;
 }
 
-struct FieldDef *ast_member_field_for_sizeof(const struct AstNode *n);
 int ast_null_pointer_const(const struct AstNode *n);
 
 static int ast_expr_is_null_pointer_constant(const struct AstNode *n)
@@ -561,80 +560,22 @@ static int ast_expr_is_pointer_assignment_rhs(const struct AstNode *n)
 
 int ast_sizeof_expr_value(const struct AstNode *n)
 {
-    struct Sym *s;
-    struct FieldDef *fd;
-    const struct AstNode *root;
-    int index_count;
-    int total;
-    int t;
+    const struct FieldDef *field;
+    int size;
 
     if (n == NULL)
         return 0;
-    if (ast_row_is_object(n) && ast_row_bytes(n) > 0)
-        return ast_row_bytes(n);
-    if (ast_deep_pointer_type(n) != 0 && n->kind != AST_IDENT && n->kind != AST_MEMBER)
-        return 2;
-    switch (n->kind) {
-    case AST_IDENT:
-        s = ast_ident_symbol(n);
-        if (s != NULL && s->is_array) {
-            total = sym_array_total_elems(s);
-            if (total <= 0)
-                total = 1;
-            return type_size(s->type) * total;
-        }
-        break;
-    case AST_STR_LIT:
+    size = ct_size(ast_declared_type(n));
+    if (size > 0)
+        return size;
+    if (n->kind == AST_STR_LIT)
         return ((int)n->uval + 1) * (n->ival ? 2 : 1);
-    case AST_COMPOUND_LITERAL:
-        if (n->sym != NULL && n->sym->size > 0)
-            return n->sym->size;
-        break;
-    case AST_UNARY:
-        index_count = 0;
-        for (root = n; root != NULL && root->kind == AST_UNARY && root->op == '*'; root = root->a)
-            ++index_count;
-        s = root != NULL && root->kind == AST_IDENT ? ast_ident_symbol(root) : NULL;
-        if (s != NULL && s->is_vla && s->dim_count > index_count)
-            return type_size(s->type) * sym_array_elems_from_level(s, index_count);
-        if (s != NULL && s->is_vla && s->dim_count == index_count)
-            return type_size(s->type);
-        break;
-    case AST_INDEX:
-        index_count = ast_index_root_and_count(n, &root);
-        if (root != NULL &&
-            (root->kind == AST_IDENT || root->kind == AST_COMPOUND_LITERAL)) {
-            s = root->kind == AST_IDENT ? ast_ident_symbol(root) : root->sym;
-            if (s != NULL && s->is_array &&
-                (index_count <= s->dim_count || root->kind != AST_IDENT)) {
-                total = sym_array_elems_from_level(s, index_count);
-                if (total <= 0)
-                    total = 1;
-                return type_size(s->type) * total;
-            }
-        }
-        if (root != NULL && root->kind == AST_MEMBER) {
-            fd = ast_member_field_for_sizeof(root);
-            /* A partially indexed array member is a row: its size is the
-             * element size times the product of the remaining dimensions. */
-            if (fd != NULL && fd->is_array && index_count < fd->dim_count) {
-                total = field_array_elems_from_level(fd, index_count);
-                if (total <= 0)
-                    total = 1;
-                return fd->elem_size * total;
-            }
-        }
-        break;
-    case AST_MEMBER:
-        fd = ast_member_field_for_sizeof(n);
-        if (fd != NULL && fd->is_array)
-            return fd->size;
-        break;
-    default:
-        break;
-    }
-    t = ast_expr_type_for_sizeof(n);
-    return type_size(t);
+    if (n->kind == AST_COMPOUND_LITERAL && n->sym != NULL && n->sym->size > 0)
+        return n->sym->size;
+    field = n->kind == AST_MEMBER ? ast_member_field_for_sizeof(n) : NULL;
+    if (field != NULL && field->is_array)
+        return field->size;
+    return type_size(ast_expr_type_for_sizeof(n));
 }
 
 /* The first name in a sizeof operand that has no declaration, whose size would
@@ -691,7 +632,7 @@ static void ast_skip_braced_initializer(void)
 }
 
 static struct AstNode *ast_build_compound_literal(struct AstArena *ar, int type,
-                                                  int size, const int *dims,
+                                                  int ctype, int size, const int *dims,
                                                   int dim_count)
 {
     struct AstNode *n;
@@ -707,6 +648,7 @@ static struct AstNode *ast_build_compound_literal(struct AstArena *ar, int type,
     n = ast_new(ar, AST_COMPOUND_LITERAL);
     n->type = type;
     n->sym = add_compound_literal_local(type, size, dims, dim_count);
+    n->sym->ctype = ct_is_kept(ctype) ? ctype : 0;
     n->aux = sp;
     n->line = sp->tok_line;
 
@@ -1689,15 +1631,23 @@ static struct AstNode *p_unary_operand(struct AstArena *ar)
             int sz;
             int dims[MAX_ARRAY_DIMS];
             int dim_count;
+            LexState type_name;
             next_token();
-            dim_count = parse_type_name_dimensions(&ty, &sz, dims);
+            type_name = lex_save();
+            dim_count = parse_sizeof_type_name(&ty, &sz, dims);
             expect(')');
             if (g_lex.tok.kind == '{') {
                 /* `sizeof (T){ ... }` is the size of a compound literal. */
+                LexState end = lex_save();
+                int ctype;
+
+                lex_restore(&type_name);
+                ctype = ct_type_name();
+                lex_restore(&end);
                 compound_literal_open_dimension(ty, &sz, dims, dim_count);
                 n->kind = AST_SIZEOF_EXPR;
                 n->a = p_postfix_tail(ar, ast_build_compound_literal(
-                                              ar, ty, sz, dims, dim_count));
+                                              ar, ty, ctype, sz, dims, dim_count));
                 n->type = ast_sizeof_result_type(n);
                 return n;
             }
@@ -1752,7 +1702,7 @@ static struct AstNode *p_unary_operand(struct AstArena *ar)
         expect(')');
         if (g_lex.tok.kind == '{') {
             compound_literal_open_dimension(cty, &csz, dims, dim_count);
-            return p_postfix_tail(ar, ast_build_compound_literal(ar, cty,
+            return p_postfix_tail(ar, ast_build_compound_literal(ar, cty, ctype,
                                                                csz, dims, dim_count));
         }
         operand = p_unary(ar);

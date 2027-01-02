@@ -228,12 +228,12 @@ void ast_row_bind_address(struct AstNode *n);   /* &a: from n->a            */
 void ast_row_bind_cast(struct AstNode *cast, int ctype);
 void ast_row_bind_arith(struct AstNode *n);     /* a + b, a - b             */
 void ast_row_bind_value(struct AstNode *n, const struct AstNode *from); /* from, decayed */
-int ast_row_bytes(const struct AstNode *n);     /* sizeof the array; 0: n/a */
 int ast_row_stride(const struct AstNode *n);    /* bytes per +1 on n's value */
 int ast_expr_is_array_decay(const struct AstNode *n);
 int ast_deep_pointer_type(const struct AstNode *n);
 int ast_has_table_type(const struct AstNode *n);
 int ast_table_type(const struct AstNode *n);
+int ast_declared_type(const struct AstNode *n);
 int ast_row_is_object(const struct AstNode *n); /* n designates an array     */
 int ast_row_is_pointer(const struct AstNode *n); /* its value points to one  */
 int ast_row_ndims(const struct AstNode *n);     /* bounds of that array; 0: n/a */
@@ -335,6 +335,7 @@ int ast_lookahead_decl(struct AstArena *ar, int bind_mark);
 int ast_lookahead_siblings(struct AstArena *ar, const char *name, int type, int arrlen,
                            int total_elems, int bind_mark);
 struct Sym *ast_ident_symbol(const struct AstNode *n);
+struct FieldDef *ast_member_field_for_sizeof(const struct AstNode *n);
 /* The enum_const_values index an identifier names, -1 when it names none or a
  * nested declaration hides the constant. */
 int ast_ident_enum_index(const struct AstNode *n);

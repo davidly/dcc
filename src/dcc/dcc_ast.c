@@ -288,6 +288,75 @@ static int ast_symbol_row(const struct Sym *s)
     return ct_pointer(ast_array_type(type, s->dims, s->dim_count));
 }
 
+/* The entry that a symbol keeps, with the length that its initializer has found. */
+static int ast_kept_type(const struct Sym *s)
+{
+    if (ct_kind(s->ctype) == CT_ARRAY && ct_count(s->ctype) == 0 && s->dim_count > 0)
+        return ct_array(ct_target(s->ctype), s->dims[0]);
+    return s->ctype;
+}
+
+/* The type of a symbol; 0 if neither its entry nor the older fields say it. */
+static int ast_symbol_type(const struct Sym *s)
+{
+    int type;
+
+    if (s == NULL || s->is_const_value || s->storage == SC_FUNC)
+        return 0;
+    if (ct_is_kept(s->ctype))
+        type = ast_kept_type(s);
+    else if (s->dim_count > 0 || s->is_array || s->is_vla)
+        type = ast_symbol_row(s);
+    else
+        type = ct_from_code(s->type);
+    /* A string sets only the length of a file-scope `char s[]`. */
+    if (ct_kind(type) == CT_ARRAY && ct_count(type) == 0 && s->dim_count == 1)
+        type = ct_array(ct_target(type), s->array_len);
+    return type;
+}
+
+static int ast_member_type(const struct FieldDef *field)
+{
+    int i;
+    int bytes;
+
+    if (field == NULL || field->bit_width > 0)
+        return 0;
+    if (ct_is_kept(field->ctype))
+        return field->ctype;
+    if (!field->is_array)
+        return ct_from_code(field->type);
+    if (field->dim_count <= 0)
+        return 0;
+    /* The struct parser keeps MAX_ARRAY_DIMS bounds; a deeper member has no entry. */
+    bytes = field->elem_size;
+    for (i = 0; i < field->dim_count; ++i)
+        bytes *= field->dims[i];
+    return bytes == field->size ? ast_array_type(field->elem_type, field->dims, field->dim_count) : 0;
+}
+
+/* The type of an object that its declaration and `*` and `[]` lead to. The name
+ * may have found its symbol only after the node was built, so the declaration
+ * comes before what the node keeps. 0 if the type is not known. */
+int ast_declared_type(const struct AstNode *n)
+{
+    int type = 0;
+
+    if (n == NULL)
+        return 0;
+    if (n->kind == AST_IDENT)
+        type = ast_symbol_type(ast_ident_symbol(n));
+    else if (n->kind == AST_COMPOUND_LITERAL)
+        type = ast_symbol_type(n->sym);
+    else if (n->kind == AST_MEMBER)
+        type = ast_member_type(ast_member_field_for_sizeof(n));
+    else if (n->kind == AST_INDEX || (n->kind == AST_UNARY && n->op == '*'))
+        type = ct_element(ast_declared_type(n->a));
+    if (type == 0 && n->kind == AST_INDEX)
+        type = ct_element(ast_declared_type(n->b));
+    return type != 0 ? type : n->ctype;
+}
+
 /* The type code of a pointer that the type table knows. The code of the pointer
  * it came from may have had a level too few. 0 for any other node, and for a
  * pointer to a row. */
@@ -305,12 +374,10 @@ void ast_row_bind_ident(struct AstNode *n, const struct Sym *s)
 {
     if (s == NULL || s->is_const_value)
         return;
-    if (!ct_is_kept(s->ctype))
-        n->ctype = s->storage != SC_FUNC ? ast_symbol_row(s) : 0;
-    else if (ct_kind(s->ctype) == CT_ARRAY && ct_count(s->ctype) == 0 && s->dim_count > 0)
-        n->ctype = ct_array(ct_target(s->ctype), s->dims[0]);   /* set by the initializer */
+    if (ct_is_kept(s->ctype))
+        n->ctype = ast_kept_type(s);
     else
-        n->ctype = s->ctype;
+        n->ctype = s->storage != SC_FUNC ? ast_symbol_row(s) : 0;
 }
 
 void ast_row_bind_call(struct AstNode *call)
@@ -326,21 +393,7 @@ void ast_row_bind_call(struct AstNode *call)
 /* A struct member that is an array object (`s.m`, `p->m`), or a pointer to one. */
 void ast_row_bind_field(struct AstNode *n, const struct FieldDef *field)
 {
-    int i;
-    int bytes;
-
-    if (field == NULL)
-        return;
-    ast_bind_type(n, field->ctype, NULL);
-    if (n->ctype != 0 || !field->is_array || field->bit_width > 0 ||
-        field->dim_count <= 0 || field->dim_count > 4)
-        return;
-    /* The struct parser keeps four bounds; a deeper member's table is short. */
-    bytes = field->elem_size;
-    for (i = 0; i < field->dim_count; ++i)
-        bytes *= field->dims[i];
-    if (bytes == field->size)
-        n->ctype = ast_array_type(field->elem_type, field->dims, field->dim_count);
+    ast_bind_type(n, ast_member_type(field), NULL);
 }
 
 void ast_row_bind_deref(struct AstNode *n)
@@ -390,7 +443,8 @@ void ast_row_bind_arith(struct AstNode *n)
         ast_row_bind_value(n, n->b);
 }
 
-static int ast_row_size(const struct AstNode *n, int whole)
+/* The step of the pointer, or of the pointer the array decays to. */
+int ast_row_stride(const struct AstNode *n)
 {
     struct AstRow row;
     int bytes;
@@ -399,20 +453,9 @@ static int ast_row_size(const struct AstNode *n, int whole)
     if (n == NULL || !ast_row(n, &row))
         return 0;
     bytes = type_size(row.type);
-    for (i = whole || !row.object ? 0 : 1; i < row.ndims; ++i)
+    for (i = row.object ? 1 : 0; i < row.ndims; ++i)
         bytes *= row.dims[i];
     return bytes;
-}
-
-int ast_row_bytes(const struct AstNode *n)
-{
-    return ast_row_size(n, 1);
-}
-
-/* The step of the pointer, or of the pointer the array decays to. */
-int ast_row_stride(const struct AstNode *n)
-{
-    return ast_row_size(n, 0);
 }
 
 /* Record how deep the expression tree under n is, from its a/b/c operands,

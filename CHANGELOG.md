@@ -182,6 +182,9 @@
 - A local of a typedef'd array without a length, `typedef int V[]; V v = { 1, 2, 3 };`, takes it from the initializer (BUG-449).
 - A later `T a[];` or `extern T a[];` keeps the length of the array (BUG-451).
 - `sizeof t[1][0]` of an array of pointers `long *t[2]` is the size of the element (BUG-351).
+- `sizeof(char (*[3])[7])` and other type names with one group give the size of the whole array (BUG-390).
+- Struct members may have up to 12 dimensions, like other arrays; more than four were not handled (BUG-439).
+- `sizeof *((I[2]){ g, g + 1 })[1]`, with `I` a typedef'd pointer to an array, is the size of the row (BUG-445).
 - `(*r)[1](3)` of a pointer to an array of function pointers has the prototype of the typedef (BUG-330).
 - An inlined function converts its arguments to the types of its parameters and its result to its own type in every `return` (BUG-414, BUG-298, BUG-372).
 - A function may change `n` and still use the rows of its parameter `p[][n]`: they keep the length they had at entry (BUG-416).

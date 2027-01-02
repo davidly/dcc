@@ -532,14 +532,6 @@ void parse_auto_struct_scalar_initializer(struct Sym *s, int off, int type)
         capture_local_init_expr(s, off, type);
 }
 
-int field_array_elems_from_level(struct FieldDef *fd, int level)
-{
-    struct InitArray a;
-
-    init_array_from_field(&a, fd);
-    return init_array_elems_from_level(&a, level);
-}
-
 static void parse_auto_struct_array_leaf_initializer(struct Sym *s, int off, int elem_type)
 {
     if ((elem_type & TYPE_STRUCT) && type_ptr_depth(elem_type) == 0)

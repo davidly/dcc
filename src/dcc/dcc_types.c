@@ -736,7 +736,7 @@ static int field_defs_same(const struct FieldDef *a, const struct FieldDef *b)
         a->is_promoted != b->is_promoted || a->ctype != b->ctype || a->bit_width != b->bit_width ||
         a->bit_shift != b->bit_shift || a->bit_mask != b->bit_mask)
         return 0;
-    for (i = 0; i < 4; ++i)
+    for (i = 0; i < a->dim_count; ++i)
         if (a->dims[i] != b->dims[i])
             return 0;
     return 1;
@@ -1050,7 +1050,7 @@ void parse_struct_definition(int struct_id)
                 field.is_array = 1;
                 if (field.array_len == 0)
                     field.array_len = flen;
-                if (field.dim_count < 4)
+                if (field.dim_count < MAX_ARRAY_DIMS)
                     field.dims[field.dim_count++] = flen;
                 if (!target_size_multiply(bytes, flen, &bytes))
                     error_here("object size exceeds 16-bit address space");
@@ -1066,7 +1066,7 @@ void parse_struct_definition(int struct_id)
                     field.is_array = 1;
                     if (field.array_len == 0)
                         field.array_len = base_typedef.array_dims[ti];
-                    if (field.dim_count < 4)
+                    if (field.dim_count < MAX_ARRAY_DIMS)
                         field.dims[field.dim_count++] =
                             base_typedef.array_dims[ti];
                     if (!target_size_multiply(bytes, base_typedef.array_dims[ti], &bytes))
@@ -1649,9 +1649,9 @@ void skip_type_name_param_list(void)
 /* The type name that parse_type_name_dimensions() read last is `T (**)[N]`. */
 int g_type_name_row;
 
-int parse_type_name_dimensions(int *typep, int *sizep, int *dims)
+/* A type name after its base type `t`. */
+static int parse_type_name_declarator(int t, int *typep, int *sizep, int *dims)
 {
-    int t;
     int sz;
     int n;
     int saw_paren_ptr;
@@ -1664,7 +1664,6 @@ int parse_type_name_dimensions(int *typep, int *sizep, int *dims)
     struct Sym *result_prototype;
 
     g_type_name_row = 0;
-    t = parse_base_type();
     g_funcptr_return_type = 0;
     g_funcptr_result_prototype = NULL;
     saw_paren_ptr = 0;
@@ -1794,6 +1793,30 @@ int parse_type_name_dimensions(int *typep, int *sizep, int *dims)
     g_type_name_row = row || stars + saw_paren_ptr > 2;
     typep[0] = t;
     sizep[0] = sz;
+    return dim_count;
+}
+
+int parse_type_name_dimensions(int *typep, int *sizep, int *dims)
+{
+    return parse_type_name_declarator(parse_base_type(), typep, sizep, dims);
+}
+
+/* The same for the operand of a sizeof. The type table knows the size of a
+ * grouped declarator, `T (*[3])[7]`, that the older fields do not hold. */
+int parse_sizeof_type_name(int *typep, int *sizep, int *dims)
+{
+    int type = parse_base_type();
+    int size = ct_grouped_name_size(g_base_ctype);
+    int dim_count;
+
+    if (size > 0 && g_lex.tok.kind == ')') {
+        *typep = type;
+        *sizep = size;
+        return 0;
+    }
+    dim_count = parse_type_name_declarator(type, typep, sizep, dims);
+    if (size > 0)
+        *sizep = size;
     return dim_count;
 }
 

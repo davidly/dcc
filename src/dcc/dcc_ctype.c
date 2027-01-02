@@ -189,6 +189,19 @@ int ct_count(int t)
     return ct_kind(t) == CT_ARRAY ? ctypes[t].count : 0;
 }
 
+/* The bytes of an object of the type; 0 if they are not known. */
+int ct_size(int t)
+{
+    int count = 1;
+    int size;
+
+    for (; ct_kind(t) == CT_ARRAY; t = ct_target(t))
+        if (ctypes[t].count <= 0 || !target_size_multiply(count, ctypes[t].count, &count))
+            return 0;
+    size = ct_kind(t) == CT_POINTER ? 2 : ct_kind(t) == CT_BASE ? type_size(ctypes[t].target) : 0;
+    return size > 0 && target_size_multiply(count, size, &size) ? size : 0;
+}
+
 /* What a parameter declared with the type has: arrays and functions become pointers. */
 int ct_parameter(int t)
 {
@@ -338,6 +351,7 @@ static int ct_read_declarator(int type);
 #define CT_MAX_DEPTH 200
 static int ct_depth;
 static int ct_reading;      /* a struct body in a declarator reads no declarator again */
+static int ct_unsized;      /* a name read ahead had a sizeof whose size is not known */
 
 /* Skips to the token after the ')' that closes an open '('. */
 static void ct_skip_parenthesis(void)
@@ -458,8 +472,9 @@ static int ct_read_declarator(int type)
 }
 
 /* The type of the declarator at the lexer over the type `base`; 0 if it is not
- * known. Changes nothing: the lexer and the parser's globals are put back. */
-int ct_declarator(int base)
+ * known. Changes nothing: the lexer and the parser's globals are put back.
+ * `end` gets the lexer after the declarator if it is not NULL. */
+static int ct_look_ahead(int base, LexState *end)
 {
     LexState start = lex_save();
     DeclState decl = g_decl;
@@ -476,6 +491,7 @@ int ct_declarator(int base)
     int fields = nfield_defs;
     int enums = nenum_consts;
     int anonymous = g_anon_struct_counter;
+    int unsized = ct_unsized;
     struct StructDef *defs;
     int type;
 
@@ -483,6 +499,7 @@ int ct_declarator(int base)
         return 0;
     ct_depth = 0;
     ct_reading = 1;
+    ct_unsized = 0;
     /* The parser mentions and defines the structs of a parameter list or a
      * bound again, under the same numbers. */
     defs = (struct StructDef *)xmalloc(sizeof(struct_defs));
@@ -490,8 +507,13 @@ int ct_declarator(int base)
     typedef_parse_save(&typedef_state);
     asm_suppress_depth++;
     type = ct_read_declarator(base);
+    if (end != NULL)
+        *end = lex_save();
     asm_suppress_depth--;
     ct_reading = 0;
+    if (ct_unsized)
+        type = 0;
+    ct_unsized = unsized;
     typedef_parse_restore(&typedef_state);
     lex_restore(&start);
     g_decl = decl;
@@ -510,6 +532,59 @@ int ct_declarator(int base)
     nenum_consts = enums;
     g_anon_struct_counter = anonymous;
     return type;
+}
+
+int ct_declarator(int base)
+{
+    return ct_look_ahead(base, NULL);
+}
+
+/* The size of the grouped type name that follows its base type `base` in a
+ * sizeof; 0 if nothing is grouped, or if it is a compound literal. In a
+ * declarator that is itself only read ahead, the lexer moves to the ')' behind
+ * the name, whether its size is known or not: reading it twice at every level
+ * would take exponential time. The name that is not read ahead is read again
+ * for its diagnostics, which makes n nested names cost n * n * n. */
+int ct_grouped_name_size(int base)
+{
+    LexState start = lex_save();
+    LexState end;
+    int reading = ct_reading;
+    int depth = ct_depth;
+    int type = 0;
+
+    while (accept('*'))
+        skip_type_qualifiers();
+    if (base != 0 && g_lex.tok.kind == '(') {
+        int named;
+
+        lex_restore(&start);
+        ct_reading = 0;
+        type = ct_look_ahead(base, &end);
+        ct_reading = reading;
+        ct_depth = depth;
+        lex_restore(&end);
+        named = g_lex.tok.kind == ')';
+        if (named) {
+            next_token();
+        } else if (reading) {
+            /* A syntax error, which the last reading reports. */
+            ct_unsized = 1;
+            return 0;
+        }
+        if (!named || g_lex.tok.kind == '{') {
+            named = 0;
+            type = 0;
+        }
+        if (named && reading) {
+            if (ct_size(type) <= 0)
+                ct_unsized = 1;
+            lex_restore(&end);
+            return ct_size(type);
+        }
+    }
+    lex_restore(&start);
+    return ct_size(type);
 }
 
 /* The pointer levels of a type that has more than the two its code can hold,

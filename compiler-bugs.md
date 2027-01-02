@@ -272,6 +272,9 @@ remaining case needs suppression to survive argument substitution.
 | Found testing BUG-443 (BUG-449) | A local, a static local or a local `extern` of a typedef'd array without a length, `typedef int V[]; V v = { 1, 2, 3 };`, was rejected, or read the wrong place when its elements were pointers to arrays | [tbug449.c](tests/tbug449.c) |
 | Found reviewing BUG-449 (BUG-451) | `T a[];` after a declaration with a length took the length away: `sizeof a` was wrong, and `int a[5]; int a[];` reserved no storage for the array | [tbug451.c](tests/tbug451.c) |
 | Found reviewing BUG-347 (BUG-351) | `sizeof` of an element behind an array of pointers (`long *t[2]`: `sizeof t[1][0]`) gave the size of the pointer | [tbug351.c](tests/tbug351.c) |
+| Found reviewing BUG-386 (BUG-390) | `sizeof` of a type name with a grouped declarator (`sizeof(char (*[3])[7])`, `sizeof(int (*[4])(int))`, `sizeof(int ([3]))`) gave the size of one pointer | [tbug390.c](tests/tbug390.c), [tsizety.c](tests/tsizety.c) |
+| Found reviewing BUG-431 (BUG-439) | A struct member of more than four dimensions kept four of them: `sizeof s.a[1]` was wrong, and its elements and its braced initializer were rejected | [tsizety.c](tests/tsizety.c) |
+| Found reviewing BUG-431 (BUG-445) | `sizeof *((I[2]){ g, g + 1 })[1]`, with `I` a typedef'd pointer to an array, was the size of one element, not of the row | [tbug445.c](tests/tbug445.c) |
 | Reviewing BUG-426 (BUG-428) | In a function like `ashot` of `wumpus.c` an arrow that misses ended in the branch of a hit: a kernel jumped to a label of another function | [test_kernel_labels.py](scripts/tests/test_kernel_labels.py) |
 | Reviewing BUG-426 (BUG-429) | dccpeep dropped the argument of a `__fastcall` function called behind a test, `if (a < 2) return f(a);`: the liveness ignored a conditional jump out of the function | [test_dccpeep_live_bool.py](scripts/tests/test_dccpeep_live_bool.py) |
 | Reviewing z80-combine (BUG-426) | dccpeep dropped a Boolean constant that only the jump target of its test reads: an inlined function returned whatever HL held | [tcnstjmp.c](tests/tcnstjmp.c) |
@@ -561,12 +564,6 @@ loop enters it again after the last step, or a compound literal in the loop writ
 the counter or takes its address (`narrow_for_counter_is_byte_safe`). Found
 reviewing BUG-375. Reproducer: [bug380.c](tests/known-bugs/bug380.c).
 
-## BUG-390
-
-`sizeof` of a type name that is an array of pointers to arrays (`sizeof(char (*[3])[7])`)
-gives the size of one pointer. The `sizeof` of an object with that type is right.
-Found reviewing BUG-386. Reproducer: [bug390.c](tests/known-bugs/bug390.c).
-
 ## BUG-395
 
 A call through `*` of a sum, a comma or a `?:` that holds the address of a function
@@ -677,17 +674,24 @@ rejected (DCC-E1104). Found testing `sizeof`. Reproducer: [bug437.c](tests/known
 `p = *((const int8_t[1][2][3]){ ... })` reads outside the literal. Found reviewing BUG-431.
 Reproducer: [bug444.c](tests/known-bugs/bug444.c).
 
-## BUG-445
-
-`sizeof *((I[2]){ g, g + 1 })[1]`, with `I` a typedef'd pointer to `int8_t[3]`, is the size of one
-element, not of the row. Found reviewing BUG-431. Reproducer:
-[bug445.c](tests/known-bugs/bug445.c).
-
 ## BUG-446
 
 A pointer to an array of pointers to arrays, `int16_t (*(*v)[2])[2]`, is rejected (DCC-E1104). A
 typedef of the inner pointer avoids it. Found reviewing BUG-431. Reproducer:
 [bug446.c](tests/known-bugs/bug446.c).
+
+## BUG-447
+
+A value behind a compound literal of typedef'd pointers to arrays, `((I[2]){ g, g + 1 })[1][0][2]`,
+is rejected (DCC-E1002); so is `(*(I){ g })[1]`. Found testing `sizeof`. Reproducer:
+[bug447.c](tests/known-bugs/bug447.c).
+
+## BUG-448
+
+The type name of a compound literal puts the length of a typedef'd array before its own: `(T[2]){ ... }`
+with `int16_t T[3]` gets the rows of `int16_t[3][2]`, and `(T[]){ ... }` loses a length. `sizeof` of its
+rows is wrong and `((T[2]){ ... })[1][1]` is rejected. Found testing `sizeof`. Reproducer:
+[bug448.c](tests/known-bugs/bug448.c).
 
 ## Tracking new bugs
 
@@ -725,7 +729,6 @@ the bug ID to its section and use `—` for an issue number that has yet to be a
 | [BUG-366](#bug-366) | — | compile error | An array of pointers to a function type from a typedef is rejected |
 | [BUG-377](#bug-377) | — | wrong result | A `const` local takes the value of an enumerator that a variable hides |
 | [BUG-380](#bug-380) | — | wrong result | A loop counter is kept in a byte although a `goto` or a compound literal takes it over 255 |
-| [BUG-390](#bug-390) | — | wrong result | `sizeof` of the type name of an array of pointers to arrays gives the size of one pointer |
 | [BUG-395](#bug-395) | — | wrong result | A call through `*(&f + k)` of a function pointer jumps to the wrong address |
 | [BUG-405](#bug-405) | — | compile time | Nested members of struct results take exponential time to compile |
 | [BUG-406](#bug-406) | — | compile time | `-gline` writes millions of location records for `tcapblk.c` |
@@ -744,5 +747,6 @@ the bug ID to its section and use `—` for an issue number that has yet to be a
 | [BUG-437](#bug-437) | — | compile error | A compound literal with a grouped declarator as its type name is rejected |
 | [BUG-438](#bug-438) | — | compile error | `sizeof(enum { ... })` outside nested blocks is rejected |
 | [BUG-444](#bug-444) | — | wrong result | `*` of a compound literal with three dimensions reads the wrong place |
-| [BUG-445](#bug-445) | — | wrong result | `sizeof` of a row behind an element of a compound literal is the size of one element |
 | [BUG-446](#bug-446) | — | compile error | `int16_t (*(*v)[2])[2]` is rejected |
+| [BUG-447](#bug-447) | — | compile error | A value behind a compound literal of typedef'd pointers to arrays is rejected |
+| [BUG-448](#bug-448) | — | wrong result | The rows of a compound literal `(T[2]){ ... }` with a typedef'd array `T` have the wrong length |

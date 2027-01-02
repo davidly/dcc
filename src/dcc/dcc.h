@@ -498,7 +498,7 @@ struct FieldDef {
     int elem_type;
     int elem_size;
     int dim_count;
-    int dims[4];
+    int dims[MAX_ARRAY_DIMS];
     int parent_struct_id; /* which struct/union owns this field */
     int is_anonymous;   /* unnamed C11 struct/union member; owns layout/init slot */
     int is_promoted;    /* synthetic lookup alias through an anonymous member */
@@ -954,6 +954,8 @@ int ct_base(int code);
 int ct_kind(int t);
 int ct_target(int t);
 int ct_count(int t);
+int ct_size(int t);
+int ct_grouped_name_size(int base);
 int ct_code(int t);
 int ct_declarator(int base);
 int ct_declarator_if_needed(int base);
@@ -991,6 +993,7 @@ void advance_pointer_qualifiers(void);
 void skip_type_name_param_list(void);
 int parse_type_name_decl(int *typep, int *sizep);
 int parse_type_name_dimensions(int *typep, int *sizep, int *dims);
+int parse_sizeof_type_name(int *typep, int *sizep, int *dims);
 
 /* ---- constexpr ---- */
 int parse_typed_const_int_expr(void);
@@ -1148,7 +1151,6 @@ int init_array_designators(const struct InitArray *a, int *level);
 int init_array_brace_level(const struct InitArray *a, int level, int pos);
 int init_array_string_level(const struct InitArray *a, int level, int pos);
 int sym_array_total_elems(struct Sym *s);
-int field_array_elems_from_level(struct FieldDef *fd, int level);
 void parse_auto_array_scalar_initializer(struct Sym *s, int elem_type, int *np);
 void parse_auto_array_initializer_level(struct Sym *s, int elem_type, int *np, int level);
 void parse_auto_array_initializer_list(struct Sym *s, int elem_type);
