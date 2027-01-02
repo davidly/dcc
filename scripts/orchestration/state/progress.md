@@ -943,3 +943,13 @@ Probes and generators for the parked sizeof step: repro-s6/probes (362 programs)
 - Landing 7 took five reviews. The last fault (Q1) was made by the cure for a rare slow inline body: after such a change, review again.
 - Not done: the old type globals are still read, and the unused 2-byte array slot needs kernels that compare relative offsets (39 rows rise without it).
 - Next: `execute-type-representation-4.md` (coverage of the compiler to find dead code, rest of landing 8). Tools cvise, csmith and the LLVM tools are on all three hosts.
+- Landed: 6, 7 and 8 pushed as e5d51ba8, CI green (run 53275081063).
+
+2027-01-02: dead-code session (execute-type-representation-4.md, steps 1 to 3) CANCELLED by the user during step 1: only 188 of 6171 functions never run in the suites. Nothing was deleted from src/dcc, nothing committed or pushed. Worktree dead (branch bind/dead-code, main e5d51ba8) holds, uncommitted: scripts/orchestration/covsplit.py (coverage tool, self-test passes) and BUG-457 (known-bugs, compiler-bugs.md; next free number 458). Result of the suites run: build/cov-full1-out there. Scratch: ~/dcc-wt/scratch-dead (mx, mf, csmith programs, apps/run.sh for z80-cpm-dcc-apps). The run over the older corpora was stopped at about 21 of 134 chunks and its results are gone.
+
+2027-01-02: planned the next milestone, 100% AST coverage: execute-ast100.md (two landings: six small causes, then block enums). Causes traced; material in repro-s6/ast100.
+
+## CURRENT STATE / WHERE TO RESUME (2027-01-02, landing A of execute-ast100.md; supersedes the entries above)
+- Landing A: subscript steps past the declared rows (M5), reversed string subscripts (M4) and struct results into block objects (MX) are decided where the code is made. Report `reports/ast100.md`. Coverage 99.37% common, 97.90% all tests, 424 events. Rows of tstrcall and tnestfp lowered, none raised.
+- Taken out after reviews: the volatile initializer (M1) and the scan of inline bodies (A5, A2; branch `ast100-inline-scan-parked`, `reports/A100-cr2.md` has the open fault).
+- Next: landing B (A10, block enumerators) on `bind/ast100-b`, committed and proved, review 1 BLOCKING (`reports/B100-cr.md`).
