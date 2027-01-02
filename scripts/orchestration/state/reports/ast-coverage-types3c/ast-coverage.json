@@ -1,0 +1,362 @@
+{
+ "baseline": "B0",
+ "corpus": {
+  "common": 4261,
+  "dropped_groups": [],
+  "excluded": {
+   "B0": 0,
+   "OLD": 548,
+   "now": 560
+  }
+ },
+ "keys": 74,
+ "labels": {
+  "B0": {
+   "apps": 66096,
+   "apps_by_key": {
+    "A1.hidden_sym": 1281,
+    "A1.ident_hidden": 1275,
+    "A1.mir_ident_name_hidden": 27,
+    "A1.mir_ident_symbol_hidden": 1266,
+    "A10.block_enum_shadowed": 12,
+    "A10.block_enum_value": 21,
+    "A12.call_result_int": 36,
+    "A13.unique_field": 153,
+    "A13.unique_field_ambiguous": 567,
+    "A2.base_unresolved": 2983,
+    "A2.deferred_types_binary": 2845,
+    "A2.deferred_types_cond": 590,
+    "A4.by_form_hidden": 1008,
+    "A4.by_form_unresolved": 410,
+    "A4.reverse_pending": 386,
+    "A5.ident_type_int": 3408,
+    "A5.sz_deferred_declined": 1635,
+    "A5.sz_deferred_ident_type": 1666,
+    "A7.peek_differs": 1737,
+    "D.conversion_type": 727,
+    "D.incdec_type": 1569,
+    "D.member_address": 567,
+    "D.operand_types": 1852,
+    "D.pointer_difference": 849,
+    "D.sizeof": 1624,
+    "M1.object_rebind": 9,
+    "M11.probe_home": 958,
+    "M2.declared_constant": 294,
+    "M2.merge_to_load": 414,
+    "M2.retype_address": 2283,
+    "M2.retype_load": 504,
+    "M2.retype_store": 333,
+    "M2.retype_untyped": 3676,
+    "M2.struct_load_addr": 60,
+    "M3.deferred_sizeof": 1624,
+    "M3.register": 876,
+    "M3.resolve": 876,
+    "M4.apply_member_metadata": 555,
+    "M4.infer_pointee": 1921,
+    "M4.member_address": 180,
+    "M4.member_retry": 30,
+    "M4.retry_metadata": 30,
+    "M5.array_subscript": 2569,
+    "M5.index_address": 1485,
+    "M5.index_load_type": 9,
+    "M5.index_stride": 903,
+    "M5.pointer_offset_scaling": 1287,
+    "M6.binary_types": 1677,
+    "M6.deferred_const_extend": 246,
+    "M6.float_types": 30,
+    "M6.refresh_args": 309,
+    "M6.scoped_types": 1573,
+    "M6.widening": 30,
+    "M7.pointer_difference": 63,
+    "M8.conversion": 420,
+    "M8.incdec": 1164,
+    "MX.call_arg_types": 21,
+    "MX.funcptr_call": 18,
+    "MX.struct_call_store": 15,
+    "MX.struct_unary_elide": 192,
+    "P1.for_probe": 1311,
+    "P1.for_probe_mir": 1311,
+    "P2.block_probe": 1960,
+    "P2.block_probe_mir": 1960,
+    "P3.decl_neutralized": 1272,
+    "P3.decl_preserved": 1876,
+    "P3.neutralize_since": 1278
+   },
+   "bookkeeping": {
+    "M1.alias_noted": [
+     81149,
+     2008
+    ],
+    "M1.alias_rewrite": [
+     11180,
+     1999
+    ]
+   },
+   "by_family": {
+    "A": {
+     "apps": 21306,
+     "events": 2137159
+    },
+    "D": {
+     "apps": 7188,
+     "events": 142015
+    },
+    "M": {
+     "apps": 26388,
+     "events": 687635
+    },
+    "MX": {
+     "apps": 246,
+     "events": 267
+    },
+    "P": {
+     "apps": 10968,
+     "events": 401048
+    }
+   },
+   "by_key": {
+    "A1.hidden_sym": 40557,
+    "A1.ident_hidden": 167496,
+    "A1.mir_ident_name_hidden": 321,
+    "A1.mir_ident_symbol_hidden": 59268,
+    "A10.block_enum_shadowed": 45,
+    "A10.block_enum_value": 435,
+    "A12.call_result_int": 474,
+    "A13.unique_field": 1569,
+    "A13.unique_field_ambiguous": 4335,
+    "A2.base_unresolved": 266760,
+    "A2.deferred_types_binary": 200703,
+    "A2.deferred_types_cond": 2763,
+    "A4.by_form_hidden": 12420,
+    "A4.by_form_unresolved": 5698,
+    "A4.reverse_pending": 2373,
+    "A5.ident_type_int": 1163075,
+    "A5.sz_deferred_declined": 36543,
+    "A5.sz_deferred_ident_type": 15672,
+    "A7.peek_differs": 156652,
+    "D.conversion_type": 1385,
+    "D.incdec_type": 17175,
+    "D.member_address": 1542,
+    "D.operand_types": 75485,
+    "D.pointer_difference": 1410,
+    "D.sizeof": 45018,
+    "M1.object_rebind": 48,
+    "M11.probe_home": 3005,
+    "M2.declared_constant": 372,
+    "M2.merge_to_load": 513,
+    "M2.retype_address": 189441,
+    "M2.retype_load": 1086,
+    "M2.retype_store": 864,
+    "M2.retype_untyped": 395703,
+    "M2.struct_load_addr": 93,
+    "M3.deferred_sizeof": 11033,
+    "M3.register": 5109,
+    "M3.resolve": 5109,
+    "M4.apply_member_metadata": 873,
+    "M4.infer_pointee": 10951,
+    "M4.member_address": 267,
+    "M4.member_retry": 30,
+    "M4.retry_metadata": 30,
+    "M5.array_subscript": 21080,
+    "M5.index_address": 9438,
+    "M5.index_load_type": 9,
+    "M5.index_stride": 1677,
+    "M5.pointer_offset_scaling": 6384,
+    "M6.binary_types": 13008,
+    "M6.deferred_const_extend": 360,
+    "M6.float_types": 36,
+    "M6.refresh_args": 537,
+    "M6.scoped_types": 7141,
+    "M6.widening": 33,
+    "M7.pointer_difference": 78,
+    "M8.conversion": 600,
+    "M8.incdec": 2727,
+    "MX.call_arg_types": 24,
+    "MX.funcptr_call": 18,
+    "MX.struct_call_store": 18,
+    "MX.struct_unary_elide": 207,
+    "P1.for_probe": 16587,
+    "P1.for_probe_mir": 5529,
+    "P2.block_probe": 226452,
+    "P2.block_probe_mir": 75484,
+    "P3.decl_neutralized": 6684,
+    "P3.decl_preserved": 63595,
+    "P3.neutralize_since": 6717
+   },
+   "compiles": 4261,
+   "events": 3368124,
+   "failures": 87,
+   "free": {
+    "extended": [
+     201,
+     609
+    ],
+    "fuzz-BLK1": [
+     0,
+     597
+    ],
+    "fuzz-BLK2": [
+     0,
+     600
+    ],
+    "tests": [
+     72,
+     2455
+    ]
+   },
+   "free_total": 273,
+   "rev": "unknown",
+   "subject": "d233e20f Add DCC_BIND_STATS counters and the bind-stats census (B0)"
+  },
+  "OLD": {
+   "apps": 114,
+   "apps_by_key": {
+    "A10.block_enum_shadowed": 9,
+    "A10.block_enum_value": 18,
+    "A2.base_unresolved": 3,
+    "A2.deferred_types_binary": 3,
+    "A5.ident_type_int": 3,
+    "M1.object_rebind": 3,
+    "M4.infer_pointee": 30,
+    "M5.index_stride": 27,
+    "M6.scoped_types": 3,
+    "MX.struct_call_store": 15
+   },
+   "bookkeeping": {
+    "M1.alias_noted": [
+     81155,
+     2008
+    ],
+    "M1.alias_rewrite": [
+     11231,
+     1999
+    ]
+   },
+   "by_family": {
+    "A": {
+     "apps": 36,
+     "events": 418
+    },
+    "M": {
+     "apps": 63,
+     "events": 75
+    },
+    "MX": {
+     "apps": 15,
+     "events": 18
+    }
+   },
+   "by_key": {
+    "A10.block_enum_shadowed": 42,
+    "A10.block_enum_value": 310,
+    "A2.base_unresolved": 3,
+    "A2.deferred_types_binary": 3,
+    "A5.ident_type_int": 60,
+    "M1.object_rebind": 3,
+    "M4.infer_pointee": 36,
+    "M5.index_stride": 33,
+    "M6.scoped_types": 3,
+    "MX.struct_call_store": 18
+   },
+   "compiles": 4261,
+   "events": 511,
+   "failures": 54,
+   "free": {
+    "extended": [
+     609,
+     609
+    ],
+    "fuzz-BLK1": [
+     576,
+     597
+    ],
+    "fuzz-BLK2": [
+     591,
+     600
+    ],
+    "tests": [
+     2386,
+     2455
+    ]
+   },
+   "free_total": 4162,
+   "rev": "unknown",
+   "subject": "7c880a43 Keep a Boolean that only the jump target of its test reads in dccpeep (BUG-426)"
+  },
+  "now": {
+   "apps": 114,
+   "apps_by_key": {
+    "A10.block_enum_shadowed": 9,
+    "A10.block_enum_value": 18,
+    "A2.base_unresolved": 3,
+    "A2.deferred_types_binary": 3,
+    "A5.ident_type_int": 3,
+    "M1.object_rebind": 3,
+    "M4.infer_pointee": 30,
+    "M5.index_stride": 27,
+    "M6.scoped_types": 3,
+    "MX.struct_call_store": 15
+   },
+   "bookkeeping": {
+    "M1.alias_noted": [
+     81155,
+     2008
+    ],
+    "M1.alias_rewrite": [
+     11231,
+     1999
+    ]
+   },
+   "by_family": {
+    "A": {
+     "apps": 36,
+     "events": 418
+    },
+    "M": {
+     "apps": 63,
+     "events": 75
+    },
+    "MX": {
+     "apps": 15,
+     "events": 18
+    }
+   },
+   "by_key": {
+    "A10.block_enum_shadowed": 42,
+    "A10.block_enum_value": 310,
+    "A2.base_unresolved": 3,
+    "A2.deferred_types_binary": 3,
+    "A5.ident_type_int": 60,
+    "M1.object_rebind": 3,
+    "M4.infer_pointee": 36,
+    "M5.index_stride": 33,
+    "M6.scoped_types": 3,
+    "MX.struct_call_store": 18
+   },
+   "compiles": 4261,
+   "events": 511,
+   "failures": 54,
+   "free": {
+    "extended": [
+     609,
+     609
+    ],
+    "fuzz-BLK1": [
+     576,
+     597
+    ],
+    "fuzz-BLK2": [
+     591,
+     600
+    ],
+    "tests": [
+     2386,
+     2455
+    ]
+   },
+   "free_total": 4162,
+   "rev": "unknown",
+   "subject": "8a6e6657 Keep typedefs over array bounds, and more rows of typedef'd pointers (BUG-442, BUG-443)"
+  }
+ }
+}

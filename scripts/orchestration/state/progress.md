@@ -924,3 +924,11 @@ Probes and generators for the parked sizeof step: repro-s6/probes (362 programs)
 - New tools on main (724b68b6, CI green on all systems): `peepsplit.py` (optimized code of two trees) and `perfsplit.py` (performance rows of two trees, `--apply` lowers them); both spread over all hosts and learn their speeds.
 - BUG-426, 428 and 429 are fixed on `bind/b426`, code commit 7c880a43. Report `reports/bug426.md`: 36 rows lowered, none raised, coverage unchanged (97.7%, 511 events). Two reviews; the first found a blocking fault (jumps out of the function), fixed. Recorded, open: BUG-430. Next free bug number: BUG-431.
 - Next: landings 3, 6, 7 and 8 of `execute-type-representation-3.md`.
+
+- 2027-01-02: BUG-426/428/429 pushed (bc7295db), CI green. Landing 3 of execute-type-representation-3.md started in ~/dcc-wt/l3.
+
+## CURRENT STATE / WHERE TO RESUME (2027-01-02, landing 3 of the type representation; supersedes the entries above)
+- Landing 3 (rows from the type table) is done on `bind/rows-ctype-4`, code commit 7f5c67eb. Report `reports/types3.md`. Fixed: BUG-431, 432, 440, 351, 442, 443, 449, 451. Coverage unchanged (97.7%, 511 events). Full matrix of 36774 programs: 0 worse than the parent, 11002 newly right.
+- Review 4 ended NON-BLOCKING. Left: `typedef wchar_t C[]; C g = L"hey";` was refused and now has the wrong length, like plain `wchar_t g[]` (BUG-306).
+- Landings 6 (`bind/sizeof-ctype`, ~/dcc-wt/l6) and 7 (`bind/func-types`, ~/dcc-wt/l7) are committed on top of it, but their checks and the review of 7 are still to do. Matrix tools: `repro-s6/types/mx.py`, `mf.py`, `mxsplit.py`.
+- Landing 8: only `Sym.addr_cache_offset` and `Sym.has_addr_cache` have no reader; the other old globals are still read.
