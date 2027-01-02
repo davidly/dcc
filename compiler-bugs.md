@@ -624,6 +624,14 @@ dccpeep joins reads of a volatile global word: for `volatile int w;` the call
 `dccpeep.c` does not ask whether the symbol is volatile. No reproducer is kept, as
 the output of a program does not show it. Found reviewing z80-combine.
 
+## BUG-430
+
+`dccpeep -Os` can make a function read its first argument from the wrong place. When the load of
+the argument has become `call __la2` (`pass_larg_stubs`), `pass_unused_iy_save` sees no use of
+the frame above IX and deletes `push iy`. The argument moves from IX+6 to IX+4, and `__la2` still
+reads IX+6. The default `-Ot` is right. Found reviewing BUG-426. No small reproducer yet; the
+known-bug runner does not use `-Os`.
+
 ## Tracking new bugs
 
 Use the [known-bug workflow](tests/known-bugs/README.md) to park a reproducer
@@ -672,3 +680,4 @@ the bug ID to its section and use `—` for an issue number that has yet to be a
 | [BUG-424](#bug-424) | — | wrong result | A parameter bound that calls through an expression is not evaluated |
 | [BUG-425](#bug-425) | — | compile error | A parameter bound that starts with `*` is rejected |
 | [BUG-427](#bug-427) | — | wrong result | dccpeep joins reads of a volatile global word |
+| [BUG-430](#bug-430) | — | wrong result | `dccpeep -Os` deletes a save of IY although a shared stub reads the argument above it |
