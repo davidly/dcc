@@ -634,6 +634,12 @@ the frame above IX and deletes `push iy`. The argument moves from IX+6 to IX+4, 
 reads IX+6. The default `-Ot` is right. Found reviewing BUG-426. No small reproducer yet; the
 known-bug runner does not use `-Os`.
 
+## BUG-433
+
+A parameter that is an array of rows of `void *` (`void *p[][3]`) steps its rows by three bytes instead
+of six: `p[1][2]` reads the wrong pointer. An object `void *v[2][3]` works. Found deriving the rows of
+a node from its type. Reproducer: [bug433.c](tests/known-bugs/bug433.c).
+
 ## Tracking new bugs
 
 Use the [known-bug workflow](tests/known-bugs/README.md) to park a reproducer
@@ -683,3 +689,4 @@ the bug ID to its section and use `—` for an issue number that has yet to be a
 | [BUG-425](#bug-425) | — | compile error | A parameter bound that starts with `*` is rejected |
 | [BUG-427](#bug-427) | — | wrong result | dccpeep joins reads of a volatile global word |
 | [BUG-430](#bug-430) | — | wrong result | `dccpeep -Os` deletes a save of IY although a shared stub reads the argument above it |
+| [BUG-433](#bug-433) | — | wrong result | The rows of a parameter `void *p[][3]` are half as long as they should be |
