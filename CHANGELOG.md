@@ -180,6 +180,7 @@
 - `typedef B *Q`, with `B` an array of pointers to pointers, is a pointer and can be initialized and assigned, and
   arrays of and pointers to such pointers have the right rows (BUG-443).
 - A local of a typedef'd array without a length, `typedef int V[]; V v = { 1, 2, 3 };`, takes it from the initializer (BUG-449).
+- A later `T a[];` or `extern T a[];` keeps the length of the array (BUG-451).
 - `sizeof t[1][0]` of an array of pointers `long *t[2]` is the size of the element (BUG-351).
 - `(*r)[1](3)` of a pointer to an array of function pointers has the prototype of the typedef (BUG-330).
 - An inlined function converts its arguments to the types of its parameters and its result to its own type in every `return` (BUG-414, BUG-298, BUG-372).

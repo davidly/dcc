@@ -204,8 +204,9 @@ static void decl_take_open_typedef(int type, int *arrlen, int *stride)
 /* The element count of an array whose first dimension its initializer gives:
  *     char data[] = { 'a', 'b', 0 };
  * completes g_last_array_dims[0] and returns the total, or `arrlen` when the
- * declarator is anything else. The lexer stays on the `=`. */
-static int decl_omitted_extent(int type, int arrlen)
+ * declarator is anything else. The lexer stays on the `=`. An `extern` takes
+ * it from the declaration of `name` at file scope. */
+static int decl_omitted_extent(const char *name, int type, int arrlen)
 {
     int inner = 1;
     int elem_count;
@@ -214,11 +215,16 @@ static int decl_omitted_extent(int type, int arrlen)
     int di;
     int rows;
 
-    if (arrlen != 0 || g_last_array_dim_count <= 0 || g_lex.tok.kind != '=')
+    if (arrlen != 0 || g_last_array_dim_count <= 0 ||
+        (g_lex.tok.kind != '=' && !g_decl.is_extern))
         return arrlen;
     for (di = 1; di < g_last_array_dim_count; ++di) {
         if (g_last_array_dims[di] > 0)
             inner *= g_last_array_dims[di];
+    }
+    if (g_decl.is_extern) {
+        g_last_array_dims[0] = declared_array_length(find_global(name));
+        return g_last_array_dims[0] * inner;
     }
 
     /* An array-typedef element holds its own element count per row; the
@@ -335,7 +341,7 @@ static enum DeclResolveStatus decl_parse_declarator(const struct DeclEnv *env,
     arrlen = total_elems;
 
     if (arrlen == 0)
-        total_elems = arrlen = decl_omitted_extent(r->type, arrlen);
+        total_elems = arrlen = decl_omitted_extent(r->source_name, r->type, arrlen);
 
     /* Only the code-generation body clamps a negative stride. */
     if (capturing && first_stride_bytes <= 0)
@@ -383,7 +389,7 @@ static enum DeclResolveStatus decl_parse_static_declarator(const struct DeclBase
         g_vla_pending = 0;
         arrlen = 0;
     }
-    arrlen = decl_omitted_extent(r->type, arrlen);
+    arrlen = decl_omitted_extent(r->source_name, r->type, arrlen);
     total_elems = arrlen;
     decl_compose_typedef_array(r->type, &arrlen, &total_elems);
 

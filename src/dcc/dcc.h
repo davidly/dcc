@@ -1014,6 +1014,7 @@ struct Sym *find_global(const char *name);
 int global_bound_name(const struct Sym *symbol, char *out, size_t size);
 struct Sym *find_sym(const char *name);
 int is_global_char_array_sym(struct Sym *s);
+int declared_array_length(const struct Sym *s);
 struct Sym *add_global(const char *name, int type, int storage);
 void drop_globals_from(int first);
 void drop_strings_from(int first);

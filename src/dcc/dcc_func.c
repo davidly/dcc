@@ -4420,6 +4420,8 @@ void parse_function_or_global(int base_type)
             }
 
             if (dim_count > 0) {
+                if (dims[0] == 0)
+                    dims[0] = declared_array_length(find_global(name));
                 first_dim = dims[0];
 
                 total_count = 1;
@@ -4440,10 +4442,11 @@ void parse_function_or_global(int base_type)
                 array_typedef.array_dim_count > 0 && !pointer_over_array_typedef) {
                 total_count = 1;
                 for (i = 0; i < array_typedef.array_dim_count; ++i) {
-                    dims[dim_count++] = array_typedef.array_dims[i];
-                    if (!target_size_multiply(total_count,
-                                              array_typedef.array_dims[i],
-                                              &total_count))
+                    dims[i] = array_typedef.array_dims[i];
+                    if (i == 0 && dims[0] == 0)
+                        dims[0] = declared_array_length(find_global(name));
+                    ++dim_count;
+                    if (!target_size_multiply(total_count, dims[i], &total_count))
                         total_count = 0;
                 }
                 arrlen = dims[0];

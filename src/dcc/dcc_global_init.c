@@ -2068,6 +2068,8 @@ void parse_global_init_list(struct Sym *s)
             s->size = n;
             s->array_len = n;
             s->elem_size = 1;
+            if (s->dim_count == 1)
+                s->dims[0] = n;
         } else if (n < s->size) {
             grow_init_cap(s, n + 1);
             sprintf(s->init_labels[n], "0");

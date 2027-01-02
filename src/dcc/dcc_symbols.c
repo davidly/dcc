@@ -751,6 +751,13 @@ int is_global_char_array_sym(struct Sym *s)
 static struct SymTablesSave *g_sym_save_top;
 static void sym_claim_init_buffers(const struct Sym *s);
 
+/* The length of an array that an earlier declaration gave, which a
+ * later `T a[];` does not take away; 0 if there is none. */
+int declared_array_length(const struct Sym *s)
+{
+    return s != NULL && s->is_array && s->dim_count > 0 ? s->dims[0] : 0;
+}
+
 struct Sym *add_global(const char *name, int type, int storage)
 {
     struct Sym *s;
