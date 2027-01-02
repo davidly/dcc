@@ -56,6 +56,7 @@ typedef struct PeepRunStats {
 typedef struct PeepLabelIndexEntry {
     const char *name;
     int line;
+    int next;       /* the next label with the same hash, in line order */
 } PeepLabelIndexEntry;
 
 typedef enum PeepLineKind {
@@ -219,6 +220,7 @@ typedef struct PeepIndexes {
     unsigned long version;
     unsigned long line_info_version;
     unsigned long flow_version;
+    int label_buckets[PEEP_JUMPREF_HASH_SIZE];
     int jumpref_buckets[PEEP_JUMPREF_HASH_SIZE];
     PeepJumpLabelGroup *jumpref_groups;
     int jumpref_group_count;
@@ -244,7 +246,6 @@ typedef struct PeepEditTransaction {
     char **debug_metadata;
     char *trailing_debug_metadata;
     int line_count;
-    unsigned long version;
     PeepRunStats stats;
     int active;
 } PeepEditTransaction;

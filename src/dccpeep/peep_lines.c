@@ -65,7 +65,6 @@ void peep_edit_begin(PeepEditTransaction *transaction)
         exit(1);
     }
     transaction->line_count = nlines;
-    transaction->version = peep_context.program_version;
     transaction->stats = peep_context.stats;
     transaction->active = 1;
     for (i = 0; i < nlines; ++i) {
@@ -112,7 +111,7 @@ void peep_edit_rollback(PeepEditTransaction *transaction)
     }
     trailing_debug_metadata = transaction->trailing_debug_metadata;
     transaction->trailing_debug_metadata = NULL;
-    peep_context.program_version = transaction->version + 1;
+    ++peep_context.program_version;
     peep_context.stats = transaction->stats;
     peep_edit_discard_snapshot(transaction);
 }

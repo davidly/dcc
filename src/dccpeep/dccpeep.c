@@ -3119,107 +3119,131 @@ static int peep_value_effects(int at, const PeepLineInfo *info,
     return unknown;
 }
 
-int peep_values_dead_after(int line, unsigned registers, unsigned flags)
+/* Solve which registers (low 16 bits) and flags (high 16 bits) each line of a
+ * function needs on entry, by one backward data flow. */
+static void solve_values_live(int start, int end, unsigned *live)
 {
-    unsigned *visited;
-    unsigned *waiting;
-    int *pending;
-    int count = 0;
-    int dead = 1;
-    int func_start, func_end;
+    enum { ORDINARY, EXCHANGE, FIXED };
     unsigned return_clobbers = PEEP_REG_A | PEEP_REG_BC |
         ((PEEP_FLAG_C | PEEP_FLAG_Z | PEEP_FLAG_S | PEEP_FLAG_PV) << 16);
-    int scan;
+    unsigned *reads = malloc((size_t)(end - start) * sizeof(*reads));
+    unsigned *writes = malloc((size_t)(end - start) * sizeof(*writes));
+    unsigned char *kind = calloc((size_t)(end - start), 1);
+    int returns_known = 0;
+    int opaque = reads == NULL || writes == NULL || kind == NULL;
+    int at, changed;
+
+    for (at = start; at < end; ++at) {
+        live[at] = 0;
+        if (strcmp(lines[at], "; dcc user asm begin") == 0)
+            opaque = 1;
+        if (!returns_known && strstr(lines[at], "@dcc.return-")) {
+            returns_known = 1;
+            if (strstr(lines[at], "@dcc.return-void"))
+                return_clobbers |= PEEP_REG_DE | PEEP_REG_HL;
+            else if (strstr(lines[at], "@dcc.return-word"))
+                return_clobbers |= PEEP_REG_DE;
+            else
+                returns_known = 0;
+        }
+    }
+    for (at = start; at < end; ++at) {
+        const PeepLineInfo *info = opaque ? NULL : peep_line_info(at);
+
+        if (info == NULL) {
+            live[at] = ~0u;
+            if (!opaque)
+                kind[at - start] = FIXED;
+            continue;
+        }
+        /* __real and __pchr are the stack-argument entries of realloc and
+         * putchar. */
+        if (peep_call_uses_stack_args_only(lines[at]) ||
+            peep_calls_runtime(at, "call __real") || peep_calls_runtime(at, "call __pchr")) {
+            kind[at - start] = FIXED;
+        } else if (eq(at, "ret")) {
+            /* C returns expose DE:HL, a word return only HL. A, BC and flags
+             * are caller-clobbered. */
+            kind[at - start] = FIXED;
+            live[at] = ~return_clobbers;
+        } else if (eq(at, "ex de,hl")) {
+            kind[at - start] = EXCHANGE;
+        } else if (peep_value_effects(at, info, &reads[at - start], &writes[at - start])) {
+            kind[at - start] = FIXED;
+            live[at] = ~0u;
+        }
+    }
+    do {
+        changed = 0;
+        for (at = end - 1; !opaque && at >= start; --at) {
+            const PeepFlowLine *flow = peep_flow_line(at);
+            unsigned out = flow->successor_count ? 0 : ~0u;
+            int successor;
+
+            if (kind[at - start] == FIXED)
+                continue;
+            for (successor = 0; successor < flow->successor_count; ++successor) {
+                int next = flow->successors[successor];
+
+                out |= next < start || next >= end ? ~0u : live[next];
+            }
+            if (kind[at - start] == EXCHANGE) {
+                unsigned in = out & ~(PEEP_REG_DE | PEEP_REG_HL);
+
+                if (out & PEEP_REG_D) in |= PEEP_REG_H;
+                if (out & PEEP_REG_E) in |= PEEP_REG_L;
+                if (out & PEEP_REG_H) in |= PEEP_REG_D;
+                if (out & PEEP_REG_L) in |= PEEP_REG_E;
+                out = in;
+            } else {
+                out = reads[at - start] | (out & ~writes[at - start]);
+            }
+            if (out != live[at]) {
+                live[at] = out;
+                changed = 1;
+            }
+        }
+    } while (changed);
+    free(kind);
+    free(writes);
+    free(reads);
+}
+
+/* Whether nothing reads these registers and flags after `line` before they are
+ * written, on any path. The answers for a function are kept until an edit. */
+int peep_values_dead_after(int line, unsigned registers, unsigned flags)
+{
+    static unsigned *live;
+    static unsigned char *solved;
+    static int capacity;
+    static unsigned long version;
+    int func_start, func_end;
 
     if (peep_registers_dead_after(line, registers) &&
         peep_flags_dead_after(line, flags))
         return 1;
     find_function_bounds_any(line, &func_start, &func_end);
-    if (line + 1 >= func_end ||
-        mask_range_is_user_asm(func_start, func_end))
+    if (line + 1 >= func_end)
         return 0;
-    for (scan = func_start; scan < func_end; ++scan)
-        if (strstr(lines[scan], "@dcc.return-void")) {
-            return_clobbers |= PEEP_REG_DE | PEEP_REG_HL;
-            break;
-        } else if (strstr(lines[scan], "@dcc.return-word")) {
-            return_clobbers |= PEEP_REG_DE;
-            break;
-        }
-    visited = calloc((size_t)nlines, sizeof(*visited));
-    waiting = calloc((size_t)nlines, sizeof(*waiting));
-    pending = malloc((size_t)nlines * sizeof(*pending));
-    if (visited == NULL || waiting == NULL || pending == NULL) {
-        free(pending);
-        free(waiting);
-        free(visited);
-        return 0;
+    if (capacity < nlines) {
+        free(live);
+        free(solved);
+        live = malloc((size_t)nlines * sizeof(*live));
+        solved = malloc((size_t)nlines);
+        capacity = live && solved ? nlines : 0;
+        version = peep_context.program_version - 1;
+        if (capacity == 0)
+            return 0;
     }
-    /* Registers occupy the low 16 bits and flags the high 16 bits.
-     * Queue a line once, merging newly arriving bits from its predecessors. */
-    pending[count++] = line + 1;
-    visited[line + 1] = waiting[line + 1] = registers | (flags << 16);
-    while (count > 0 && dead) {
-        int at = pending[--count];
-        unsigned live = waiting[at];
-        const PeepLineInfo *info = peep_line_info(at);
-        const PeepFlowLine *flow = peep_flow_line(at);
-        int successor;
-
-        waiting[at] = 0;
-        if (at < func_start || at >= func_end || info == NULL || flow == NULL) {
-            dead = 0;
-            break;
-        }
-        /* __real and __pchr are the stack-argument entries of realloc and
-         * putchar. */
-        if (peep_call_uses_stack_args_only(lines[at]) ||
-            peep_calls_runtime(at, "call __real") || peep_calls_runtime(at, "call __pchr"))
-            continue;
-        /* C returns expose DE:HL, a word return only HL. A, BC and flags
-         * are caller-clobbered. */
-        if (eq(at, "ret") && (live & ~return_clobbers) == 0)
-            continue;
-        if (eq(at, "ex de,hl")) {
-            unsigned swapped = live & ~(PEEP_REG_DE | PEEP_REG_HL);
-
-            if (live & PEEP_REG_D) swapped |= PEEP_REG_H;
-            if (live & PEEP_REG_E) swapped |= PEEP_REG_L;
-            if (live & PEEP_REG_H) swapped |= PEEP_REG_D;
-            if (live & PEEP_REG_L) swapped |= PEEP_REG_E;
-            live = swapped;
-        } else {
-            unsigned reads, writes;
-            int unknown = peep_value_effects(at, info, &reads, &writes);
-
-            if (unknown || (reads & live)) {
-                dead = 0;
-                break;
-            }
-            live &= ~writes;
-        }
-        if (live == 0)
-            continue;
-        if (flow->successor_count == 0) {
-            dead = 0;
-            break;
-        }
-        for (successor = 0; successor < flow->successor_count; ++successor) {
-            int next = flow->successors[successor];
-            unsigned unseen = live & ~visited[next];
-
-            if (unseen != 0) {
-                if (waiting[next] == 0)
-                    pending[count++] = next;
-                waiting[next] |= unseen;
-                visited[next] |= unseen;
-            }
-        }
+    if (version != peep_context.program_version) {
+        memset(solved, 0, (size_t)nlines);
+        version = peep_context.program_version;
     }
-    free(pending);
-    free(waiting);
-    free(visited);
-    return dead;
+    if (!solved[func_start]) {
+        solve_values_live(func_start, func_end, live);
+        solved[func_start] = 1;
+    }
+    return !(live[line + 1] & (registers | (flags << 16)));
 }
 
 /* The lines of the file after which an instruction may read B or C: what

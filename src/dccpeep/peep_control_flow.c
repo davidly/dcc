@@ -18,10 +18,11 @@
  */
 #include "dccpeep_internal.h"
 
+/* Hash a label name, which ends at its colon in a definition. */
 static unsigned jumpref_hash(const char *name)
 {
     unsigned h = 0;
-    while (*name)
+    while (*name && *name != ':')
         h = h * 131u + (unsigned char)*name++;
     return h % PEEP_JUMPREF_HASH_SIZE;
 }
@@ -111,7 +112,7 @@ static void ensure_control_flow_indexes(void)
     indexes->jumpref_group_count = 0;
     indexes->jumpref_entry_count = 0;
     for (i = 0; i < PEEP_JUMPREF_HASH_SIZE; ++i)
-        indexes->jumpref_buckets[i] = -1;
+        indexes->label_buckets[i] = indexes->jumpref_buckets[i] = -1;
     for (i = 0; i < nlines; ++i) {
         char tgt[128];
 
@@ -134,6 +135,12 @@ static void ensure_control_flow_indexes(void)
          * only_within (always "any" semantics) without needing two indexes. */
         if (jump_target_any(lines[i], tgt))
             jumpref_add(indexes, tgt, i, strncmp(lines[i], "jp ", 3) == 0);
+    }
+    for (i = indexes->label_count - 1; i >= 0; --i) {
+        unsigned h = jumpref_hash(indexes->labels[i].name);
+
+        indexes->labels[i].next = indexes->label_buckets[h];
+        indexes->label_buckets[h] = i;
     }
     indexes->version = peep_context.program_version;
 }
@@ -376,13 +383,10 @@ int find_label_line_in_range(const char *name, int lo, int hi)
     int k;
 
     ensure_control_flow_indexes();
-    for (k = 0; k < indexes->label_count; ++k) {
+    for (k = indexes->label_buckets[jumpref_hash(name)]; k >= 0; k = indexes->labels[k].next) {
         const PeepLabelIndexEntry *entry = &indexes->labels[k];
-        if (entry->line < lo)
-            continue;
-        if (entry->line >= hi)
-            break;
-        if (strncmp(entry->name, name, name_length) == 0 &&
+        if (entry->line >= lo && entry->line < hi &&
+            strncmp(entry->name, name, name_length) == 0 &&
             entry->name[name_length] == ':' && entry->name[name_length + 1] == 0)
             return entry->line;
     }

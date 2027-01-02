@@ -325,9 +325,15 @@ static void rebuild_flow(void)
         indexes->flow_lines)
         return;
     ensure_flow_capacity(indexes);
-    memset(indexes->flow_lines, 0, (size_t)nlines * sizeof(*indexes->flow_lines));
-    for (function_index = 0; function_index < nlines; ++function_index)
-        indexes->flow_lines[function_index].block = -1;
+    /* Not memset: a line has room for 256 successors. */
+    for (function_index = 0; function_index < nlines; ++function_index) {
+        PeepFlowLine *flow = &indexes->flow_lines[function_index];
+
+        flow->successor_count = 0;
+        flow->block = -1;
+        flow->live_in = flow->live_out = 0;
+        flow->flags_live_in = flow->flags_live_out = 0;
+    }
     leaders = (unsigned char *)calloc((size_t)nlines, 1);
     if (nlines && !leaders) {
         fprintf(stderr, "out of memory\n");
