@@ -151,6 +151,7 @@ struct AstNode *ast_new(struct AstArena *ar, int kind)
     n->end_file = NULL;
     n->end_line = 0;
     n->height = 0;
+    n->function_star = 0;
     n->runtime_row = 0;
     n->ctype = 0;
     return n;
@@ -160,7 +161,7 @@ struct AstNode *ast_new(struct AstArena *ar, int kind)
 #error AST_ROW_DIMS_MAX must equal MAX_ARRAY_DIMS
 #endif
 
-/* `rec` fills the padding after `runtime_row` (LP64 hosts). */
+/* `rec` fills the padding after `function_star` and `runtime_row` (LP64 hosts). */
 #ifdef __LP64__
 _Static_assert(sizeof(struct AstNode) == 184, "AstNode must stay 184 bytes");
 #endif
@@ -400,6 +401,8 @@ void ast_row_bind_deref(struct AstNode *n)
 {
     if (n->a != NULL)
         ast_bind_type(n, ct_element(n->a->ctype), n->a);
+    if (n->ctype == 0 && n->kind == AST_INDEX && n->b != NULL && n->b->ctype != 0)
+        ast_bind_type(n, ct_element(n->b->ctype), n->b);    /* `1[t]` */
 }
 
 void ast_row_bind_address(struct AstNode *n)

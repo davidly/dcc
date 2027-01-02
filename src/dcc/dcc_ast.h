@@ -114,6 +114,9 @@ enum AstKind {
 /* Equals MAX_ARRAY_DIMS (dcc.h); dcc_ast.c checks it. */
 #define AST_ROW_DIMS_MAX 12
 
+/* AstNode.function_star */
+enum { AST_FUNCTION_DESIGNATOR = 1, AST_FUNCTION_ADDRESS = 2 };
+
 /* Last AstKind, for per-kind tables. */
 #define AST_LAST_KIND AST_VA_COPY
 
@@ -168,6 +171,9 @@ struct AstNode {
      * pointer, a third pointer level); else 0. ast_row_*() read the rows of an
      * array or of a pointer to one from it. */
     int ctype;
+    unsigned char function_star;
+                                /* AST_FUNCTION_*: `*f` or `&*f`, which f   */
+                                /* stands for; no object                    */
     unsigned char runtime_row;
                                 /* a row of a parameter `T p[][n]`, or a   */
                                 /* pointer to one; its value is a `T *`    */
@@ -235,6 +241,7 @@ int ast_has_table_type(const struct AstNode *n);
 int ast_table_type(const struct AstNode *n);
 int ast_declared_type(const struct AstNode *n);
 int ast_row_is_object(const struct AstNode *n); /* n designates an array     */
+int ast_points_to_function(const struct AstNode *n); /* a function or a pointer to one */
 int ast_row_is_pointer(const struct AstNode *n); /* its value points to one  */
 int ast_row_ndims(const struct AstNode *n);     /* bounds of that array; 0: n/a */
 int ast_row_dims(const struct AstNode *n, int *dims);

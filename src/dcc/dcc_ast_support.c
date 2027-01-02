@@ -1635,8 +1635,8 @@ static int ast_callable_expr_prototype(
         if (callee->kind == AST_INDEX || (callee->kind == AST_UNARY && callee->op == '*'))
             dereferenced = 1;
         /* Of a sum, ask the right operand: a long sum nests on the left. */
-        callee = callee->kind == AST_COMMA ||
-                 (callee->kind == AST_BINARY && callee->op == '+' &&
+        callee = callee->kind == AST_COMMA || callee->a->kind == AST_INT_LIT ||
+                 ((callee->kind == AST_INDEX || (callee->kind == AST_BINARY && callee->op == '+')) &&
                   ast_pointer_expr_type(callee->b, &type, &no_deref))
                      ? callee->b : callee->a;
     }

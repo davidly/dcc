@@ -114,6 +114,7 @@
     {"name": "tbug350", "requires-non-msvc-host-compiler": true, "host-skip-reason": "MSVC does not implement the variable-length arrays exercised by this test."},
     {"name": "tinlvrow", "requires-non-msvc-host-compiler": true, "host-skip-reason": "MSVC does not implement the variable-length arrays exercised by this test."},
     {"name": "trowin", "requires-non-msvc-host-compiler": true, "host-skip-reason": "MSVC does not implement the variable-length arrays exercised by this test."},
+    {"name": "tfnrev", "requires-non-msvc-host-compiler": true, "host-skip-reason": "MSVC does not implement the variable-length arrays exercised by this test."},
     {"name": "tvlaadr", "requires-non-msvc-host-compiler": true, "host-skip-reason": "MSVC does not implement the variable-length arrays exercised by this test."},
     {"name": "tvlaptr", "requires-non-msvc-host-compiler": true, "host-skip-reason": "MSVC does not implement the variable-length arrays exercised by this test."},
     {"name": "tvlarow", "requires-non-msvc-host-compiler": true, "host-skip-reason": "MSVC does not implement the variable-length arrays exercised by this test."},

@@ -37,6 +37,22 @@ int same_struct_type(int a, int b)
 }
 
 
+/* Whether one of the array dimensions at the lexer is no constant. */
+static int array_dims_are_variable(void)
+{
+    LexState start = lex_save();
+    int variable = 0;
+
+    while (!variable && g_lex.tok.kind == '[') {
+        next_token();
+        variable = g_lex.tok.kind != ']' && array_dim_has_runtime_identifier();
+        if (!variable)
+            skip_array_dim_to_close();
+    }
+    lex_restore(&start);
+    return variable;
+}
+
 static void parse_pointer_array_suffixes(int base_type)
 {
     int dims[MAX_ARRAY_DIMS];
@@ -263,6 +279,13 @@ int parse_funcptr_declarator(int *ptype, char *name, int namesz)
         }
         if (accept('(')) {
             parse_funcptr_prototype_suffix();
+        } else if (g_lex.tok.kind == '[' && !array_dims_are_variable()) {
+            /* `T (*(*name)(...))[n]`: the rows are those of the result, which
+             * its type has; `name` itself points to no array. */
+            parse_pointer_array_suffixes(return_type);
+            g_ptr_array_dim_count = 0;
+            g_ptr_array_elem_size = 0;
+            memset(g_ptr_array_dims, 0, sizeof(g_ptr_array_dims));
         }
         g_decl.is_volatile = object_is_volatile;
         g_decl.pointee_is_volatile = pointee_is_volatile;

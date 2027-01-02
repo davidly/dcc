@@ -427,6 +427,88 @@ static int inline_local_is_reassigned(const char *name, const struct AstNode *n)
     return 0;
 }
 
+/* Whether n calls the local `name`, or may apply `*` or `[]` to it `levels`
+ * times. `outer` counts those applied to n itself, less one for each `&` and
+ * for a value that nobody uses. An integer is no address, unless a cast to a
+ * pointer (`address`) makes it one. */
+static int inline_local_reaches(const char *name, const struct AstNode *n,
+                                int levels, int outer, int address)
+{
+    int first;
+    int i;
+
+    if (n == NULL || n->kind == AST_SIZEOF_EXPR)
+        return 0;
+    if (n->kind == AST_IDENT)
+        return outer >= levels && !strcmp(n->sval, name);
+    if (n->kind == AST_CALL && n->a != NULL && n->a->kind == AST_IDENT &&
+        !strcmp(n->a->sval, name))
+        return 1;
+    switch (n->kind) {
+    case AST_INDEX:
+        ++outer;
+        address = 0;
+        break;
+    case AST_UNARY:
+        if (n->op == '*') {
+            ++outer;
+            address = 0;
+        } else if (n->op == '&') {
+            --outer;
+        } else if (n->op == '!' || n->op == '~') {
+            outer = 0;
+        }
+        break;
+    case AST_CAST:
+        if (type_ptr_depth(n->type) > 0)
+            address = 1;
+        else if ((n->type & 15) == TYPE_VOID)
+            outer = -1;
+        else if (!address)
+            outer = 0;
+        break;
+    case AST_BINARY:
+        if (n->op != '+' && n->op != '-')
+            outer = 0;
+        break;
+    case AST_CALL: case AST_LOGAND: case AST_LOGOR:
+        outer = 0;
+        break;
+    case AST_EXPR_STMT:
+        outer = -1;
+        break;
+    case AST_ASSIGN: case AST_COMPOUND_LITERAL:     /* these use the value */
+        if (outer < 0)
+            outer = 0;
+        break;
+    default:
+        break;
+    }
+    first = n->kind == AST_COND ? 0 : n->kind == AST_COMMA ? -1 : outer;
+    if (inline_local_reaches(name, n->a, levels, first, address) ||
+        inline_local_reaches(name, n->b, levels, outer, address) ||
+        inline_local_reaches(name, n->c, levels, outer, address) ||
+        inline_local_reaches(name, n->d, levels, outer, address))
+        return 1;
+    for (i = 0; i < n->list_len; ++i)
+        if (inline_local_reaches(name, n->list[i], levels, outer, address))
+            return 1;
+    return 0;
+}
+
+/* The uses of a local with this type in the body need its symbol: they reach
+ * the function that it points to, as a value. */
+static int inline_local_needs_symbol(const char *name, int ctype,
+                                     const struct AstNode *body)
+{
+    int levels = 0;
+
+    for (; ct_kind(ctype) == CT_POINTER; ctype = ct_target(ctype))
+        ++levels;
+    return ct_kind(ctype) == CT_FUNCTION &&
+           inline_local_reaches(name, body, levels, 0, 0);
+}
+
 /* True if every use of the local `name` in n is a read `*name`. With
  * `param`, each of them becomes a use of that parameter. */
 static int inline_local_reads_param(const char *name, struct AstNode *n,
@@ -525,6 +607,7 @@ static int try_scan_inline_local_decl(struct Sym *fn, struct AstNode *body)
     struct DeclSpanSave save;
     struct AstNode *first;
     int type;
+    int ctype;
     char name[64];
     struct AstNode *init_expr;
     int ok;
@@ -549,11 +632,14 @@ static int try_scan_inline_local_decl(struct Sym *fn, struct AstNode *body)
     init_expr = NULL;
 
     type = parse_base_type();
+    ctype = g_base_ctype;
     /* A temporary stands for the local and would lose the qualifier. */
     is_volatile = g_decl.is_volatile || g_decl.pointee_is_volatile ||
                   g_decl.pointee_volatile_mask != 0;
-    while (accept('*'))
+    while (accept('*')) {
         type = type_add_ptr(type);
+        ctype = ct_pointer(ctype);
+    }
     /* The body's uses of a pointer to rows need its symbol. */
     if (!is_volatile && g_lex.tok.kind == TOK_ID && type_size(type) == 2 &&
         g_typedef_array_dim_count == 0 && !ct_has_row(g_base_ctype)) {
@@ -561,7 +647,7 @@ static int try_scan_inline_local_decl(struct Sym *fn, struct AstNode *body)
         strncpy(name, g_lex.tok.text, sizeof(name) - 1);
         name[sizeof(name) - 1] = 0;
         next_token();
-        if (accept('=')) {
+        if (!inline_local_needs_symbol(name, ctype, body) && accept('=')) {
             init_expr = ast_build_expr(&g_ast_inline_arena);
             if (init_expr != NULL && g_lex.tok.kind == ';')
                 alias = inline_local_is_param_alias(fn, name, type, init_expr, body);
@@ -4055,9 +4141,7 @@ void parse_function_or_global(int base_type)
             pointee_is_volatile = object_is_volatile;
             object_is_volatile = skip_type_qualifiers_volatile();
             type = type_add_ptr(type);
-            /* `Fn *p` first in a list stays a function until the type of a
-             * call through `*` is known (BUG-317, BUG-366). */
-            base_is_func_typedef &= first;
+            base_is_func_typedef = 0;
             has_pointer = 1;
         }
         first = 0;

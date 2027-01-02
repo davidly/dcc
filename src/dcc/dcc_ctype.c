@@ -304,6 +304,18 @@ int ct_result(int t)
     return ct_kind(t) == CT_FUNCTION ? ct_target(t) : 0;
 }
 
+/* Does `*` of the type give a function? */
+int ct_points_to_function(int t)
+{
+    return ct_kind(ct_element(t)) == CT_FUNCTION;
+}
+
+/* A function pointer whose type code and prototype say everything. */
+int ct_is_plain_function_pointer(int t)
+{
+    return ct_points_to_function(t) && !ct_has_row(t) && ct_deep_levels(ct_result(t)) == 0;
+}
+
 /* The bounds of an array type, outermost first; 0 if one is not known. */
 int ct_dimensions(int t, int *dims, int max)
 {
@@ -605,25 +617,28 @@ int ct_deep_levels(int t)
 }
 
 /* Whether a symbol or a member keeps its entry: the type code has no place for
- * all of it. */
+ * all of it, as for every function. */
 int ct_is_kept(int t)
 {
     if (ct_has_row(t) || ct_deep_levels(t) != 0)
         return 1;
     while (ct_kind(t) == CT_POINTER || ct_kind(t) == CT_ARRAY)
         t = ct_target(t);
-    return ct_kind(t) == CT_FUNCTION && ct_deep_levels(ct_target(t)) != 0;
+    return ct_kind(t) == CT_FUNCTION;
 }
 
 /* The type of the declarator at the lexer if the older fields may not hold all
- * of it: something is grouped, or the base type names an array. */
+ * of it: something is grouped, or the base type names an array or a function. */
 int ct_declarator_if_needed(int base)
 {
     int t = base;
     int levels = 0;
+    int function = 0;
 
-    for (; ct_kind(t) != CT_BASE && ct_kind(t) != CT_ARRAY && t > 0; t = ct_target(t))
+    for (; ct_kind(t) != CT_BASE && ct_kind(t) != CT_ARRAY && t > 0; t = ct_target(t)) {
         levels += ct_kind(t) == CT_POINTER;
+        function |= ct_kind(t) == CT_FUNCTION;
+    }
     if (ct_kind(t) != CT_ARRAY && !ct_audit_enabled()) {
         LexState start = lex_save();
         int grouped;
@@ -632,7 +647,7 @@ int ct_declarator_if_needed(int base)
             skip_type_qualifiers();
             ++levels;
         }
-        grouped = g_lex.tok.kind == '(' || levels > 1 || ct_kind(ct_target(base)) == CT_FUNCTION;
+        grouped = g_lex.tok.kind == '(' || levels > 1 || function;
         lex_restore(&start);
         if (!grouped)
             return 0;

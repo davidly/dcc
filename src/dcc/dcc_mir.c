@@ -2133,7 +2133,7 @@ static struct AstNode *mir_clone_inline_expr(struct AstArena *arena,
             const int is_void = type_ptr_depth(type) > 0 && (type & 15) != TYPE_VOID &&
                                 mir_is_void_pointer(arg);
 
-            if ((!ast_has_table_type(src) && !is_void) ||
+            if (((!ast_has_table_type(src) || ct_is_plain_function_pointer(src->ctype)) && !is_void) ||
                 (!is_void && src->ctype == arg->ctype))
                 return mir_keep_volatile_param(
                     arena, fn, i, mir_convert_inline_arg(arena, arg, type, src->line));
@@ -2833,6 +2833,31 @@ static int mir_reload_bitfield(int address, const struct FieldDef *field,
     return value;
 }
 
+/* The type that argument `index` of a call is passed with. */
+static int mir_call_argument_type(const struct AstNode *argument,
+                                  const struct Sym *prototype, int index)
+{
+    int type = ast_expr_type_for_sizeof(argument);
+    const struct Sym *symbol = argument->kind == AST_IDENT
+        ? mir_ident_metadata_symbol(argument) : NULL;
+
+    if (prototype != NULL && prototype->has_proto &&
+        index < prototype->proto_nargs && index < MAX_PROTO_PARAMS)
+        return prototype->proto_types[index];
+    if (symbol != NULL && symbol->is_array)
+        type = type_add_ptr(symbol->type);
+    else if (symbol != NULL && type_is_struct_object(symbol->type))
+        /* A bare aggregate lowers to its address value, which must not
+         * replace the aggregate type of the argument. */
+        type = symbol->type;
+    else if (ast_row_is_object(argument) && type_is_struct_object(type))
+        /* A row of structs decays to a pointer, it is no struct. */
+        type = type_add_ptr(ast_row_type(argument));
+    if (type_is_struct_object(type) && ast_points_to_function(argument))
+        type = type_add_ptr(type);
+    return type;
+}
+
 static int mir_lower_aggregate_call_address_impl(const struct AstNode *call,
                                                  const struct Sym *temporary)
 {
@@ -2879,24 +2904,9 @@ static int mir_lower_aggregate_call_address_impl(const struct AstNode *call,
     if (indirect)
         mir_record_call_signature(call_id, prototype);
     for (i = 0; i < call->list_len; ++i) {
-        int argument_type = ast_expr_type_for_sizeof(call->list[i]);
-        const struct Sym *argument_symbol =
-            call->list[i]->kind == AST_IDENT
-                ? mir_ident_metadata_symbol(call->list[i])
-                : NULL;
+        int argument_type = mir_call_argument_type(call->list[i], prototype, i);
         struct Sym nested_temporary;
-        if (prototype != NULL && prototype->has_proto &&
-            i < prototype->proto_nargs && i < MAX_PROTO_PARAMS) {
-            argument_type = prototype->proto_types[i];
-        } else if (argument_symbol != NULL && argument_symbol->is_array) {
-            argument_type = type_add_ptr(argument_symbol->type);
-        } else if (argument_symbol != NULL &&
-                   type_is_struct_object(argument_symbol->type)) {
-            /* A bare aggregate expression lowers to its address value.  In
-             * an unprototyped/K&R call that pointer-valued MIR definition
-             * must not replace the expression's aggregate argument type. */
-            argument_type = argument_symbol->type;
-        }
+
         if (type_is_struct_object(argument_type) &&
             call->list[i]->kind == AST_CALL) {
             const struct Sym *temporary = call->list[i]->sym;
@@ -5911,28 +5921,10 @@ static int mir_lower_expr_impl(const struct AstNode *node)
         for (i = 0; i < node->list_len; ++i) {
             int argument_index = reverse_conditional_arguments
                 ? node->list_len - 1 - i : i;
-            int argument_type =
-                ast_expr_type_for_sizeof(node->list[argument_index]);
-            const struct Sym *argument_symbol =
-                node->list[argument_index]->kind == AST_IDENT
-                    ? mir_ident_metadata_symbol(node->list[argument_index])
-                    : NULL;
+            int argument_type = mir_call_argument_type(
+                node->list[argument_index], call_prototype, argument_index);
             struct Sym nested_temporary;
-            if (call_prototype != NULL && call_prototype->has_proto &&
-                argument_index < call_prototype->proto_nargs &&
-                argument_index < MAX_PROTO_PARAMS) {
-                argument_type =
-                    call_prototype->proto_types[argument_index];
-            } else if (argument_symbol != NULL && argument_symbol->is_array) {
-                argument_type = type_add_ptr(argument_symbol->type);
-            } else if (argument_symbol != NULL &&
-                       type_is_struct_object(argument_symbol->type)) {
-                argument_type = argument_symbol->type;
-            } else if (ast_row_is_object(node->list[argument_index]) &&
-                       type_is_struct_object(argument_type)) {
-                /* A row of structs decays to a pointer, it is no struct. */
-                argument_type = type_add_ptr(ast_row_type(node->list[argument_index]));
-            }
+
             if (type_is_struct_object(argument_type) &&
                 node->list[argument_index]->kind == AST_CALL) {
                 const struct Sym *temporary =

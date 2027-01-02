@@ -2217,8 +2217,11 @@ void parse_global_init_list(struct Sym *s)
 
         infer_omitted_first_dim_from_init(s, n);
 
-        if (s->array_len == 0)
+        if (s->array_len == 0) {
             s->array_len = n;
+            if (s->dim_count == 1)
+                s->dims[0] = n;
+        }
 
         /* The inferred first dimension rounds the initializer count up to a
          * whole number of rows, so the final row can be only partially

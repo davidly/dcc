@@ -185,6 +185,14 @@
 - `sizeof(char (*[3])[7])` and other type names with one group give the size of the whole array (BUG-390).
 - Struct members may have up to 12 dimensions, like other arrays; more than four were not handled (BUG-439).
 - `sizeof *((I[2]){ g, g + 1 })[1]`, with `I` a typedef'd pointer to an array, is the size of the row (BUG-445).
+- `*f` of a function pointer is the function, as a value too: `h = *f;`, `(c ? *f : *g)(1)` (BUG-329, BUG-333).
+- `(int (**)(int))v` keeps both levels, and `(*(&f + k))(9)` and `(*(*1[g])[1][0])(4)` call the right function (BUG-331, BUG-395, BUG-435).
+- `Fn *table[]`, with `Fn` a typedef of a function type, can be declared (BUG-366).
+- A `static inline` function can call through a local copy of a function pointer (BUG-450).
+- The name of a function that returns a struct is passed as a pointer where no prototype says so (BUG-452).
+- `int (*(*p)(int))[3]` declares a pointer to a function that returns a pointer to an array (BUG-453).
+- An array declared again as `extern T *a[];` keeps the length that its initializer gave (BUG-455).
+- `(**t)(x)` of an array `t` of function pointers compiles.
 - `(*r)[1](3)` of a pointer to an array of function pointers has the prototype of the typedef (BUG-330).
 - An inlined function converts its arguments to the types of its parameters and its result to its own type in every `return` (BUG-414, BUG-298, BUG-372).
 - A function may change `n` and still use the rows of its parameter `p[][n]`: they keep the length they had at entry (BUG-416).

@@ -275,6 +275,16 @@ remaining case needs suppression to survive argument substitution.
 | Found reviewing BUG-386 (BUG-390) | `sizeof` of a type name with a grouped declarator (`sizeof(char (*[3])[7])`, `sizeof(int (*[4])(int))`, `sizeof(int ([3]))`) gave the size of one pointer | [tbug390.c](tests/tbug390.c), [tsizety.c](tests/tsizety.c) |
 | Found reviewing BUG-431 (BUG-439) | A struct member of more than four dimensions kept four of them: `sizeof s.a[1]` was wrong, and its elements and its braced initializer were rejected | [tsizety.c](tests/tsizety.c) |
 | Found reviewing BUG-431 (BUG-445) | `sizeof *((I[2]){ g, g + 1 })[1]`, with `I` a typedef'd pointer to an array, was the size of one element, not of the row | [tbug445.c](tests/tbug445.c) |
+| Found fixing BUG-317 (BUG-329) | `*g` of a function pointer, used as a value, read the code of the function (`h = *g;`) or was rejected | [tfnderef.c](tests/tfnderef.c) |
+| Found fixing BUG-317 (BUG-331) | A cast `(int (**)(int))v` without a typedef lost its outer `*`, so a call through it went to the wrong address | [tfnderef.c](tests/tfnderef.c) |
+| Found fixing BUG-317 (BUG-333) | Calls through `*` of a `?:` of addresses, `**&t` and `&**f` were rejected | [tfnderef.c](tests/tfnderef.c) |
+| Found with typedefs of function types (BUG-366) | `Fn *table[]`, with `Fn` a typedef of a function type, stopped with "expected ';'" | [tfntypd.c](tests/tfntypd.c) |
+| Found reviewing BUG-317 (BUG-395) | A call through `*` of a sum, a comma or a `?:` that holds the address of a function pointer, `(*(&f + k))(9)`, jumped to the wrong address | [tfnderef.c](tests/tfnderef.c) |
+| Found reviewing BUG-431 (BUG-435) | `(*(*1[g])[1][0])(4)`, a call through a reversed subscript, jumped to the wrong address | [tfnderef.c](tests/tfnderef.c) |
+| Found testing BUG-329 (BUG-450) | A `static inline` function that keeps its function pointer parameter in a local, `F l = g; return l(5);`, did not assemble, and passed `*l[1]` on as the code of the function | [tfnderef.c](tests/tfnderef.c) |
+| Found testing BUG-329 (BUG-452) | The name of a function that returns a struct, as an argument that no prototype describes, was passed as a struct: `g(f)` with a K&R `g`, or past the `...` | [tfnargs.c](tests/tfnargs.c) |
+| Found testing BUG-329 (BUG-453) | `int (*(*p)(int))[3]` was read as an array of three pointers, or refused | [tfnargs.c](tests/tfnargs.c) |
+| Found reviewing BUG-366 (BUG-455) | `T *a[] = { ... }; extern T *a[];` forgot the length that the initializer gave | [tfnrev.c](tests/tfnrev.c) |
 | Reviewing BUG-426 (BUG-428) | In a function like `ashot` of `wumpus.c` an arrow that misses ended in the branch of a hit: a kernel jumped to a label of another function | [test_kernel_labels.py](scripts/tests/test_kernel_labels.py) |
 | Reviewing BUG-426 (BUG-429) | dccpeep dropped the argument of a `__fastcall` function called behind a test, `if (a < 2) return f(a);`: the liveness ignored a conditional jump out of the function | [test_dccpeep_live_bool.py](scripts/tests/test_dccpeep_live_bool.py) |
 | Reviewing z80-combine (BUG-426) | dccpeep dropped a Boolean constant that only the jump target of its test reads: an inlined function returned whatever HL held | [tcnstjmp.c](tests/tcnstjmp.c) |
@@ -483,26 +493,6 @@ Three declarators with function pointers are rejected: a pointer to one
 typedef of the function pointer avoids the first and the last. Found fixing
 BUG-317. Reproducer: [bug325.c](tests/known-bugs/bug325.c).
 
-## BUG-329
-
-`*g` of a function pointer, used as a value, reads the code of the function when
-the result is a pointer (`h = *g;`) and is rejected when it is an integer. This
-also breaks a call whose callee has such a value inside, as in `(0, *g)(1)` and
-`(h = *g)(1)`; `(*g)(1)` itself is right. Found fixing BUG-317. Reproducer:
-[bug329.c](tests/known-bugs/bug329.c).
-
-## BUG-331
-
-A cast to a pointer to a function pointer that is written without a typedef,
-`(int (**)(int))v`, loses its outer `*`, so a call through it goes to the wrong
-address. Found fixing BUG-317. Reproducer: [bug331.c](tests/known-bugs/bug331.c).
-
-## BUG-333
-
-A call through `*` of a conditional of addresses, through `**t`, `**&t` or `1[t]`
-of an array, or through `&**f` is rejected. Found fixing BUG-317. Reproducer:
-[bug333.c](tests/known-bugs/bug333.c).
-
 ## BUG-335
 
 A run-time bound that measures the array it hides (`char x[3]; { char x[n + sizeof x]; }`)
@@ -543,14 +533,6 @@ length. A typedef of the function pointer works.
 
 Reproducer: [bug362.c](tests/known-bugs/bug362.c)
 
-## BUG-366
-
-An array of pointers to a function type from a typedef (`typedef int Fn(int);
-Fn *table[] = { f, g };`) stops with "expected ';'". With a typedef of the pointer
-(`typedef int (*Fp)(int);`) it works.
-
-Reproducer: [bug366.c](tests/known-bugs/bug366.c)
-
 ## BUG-377
 
 The initializer of a `const` local that names a variable takes the value of an
@@ -563,12 +545,6 @@ The counter of a `for` loop is kept in a byte although a `goto` from behind the
 loop enters it again after the last step, or a compound literal in the loop writes
 the counter or takes its address (`narrow_for_counter_is_byte_safe`). Found
 reviewing BUG-375. Reproducer: [bug380.c](tests/known-bugs/bug380.c).
-
-## BUG-395
-
-A call through `*` of a sum, a comma or a `?:` that holds the address of a function
-pointer (`(*(&f + k))(9)`) jumps to the wrong address; `(&f + k)[0](9)` is right.
-Found reviewing BUG-317. Reproducer: [bug395.c](tests/known-bugs/bug395.c).
 
 ## BUG-405
 
@@ -645,12 +621,6 @@ A null pointer constant in `?:` loses the step of the other operand: `(z ? (void
 with `int16_t m[3][1]`, and `*((z ? (void *)0 : x) + 1)`, step by one byte. Found reviewing BUG-431.
 Reproducer: [bug434.c](tests/known-bugs/bug434.c).
 
-## BUG-435
-
-A call through an element that a reversed subscript leads to, `(*(*1[g])[1][0])(4)`, jumps to the
-wrong address. `(*(*g[1])[1][0])(4)` is right. Found reviewing BUG-431. Reproducer:
-[bug435.c](tests/known-bugs/bug435.c).
-
 ## BUG-436
 
 `sizeof *&"abc"` gives the size of a pointer. `sizeof *(c ? p : &x)` with `int16_t (*p)[]` and
@@ -667,6 +637,12 @@ rejected (DCC-E1104). Found testing `sizeof`. Reproducer: [bug437.c](tests/known
 `sizeof(enum { A1, B1 })` in an expression of a function without nested blocks is rejected
 (DCC-E1101); with nested blocks it is BUG-292. Found testing `sizeof`. Reproducer:
 [bug438.c](tests/known-bugs/bug438.c).
+
+## BUG-441
+
+An element of an array of function pointers that `1[t]` selects is rejected, as a value and as a
+callee (`(1[t])(4)`); so is `(**t)(5)` of the array. `(*1[t])(4)` and `(*t)(5)` are right. Found fixing
+BUG-333. Reproducer: [bug441.c](tests/known-bugs/bug441.c).
 
 ## BUG-444
 
@@ -693,6 +669,18 @@ with `int16_t T[3]` gets the rows of `int16_t[3][2]`, and `(T[]){ ... }` loses a
 rows is wrong and `((T[2]){ ... })[1][1]` is rejected. Found testing `sizeof`. Reproducer:
 [bug448.c](tests/known-bugs/bug448.c).
 
+## BUG-454
+
+A `static inline` function that copies a parameter with three levels of `*` to a local reads
+elements of the wrong width when it is expanded: `int8_t ***l = w; (**l)[2]` gives 2 bytes. Found
+reviewing BUG-449. Reproducer: [bug454.c](tests/known-bugs/bug454.c).
+
+## BUG-456
+
+`L *l = f; return sizeof((*l)(3));` in a `static inline` function, with `L` a typedef of a pointer to a function that
+returns `long`, gives 2. The size is right for the parameter itself, and in a function that is not expanded. Found when
+reviewing BUG-450. Reproducer: [bug456.c](tests/known-bugs/bug456.c).
+
 ## Tracking new bugs
 
 Use the [known-bug workflow](tests/known-bugs/README.md) to park a reproducer
@@ -717,19 +705,14 @@ the bug ID to its section and use `—` for an issue number that has yet to be a
 | [BUG-306](#bug-306) | — | wrong result | A wide string that initializes an array stores addresses instead of its characters |
 | [BUG-315](#bug-315) | — | compile error | A member of a compound literal under `sizeof` in a constant expression is rejected |
 | [BUG-325](#bug-325) | — | compile error | A pointer to a function pointer and two array forms of them cannot be declared without a typedef |
-| [BUG-329](#bug-329) | — | wrong result | `*` of a function pointer used as a value reads the code or is rejected |
-| [BUG-331](#bug-331) | — | wrong result | A cast to a pointer to a function pointer without a typedef loses its outer `*` |
-| [BUG-333](#bug-333) | — | compile error | Three spellings of a callee that addresses a function pointer are rejected |
 | [BUG-335](#bug-335) | — | wrong result | A run-time array bound that measures the array it hides counts it as empty |
 | [BUG-352](#bug-352) | — | compile error | The bound of a pointer to an array cannot measure a member of the variable that the pointer hides |
 | [BUG-353](#bug-353) | — | compile error | In a nested block the bound of a pointer to an array cannot measure an earlier declarator |
 | [BUG-354](#bug-354) | — | compile error | A parameter of a block prototype cannot measure an earlier parameter |
 | [BUG-357](#bug-357) | — | compile error | An array of pointers to arrays before a variable-length array stops the compiler with an internal error |
 | [BUG-362](#bug-362) | — | compile error | A two-dimensional array of function pointers is rejected |
-| [BUG-366](#bug-366) | — | compile error | An array of pointers to a function type from a typedef is rejected |
 | [BUG-377](#bug-377) | — | wrong result | A `const` local takes the value of an enumerator that a variable hides |
 | [BUG-380](#bug-380) | — | wrong result | A loop counter is kept in a byte although a `goto` or a compound literal takes it over 255 |
-| [BUG-395](#bug-395) | — | wrong result | A call through `*(&f + k)` of a function pointer jumps to the wrong address |
 | [BUG-405](#bug-405) | — | compile time | Nested members of struct results take exponential time to compile |
 | [BUG-406](#bug-406) | — | compile time | `-gline` writes millions of location records for `tcapblk.c` |
 | [BUG-411](#bug-411) | — | compile error | A `long` constant as the offset of a pointer is rejected |
@@ -742,11 +725,13 @@ the bug ID to its section and use `—` for an issue number that has yet to be a
 | [BUG-430](#bug-430) | — | wrong result | `dccpeep -Os` deletes a save of IY although a shared stub reads the argument above it |
 | [BUG-433](#bug-433) | — | wrong result | The rows of a parameter `void *p[][3]` are half as long as they should be |
 | [BUG-434](#bug-434) | — | wrong result | A null pointer constant in `?:` loses the step of the other operand |
-| [BUG-435](#bug-435) | — | wrong result | A call through `(*1[g])[1][0]` jumps to the wrong address |
 | [BUG-436](#bug-436) | — | wrong result | `sizeof` of `*&"abc"`, and of a `?:` between pointers to arrays, is wrong |
 | [BUG-437](#bug-437) | — | compile error | A compound literal with a grouped declarator as its type name is rejected |
 | [BUG-438](#bug-438) | — | compile error | `sizeof(enum { ... })` outside nested blocks is rejected |
+| [BUG-441](#bug-441) | — | compile error | `1[t]` and `(**t)(5)` of an array of function pointers are rejected |
 | [BUG-444](#bug-444) | — | wrong result | `*` of a compound literal with three dimensions reads the wrong place |
 | [BUG-446](#bug-446) | — | compile error | `int16_t (*(*v)[2])[2]` is rejected |
 | [BUG-447](#bug-447) | — | compile error | A value behind a compound literal of typedef'd pointers to arrays is rejected |
 | [BUG-448](#bug-448) | — | wrong result | The rows of a compound literal `(T[2]){ ... }` with a typedef'd array `T` have the wrong length |
+| [BUG-454](#bug-454) | — | wrong result | A copy of an `int8_t ***` parameter in an expanded `static inline` function reads the wrong width |
+| [BUG-456](#bug-456) | — | wrong result | `sizeof` of a call through a local copy of a parameter in an expanded `static inline` function has the size of `int` |

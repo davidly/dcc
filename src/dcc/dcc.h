@@ -967,6 +967,8 @@ int ct_hide_typedef_array(int base, int t);
 void ct_settle_row(int t);
 int ct_value(int t);
 int ct_element(int t);
+int ct_points_to_function(int t);
+int ct_is_plain_function_pointer(int t);
 int ct_result(int t);
 int ct_dimensions(int t, int *dims, int max);
 int ct_parameter(int t);

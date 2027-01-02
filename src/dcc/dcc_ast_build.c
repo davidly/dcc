@@ -1028,6 +1028,14 @@ static int ast_expr_too_deep(const struct AstNode *n)
  * with "MIR emission is required" (syntax-crash-fuzz seed 3069018). */
 static int ast_reject_function_target(const struct AstNode *n)
 {
+    if (n != NULL && n->function_star == AST_FUNCTION_ADDRESS) {
+        error_here("expression is not assignable");
+        return 1;
+    }
+    if (n != NULL && n->function_star == AST_FUNCTION_DESIGNATOR) {
+        error_here("a function is not assignable");
+        return 1;
+    }
     while (n != NULL && n->kind == AST_UNARY && n->op == '*')
         n = n->a;
     if (n == NULL || n->kind != AST_IDENT || n->sym == NULL ||
@@ -1054,6 +1062,17 @@ static int ast_reject_value_target(const struct AstNode *n)
     return 1;
 }
 
+/* Whether n is a function or a pointer to one. */
+int ast_points_to_function(const struct AstNode *n)
+{
+    const struct Sym *s;
+
+    while (n->kind == AST_COMMA || n->kind == AST_COND)
+        n = n->kind == AST_COND && n->b->kind == AST_INT_LIT ? n->c : n->b;
+    s = n->kind == AST_IDENT ? ast_ident_symbol(n) : NULL;
+    return (s != NULL && s->storage == SC_FUNC && !s->is_const_value) || ct_points_to_function(n->ctype);
+}
+
 static int ast_reject_assignment_target(const struct AstNode *n)
 {
     return ast_reject_function_target(n) || ast_reject_value_target(n);
@@ -1066,7 +1085,7 @@ static int ast_reject_assignment_target(const struct AstNode *n)
  * emission is required" (syntax-crash-fuzz seed 3161034). */
 static int ast_reject_address_of_rvalue(const struct AstNode *n)
 {
-    switch (n->kind) {
+    switch (n->function_star != 0 ? AST_CAST : n->kind) {
     case AST_INT_LIT: case AST_FLOAT_LIT: case AST_CALL: case AST_POSTFIX:
     case AST_BINARY: case AST_LOGAND: case AST_LOGOR: case AST_ASSIGN:
     case AST_COND: case AST_CAST: case AST_COMMA: case AST_SIZEOF_EXPR:
@@ -1394,8 +1413,7 @@ static struct AstNode *p_postfix_tail(struct AstArena *ar, struct AstNode *n)
                 if (base_field == NULL || !base_field->is_array)
                     invalid_base = 1;
             }
-            if (invalid_base)
-                subscript = lex_save();
+            subscript = lex_save();
             next_token();
             m->a = n;
             m->b = ast_build_expr(ar);
@@ -1403,7 +1421,7 @@ static struct AstNode *p_postfix_tail(struct AstArena *ar, struct AstNode *n)
                 return NULL;
             if (type_ptr_depth(base_type) == 0 && ast_reverse_subscript(m, 0))
                 invalid_base = 0;
-            if (invalid_base) {
+            if (invalid_base || m->a->function_star != 0 || m->b->function_star != 0) {
                 LexState end = lex_save();
                 lex_restore(&subscript);
                 error_here("subscripted value is not an array or pointer");
@@ -1446,6 +1464,15 @@ static struct AstNode *p_postfix_tail(struct AstArena *ar, struct AstNode *n)
                  type_ptr_depth(n->sym->type) == 0)) {
                 error_here("called object is not a function");
                 return NULL;
+            }
+            /* `(*f)(x)` keeps one `*`: an inline expansion or a direct call in
+             * its place can cost more than it saves. `(**table)(x)` calls
+             * `*table`. */
+            if (n->function_star == AST_FUNCTION_DESIGNATOR &&
+                !(n->kind == AST_UNARY && n->op == '*')) {
+                n = ast_unary(ar, '*', n, 0);
+                n->type = ast_expr_type_for_sizeof(n);
+                ast_row_bind_deref(n);
             }
             call = ast_call(ar, n, 0);
             next_token();
@@ -1581,6 +1608,15 @@ static struct AstNode *p_unary_operand(struct AstArena *ar)
                                           operand, NULL);
         }
         operand = ast_runtime_value(ar, operand);
+        /* A function as a value is a pointer to it, so `*f` and `&*f` are f. */
+        if (k == '*' && ast_points_to_function(operand)) {
+            operand->function_star = AST_FUNCTION_DESIGNATOR;
+            return operand;
+        }
+        if (k == '&' && operand->function_star == AST_FUNCTION_DESIGNATOR) {
+            operand->function_star = AST_FUNCTION_ADDRESS;
+            return operand;
+        }
         if (k == '&' && ast_reject_address_of_rvalue(operand))
             return NULL;
         if (k == '*' && operand->kind == AST_UNARY && operand->op == '&' &&
@@ -1691,8 +1727,8 @@ static struct AstNode *p_unary_operand(struct AstArena *ar)
             (unsigned int)(g_decl.pointee_is_volatile != 0);
         prototype = capture_funcptr_prototype(cty, g_funcptr_return_type != 0);
         if (type_ptr_depth(cty) > 0 && (g_typedef_array_dim_count > 0 || g_ptr_array_dim_count > 0 ||
-                                        g_type_name_row || ct_is_kept(g_base_ctype) ||
-                                        ct_kind(ct_target(g_base_ctype)) == CT_FUNCTION)) {
+                                        g_type_name_row || g_funcptr_return_type != 0 ||
+                                        ct_is_kept(g_base_ctype))) {
             LexState end = lex_save();
 
             lex_restore(&type_name);
