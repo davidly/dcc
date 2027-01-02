@@ -182,6 +182,25 @@ static void decl_compose_typedef_array(int type, int *arrlen, int *total_elems)
     }
 }
 
+/* `typedef T A[]; A v = { ... };` is `T v[] = { ... };`: moves the dimensions of
+ * such a typedef to the declarator. */
+static void decl_take_open_typedef(int type, int *arrlen, int *stride)
+{
+    int i;
+
+    if (*arrlen != 0 || g_last_array_dim_count != 0 || g_typedef_array_dim_count <= 0 ||
+        g_typedef_array_dims[0] != 0 || decl_typedef_array_behind_pointer(type))
+        return;
+    g_last_array_dim_count = g_typedef_array_dim_count;
+    memcpy(g_last_array_dims, g_typedef_array_dims, sizeof(g_last_array_dims));
+    g_typedef_array_dim_count = 0;
+    if (g_last_array_dim_count == 1)
+        *arrlen = g_last_array_dims[0] = char_array_string_initializer_size(type);
+    *stride = type_size(type);
+    for (i = 1; i < g_last_array_dim_count; ++i)
+        *stride *= g_last_array_dims[i];
+}
+
 /* The element count of an array whose first dimension its initializer gives:
  *     char data[] = { 'a', 'b', 0 };
  * completes g_last_array_dims[0] and returns the total, or `arrlen` when the
@@ -306,9 +325,10 @@ static enum DeclResolveStatus decl_parse_declarator(const struct DeclEnv *env,
     first_stride_bytes = 0;
     if (parenthesized_array)
         first_stride_bytes = parenthesized_stride;
-    else if (arrlen == 0 && !(r->direct_funcptr && g_funcptr_decl_is_array))
+    else if (arrlen == 0 && !(r->direct_funcptr && g_funcptr_decl_is_array)) {
         parse_array_declarator_dims(r->type, &total_elems, &first_stride_bytes, 1);
-    else {
+        decl_take_open_typedef(r->type, &total_elems, &first_stride_bytes);
+    } else {
         total_elems = arrlen;
         decl_set_funcptr_array_dims(arrlen);
     }
@@ -348,10 +368,12 @@ static enum DeclResolveStatus decl_parse_static_declarator(const struct DeclBase
     arrlen = g_funcptr_decl_array_len;
     g_funcptr_decl_array_len = 0;
     first_stride_bytes = 0;
-    if (arrlen == 0 && !(r->direct_funcptr && g_funcptr_decl_is_array))
+    if (arrlen == 0 && !(r->direct_funcptr && g_funcptr_decl_is_array)) {
         parse_array_declarator_dims(r->type, &arrlen, &first_stride_bytes, 1);
-    else
+        decl_take_open_typedef(r->type, &arrlen, &first_stride_bytes);
+    } else {
         decl_set_funcptr_array_dims(arrlen);
+    }
     current_field_array_elem_size = first_stride_bytes;
     if (g_vla_pending) {
         /* A static array cannot have a run-time bound: its storage is a fixed
@@ -469,7 +491,6 @@ enum DeclResolveStatus decl_resolve_declarator(const struct DeclEnv *env,
     int capturing = mode != DECL_MODE_SCAN;
     int type;
     int ctype = 0;
-    int hidden;
     TypedefParseState typedef_facts;
     int bytes = 0;
     int has_array;
@@ -481,11 +502,10 @@ enum DeclResolveStatus decl_resolve_declarator(const struct DeclEnv *env,
     memset(r, 0, sizeof(*r));
     ctype = ct_declarator_if_needed(base->ctype);
     typedef_parse_save(&typedef_facts);
-    hidden = ct_hide_typedef_array(base->ctype, ctype);
+    ct_hide_typedef_array(base->ctype, ctype);
     status = decl_parse_declarator(env, base, mode, r);
     ct_settle_row(ctype);
-    if (hidden)
-        typedef_parse_restore(&typedef_facts);
+    typedef_parse_restore(&typedef_facts);
     s3_end = g_lex.tok_start_pos;
     s3_init = g_lex.tok.kind == '=';
     if (status == DECL_RESOLVE_FUNCTION)
@@ -581,7 +601,6 @@ enum DeclResolveStatus decl_resolve_static_declarator(const struct DeclEnv *env,
     struct Sym *l;
     int type;
     int ctype = 0;
-    int hidden;
     TypedefParseState typedef_facts;
     int arrlen;
     int bytes;
@@ -591,11 +610,10 @@ enum DeclResolveStatus decl_resolve_static_declarator(const struct DeclEnv *env,
     memset(r, 0, sizeof(*r));
     ctype = ct_declarator_if_needed(base->ctype);
     typedef_parse_save(&typedef_facts);
-    hidden = ct_hide_typedef_array(base->ctype, ctype);
+    ct_hide_typedef_array(base->ctype, ctype);
     status = decl_parse_static_declarator(base, r);
     ct_settle_row(ctype);
-    if (hidden)
-        typedef_parse_restore(&typedef_facts);
+    typedef_parse_restore(&typedef_facts);
     if (status != DECL_RESOLVE_OBJECT)
         return status;
     s3_end = g_lex.tok_start_pos;
